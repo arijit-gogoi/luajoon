@@ -1,6 +1,6 @@
 -- One program for tests/openresty.rs, which asks for each path.
 
-import { blocking, json, Request, Response, serve, text } from "luajoon.openresty"
+import { blocking, html, json, Request, Response, serve, text } from "luajoon.openresty"
 import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
 import { nginxSleep } from "native"
 
@@ -15,6 +15,7 @@ fn handle(req: Request): Response requires Fiber
       method = req.method, path = req.path, query = req.query, header = req.headers["x-test"], size = #req.body,
     })
   end
+  if req.path == "/page" then return html(200, <p>Hi {req.query.name or "you"}</p>) end
   if req.path == "/empty" then return Response { status = 204, headers = { ["X-Kind"] = "none" }, body = "" } end
   -- Three waits of 100 ms at the same time, on nginx's threads and on timers.
   if req.path == "/together" then

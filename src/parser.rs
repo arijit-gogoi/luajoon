@@ -29,6 +29,7 @@ fn show(tok: &Tok) -> String {
         Tok::Name(s) | Tok::Num(s) => format!("`{s}`"),
         Tok::Kw(s) | Tok::Op(s) => format!("`{s}`"),
         Tok::Str(_) => "a string".into(),
+        Tok::HtmlStart | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
         Tok::Eof => "the end of the file".into(),
     }
 }
@@ -902,12 +903,30 @@ impl Parser {
                 let span = start.to(self.prev());
                 return Ok(self.expr_node(span, ExprKind::Table(items)));
             }
+            Tok::HtmlStart => return self.html(),
             Tok::Name(_) if self.at_layer() => return self.layer(),
             _ => return self.suffixed(),
         };
         self.bump();
         let e = self.expr_node(start, kind);
         self.cast(e)
+    }
+
+    /// The lexer has checked everything but the expressions.
+    fn html(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        let mut parts = Vec::new();
+        loop {
+            let at = self.bump();
+            match self.toks[self.pos - 1].tok.clone() {
+                Tok::Html(text) => parts.push(Part::Ready(text)),
+                Tok::HtmlHole(kind) => {
+                    parts.push(Part::Hole(kind, self.expr()?));
+                    self.close("}", at, "place for a value")?;
+                }
+                _ => return Ok(self.expr_node(start.to(at), ExprKind::Html(parts))),
+            }
+        }
     }
 
     /// `layer` is an ordinary name unless a service or `{` follows it.

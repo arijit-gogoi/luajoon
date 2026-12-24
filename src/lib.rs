@@ -5,6 +5,7 @@ mod ast;
 mod check;
 mod diag;
 mod emit;
+mod html;
 mod json;
 mod lexer;
 pub mod lsp;

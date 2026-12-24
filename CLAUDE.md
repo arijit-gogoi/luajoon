@@ -15,6 +15,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | `derives Json, Row` on records, beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
+| HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
@@ -29,6 +30,7 @@ metatables, varargs, `catch` around a block, concurrency syntax.
 
 ```
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
+src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples

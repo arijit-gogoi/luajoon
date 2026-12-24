@@ -118,6 +118,27 @@ end
 
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
+## HTML
+
+HTML goes directly in the code. Text is always escaped, and a misspelled tag, a
+missing closing tag or a `<div>` inside a `<p>` doesn't compile:
+
+```
+import { each, Html } from "luajoon.html"
+
+fn page(title: string, names: string[]): Html
+  return <html lang="en">
+    <head><title>{title}</title></head>
+    <body>
+      <h1>{title}</h1>
+      <ul>{each(names, fn(name) => <li><a href="/users/{name}">{name}</a></li>)}</ul>
+    </body>
+  </html>
+end
+```
+
+`html(200, page("Users", names))` from `luajoon.openresty` makes a response of it.
+
 ## Checked SQL
 
 The compiler can check your SQL against a file that creates the tables. It gives

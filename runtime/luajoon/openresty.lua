@@ -2,6 +2,7 @@
 
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
+local html = require("luajoon.html")
 local json = require("luajoon.json")
 
 local openresty = {}
@@ -68,6 +69,10 @@ end
 
 function openresty.text(status, body)
   return { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = body }
+end
+
+function openresty.html(status, page)
+  return { status = status, headers = { ["Content-Type"] = "text/html; charset=utf-8" }, body = html.render(page) }
 end
 
 function openresty.json(status, value)

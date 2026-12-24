@@ -259,6 +259,54 @@ fn reports_schema_problems() {
     assert_eq!(run("CREATE TABLE a (x TEXT)"), "");
 }
 
+#[test]
+fn reports_mistakes_in_html() {
+    for (html, expected) in [
+        ("<p>one", "this `<p>` is never closed"),
+        ("<p>one</b>", "expected `</p>`, found `</b>`"),
+        ("<p></p></b>", "found"),
+        ("<br></br>", "expected"),
+        ("<b><br></br></b>", "`<br>` holds nothing"),
+        ("<dvi></dvi>", "there is no element `<dvi>`"),
+        ("<Div></Div>", "write `<div>` in lower case"),
+        ("<p><div></div></p>", "a `<div>` can't be inside a `<p>`"),
+        ("<p><b><ul></ul></b></p>", "a `<ul>` can't be inside a `<p>`"),
+        ("<a href=\"/\"><b><a></a></b></a>", "a `<a>` can't be inside another"),
+        ("<form><div><form></form></div></form>", "a `<form>` can't be inside another"),
+        ("<div><li></li></div>", "`<li>` belongs directly inside `<ul>`, `<ol>` or `<menu>`, not `<div>`"),
+        ("<ul><b></b></ul>", "`<ul>` can only hold `<li>`, not `<b>`"),
+        ("<ul>one</ul>", "`<ul>` can only hold `<li>`, not text"),
+        ("<table><td></td></table>", "`<td>` belongs directly inside `<tr>`"),
+        ("<div><html></html></div>", "`<html>` must be the outermost element"),
+        ("<p clas=\"x\"></p>", "`<p>` has no attribute `clas`"),
+        ("<div href=\"/\"></div>", "`<div>` has no attribute `href`"),
+        ("<p id=\"a\" id=\"b\"></p>", "`id` is written twice"),
+        ("<p id=a></p>", "put the value in quotes"),
+        ("<p id=\"a></p>", "this value is never closed"),
+        ("<p id=\"a\"class=\"b\"></p>", "expected a space"),
+        ("<p {x}></p>", "write an attribute as `name={value}`"),
+        ("<p id={}></p>", "this needs a value"),
+        ("<input disabled=\"no\">", "`disabled` has no value"),
+        ("<p onclick={x}></p>", "`onclick` holds code"),
+        ("<iframe srcdoc=\"{x}\"></iframe>", "`srcdoc` holds code"),
+        ("<p style={x}></p>", "a whole style can't come from a value"),
+        ("<script src={x}></script>", "which script to run can't come from a value"),
+        ("<script src=\"{x}/a.js\"></script>", "which script to run can't come from a value"),
+        ("<script>1", "this `<script>` is never closed"),
+        ("<p>}</p>", "this `}` closes nothing"),
+        ("<p>{x</p>", "this `{` is never closed"),
+        ("<p>{x", "this `{` is never closed"),
+        ("<p>a < b</p>", "a tag needs a name"),
+        ("<!DOCTYPE html><html></html>", "leave this out"),
+        ("<p><!-- x</p>", "this comment is never closed"),
+    ] {
+        let source = format!("fn page(x: string): unknown\n  return {html}\nend\n");
+        let got = compile(Path::new("main.joon"), &|_| Some(source.clone())).err().map(|e| e.join("\n"));
+        let got = got.unwrap_or_default();
+        assert!(got.starts_with("main.joon:2:") && got.contains(expected), "{html}\n{got}");
+    }
+}
+
 /// Ctrl+C interrupts `main`, which still cleans up.
 #[test]
 fn stops_cleanly_on_a_signal() {

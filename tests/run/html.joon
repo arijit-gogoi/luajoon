@@ -1,0 +1,83 @@
+-- HTML written in code.
+
+import { each, Html, render, trusted } from "luajoon.html"
+import { sleep } from "luajoon.std"
+
+record Note { id: number, title: string, about: string?, tags: string[], done: boolean }
+
+fn tag(name: string): Html
+  return <li class="tag">{name}</li>
+end
+
+fn card(note: Note): Html
+  return <article id="note-{note.id}" class={note.done and "done"}>
+    <h2><a href="/notes/{note.id}?q={note.title}">{note.title}</a></h2>
+    {note.about and <p>{note.about}</p>}
+    <ul>{each(note.tags, fn(t) => tag(t))}</ul>
+  </article>
+end
+
+-- Fibers can wait inside holes.
+fn slow(n: number): Html requires Fiber
+  sleep(1)
+  return <b>{n}</b>
+end
+
+fn less(a: number, b: number): boolean return a <b end
+
+fn main()
+  local evil = "<script>alert('&')</script>"
+  print(render(card(Note { id = 7, title = "a & b/c", about = evil, tags = { "x", "<y>" }, done = true })))
+  --> <article id="note-7" class="done"><h2><a href="/notes/7?q=a%20%26%20b%2Fc">a &amp; b/c</a></h2><p>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</p><ul><li class="tag">x</li><li class="tag">&lt;y&gt;</li></ul></article>
+  print(render(card(Note { id = 8, title = "t", tags = {}, done = false })))
+  --> <article id="note-8"><h2><a href="/notes/8?q=t">t</a></h2><ul></ul></article>
+
+  -- Spaces that show are kept, as one.
+  print(render(<p>
+    It's {1 + 1}   <i>very</i> <b>nice</b>,
+    isn't -- "it"?
+  </p>)) --> <p>It's 2 <i>very</i> <b>nice</b>, isn't -- &quot;it&quot;?</p>
+  print(render(<pre>  a
+  {"b"} </pre>))
+  --> <pre>  a
+  -->   b </pre>
+  print(render(<>AT&T &amp; 1 > 0 {"{"} <!-- not this --><br/> <span/></>)) --> AT&amp;T &amp; 1 &gt; 0 { <br> <span></span>
+
+  -- Addresses can't run scripts.
+  for _, address in ipairs({ "/a?b=1&c=2", "https://x.org/\"", "JavaScript:alert(1)", " java\nscript:alert(1)", "data:text/html,x", "a:b", "mailto:a@b.c", "/a:b" }) do
+    print(render(<a href={address}/>), render(<a href="{address}#x"/>))
+  end
+  --> <a href="/a?b=1&amp;c=2"></a>	<a href="/a?b=1&amp;c=2#x"></a>
+  --> <a href="https://x.org/&quot;"></a>	<a href="https://x.org/&quot;#x"></a>
+  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
+  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
+  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
+  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
+  --> <a href="mailto:a@b.c"></a>	<a href="mailto:a@b.c#x"></a>
+  --> <a href="/a:b"></a>	<a href="/a:b#x"></a>
+
+  local none: string? = nil
+  local on = less(1, 2)
+  print(render(<input name="q" value={none} disabled={on} checked={not on} data-n={1.5} hx-get="/s/{"a/b"}" onclick="go({ a: 1 })">))
+  --> <input name="q" disabled data-n="1.5" hx-get="/s/a%2Fb" onclick="go({ a: 1 })">
+  print(render(<div style="width: {50}%" title='{evil}!' hidden></div>))
+  --> <div style="width: 50%" title="&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;!" hidden></div>
+  print(render(<html lang="en">
+    <head><title>{evil}</title><style>a { color: red }</style></head>
+    <body>
+      <script>if (1 < 2) { go("x") }</script>
+      <svg viewBox="0 0 1 1"><path d="M0 0"/></svg>
+      <my-part any={1}>{ --[[ nothing ]] }</my-part>
+    </body>
+  </html>))
+  --> <!DOCTYPE html><html lang="en"><head><title>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</title><style>a { color: red }</style></head><body><script>if (1 < 2) { go("x") }</script><svg viewBox="0 0 1 1"><path d="M0 0"></path></svg> <my-part any="1"></my-part></body></html>
+
+  local rows = { <td>1</td>, <td>2</td> }
+  print(render(<table><tr>{rows}</tr></table>)) --> <table><tr><td>1</td><td>2</td></tr></table>
+  print(render(<p>{slow(1)}{ on and slow(2) }{ if_not(on) or trusted("<hr>") }</p>)) --> <p><b>1</b><b>2</b><hr></p>
+end
+
+fn if_not(on: boolean): Html?
+  if on then return nil end
+  return <i/>
+end

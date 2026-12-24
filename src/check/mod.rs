@@ -11,6 +11,7 @@ mod derive;
 mod expr;
 mod facts;
 mod graph;
+mod html;
 mod layers;
 mod relate;
 mod stat;

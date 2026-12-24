@@ -3,6 +3,7 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
+local html = require("luajoon.html")
 local Layer = require("luajoon.layer")
 
 local gen, run = Effect.gen, Effect.run
@@ -47,6 +48,10 @@ end
 function rt.provideAll(order, entries, body)
   return run(gen(body):provide(rt.layers(order, entries)))
 end
+
+---HTML in code; see html.lua.
+rt.html, rt.text, rt.attribute = html.make, html.text, html.attribute
+rt.address, rt.addressPart = html.address, html.addressPart
 
 ---Add what a record derives; see derive.lua.
 function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end

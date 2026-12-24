@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use crate::ast::*;
 use crate::check::Notes;
 use crate::diag::{Diag, Span};
+use crate::html::Hole;
 
 /// LuaJIT's limits. Lua 5.4 allows the same locals and more captures.
 const MAX_LOCALS: usize = 200;
@@ -48,6 +49,21 @@ pub fn emit(ast: &Module, notes: &Notes, text: &str, entry: bool) -> Result<Stri
     } else {
         Err(e.diags)
     }
+}
+
+/// A string literal on one line.
+pub fn lua_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\000"),
+            c => out.push(c),
+        }
+    }
+    out + "\""
 }
 
 /// `rt`, or the first of `rt1`, `rt2` and so on that the source doesn't contain.
@@ -492,6 +508,7 @@ impl Emitter<'_> {
                 self.function(def);
                 self.put(")");
             }
+            ExprKind::Html(parts) => self.html(parts),
             ExprKind::Layers(all) => {
                 self.runtime("layers");
                 let given: Vec<Given> = all.iter().cloned().map(Given::Layer).collect();
@@ -500,6 +517,41 @@ impl Emitter<'_> {
             }
             ExprKind::Catch(body, arms) => self.catch(e, body, arms),
         }
+    }
+
+    /// HTML becomes one call with a list of strings.
+    fn html(&mut self, parts: &[Part]) {
+        self.runtime("html");
+        self.put("{ ");
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            let (kind, e) = match part {
+                Part::Ready(text) => {
+                    self.put(&lua_string(text));
+                    continue;
+                }
+                Part::Hole(kind, e) => (kind, e),
+            };
+            self.space(e.span);
+            match kind {
+                Hole::Text | Hole::Part | Hole::Number => self.runtime("text"),
+                Hole::AddressStart => self.runtime("text"),
+                Hole::AddressPart => self.runtime("addressPart"),
+                Hole::Attribute(name) | Hole::Switch(name) | Hole::Address(name) => {
+                    self.runtime("attribute");
+                    self.put(&format!("\"{name}\", "));
+                }
+            }
+            let address = matches!(kind, Hole::Address(_) | Hole::AddressStart);
+            if address {
+                self.runtime("address");
+            }
+            self.expr(e);
+            self.put(if address { "))" } else { ")" });
+        }
+        self.put(" })");
     }
 
     /// The order in which to build a group of layers and services, then the group.

@@ -1,0 +1,13 @@
+-- HTML written in code, as in `<p class="intro">{text}</p>`.
+extern module "luajoon.html"
+  -- What such code gives. A hole takes text, a number, more `Html`, a list of
+  -- these, or nothing. Text is escaped.
+  record Html {}
+  -- The HTML of every item, one after the other.
+  each: fn<T, fails e, requires r>(list: T[], body: fn(item: T): Html fails e requires r): Html fails e requires r
+  -- HTML as a string.
+  render: fn(html: Html): string
+  -- A string that is HTML already. Whoever wrote it can run scripts in the page, so
+  -- it must never come from a user.
+  trusted: fn(html: string): Html
+end

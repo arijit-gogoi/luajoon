@@ -13,11 +13,11 @@ use crate::types::*;
 /// The outcome of a condition. The types are `None` when the language can't
 /// express them, such as "a boolean or a string"; that only matters if the
 /// value is used.
-struct Logic {
-    full: Option<Ty>,
-    truthy: Option<Ty>,
-    on_true: State,
-    on_false: State,
+pub(super) struct Logic {
+    pub(super) full: Option<Ty>,
+    pub(super) truthy: Option<Ty>,
+    pub(super) on_true: State,
+    pub(super) on_false: State,
 }
 
 /// What a name refers to.
@@ -96,6 +96,7 @@ impl Checker<'_> {
             ExprKind::Fn(def) => self.lambda(e.id, def, want),
             ExprKind::Layer(name, def) => self.layer(e.id, name, def),
             ExprKind::Layers(all) => self.layers(e.id, all),
+            ExprKind::Html(parts) => self.html(parts),
             ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) => {
                 let mut all = self.check_multi(e, want);
                 if all.is_empty() {
@@ -453,6 +454,11 @@ impl Checker<'_> {
                 }
                 t.clone()
             }
+            Some(t @ Ty::Rec(id, _)) if self.is_html(*id) => {
+                let d = Diag::new(e.span, "a table can't be `Html`");
+                self.report(d.note("write it as in `<p>{text}</p>`"));
+                t.clone()
+            }
             Some(t @ Ty::Rec(id, args)) => {
                 let decl = &self.world.records[*id as usize];
                 let s = Subst::for_generics(&decl.generics, args);
@@ -691,7 +697,7 @@ impl Checker<'_> {
         (l.on_true, l.on_false)
     }
 
-    fn logic(&mut self, e: &Expr, want: Option<&Ty>) -> Logic {
+    pub(super) fn logic(&mut self, e: &Expr, want: Option<&Ty>) -> Logic {
         match &e.kind {
             ExprKind::Paren(inner) => self.logic(inner, want),
             ExprKind::Unary("not", inner) => {

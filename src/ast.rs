@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use crate::diag::Span;
+use crate::html::Hole;
 use crate::sql::Schema;
 
 #[derive(Clone, Debug)]
@@ -45,8 +46,18 @@ pub enum ExprKind {
     Fn(Box<FnDef>),
     /// `layer Db => expr`. The function has no parameters and gives the service.
     Layer(Name, Box<FnDef>),
+    /// `<p>{text}</p>`
+    Html(Vec<Part>),
     /// `layer { a, b }`
     Layers(Vec<Expr>),
+}
+
+/// A part of HTML in code.
+#[derive(Clone, Debug)]
+pub enum Part {
+    /// HTML that is ready to be sent.
+    Ready(String),
+    Hole(Hole, Expr),
 }
 
 #[derive(Clone, Debug)]

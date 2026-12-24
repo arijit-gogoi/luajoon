@@ -1,0 +1,24 @@
+import { Html } from "luajoon.html"
+
+record Note { title: string, about: string?, done: boolean }
+
+fn page(note: Note, things: Note[]): Html
+  local a: Html = {} --! a table can't be `Html`
+  local b = Html {} --! a table can't be `Html`
+  local c: string = <p/> --! expected `string`, found `Html`
+  return <div>
+    {note.about}
+    {note.done} --! found `boolean`
+    {note} --! found `Note`
+    {things} --! found `Note[]`
+    {note.done and <b/>}
+    {note.done and note} --! found `Note`
+    {nope} --! `nope` isn't defined
+    <p title={note.done}></p> --! text or a number can go here
+    <p title="x {note.about}"></p> --! this may be nil
+    <p title={note.about}></p>
+    <input disabled={note.title}> --! needs a boolean
+    <p style="width: {note.title}"></p> --! only a number
+    <a href="/x/{note.done}"></a> --! text or a number
+  </div>
+end

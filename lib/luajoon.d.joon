@@ -1,5 +1,7 @@
 -- What comes with the LuaJoon runtime. The clients are in clients.d.joon.
 
+import { Html } from "luajoon.html"
+
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   args: fn(): string[]
@@ -77,6 +79,7 @@ extern module "luajoon.openresty"
   -- Answers the current request with what `handler` gives.
   serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   text: fn(status: number, body: string): Response
+  html: fn(status: number, page: Html): Response
   -- `value` is written as JSON.
   json: fn(status: number, value: unknown): Response
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and

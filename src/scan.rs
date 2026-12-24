@@ -150,6 +150,13 @@ impl Scan {
                     }
                 }
             }
+            ExprKind::Html(parts) => {
+                for part in parts {
+                    if let Part::Hole(_, e) = part {
+                        self.visit_expr(e);
+                    }
+                }
+            }
             ExprKind::Catch(body, arms) => {
                 self.visit_expr(body);
                 arms.iter().for_each(|a| self.visit_expr(&a.body));

@@ -8,6 +8,7 @@ use super::expr::{describe, unwrap_parens, Value as Known};
 use super::{Checker, Origin, TypeDef};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
+use crate::emit::lua_string;
 use crate::sql::{check, Checked, Kind, Schema, Value};
 use crate::types::*;
 
@@ -89,20 +90,6 @@ fn unquote(raw: &str) -> (String, Vec<usize>) {
     let text = String::from_utf8(out)
         .unwrap_or_else(|e| e.as_bytes().iter().map(|b| if b.is_ascii() { char::from(*b) } else { '?' }).collect());
     (text, places)
-}
-
-fn lua_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\0' => out.push_str("\\000"),
-            c => out.push(c),
-        }
-    }
-    out + "\""
 }
 
 impl Checker<'_> {

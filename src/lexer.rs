@@ -2,6 +2,7 @@
 //! source text, because Lua reads them the same way.
 
 use crate::diag::{Diag, Span};
+use crate::html::Hole;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tok {
@@ -13,6 +14,12 @@ pub enum Tok {
     Num(String),
     /// A string literal, exactly as written.
     Str(String),
+    /// HTML in code: the start, then ready HTML and holes, then the end. The tokens
+    /// of the expression in a hole follow it, up to a `}`.
+    HtmlStart,
+    Html(String),
+    HtmlHole(Hole),
+    HtmlEnd,
     Eof,
 }
 
@@ -37,11 +44,11 @@ const OPS: &[&str] = &[
     "[", "]", ";", ":", ",", ".", "!", "?", "|", "&",
 ];
 
-struct Lexer<'a> {
-    text: &'a str,
-    bytes: &'a [u8],
-    pos: usize,
-    line: u32,
+pub struct Lexer<'a> {
+    pub text: &'a str,
+    pub bytes: &'a [u8],
+    pub pos: usize,
+    pub line: u32,
 }
 
 pub fn lex(text: &str) -> Result<Vec<Token>, Diag> {
@@ -50,24 +57,55 @@ pub fn lex(text: &str) -> Result<Vec<Token>, Diag> {
         lx.skip_line();
     }
     let mut out = Vec::new();
-    loop {
-        lx.skip_blank()?;
-        let (start, line) = (lx.pos, lx.line);
-        let tok = lx.next()?;
-        let done = tok == Tok::Eof;
-        out.push(Token { tok, span: Span { start: start as u32, end: lx.pos as u32, line } });
-        if done {
-            return Ok(out);
-        }
+    lx.tokens(&mut out, None)?;
+    Ok(out)
+}
+
+/// Whether a value can follow, so that `<` starts HTML instead of comparing.
+fn before_operand(last: Option<&Token>) -> bool {
+    match last.map(|t| &t.tok) {
+        Some(Tok::Op(op)) => !matches!(*op, ")" | "]" | "}" | "..." | "?"),
+        Some(Tok::Kw(word)) => !matches!(*word, "end" | "nil" | "true" | "false" | "fn"),
+        Some(Tok::HtmlHole(_)) => true,
+        _ => false,
     }
 }
 
 impl Lexer<'_> {
-    fn peek(&self, ahead: usize) -> u8 {
+    /// Read tokens up to the end of the file, or of the `{` at `open`.
+    pub fn tokens(&mut self, out: &mut Vec<Token>, open: Option<Span>) -> Result<(), Diag> {
+        let mut depth = 0;
+        loop {
+            self.skip_blank()?;
+            if self.at_markup() && before_operand(out.last()) {
+                out.append(&mut self.markup()?);
+                continue;
+            }
+            let (start, line) = (self.pos, self.line);
+            let tok = self.next()?;
+            let done = match (&tok, open) {
+                (Tok::Eof, None) => true,
+                (Tok::Eof, Some(open)) => return Err(Diag::new(open, "this `{` is never closed")),
+                (Tok::Op("}"), Some(_)) => depth == 0,
+                _ => false,
+            };
+            match tok {
+                Tok::Op("{") => depth += 1,
+                Tok::Op("}") => depth -= 1,
+                _ => {}
+            }
+            out.push(Token { tok, span: Span { start: start as u32, end: self.pos as u32, line } });
+            if done {
+                return Ok(());
+            }
+        }
+    }
+
+    pub fn peek(&self, ahead: usize) -> u8 {
         self.bytes.get(self.pos + ahead).copied().unwrap_or(0)
     }
 
-    fn here(&self, len: usize) -> Span {
+    pub fn here(&self, len: usize) -> Span {
         Span { start: self.pos as u32, end: (self.pos + len) as u32, line: self.line }
     }
 
@@ -77,7 +115,7 @@ impl Lexer<'_> {
         }
     }
 
-    fn skip_blank(&mut self) -> Result<(), Diag> {
+    pub fn skip_blank(&mut self) -> Result<(), Diag> {
         loop {
             match self.peek(0) {
                 b'\n' => {

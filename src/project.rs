@@ -13,6 +13,7 @@ use crate::sql::read_schema;
 use crate::types::World;
 
 const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
+const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 
@@ -30,6 +31,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/layer.lua", include_str!("../runtime/luajoon/layer.lua")),
     ("luajoon/scheduler/luv.lua", include_str!("../runtime/luajoon/scheduler/luv.lua")),
     ("luajoon/scheduler/openresty.lua", include_str!("../runtime/luajoon/scheduler/openresty.lua")),
+    ("luajoon/html.lua", include_str!("../runtime/luajoon/html.lua")),
     ("luajoon/http.lua", include_str!("../runtime/luajoon/http.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
@@ -179,7 +181,12 @@ impl<'a> Loader<'a> {
             sources: HashMap::new(),
             problems: Vec::new(),
         };
-        for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB), ("clients.d.joon", CLIENTS_LIB)] {
+        for (file, text) in [
+            ("lua.d.joon", LUA_LIB),
+            ("html.d.joon", HTML_LIB),
+            ("luajoon.d.joon", STD_LIB),
+            ("clients.d.joon", CLIENTS_LIB),
+        ] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
         }
         l

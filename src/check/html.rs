@@ -1,0 +1,74 @@
+//! HTML in code. The lexer has checked its structure; this checks the values in it.
+
+use super::expr::unwrap_parens;
+use super::{Checker, TypeDef};
+use crate::ast::*;
+use crate::diag::Diag;
+use crate::html::Hole;
+use crate::types::*;
+
+impl Checker<'_> {
+    fn html_type(&self) -> Ty {
+        match self.modules.get("luajoon.html").and_then(|m| m.types.get("Html")) {
+            Some(TypeDef::Record(id)) => Ty::Rec(*id, Vec::new()),
+            _ => Ty::Bad,
+        }
+    }
+
+    pub(super) fn is_html(&self, record: u32) -> bool {
+        self.html_type() == Ty::Rec(record, Vec::new())
+    }
+
+    pub(super) fn html(&mut self, parts: &[Part]) -> Ty {
+        for part in parts {
+            if let Part::Hole(kind, e) = part {
+                self.hole(kind, e);
+            }
+        }
+        self.html_type()
+    }
+
+    fn hole(&mut self, kind: &Hole, e: &Expr) {
+        // `done and <b>done</b>` gives false or HTML, and false shows nothing. So
+        // only what is there matters, except in the middle of an attribute.
+        let l = self.logic(e, None);
+        self.state = self.merge_states(l.on_true, l.on_false);
+        let whole = matches!(kind, Hole::Text | Hole::Attribute(_) | Hole::Address(_) | Hole::Switch(_));
+        let Some(mut t) = (if whole { l.truthy } else { l.full }) else {
+            let d = Diag::new(e.span, "the two sides have types that can't be combined");
+            return self.report(d);
+        };
+        t = self.apply(&t);
+        let fits = match kind {
+            Hole::Text => self.can_show(&t),
+            Hole::Switch(_) => matches!(t, Ty::Bool),
+            Hole::Number => matches!(t, Ty::Num),
+            _ => matches!(t, Ty::Str | Ty::Num),
+        };
+        if fits || matches!(t, Ty::Bad | Ty::Never | Ty::Nil) && (whole || t != Ty::Nil) {
+            return;
+        }
+        let wanted = match kind {
+            Hole::Text => "text, a number, `Html` or a list of these can go here",
+            Hole::Switch(_) => "this attribute is there or not, so it needs a boolean",
+            Hole::Number => "only a number can go in a style",
+            _ => "text or a number can go here",
+        };
+        let mut d = Diag::new(e.span, format!("{wanted}, found `{}`", self.world.show(&t)));
+        if t.accepts_nil() && t != Ty::Unknown {
+            d = d.note("this may be nil; check it first");
+        } else if t == Ty::Bool && !matches!(unwrap_parens(e).kind, ExprKind::Binary("and" | "or", ..)) {
+            d = d.note("to show something only then, write `condition and \"text\"`");
+        }
+        self.report(d);
+    }
+
+    fn can_show(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Str | Ty::Num | Ty::EmptyTable => true,
+            Ty::Array(t) => self.can_show(&self.apply(t)) || **t == Ty::Bad,
+            Ty::Rec(id, _) => self.is_html(*id),
+            _ => false,
+        }
+    }
+}

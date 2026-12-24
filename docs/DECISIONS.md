@@ -264,6 +264,38 @@ end
 - Only what this compiler writes is checked. Another program can put text into an
   INTEGER column, and the types are then wrong. `Row` checks while running.
 
+## HTML
+
+```
+import { each, Html } from "luajoon.html"
+
+fn card(note: Note): Html
+  return <article class={note.done and "done"}>
+    <a href="/notes/{note.id}">{note.title}</a>
+    {note.about and <p>{note.about}</p>}
+    <ul>{each(note.tags, fn(tag) => <li>{tag}</li>)}</ul>
+  </article>
+end
+```
+
+- `<` starts HTML where a value can start, so `a < b` still compares.
+- A hole takes text, a number, `Html`, a list of these, or nothing. Text is always
+  escaped. For `a and b`, only the type of `b` counts, since false shows nothing.
+  Only `trusted(text)` skips escaping. `Html` can't be made from a table.
+- There are no components: a function that returns `Html` is called in braces.
+- The compiler checks element and attribute names, closing tags, and nesting that
+  a browser would silently repair. Names with a `-` and what is inside `<svg>`
+  aren't checked. It can't check what a hole adds, such as text in a `<ul>`.
+- Attributes: a missing value leaves the attribute out, and one like `disabled`
+  takes a boolean. Values can't go in attributes that hold code, such as `onclick`,
+  or in `<script>` and `<style>`, which have no holes. A `style` takes only numbers.
+- Addresses: `href={url}` allows http, https, mailto, tel, sms and relative ones,
+  and gives `#blocked` for others, such as `javascript:`. After the start, as in
+  `"/notes/{id}"`, a value is percent-encoded, so it can't add a `/` or `?`.
+- Spaces and line breaks become one space, as browsers show them, and go away next
+  to blocks such as `<p>`. `<pre>` and `<textarea>` keep them.
+- `<html>` gets its doctype. `<div/>` means `<div></div>`, unlike in browsers.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

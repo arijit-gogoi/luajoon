@@ -1,0 +1,71 @@
+-- HTML in code. The compiler calls `make` with a list of strings: HTML that it has
+-- checked, and what the functions below make of the values between.
+
+local html = {}
+
+---@class luajoon.Html
+---@field [1] string
+local Html = {}
+Html.__index = Html
+
+local SPECIAL = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
+
+local function escape(text) return (text:gsub("[&<>\"']", SPECIAL)) end
+
+local function number(n)
+  if n % 1 == 0 and math.abs(n) < 2 ^ 53 then return ("%.0f"):format(n) end
+  return ("%.14g"):format(n)
+end
+
+---@param parts string[]
+---@return luajoon.Html
+function html.make(parts) return setmetatable({ table.concat(parts) }, Html) end
+
+---What a value looks like between tags, or inside a quoted attribute.
+function html.text(value)
+  local kind = type(value)
+  if kind == "string" then return escape(value) end
+  if kind == "number" then return number(value) end
+  if not value then return "" end
+  if getmetatable(value) == Html then return value[1] end
+  if kind ~= "table" then error("HTML can't hold a " .. kind, 0) end
+  local out = {}
+  for i, item in ipairs(value) do out[i] = html.text(item) end
+  return table.concat(out)
+end
+
+---An attribute, or nothing without a value.
+function html.attribute(name, value)
+  if not value then return "" end
+  if value == true then return " " .. name end
+  return " " .. name .. '="' .. html.text(value) .. '"'
+end
+
+local SAFE = { http = true, https = true, mailto = true, tel = true, sms = true }
+
+---An address that can't run a script, unlike `javascript:...`.
+function html.address(value)
+  if type(value) ~= "string" then return value end
+  -- Browsers ignore these characters before they look for the scheme.
+  local scheme = value:gsub("[%z\1-\32\127]", ""):match("^([^/?#:]*):")
+  if scheme and not SAFE[scheme:lower()] then return "#blocked" end
+  return value
+end
+
+---A part of an address after its start, such as an id. It can't add a `/` or `?`.
+function html.addressPart(value)
+  if type(value) == "number" then return number(value) end
+  return (value:gsub("[^%w._~-]", function(c) return ("%%%02X"):format(c:byte()) end))
+end
+
+function html.each(list, body)
+  local out = {}
+  for i, item in ipairs(list) do out[i] = body(item)[1] end
+  return html.make(out)
+end
+
+function html.render(value) return value[1] end
+
+function html.trusted(text) return html.make({ text }) end
+
+return html

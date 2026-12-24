@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::lexer::{lex, Tok, Token, JOON_ONLY};
+use crate::lexer::{lex, unquote, Tok, Token, JOON_ONLY};
 
 type Res<T> = Result<T, Diag>;
 
@@ -15,12 +15,17 @@ struct Parser {
     next_id: ExprId,
     /// Inside a handler, where `catch` belongs to the enclosing expression.
     no_catch: bool,
+    /// Between `match` and its `{`, which doesn't start a record there.
+    no_record: bool,
+    /// The next `match` is a statement, so its cases can be blocks.
+    match_stat: bool,
     depth: u32,
 }
 
 /// Parse a module. `declarations` is true for `.d.joon` files.
 pub fn parse(text: &str, declarations: bool) -> Res<Module> {
-    let mut p = Parser { toks: lex(text)?, pos: 0, next_id: 0, no_catch: false, depth: 0 };
+    let mut p =
+        Parser { toks: lex(text)?, pos: 0, next_id: 0, no_catch: false, no_record: false, match_stat: false, depth: 0 };
     p.module(declarations)
 }
 
@@ -343,7 +348,7 @@ impl Parser {
         let name = self.name("a name")?;
         let generics = if word == "record" || word == "type" { self.generics()? } else { Vec::new() };
         let mut derives = Vec::new();
-        if word == "record" && self.is_word("derives") {
+        if matches!(word.as_str(), "record" | "type") && self.is_word("derives") {
             self.bump();
             derives = self.names(",", "what to derive, such as `Json`")?;
         }
@@ -536,6 +541,10 @@ impl Parser {
                 self.bump();
                 TypeKind::Nil
             }
+            Tok::Str(raw) => {
+                self.bump();
+                TypeKind::Text(unquote(&raw).0)
+            }
             Tok::Name(n) if n == "layer" => {
                 self.bump();
                 let names = self.names("&", "a service")?;
@@ -663,6 +672,7 @@ impl Parser {
     /// Statements up to a token that ends a block, which isn't consumed.
     fn block(&mut self) -> Res<Block> {
         let outer = std::mem::replace(&mut self.no_catch, false);
+        let outer_record = std::mem::replace(&mut self.no_record, false);
         let r = self.deeper(|p| {
             let mut stats = Vec::new();
             loop {
@@ -691,6 +701,7 @@ impl Parser {
             }
         });
         self.no_catch = outer;
+        self.no_record = outer_record;
         r
     }
 
@@ -833,6 +844,7 @@ impl Parser {
     }
 
     fn expr_stat(&mut self) -> Res<StatKind> {
+        self.match_stat = self.at_match();
         let first = self.expr()?;
         if self.is_op("=") || self.is_op(",") {
             let mut targets = vec![first];
@@ -851,7 +863,12 @@ impl Parser {
         while let ExprKind::Catch(body, _) = &inner.kind {
             inner = body;
         }
-        if !matches!(inner.kind, ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_)) {
+        if let (ExprKind::Match(_, cases), true) = (&inner.kind, !std::ptr::eq(inner, &first)) {
+            if let Some(c) = cases.iter().find(|c| matches!(c.body, CaseBody::Block(_))) {
+                return Err(Diag::new(c.span, "`do` can't be used in a `match` with a `catch` around it"));
+            }
+        }
+        if !matches!(inner.kind, ExprKind::Match(..) | ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_)) {
             return Err(Diag::new(first.span, "expected a statement, found an expression")
                 .note("only a call can stand on its own"));
         }
@@ -910,8 +927,10 @@ impl Parser {
     /// An expression in a fresh context, where `catch` is allowed again.
     fn expr(&mut self) -> Res<Expr> {
         let outer = std::mem::replace(&mut self.no_catch, false);
+        let outer_record = std::mem::replace(&mut self.no_record, false);
         let r = self.deeper(|p| p.expr_inheriting());
         self.no_catch = outer;
+        self.no_record = outer_record;
         r
     }
 
@@ -1035,6 +1054,7 @@ impl Parser {
             Tok::HtmlStart => return self.html(),
             Tok::Name(_) if self.at_layer() => return self.layer(),
             Tok::Name(n) if n == "route" && matches!(self.ahead(1), Tok::Name(n) if n != "as") => return self.route(),
+            Tok::Name(_) if self.at_match() => return self.match_expr(),
             _ => return self.suffixed(),
         };
         self.bump();
@@ -1076,6 +1096,83 @@ impl Parser {
             return Err(Diag::new(open, "`route` needs at least one path"));
         }
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
+    }
+
+    /// Before a name on the same line. Elsewhere, `match` is an ordinary name.
+    fn at_match(&self) -> bool {
+        let next = &self.toks[(self.pos + 1).min(self.toks.len() - 1)];
+        self.is_word("match") && matches!(&next.tok, Tok::Name(n) if n != "as") && next.span.line == self.span().line
+    }
+
+    /// `match link { Page p => p.title, Video | Audio => "media" }`
+    fn match_expr(&mut self) -> Res<Expr> {
+        let blocks = std::mem::replace(&mut self.match_stat, false);
+        let start = self.bump();
+        let outer = std::mem::replace(&mut self.no_record, true);
+        let subject = self.deeper(|p| p.operand(0));
+        self.no_record = outer;
+        let subject = subject?;
+        let open = self.op("{")?;
+        let mut cases = Vec::new();
+        while !self.is_op("}") {
+            cases.push(self.case(blocks)?);
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.close("}", open, "list of cases")?;
+        if cases.is_empty() {
+            return Err(Diag::new(open, "`match` needs at least one case"));
+        }
+        Ok(self.expr_node(start.to(self.prev()), ExprKind::Match(Box::new(subject), cases)))
+    }
+
+    fn case(&mut self, blocks: bool) -> Res<Case> {
+        let start = self.span();
+        let pattern = match self.tok() {
+            Tok::Kw("nil") => {
+                self.bump();
+                Pattern::Nil
+            }
+            Tok::Str(_) => {
+                let mut all = Vec::new();
+                loop {
+                    let Tok::Str(raw) = self.tok().clone() else { return self.unexpected("another text") };
+                    all.push(Name { s: unquote(&raw).0, span: self.bump() });
+                    if !self.eat_op("|") {
+                        break;
+                    }
+                }
+                Pattern::Texts(all)
+            }
+            Tok::Name(n) if n == "_" => {
+                self.bump();
+                Pattern::Rest
+            }
+            _ => Pattern::Names(self.names("|", "a record, a text, `nil` or `_`")?),
+        };
+        if self.is_op("{") {
+            return Err(Diag::new(
+                self.span(),
+                "a pattern can't look at fields; name the value, as in `Page p => p.title`",
+            ));
+        }
+        let binding = if self.is_op("=>") { None } else { Some(self.name("a name for the value, or `=>`")?) };
+        self.op("=>")?;
+        let body = if self.is_kw("do") {
+            let at = self.bump();
+            if !blocks {
+                let d = Diag::new(at, "`do` only works where the `match` stands as a statement");
+                return Err(d.note("this `match` gives a value, so write an expression here"));
+            }
+            let body = self.block()?;
+            self.close("end", at, "`do`")?;
+            CaseBody::Block(body)
+        } else {
+            CaseBody::Expr(self.expr()?)
+        };
+        let binding = binding.filter(|b| b.s != "_");
+        Ok(Case { span: start.to(self.prev()), pattern, binding, body })
     }
 
     /// The lexer has checked everything but the expressions.
@@ -1176,7 +1273,7 @@ impl Parser {
         let mut e = match self.tok().clone() {
             Tok::Name(s) => {
                 self.bump();
-                if self.is_op("{") && self.span().line == start.line {
+                if self.is_op("{") && self.span().line == start.line && !self.no_record {
                     let items = self.table()?;
                     let span = start.to(self.prev());
                     return Ok(self.expr_node(span, ExprKind::Construct(Name { s, span: start }, items)));
@@ -1222,6 +1319,7 @@ impl Parser {
                     let args = self.args()?;
                     ExprKind::Call(Box::new(e), args)
                 }
+                Tok::Op("{") if self.no_record => return self.cast(e),
                 Tok::Op("{") | Tok::Str(_) if same_line => {
                     return Err(Diag::new(self.span(), "a call needs parentheses, as in `f(x)`"));
                 }

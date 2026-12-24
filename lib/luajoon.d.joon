@@ -70,13 +70,19 @@ extern module "luajoon.derive"
     name: string,
     -- What JSON or a table calls it. The same, unless written with `as`.
     outside: string,
-    -- "string", "number", "boolean", "unknown", "list", "map" or "record".
-    kind: string,
+    -- A "choice" allows some texts, and a "union" some records.
+    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union",
     optional: boolean,
     -- What a list or map holds.
     item: Field?,
     -- The fields of a record, and empty for other kinds.
     fields: fn(): Field[],
+    -- The texts that a choice allows, and empty for other kinds.
+    choices: string[],
+    -- For a union, the field that tells its records apart, and the fields of each
+    -- record by the text in that field.
+    tag: string?,
+    cases: fn(): {[string]: Field[]},
     -- The value after `with { ... }`, or nil. An option that nothing asks for is
     -- an error in the program.
     option: fn(name: string): unknown,

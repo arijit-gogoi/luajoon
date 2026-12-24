@@ -1,0 +1,164 @@
+type Status = "unread" | "reading" | "done"
+
+record Page { kind: "page", title: string, status: Status }
+record Video { kind: "video", title: string, minutes: number }
+record Audio { kind: "audio", title: string, minutes: number? }
+type Media = Video | Audio
+type Link = Page | Media
+
+record Ok<T> { type: "ok", value: T }
+record Failed { type: "failed", why: string }
+type Result<T> = Ok<T> | Failed
+
+record Leaf { is: "leaf", value: number }
+record Branch { is: "branch", left: Tree, right: Tree }
+type Tree = Leaf | Branch
+
+error Refused { why: string }
+error Busy {}
+error BadStatus { text: string }
+service Clock now: fn(): number end
+
+fn label(link: Link): string
+  return match link {
+    Page p => p.title,
+    Video v => v.title .. " (" .. v.minutes .. " min)",
+    _ => link.title .. " (audio)",
+  }
+end
+
+fn length(link: Link?): number
+  return match link {
+    nil => -1,
+    Media m => m.minutes or 0,
+    Page => 0,
+  }
+end
+
+fn next_(status: Status): Status
+  return match status {
+    "unread" => "reading",
+    "reading" | "done" => "done",
+  }
+end
+
+fn parse(text: string): Status fails BadStatus
+  return match text {
+    "unread" | "reading" | "done" s => s,
+    _ => fail BadStatus { text = text },
+  }
+end
+
+-- Every kind of place that a `match` can be in.
+fn places(link: Link)
+  local x = match link { Page => 1, _ => 2 }
+  x = match link { Page => x + 10, _ => x + 20 }
+  local link = match link { Page p => p.title, _ => "other" }
+  local both = { match link { "Lua" => "a", _ => "z" }, "b" }
+  print(x, link, both[1] or "", "in " .. match link { "Lua" => "place", _ => "?" })
+end
+
+fn count(links: Link[]): number
+  local pages = 0
+  for _, link in ipairs(links) do
+    match link {
+      Page => do
+        pages = pages + 1
+      end,
+      Video v => do
+        if v.minutes > 60 then break end
+      end,
+      Audio => nil,
+    }
+  end
+  return pages
+end
+
+fn early(link: Link): string
+  match link {
+    Page p => do return p.title end,
+    Media => print("media"),
+  }
+  return "none"
+end
+
+fn sum(t: Tree): number
+  return match t { Leaf l => l.value, Branch b => sum(b.left) + sum(b.right) }
+end
+
+fn show<T>(r: Result<T>, f: fn(T): string): string
+  return match r { Ok o => f(o.value), Failed e => "failed: " .. e.why }
+end
+
+fn risky(n: number): number fails Refused | Busy
+  if n == 1 then fail Refused { why = "no" } end
+  if n == 2 then fail Busy {} end
+  return n
+end
+
+fn explain(n: number): string requires Fiber
+  local value = risky(n) catch _ err => match err {
+    Refused r => #r.why,
+    Busy => 100,
+  }
+  return "" .. value
+end
+
+fn effects(link: Link): number fails Refused requires Clock
+  return 1 + match link {
+    Page => Clock.now(),
+    _ => fail Refused { why = "not a page" },
+  }
+end
+
+fn either(first: boolean): Link
+  return first and Page { title = "a", status = "done" } or Video { title = "b", minutes = 1 }
+end
+
+fn checks(link: Link, status: Status?): string
+  if status == "done" then return "done" end
+  if link.kind == "page" then return link.status end
+  if "video" ~= link.kind then return link.title end
+  return "" .. link.minutes
+end
+
+fn lent(link: Link): string
+  local call = fn() => match link { Page p => p.title, Media m => m.title }
+  return call()
+end
+
+fn main()
+  local page = Page { title = "Lua", status = "unread" }
+  local talk: Link = { kind = "video", title = "Fibers", minutes = 90 }
+  local song = Audio { title = "Song" }
+  local links: Link[] = { page, page, song, talk, page }
+  print(page.kind, talk.kind, song.kind) --> page	video	audio
+  print(label(page), label(talk), label(song)) --> Lua	Fibers (90 min)	Song (audio)
+  print(length(page), length(talk), length(song), length(nil)) --> 0	90	0	-1
+  print(next_("unread"), next_('done')) --> reading	done
+  print(parse("done") catch BadStatus e => e.text, parse("dnoe") catch BadStatus e => e.text) --> done	dnoe
+  places(page) --> 11	Lua	a	in place
+  places(talk) --> 22	other	z	in ?
+  print(count(links)) --> 2
+  print(early(page)) --> Lua
+  print(early(song)) --> media
+  --> none
+  local tree: Tree = Branch { left = Leaf { value = 1 }, right = Branch { left = Leaf { value = 2 }, right = Leaf { value = 3 } } }
+  print(sum(tree)) --> 6
+  print(show(Ok { value = 5 }, fn(n) => "" .. n), show(Failed { why = "x" }, fn(s: string) => s)) --> 5	failed: x
+  print(explain(0), explain(1), explain(2)) --> 0	2	100
+  provide Clock = { now = fn() => 41 } in
+    print(effects(page) catch Refused => 0, effects(song) catch Refused => 0) --> 42	0
+  end
+  print(either(true).title, either(false).title) --> a	b
+  print(checks(page, "done"), checks(page, nil), checks(talk, nil), checks(song, "unread")) --> done	unread	90	Song
+  print(lent(page)) --> Lua
+  local counts: {[Status]: number} = { unread = 1, ["done"] = 2 }
+  print(counts.unread, counts["done"], counts[page.status]) --> 1	2	1
+  local status: Status = "unread"
+  status = next_(status)
+  print(status:upper(), #status, status < "z") --> READING	7	true
+  -- `match` is still an ordinary name elsewhere.
+  local match = fn(s: string) => s:match("%d+") or ""
+  print(match("a12")) --> 12
+end

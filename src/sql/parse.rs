@@ -7,7 +7,8 @@ pub enum Tok {
     Word(String),
     /// A name in quotes, which is never a keyword.
     Quoted(String),
-    Str,
+    /// What the text is, or `None` for a blob.
+    Str(Option<String>),
     Num(String),
     /// `?`
     Param,
@@ -57,7 +58,7 @@ pub fn lex(sql: &str) -> Res<Vec<Token>> {
             Tok::Num(sql[start..i].to_string())
         } else if matches!(c, b'x' | b'X') && peek(i + 1) == b'\'' {
             i = quoted(sql, i + 1, '\'')?;
-            Tok::Str
+            Tok::Str(None)
         } else if word(c) {
             while word(peek(i)) {
                 i += 1;
@@ -65,7 +66,7 @@ pub fn lex(sql: &str) -> Res<Vec<Token>> {
             Tok::Word(sql[start..i].to_string())
         } else if c == b'\'' {
             i = quoted(sql, i, '\'')?;
-            Tok::Str
+            Tok::Str(Some(sql[start + 1..i - 1].replace("''", "'")))
         } else if matches!(c, b'"' | b'`' | b'[') {
             let close = if c == b'[' { ']' } else { c as char };
             i = quoted(sql, i, close)?;
@@ -131,7 +132,8 @@ pub enum ExprKind {
     Null,
     /// The number as written.
     Num(String),
-    Str,
+    /// What the text is, if that is known.
+    Str(Option<String>),
     Bool,
     /// The number of the `?`, from 0.
     Param(usize),
@@ -143,7 +145,8 @@ pub enum ExprKind {
     /// Whether it is `IS NOT NULL`.
     IsNull(Box<Expr>, bool),
     Between(Box<Expr>, Box<Expr>, Box<Expr>),
-    InList(Box<Expr>, Vec<Expr>),
+    /// Whether it is `IN`, and not `NOT IN`.
+    InList(Box<Expr>, Vec<Expr>, bool),
     InSelect(Box<Expr>, Box<Select>),
     Exists(Box<Select>),
     Select(Box<Select>),
@@ -236,6 +239,15 @@ pub enum Rows {
     Default,
 }
 
+/// An expression about each row of a table.
+#[derive(Clone, Debug)]
+pub struct Check {
+    pub e: Expr,
+    /// Whether it is a `CHECK` that compares texts as they are, so that it can say
+    /// which ones a column holds.
+    pub exact: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct ColumnDef {
     pub name: Id,
@@ -246,6 +258,8 @@ pub struct ColumnDef {
     pub key: bool,
     pub default: bool,
     pub generated: bool,
+    /// Whether it has a `COLLATE`, which may take "A" for "a".
+    pub collated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -256,7 +270,7 @@ pub struct TableDef {
     pub keys: Vec<Vec<Id>>,
     /// Columns that constraints mention.
     pub mentioned: Vec<Id>,
-    pub checks: Vec<Expr>,
+    pub checks: Vec<Check>,
     pub references: Vec<(Id, Vec<Id>)>,
     pub rowid: bool,
 }
@@ -292,7 +306,7 @@ pub enum Statement {
     CreateTable(TableDef),
     CreateView(Id, Vec<Id>, Box<Select>),
     CreateIndex(Id, Vec<Expr>),
-    AddColumn(Id, ColumnDef, Vec<Expr>, Vec<(Id, Vec<Id>)>),
+    AddColumn(Id, ColumnDef, Vec<Check>, Vec<(Id, Vec<Id>)>),
     DropColumn(Id, Id),
     RenameColumn(Id, Id, Id),
     RenameTable(Id, Id),
@@ -381,13 +395,15 @@ pub struct Parser<'a> {
     pos: usize,
     pub params: usize,
     depth: u32,
+    /// Whether there was a `COLLATE` in an expression.
+    collated: bool,
 }
 
 fn show(t: &Tok) -> String {
     match t {
         Tok::Word(s) | Tok::Num(s) => format!("`{s}`"),
         Tok::Quoted(s) => format!("`\"{s}\"`"),
-        Tok::Str => "a text".into(),
+        Tok::Str(_) => "a text".into(),
         Tok::Param => "`?`".into(),
         Tok::Op(s) => format!("`{s}`"),
         Tok::End => "the end of the SQL".into(),
@@ -413,7 +429,7 @@ fn column_kind(name: &str) -> Option<Kind> {
 
 impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Token]) -> Parser<'a> {
-        Parser { toks, pos: 0, params: 0, depth: 0 }
+        Parser { toks, pos: 0, params: 0, depth: 0, collated: false }
     }
 
     fn tok(&self) -> &'a Tok {
@@ -912,7 +928,7 @@ impl<'a> Parser<'a> {
             }
             let all = if self.is_op(")") { Vec::new() } else { self.list(Self::expr)? };
             self.op(")")?;
-            return Ok(Some(ExprKind::InList(subject(), all)));
+            return Ok(Some(ExprKind::InList(subject(), all, !not)));
         }
         if not {
             // `NOT LIKE` gives the same type as `LIKE`.
@@ -938,6 +954,7 @@ impl<'a> Parser<'a> {
         let e = self.primary()?;
         if self.eat("COLLATE") {
             self.name("a collation")?;
+            self.collated = true;
         }
         Ok(e)
     }
@@ -953,9 +970,9 @@ impl<'a> Parser<'a> {
                 }
                 ExprKind::Num(n)
             }
-            Tok::Str => {
+            Tok::Str(text) => {
                 self.bump();
-                ExprKind::Str
+                ExprKind::Str(text)
             }
             Tok::Param => {
                 self.bump();
@@ -980,7 +997,7 @@ impl<'a> Parser<'a> {
             Tok::Word(_) if self.eat("NULL") => ExprKind::Null,
             Tok::Word(_) if self.eat("TRUE") || self.eat("FALSE") => ExprKind::Bool,
             Tok::Word(_) if self.eat("CURRENT_TIMESTAMP") || self.eat("CURRENT_DATE") || self.eat("CURRENT_TIME") => {
-                ExprKind::Str
+                ExprKind::Str(None)
             }
             Tok::Word(_) if self.eat("EXISTS") || self.eat("NOT EXISTS") => {
                 self.op("(")?;
@@ -1157,9 +1174,7 @@ impl<'a> Parser<'a> {
             t.mentioned.extend(cols);
             self.conflict_clause()?;
         } else if self.eat("CHECK") {
-            self.op("(")?;
-            t.checks.push(self.expr()?);
-            self.op(")")?;
+            t.checks.push(self.check()?);
         } else if self.eat("FOREIGN KEY") {
             let cols = self.names()?;
             t.mentioned.extend(cols);
@@ -1204,10 +1219,27 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn column(&mut self, checks: &mut Vec<Expr>, references: &mut Vec<(Id, Vec<Id>)>) -> Res<ColumnDef> {
+    fn check(&mut self) -> Res<Check> {
+        self.op("(")?;
+        self.collated = false;
+        let e = self.expr()?;
+        self.op(")")?;
+        Ok(Check { e, exact: !self.collated })
+    }
+
+    fn column(&mut self, checks: &mut Vec<Check>, references: &mut Vec<(Id, Vec<Id>)>) -> Res<ColumnDef> {
         let name = self.name("a column")?;
         let (kind, integer) = self.column_type()?;
-        let mut c = ColumnDef { name, kind, integer, not_null: false, key: false, default: false, generated: false };
+        let mut c = ColumnDef {
+            name,
+            kind,
+            integer,
+            not_null: false,
+            key: false,
+            default: false,
+            generated: false,
+            collated: false,
+        };
         loop {
             if self.eat("CONSTRAINT") {
                 self.name("a name")?;
@@ -1226,21 +1258,19 @@ impl<'a> Parser<'a> {
                 self.conflict_clause()?;
             } else if self.eat("NULL") {
             } else if self.eat("CHECK") {
-                self.op("(")?;
-                checks.push(self.expr()?);
-                self.op(")")?;
+                checks.push(self.check()?);
             } else if self.eat("DEFAULT") {
                 c.default = !self.is("NULL");
                 self.unary()?;
             } else if self.eat("COLLATE") {
                 self.name("a collation")?;
+                c.collated = true;
             } else if self.eat("REFERENCES") {
                 references.push(self.reference()?);
             } else if self.eat("GENERATED ALWAYS AS") || self.eat("AS") {
                 c.generated = true;
-                self.op("(")?;
-                checks.push(self.expr()?);
-                self.op(")")?;
+                let made = self.check()?;
+                checks.push(Check { exact: false, ..made });
                 if !self.eat("STORED") {
                     self.eat("VIRTUAL");
                 }

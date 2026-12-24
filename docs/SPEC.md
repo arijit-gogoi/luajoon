@@ -119,7 +119,7 @@ Two mistakes the compiler must reject:
 
 ## Grammar
 
-The grammar is Lua 5.1's statement and expression syntax with types and six new forms added. In the notation, `{ x }` repeats, `[ x ]` is optional, and quoted text is literal.
+The grammar is Lua 5.1's statement and expression syntax with types and seven new forms added. In the notation, `{ x }` repeats, `[ x ]` is optional, and quoted text is literal.
 
 ```
 module    = { import } { decl | stat }
@@ -135,7 +135,7 @@ signature = [ ":" type ] [ "fails" Name { "|" Name } ] [ "requires" Name { "&" N
 record    = "record" Name [ generics ] "{" fields "}"
 error     = "error" Name "{" [ fields ] "}"
 service   = "service" Name { Name ":" type [ "," ] } "end"
-alias     = "type" Name [ generics ] "=" type
+alias     = "type" Name [ generics ] [ "derives" Name { "," Name } ] "=" type
 const     = "local" Name [ ":" type ] "=" expr
 fields    = Name ":" type { "," Name ":" type } [ "," ]
 
@@ -152,11 +152,15 @@ operand   = Lua expressions
           | operand "as" type
           | "fn" "(" [ lparams ] ")" ( "=>" expr | [ signature ] block "end" )
           | "(" expr ")"
+          | "match" expr "{" case { "," case } [ "," ] "}"
+case      = pattern [ Name ] "=>" ( expr | "do" block "end" )
+pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
 lparams   = Name [ ":" type ] { "," Name [ ":" type ] }
 
 type      = opt { "|" opt }
 opt       = prim { "[" "]" | "?" }
 prim      = Name [ "<" type { "," type } ">" ]
+          | String
           | "{" "[" type "]" ":" type "}"
           | "fn" "(" [ tparams ] ")" signature
           | "(" type ")"
@@ -170,6 +174,8 @@ tparams   = [ Name ":" ] type { "," [ Name ":" ] type }
 - The `(` of a call must be on the same line as the function, which removes Lua's old ambiguity between two statements.
 - `f{...}` only constructs records and errors, and `f"..."` isn't supported.
 - `error`, `record`, `service`, `type`, `import`, `from` and `as` are keywords only where a declaration, import or cast can start, so `error("x")` and `type(x)` still work.
+- `match` is a keyword only before a name on the same line, so `s:match("x")` and a variable called `match` still work. To match a record made there, put it in parentheses.
+- A case with `do ... end` is allowed only where the `match` stands as a statement.
 - In a short function `fn(x) => expr`, the body extends as far right as possible, except inside a handler, where `catch` ends it.
 
 ## Types
@@ -180,7 +186,7 @@ Checking is local and predictable: parameters are annotated, expected types flow
 - **Named types:** records, errors and services are nominal. A table literal is accepted where one is expected if its fields match.
 - **Collections:** `T[]` and `{[K]: V}`. Indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Both are invariant, because they can be written to.
 - **Optional:** `T?` means `T | nil`. It is narrowed by `== nil`, `~= nil`, truthiness, `and`, `or`, `not`, and by a branch that returns or fails. Only locals are narrowed, and not after a nested function assigns to them.
-- **Unions:** the first version allows only `T?` and unions of errors.
+- **Unions:** besides `T?`, a union joins errors, texts such as `"unread" | "done"`, or records that a field tells apart. [DECISIONS.md](DECISIONS.md) has the rules, under "Unions and match".
 - **Casts:** `x as T` is allowed only from `unknown`, and isn’t checked at runtime.
 - **Inference:** a non-exported function with no return type and no effects written is inferred. If any part of the signature is written, all of it is checked. Exported functions are always checked, so an exported function with nothing written returns nothing and has no effects.
 
@@ -232,6 +238,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the effect forms ca
 | `provide Db = v in b end` | `rt.provide("mod/Db", v, function() b end)` |
 | `fn(x) => y` | `function(x) return y end` |
 | `x as T` | `x` |
+| `match x { Page p => a, _ => b }` | `if x.kind == "page" then local p = x; ... else ... end` |
 | `fn main()` in the entry file | the function, then `rt.main(main)` |
 
 - **Names:** `mod` is the module that declares the error or service, so two modules can each have a `NotFound`.

@@ -71,6 +71,16 @@ fn demo() fails SqliteError requires Notes & Fiber
   if count then print(count.n, count.best) end --> 2	5
   local color = Notes.first("SELECT color FROM notes")
   print(color and color.color) --> it's "blue"
+
+  -- A `CHECK` with the texts of a column gives it their type.
+  local state: "new" | "old" = "old"
+  print(Notes.execute("UPDATE notes SET state = ? WHERE id = ?", state, 3)) --> 1
+  for _, note in ipairs(Notes.query("SELECT title, state FROM notes WHERE state <> ? ORDER BY id", "other")) do
+    print(match note.state { "new" => "fresh", "old" => note.title })
+  end
+  --> fresh
+  --> fresh
+  --> Bread
   print(encode(Notes.unchecked("SELECT count(*) AS n FROM luajoon_schema"))) --> [{"n":6}]
 end
 

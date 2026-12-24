@@ -43,7 +43,7 @@ impl Checker<'_> {
             Hole::Text => self.can_show(&t),
             Hole::Switch(_) => matches!(t, Ty::Bool),
             Hole::Number => matches!(t, Ty::Num),
-            _ => matches!(t, Ty::Str | Ty::Num),
+            _ => matches!(t, Ty::Str | Ty::Texts(_) | Ty::Num),
         };
         if fits || matches!(t, Ty::Bad | Ty::Never | Ty::Nil) && (whole || t != Ty::Nil) {
             return;
@@ -65,7 +65,7 @@ impl Checker<'_> {
 
     fn can_show(&self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::Num | Ty::EmptyTable => true,
+            Ty::Str | Ty::Texts(_) | Ty::Num | Ty::EmptyTable => true,
             Ty::Array(t) => self.can_show(&self.apply(t)) || **t == Ty::Bad,
             Ty::Rec(id, _) => self.is_html(*id),
             _ => false,

@@ -10,6 +10,7 @@ use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::css::{prefix, read_css, Sheet};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, runtime_name, Want};
+use crate::lexer::{lex, Tok};
 use crate::openapi::generate;
 use crate::parser::parse;
 use crate::sandbox::{Problem, Sandbox};
@@ -280,7 +281,9 @@ fn prune(units: &mut [Unit]) {
                 }
             }
             for (_, _, fields) in notes.made.iter().filter(|(n, ..)| *n == name) {
-                open.extend(fields.split("record = ").skip(1).filter_map(|r| r.split(' ').next()).map(String::from));
+                // Other records are the only names in it that matter here.
+                let toks = lex(fields).unwrap_or_default();
+                open.extend(toks.into_iter().filter_map(|t| if let Tok::Name(n) = t.tok { Some(n) } else { None }));
             }
         }
         ast.stats.retain(|t| match &t.stat.kind {

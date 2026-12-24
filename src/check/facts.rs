@@ -91,6 +91,7 @@ impl Checker<'_> {
         let Some((_, ty)) = fields.iter().find(|(n, _)| *n == name.s) else { return };
         let decl = match t {
             Ty::Rec(id, _) => &self.world.records[*id as usize],
+            Ty::Union(all) => &self.world.records[all[0].0 as usize],
             Ty::Svc(id) => &self.world.services[*id as usize],
             Ty::Errs(set, _) => &self.world.errors[*set.first().expect("an error") as usize],
             _ => return,
@@ -100,12 +101,26 @@ impl Checker<'_> {
     }
 
     /// The fields that every value of type `t` has.
-    fn fields_of(&self, t: &Ty) -> Vec<(String, Ty)> {
+    pub(super) fn fields_of(&self, t: &Ty) -> Vec<(String, Ty)> {
         match t {
             Ty::Rec(id, args) => {
                 let decl = &self.world.records[*id as usize];
                 let s = Subst::for_generics(&decl.generics, args);
                 decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect()
+            }
+            Ty::Union(all) => {
+                let of = |(id, args): &(u32, Vec<Ty>)| self.fields_of(&Ty::Rec(*id, args.clone()));
+                let mut shared = of(&all[0]);
+                for other in all[1..].iter().map(of) {
+                    shared = shared
+                        .into_iter()
+                        .filter_map(|(n, t)| {
+                            let (_, u) = other.iter().find(|(o, _)| *o == n)?;
+                            Some((n, self.join(&t, u)?))
+                        })
+                        .collect();
+                }
+                shared
             }
             Ty::Svc(id) => self.world.services[*id as usize].fields.clone(),
             Ty::Errs(set, vars) if vars.is_empty() => {

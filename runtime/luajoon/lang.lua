@@ -28,6 +28,12 @@ function rt.catch(body, handlers)
   return run(gen(body):catchTags(wrapped))
 end
 
+---A value that no case of a `match` takes. The types rule this out, unless a
+---declaration or a cast is wrong.
+function rt.unmatched(tag)
+  error("no case of this `match` takes " .. (type(tag) == "string" and string.format("%q", tag) or tostring(tag)), 2)
+end
+
 ---Run `body` with `impl` available as service `id`.
 function rt.provide(id, impl, body)
   return run(gen(body):provideService(id, impl))
@@ -58,6 +64,9 @@ function rt.route(request, routes, bodies) return require("luajoon.route").run(r
 
 ---Add what a record derives; see derive.lua.
 function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
+
+---The same for a union of records.
+function rt.deriveUnion(union, kind) require("luajoon.derive").union(union, kind) end
 
 ---Add what one of the program's functions gives a record; see derive.lua.
 function rt.deriveWith(...) require("luajoon.derive").with(...) end

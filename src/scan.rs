@@ -18,6 +18,8 @@ pub struct Scan {
     pub returns: bool,
     /// A `break` that would leave this code.
     pub breaks: bool,
+    /// Names that a `match` gives to values.
+    pub bound: HashSet<String>,
     fn_depth: u32,
     loop_depth: u32,
 }
@@ -32,6 +34,12 @@ impl Scan {
     pub fn stat(st: &Stat) -> Scan {
         let mut s = Scan::default();
         s.visit_stat(st);
+        s
+    }
+
+    pub fn expr(e: &Expr) -> Scan {
+        let mut s = Scan::default();
+        s.visit_expr(e);
         s
     }
 
@@ -147,6 +155,16 @@ impl Scan {
                             self.visit_expr(k);
                             self.visit_expr(v);
                         }
+                    }
+                }
+            }
+            ExprKind::Match(subject, cases) => {
+                self.visit_expr(subject);
+                for c in cases {
+                    self.bound.extend(c.binding.iter().map(|b| b.s.clone()));
+                    match &c.body {
+                        CaseBody::Expr(e) => self.visit_expr(e),
+                        CaseBody::Block(b) => self.visit_block(b),
                     }
                 }
             }

@@ -27,7 +27,7 @@ impl Checker<'_> {
             StatKind::Local(names, values) => self.local(names, values),
             StatKind::Assign(targets, values) => self.assign(targets, values),
             StatKind::Expr(e) => {
-                self.discard = matches!(e.kind, ExprKind::Catch(..));
+                self.discard = matches!(e.kind, ExprKind::Catch(..) | ExprKind::Match(..));
                 self.check_multi(e, None);
                 self.discard = false;
             }
@@ -312,10 +312,24 @@ impl Checker<'_> {
             ExprKind::Field(base, name) => {
                 let t = self.check(base, None);
                 match self.shallow(&t) {
-                    Ty::Map(_, v) => (*v).clone().opt(),
+                    Ty::Map(k, v) if !matches!(&*k, Ty::Texts(all) if !all.contains(&name.s)) => (*v).clone().opt(),
                     Ty::Svc(_) => {
                         self.error(e.span, "a service's functions can't be replaced");
                         Ty::Bad
+                    }
+                    t @ Ty::Union(_) => {
+                        let read = self.field_of(&t, base, name);
+                        let same = t.members().into_iter().all(|(id, args)| {
+                            let decl = &self.world.records[id as usize];
+                            let types = Subst::for_generics(&decl.generics, &args);
+                            decl.field(&name.s).is_some_and(|f| types.ty(f) == read)
+                        });
+                        if !same && read != Ty::Bad {
+                            let msg = format!("`{}` holds different things in `{}`", name.s, self.world.show(&t));
+                            self.report(Diag::new(name.span, msg).note("check which one this is before setting it"));
+                            return Ty::Bad;
+                        }
+                        read
                     }
                     t => self.field_of(&t, base, name),
                 }

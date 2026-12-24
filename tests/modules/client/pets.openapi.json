@@ -33,6 +33,10 @@
         "responses": { "200": { "content": { "text/plain": { "schema": { "type": "string" } } } } }
       }
     },
+    "/events": {
+      "get": { "operationId": "events", "responses": { "200": { "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Event" } } } } } } },
+      "post": { "operationId": "addVisit", "requestBody": { "required": true, "content": { "application/json": { "schema": { "discriminator": { "propertyName": "who", "mapping": { "v": "#/components/schemas/Vet" } }, "oneOf": [{ "$ref": "#/components/schemas/Vet" }, { "$ref": "#/components/schemas/Guest" }] } } } }, "responses": { "200": {} } }
+    },
     "/stats": {
       "get": { "operationId": "stats", "responses": { "2XX": { "content": { "application/json": { "schema": { "type": "object", "additionalProperties": { "type": "integer" } } } } } } },
       "patch": { "operationId": "setStats", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "a b": { "type": "integer" } } } } } }, "responses": {} }
@@ -56,6 +60,13 @@
       "Pet": { "allOf": [{ "$ref": "#/components/schemas/NewPet" }, { "type": "object", "required": ["id", "chip"], "properties": { "chip": { "$ref": "#/components/schemas/Chip" }, "id": { "type": "integer" }, "parent": { "$ref": "#/components/schemas/Pet" }, "more": { "$ref": "#/components/schemas/Tree" }, "any": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }, "one": { "anyOf": [{ "type": "string" }, { "type": "null" }] } } }] },
       "Chip": { "type": "object", "nullable": true, "properties": { "code": { "type": "string" } } },
       "Tree": { "type": "array", "items": { "$ref": "#/components/schemas/Tree" } },
+      "Event": { "oneOf": [
+        { "$ref": "#/components/schemas/Born" },
+        { "type": "object", "required": ["type", "to"], "properties": { "type": { "const": "sold" }, "to": { "type": "string" } } }
+      ] },
+      "Born": { "type": "object", "required": ["type", "pet"], "properties": { "type": { "type": "string", "enum": ["born"] }, "pet": { "type": "string" }, "next": { "$ref": "#/components/schemas/Event" } } },
+      "Vet": { "type": "object", "required": ["who"], "properties": { "who": { "type": "string" }, "unclear": { "oneOf": [{ "$ref": "#/components/schemas/Born" }, { "$ref": "#/components/schemas/problem-info" }] } } },
+      "Guest": { "type": "object", "required": ["who"], "properties": { "who": { "type": "string" }, "name": { "type": "string" } } },
       "problem-info": { "type": "object", "required": ["message"], "properties": { "message": { "type": "string" } } }
     }
   }

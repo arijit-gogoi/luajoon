@@ -27,6 +27,10 @@ pub enum Ty {
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
+    /// One of these texts, such as `"unread" | "done"`.
+    Texts(BTreeSet<String>),
+    /// One of two or more different records, sorted; build with [`Ty::records`].
+    Union(Vec<(u32, Vec<Ty>)>),
     /// A union of one or more errors, then of error parameters such as `fails e`.
     Errs(Set, Set),
     /// An implementation of a service.
@@ -46,6 +50,48 @@ impl Ty {
             Ty::Nil | Ty::Never => Ty::Nil,
             Ty::Opt(_) | Ty::Unknown | Ty::Bad => self,
             t => Ty::Opt(Rc::new(t)),
+        }
+    }
+
+    pub fn text(s: &str) -> Ty {
+        Ty::Texts(BTreeSet::from([s.to_string()]))
+    }
+
+    /// One of these records, which must be sorted and different.
+    pub fn records(mut all: Vec<(u32, Vec<Ty>)>) -> Ty {
+        match all.len() {
+            0 => Ty::Never,
+            1 => {
+                let (id, args) = all.remove(0);
+                Ty::Rec(id, args)
+            }
+            _ => Ty::Union(all),
+        }
+    }
+
+    /// The records that a value of this type can be, or none for other types.
+    pub fn members(&self) -> Vec<(u32, Vec<Ty>)> {
+        match self {
+            Ty::Rec(id, args) => vec![(*id, args.clone())],
+            Ty::Union(all) => all.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `string` for a choice of texts, which can do all that a string can.
+    pub fn plain(&self) -> Ty {
+        match self {
+            Ty::Texts(_) => Ty::Str,
+            Ty::Opt(t) => t.plain().opt(),
+            t => t.clone(),
+        }
+    }
+
+    /// The text, if there is only one that this can be.
+    pub fn only_text(&self) -> Option<&str> {
+        match self {
+            Ty::Texts(all) if all.len() == 1 => all.first().map(String::as_str),
+            _ => None,
         }
     }
 
@@ -179,6 +225,8 @@ pub struct World {
     pub shapes: HashMap<String, u32>,
     /// Names of type, error and service parameters, for messages.
     pub param_names: Vec<String>,
+    /// Members of the name of a union, such as `Link.fromJson`, by its module and name.
+    pub unions: HashMap<(String, String), Vec<(String, Ty)>>,
 }
 
 impl World {
@@ -204,6 +252,22 @@ impl World {
         let mut names: Vec<&str> = ids.iter().map(|i| decls[*i as usize].name.as_str()).collect();
         names.extend(vars.iter().map(|v| self.param_names[*v as usize].as_str()));
         names.join(sep)
+    }
+
+    /// The field that tells these records apart: its type is one text, and a
+    /// different one in each.
+    pub fn tag_field(&self, members: &[(u32, Vec<Ty>)]) -> Option<String> {
+        let first = &self.records[members.first()?.0 as usize];
+        let tells = |name: &str| {
+            let mut seen = BTreeSet::new();
+            members.iter().all(|(id, _)| self.fixed_text(*id, name).is_some_and(|t| seen.insert(t.to_string())))
+        };
+        first.fields.iter().map(|(n, _)| n).find(|n| tells(n)).cloned()
+    }
+
+    /// The text that a field of a record always holds.
+    pub fn fixed_text(&self, record: u32, field: &str) -> Option<&str> {
+        self.records[record as usize].field(field)?.only_text()
     }
 
     /// The effects as written in a signature, with a leading space, or nothing.
@@ -234,6 +298,14 @@ impl World {
             Ty::Array(t) => format!("{}[]", self.show_atom(t)),
             Ty::Opt(t) => format!("{}?", self.show_atom(t)),
             Ty::Map(k, v) => format!("{{[{}]: {}}}", self.show(k), self.show(v)),
+            Ty::Texts(all) => {
+                let all: Vec<String> = all.iter().map(|s| crate::emit::lua_string(s)).collect();
+                all.join(" | ")
+            }
+            Ty::Union(all) => {
+                let all: Vec<String> = all.iter().map(|(id, args)| self.show(&Ty::Rec(*id, args.clone()))).collect();
+                all.join(" | ")
+            }
             Ty::Rec(id, args) => {
                 let name = &self.records[*id as usize].name;
                 if args.is_empty() {
@@ -256,7 +328,8 @@ impl World {
     fn show_atom(&self, t: &Ty) -> String {
         let s = self.show(t);
         match t {
-            Ty::Fn(_) | Ty::Layer(_) => format!("({s})"),
+            Ty::Fn(_) | Ty::Layer(_) | Ty::Union(_) => format!("({s})"),
+            Ty::Texts(all) if all.len() > 1 => format!("({s})"),
             Ty::Errs(set, vars) if set.len() + vars.len() > 1 => format!("({s})"),
             _ => s,
         }
@@ -339,6 +412,10 @@ pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff
         Ty::Opt(x) => map_ty(x, leaf, eff).opt(),
         Ty::Map(k, v) => Ty::Map(Rc::new(map_ty(k, leaf, eff)), Rc::new(map_ty(v, leaf, eff))),
         Ty::Rec(id, args) => Ty::Rec(*id, args.iter().map(|a| map_ty(a, leaf, eff)).collect()),
+        Ty::Union(all) => {
+            let each = |(id, args): &(u32, Vec<Ty>)| (*id, args.iter().map(|a| map_ty(a, leaf, eff)).collect());
+            Ty::Union(all.iter().map(each).collect())
+        }
         Ty::Fn(f) => Ty::Fn(Rc::new(FnTy {
             generics: f.generics.clone(),
             params: f.params.iter().map(|p| map_ty(p, leaf, eff)).collect(),

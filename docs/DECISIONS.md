@@ -230,6 +230,52 @@ Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
 - Records with type parameters can't derive anything.
 - `url as "html_url": string` is a field that JSON, or a table, calls `html_url`.
 
+## Unions and match
+
+```
+type Status = "unread" | "done"
+
+record Page { kind: "page", title: string, status: Status }
+record Video { kind: "video", title: string, minutes: number }
+type Link = Page | Video
+
+fn label(link: Link): string
+  return match link {
+    Page p => p.title,
+    Video v => v.title .. " (" .. v.minutes .. " min)",
+  }
+end
+```
+
+- A text in quotes is a type. `Status` fits `string`, but a `string` doesn't fit
+  `Status` until a `match` has looked at it. A text in the program stays a `string`
+  unless a choice is expected there. Numbers and booleans can't be such types.
+- The records of a union need a field that is one text, and a different one in each.
+  It can have any name. Ari chose this over a separate `union` declaration, because
+  it fits JSON and Lua libraries that already use a `type` or `kind`.
+- The compiler fills in a field that can only be one text, so it is
+  `Page { title = "x", status = "done" }`.
+- Fields that all records have can be read without a `match`, and written if they
+  have the same type in each.
+- A union is never guessed. `Page or Video` without an expected type is an error.
+  `Page[]` isn't a `Link[]`, because one could then add a `Video` to it.
+- `if link.kind == "page"` narrows a local, like a check for nil. Comparing with a
+  text that isn't possible is an error, which catches misspelled ones.
+- `match` works on unions, choices, texts, and errors, as in
+  `catch _ err => match err { ... }`, and each may be nil. Every case must be covered.
+  A case that can't happen, or happens twice, is an error.
+- A case with `do ... end` can use `return` and `break`. This works only where the
+  `match` is a statement.
+- It becomes a chain of `if`, without a function around it where it is a statement,
+  is returned, or is the only value of a variable. At its end, a value that no case
+  takes stops the program: only a cast or a wrong declaration can cause one.
+- Choices can be in JSON and rows, and be the names of a map. A union has `fromJson`
+  with `type Link derives Json = Page | Video`, if its records derive it too.
+- `column TEXT CHECK (column IN ('a', 'b'))` in a schema gives a column its choice.
+  Only that form counts, also next to `AND` or `OR column IS NULL`. A `?` that is
+  stored there must fit, but one that is only compared with it can be any text.
+  Without the `CHECK` nothing changes.
+
 ## Checked SQL
 
 ```
@@ -331,8 +377,11 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   body, and the records can read the body.
 - Required parameters come first, then the body, then a record with the optional
   ones. Names become `camelCase`, with a number if they are taken or a keyword.
-- What has no type here, such as one of several objects, is `unknown`. Bodies other
-  than JSON are strings.
+- One of several objects (`oneOf`) is a union, if a required field has one text in
+  each, or if there is a `discriminator`. Otherwise it is `unknown`, as is a text or
+  number. Bodies other than JSON are strings.
+- An `enum` stays a `string`. A server that adds a value to it later would otherwise
+  break programs that never look at that field.
 - Only what a program uses is written, because Lua allows 200 locals and a large API
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
@@ -383,6 +432,9 @@ it returns become members, such as `Signup.fromForm`.
 - `title: string with { max = 80 }` gives a field options. An option that nothing asks
   for during compiling is an error, which catches misspelled ones. So a derive asks
   for all of its options up front.
+- `field.kind` is a choice, so a `match` on it notices a kind that is forgotten. For
+  a choice, `field.choices` has the texts, and for a union, `field.cases()` has the
+  fields of each record.
 
 ## Checked CSS
 
@@ -442,7 +494,7 @@ it returns become members, such as `Signup.fromForm`.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
 - Only locals are narrowed, so `e.name and f(e.name)` needs a copy or a helper.
-- There are no string literal types. A status such as "ok" is a plain `string`.
+  `match` with a name for the case gives such a copy.
 - Something started in an outer scope can outlive a `provide` it was started in,
   and use a service whose layer has already been released.
 - The parser stops at the first syntax error in each file.

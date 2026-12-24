@@ -1,0 +1,13 @@
+import { About } from "about"
+
+export type Status = "unread" | "done"
+
+export record Page derives Json, About { kind: "page", title: string, status: Status }
+export record Video derives Json { kind: "video", title: string, minutes: number }
+export type Link derives Json = Page | Video
+
+export record Shelf derives About { name: string, first: Link?, counts: {[Status]: number} }
+
+export fn first(links: Link[]): Link?
+  return links[1]
+end

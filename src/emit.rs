@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{Const, Notes};
+use crate::check::{Const, Notes, Test};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::scan::Scan;
@@ -27,9 +27,27 @@ struct Emitter<'a> {
     line: u32,
     /// What the runtime module is called, avoiding the program's names.
     rt: String,
+    /// The same for what a `match` looks at.
+    value: String,
+    tag: String,
     frames: Vec<Frame>,
     next_local: usize,
     diags: Vec<Diag>,
+}
+
+/// What to do with the value of a `match` that is written as statements.
+#[derive(Clone, Copy)]
+enum Use<'a> {
+    Drop,
+    Return,
+    /// Assign it to this variable.
+    Set(&'a str),
+}
+
+/// Whether a `match` can set a variable called `name` case by case, which must not
+/// hide that name.
+fn can_set(name: &str, value: &Expr) -> bool {
+    matches!(value.kind, ExprKind::Match(..)) && !Scan::expr(value).bound.contains(name)
 }
 
 /// Which part of a module to write.
@@ -52,6 +70,8 @@ pub fn emit(ast: &Module, notes: &Notes, text: &str, want: Want) -> Result<Strin
         out: String::new(),
         line: 1,
         rt: runtime_name(text),
+        value: unused_name(text, "value"),
+        tag: unused_name(text, "tag"),
         frames: Vec::new(),
         next_local: 0,
         diags: Vec::new(),
@@ -81,12 +101,16 @@ pub fn lua_string(s: &str) -> String {
 
 /// `rt`, or the first of `rt1`, `rt2` and so on that the source doesn't contain.
 pub fn runtime_name(text: &str) -> String {
+    unused_name(text, "rt")
+}
+
+fn unused_name(text: &str, base: &str) -> String {
     let words: HashSet<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
-    let mut name = "rt".to_string();
+    let mut name = base.to_string();
     let mut n = 0;
     while words.contains(name.as_str()) {
         n += 1;
-        name = format!("rt{n}");
+        name = format!("{base}{n}");
     }
     name
 }
@@ -331,6 +355,16 @@ impl Emitter<'_> {
 
     fn stat(&mut self, st: &Stat) {
         match &st.kind {
+            StatKind::Local(names, values)
+                if matches!((names.as_slice(), values.as_slice()), ([(n, _)], [v])
+                if can_set(&n.s, v) && !Scan::expr(v).names.contains(&n.s)) =>
+            {
+                let name = &names[0].0;
+                self.put(&format!("local {}", name.s));
+                self.local(&name.s, name.span);
+                self.put("; ");
+                self.match_stat(&values[0], Use::Set(&name.s));
+            }
             StatKind::Local(names, values) => {
                 let list: Vec<&str> = names.iter().map(|(n, _)| n.s.as_str()).collect();
                 self.put(&format!("local {}", list.join(", ")));
@@ -340,11 +374,21 @@ impl Emitter<'_> {
                 }
                 names.iter().for_each(|(n, _)| self.local(&n.s, n.span));
             }
+            StatKind::Assign(targets, values)
+                if matches!((targets.as_slice(), values.as_slice()),
+                ([Expr { kind: ExprKind::Name(n), .. }], [v]) if can_set(n, v)) =>
+            {
+                if let ExprKind::Name(n) = &targets[0].kind {
+                    self.used(n);
+                    self.match_stat(&values[0], Use::Set(n));
+                }
+            }
             StatKind::Assign(targets, values) => {
                 self.list(targets);
                 self.put(" = ");
                 self.list(values);
             }
+            StatKind::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => self.match_stat(e, Use::Drop),
             StatKind::Expr(e) => self.expr(e),
             StatKind::Do(b) => {
                 self.put("do");
@@ -419,6 +463,7 @@ impl Emitter<'_> {
                 self.close_frame();
                 self.put("end)");
             }
+            StatKind::Return(Some(e)) if matches!(e.kind, ExprKind::Match(..)) => self.match_stat(e, Use::Return),
             StatKind::Return(value) => {
                 self.put("return");
                 if let Some(v) = value {
@@ -451,6 +496,11 @@ impl Emitter<'_> {
         def.params.iter().for_each(|(n, _)| self.local(&n.s, n.span));
         match &def.body {
             FnBody::Block(b) => self.block(b),
+            FnBody::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => {
+                self.space(e.span);
+                self.match_stat(e, Use::Return);
+                self.put(" ");
+            }
             FnBody::Expr(e) => {
                 self.space(e.span);
                 self.put("return ");
@@ -606,7 +656,112 @@ impl Emitter<'_> {
                 self.put(")");
             }
             ExprKind::Catch(body, arms) => self.catch(e, body, arms),
+            ExprKind::Match(..) => {
+                self.put("(function() ");
+                self.open_frame(e.span);
+                self.match_stat(e, Use::Return);
+                self.close_frame();
+                self.put(" end)()");
+            }
         }
+    }
+
+    /// Write a `match` as an `if`, which looks at a field of the value, or at the
+    /// value itself.
+    fn match_stat(&mut self, e: &Expr, to: Use) {
+        let ExprKind::Match(subject, cases) = &e.kind else { return };
+        self.sync(e.span);
+        let note = &self.notes.matches[&e.id];
+        let mark = self.mark();
+        let mut value = self.value.clone();
+        let mut opened = true;
+        match &subject.kind {
+            ExprKind::Name(n) => {
+                value = n.clone();
+                self.used(n);
+                opened = note.field.is_some();
+                if opened {
+                    self.put("do ");
+                }
+            }
+            _ => {
+                self.put(&format!("do local {value} = "));
+                self.expr(subject);
+                self.put("; ");
+                self.local(&value, subject.span);
+            }
+        }
+        let key = match &note.field {
+            Some(field) => {
+                let (tag, or_nil) =
+                    (self.tag.clone(), if note.may_be_nil { format!("{value} and ") } else { String::new() });
+                self.put(&format!("local {tag} = {or_nil}{value}.{field}; "));
+                self.local(&tag, subject.span);
+                tag
+            }
+            None => value.clone(),
+        };
+        let last = |i: usize| i + 1 == cases.len();
+        for (i, (case, test)) in cases.iter().zip(&note.tests).enumerate() {
+            self.space(case.span);
+            let condition = match test {
+                Test::Rest => None,
+                Test::Nil => Some(format!("{key} == nil")),
+                Test::Some => Some(format!("{key} ~= nil")),
+                Test::Texts(all) => {
+                    let all: Vec<String> = all.iter().map(|t| format!("{key} == {}", lua_string(t))).collect();
+                    Some(all.join(" or "))
+                }
+            };
+            match (&condition, i) {
+                (Some(c), 0) => self.put(&format!("if {c} then")),
+                (Some(c), _) => self.put(&format!("elseif {c} then")),
+                (None, 0) => self.put("do"),
+                (None, _) => self.put("else"),
+            }
+            let inside = self.mark();
+            if let Some(b) = &case.binding {
+                self.put(&format!(" local {} = {value};", b.s));
+                self.local(&b.s, b.span);
+            }
+            match &case.body {
+                CaseBody::Block(b) => self.block(b),
+                CaseBody::Expr(body) => {
+                    self.space(body.span);
+                    self.result(body, to);
+                    self.put(" ");
+                }
+            }
+            self.release(inside);
+            if last(i) && condition.is_some() {
+                self.put("else ");
+                self.runtime("unmatched");
+                self.put(&format!("{key}) "));
+            }
+        }
+        self.put("end");
+        if opened {
+            self.put(" end");
+        }
+        self.release(mark);
+    }
+
+    /// Write the value of one case as a statement.
+    fn result(&mut self, e: &Expr, to: Use) {
+        if matches!(e.kind, ExprKind::Match(..)) {
+            return self.match_stat(e, to);
+        }
+        match to {
+            Use::Return => self.put("return "),
+            Use::Set(name) => self.put(&format!("{name} = ")),
+            // Lua only takes calls as statements.
+            Use::Drop => match &e.kind {
+                ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_) | ExprKind::Catch(..) => {}
+                ExprKind::Nil => return,
+                _ => self.put("local _ = "),
+            },
+        }
+        self.expr(e);
     }
 
     /// HTML becomes one call with a list of strings.
@@ -681,16 +836,17 @@ impl Emitter<'_> {
 
     fn table(&mut self, e: &Expr, items: &[Item]) {
         let tag = self.notes.error_tags.get(&e.id).cloned();
-        if tag.is_none() && items.is_empty() {
+        let fills = self.notes.fills.get(&e.id).cloned().unwrap_or_default();
+        if tag.is_none() && fills.is_empty() && items.is_empty() {
             self.put("{}");
             return;
         }
         self.put("{ ");
-        if let Some(tag) = &tag {
-            self.put(&format!("_tag = \"{tag}\""));
-        }
+        let mut first: Vec<String> = tag.iter().map(|tag| format!("_tag = \"{tag}\"")).collect();
+        first.extend(fills.iter().map(|(name, text)| format!("{name} = {}", lua_string(text))));
+        self.put(&first.join(", "));
         for (i, item) in items.iter().enumerate() {
-            if i > 0 || tag.is_some() {
+            if i > 0 || !first.is_empty() {
                 self.put(", ");
             }
             match item {

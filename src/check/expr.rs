@@ -7,6 +7,7 @@ use super::relate::Mismatch;
 use super::{Acc, Checker, FnCtx, Origin, Returns, State, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
+use crate::lexer::unquote;
 use crate::scan::Scan;
 use crate::types::*;
 
@@ -71,7 +72,7 @@ impl Checker<'_> {
             ExprKind::Nil => Ty::Nil,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Num(_) => Ty::Num,
-            ExprKind::Str(_) => Ty::Str,
+            ExprKind::Str(raw) => self.text(raw, want),
             ExprKind::Name(n) => self.name(e, n),
             ExprKind::Paren(inner) => self.check(inner, want),
             ExprKind::Field(base, name) => self.field(base, name),
@@ -98,7 +99,7 @@ impl Checker<'_> {
             ExprKind::Layers(all) => self.layers(e.id, all),
             ExprKind::Html(parts) => self.html(parts),
             ExprKind::Route(req, arms) => self.route(e, req, arms, want),
-            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) => {
+            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) | ExprKind::Match(..) => {
                 let mut all = self.check_multi(e, want);
                 if all.is_empty() {
                     self.error(e.span, "this returns nothing, so it can't be used as a value");
@@ -116,12 +117,22 @@ impl Checker<'_> {
         t
     }
 
+    /// A literal is a `string` unless a choice of texts is expected.
+    fn text(&self, raw: &str, want: Option<&Ty>) -> Ty {
+        let want = want.map(|w| self.shallow(&self.shallow(w).non_nil()));
+        match want {
+            Some(Ty::Texts(_)) => Ty::text(&unquote(raw).0),
+            _ => Ty::Str,
+        }
+    }
+
     /// Check an expression that may give no value or several.
     pub(super) fn check_multi(&mut self, e: &Expr, want: Option<&Ty>) -> Vec<Ty> {
         let rets = match &e.kind {
             ExprKind::Call(f, args) => self.call_expr(e, f, args, want),
             ExprKind::Method(base, name, args) => self.method(e, base, name, args, want),
             ExprKind::Catch(body, arms) => self.catch(e, body, arms, want),
+            ExprKind::Match(subject, cases) => self.match_expr(e, subject, cases, want),
             _ => return vec![self.check(e, want)],
         };
         if rets == [Ty::Never] {
@@ -183,6 +194,9 @@ impl Checker<'_> {
             (Ty::Array(_), Ty::Array(_)) | (Ty::Map(..), Ty::Map(..)) => {
                 d.note("what a table holds must match exactly, because the table can be written to")
             }
+            _ if matches!((got.non_nil(), want.non_nil()), (Ty::Str, Ty::Texts(_))) => {
+                d.note(format!("a `match` on the text can turn it into a `{}`", self.world.show(&want.non_nil())))
+            }
             (Ty::Unknown, _) => d.note(format!("if you are sure, write `as {w}`")),
             _ => d,
         }
@@ -190,7 +204,7 @@ impl Checker<'_> {
 
     fn mixed_logic(&mut self, e: &Expr) {
         let d = Diag::new(e.span, "the two sides have types that can't be combined")
-            .note("a value can be one type or `nil`, not one of two types");
+            .note("a value can be one type or `nil`; for one of two records, write a union where the value goes");
         self.report(d);
     }
 
@@ -293,6 +307,7 @@ impl Checker<'_> {
                 let id = match self.find_type(n) {
                     Some(TypeDef::Service(id)) => id,
                     Some(TypeDef::Record(id)) => return self.derived_member(id, base, name),
+                    Some(TypeDef::Alias(..)) => return self.union_member(base, n, name),
                     Some(TypeDef::Styles(sheet)) => return Some(self.class(sheet, base, n, name)),
                     _ => return None,
                 };
@@ -360,6 +375,27 @@ impl Checker<'_> {
                 }
                 found.unwrap_or(Ty::Bad)
             }
+            Ty::Union(all) => {
+                if let Some((_, f)) = self.fields_of(&t).into_iter().find(|(n, _)| *n == name.s) {
+                    return f;
+                }
+                let lacks = |id: &u32| self.world.records[*id as usize].field(&name.s).is_none();
+                let without = all.iter().map(|(id, _)| id).find(|id| lacks(id));
+                let d = match without {
+                    Some(id) => {
+                        let owner = &self.world.records[*id as usize].name;
+                        Diag::new(name.span, format!("this may be a `{owner}`, which has no field `{}`", name.s))
+                    }
+                    None => Diag::new(
+                        name.span,
+                        format!("`{}` holds different things in `{}`", name.s, self.world.show(&t)),
+                    ),
+                };
+                let some = all.iter().any(|(id, _)| !lacks(id));
+                self.report(if some { d.note("use `match`, or check the field that tells them apart") } else { d });
+                Ty::Bad
+            }
+            Ty::Map(k, v) if matches!(&**k, Ty::Texts(all) if all.contains(&name.s)) => (**v).clone().opt(),
             Ty::Map(k, v) if matches!(**k, Ty::Str) => (**v).clone().opt(),
             Ty::Opt(_) | Ty::Nil => {
                 let msg = format!("`{}` may be nil here; check it before using `.{}`", describe(base), name.s);
@@ -372,7 +408,7 @@ impl Checker<'_> {
                 self.report(d);
                 Ty::Bad
             }
-            Ty::Str => {
+            Ty::Str | Ty::Texts(_) => {
                 let d = Diag::new(name.span, "a string has no fields");
                 self.report(d.note(format!("to call a method, write `:{}(...)`", name.s)));
                 Ty::Bad
@@ -446,9 +482,13 @@ impl Checker<'_> {
                             self.error(x.span, msg);
                         }
                         Item::Named(name, x) => {
-                            if self.sub(&Ty::Str, k).is_err() {
-                                let msg =
-                                    format!("the keys here are `{}`, not strings", self.world.show(&self.apply(k)));
+                            if self.sub(&Ty::text(&name.s), k).is_err() {
+                                let k = self.apply(k);
+                                let shown = self.world.show(&k);
+                                let msg = match k {
+                                    Ty::Texts(_) => format!("`{}` isn't one of the keys, `{shown}`", name.s),
+                                    _ => format!("the keys here are `{shown}`, not strings"),
+                                };
                                 self.error(name.span, msg);
                             }
                             self.expect(x, v);
@@ -466,12 +506,36 @@ impl Checker<'_> {
                 self.report(d.note("write it as in `<p>{text}</p>`"));
                 t.clone()
             }
+            Some(t @ Ty::Union(all)) => {
+                let tag = self.world.tag_field(all);
+                let written = items.iter().find_map(|item| match item {
+                    Item::Named(n, Expr { kind: ExprKind::Str(raw), .. }) if Some(&n.s) == tag.as_ref() => {
+                        Some(unquote(raw).0)
+                    }
+                    _ => None,
+                });
+                let one = tag.as_ref().zip(written).and_then(|(tag, text)| {
+                    all.iter().find(|(id, _)| self.world.fixed_text(*id, tag) == Some(text.as_str())).cloned()
+                });
+                if let Some((id, args)) = one {
+                    return self.table(e, items, Some(&Ty::Rec(id, args)));
+                }
+                for item in items {
+                    let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
+                    self.check(v, None);
+                }
+                let name = &self.world.records[all[0].0 as usize].name;
+                let hint = format!("name it, as in `{name} {{ ... }}`");
+                let d = Diag::new(e.span, format!("this doesn't say which record of `{}` it is", self.world.show(t)));
+                self.report(d.note(hint));
+                Ty::Bad
+            }
             Some(t @ Ty::Rec(id, args)) => {
                 let decl = &self.world.records[*id as usize];
                 let s = Subst::for_generics(&decl.generics, args);
                 let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
                 let name = decl.name.clone();
-                self.table_fields(e.span, &name, &fields, items);
+                self.table_fields(e, &name, &fields, items);
                 t.clone()
             }
             Some(t @ Ty::Svc(id)) => {
@@ -484,14 +548,14 @@ impl Checker<'_> {
                     self.report(d.note(hint));
                     return t.clone();
                 }
-                self.table_fields(e.span, &decl.name, &decl.fields, items);
+                self.table_fields(e, &decl.name, &decl.fields, items);
                 t.clone()
             }
             Some(t @ Ty::Errs(set, vars)) if set.len() == 1 && vars.is_empty() => {
                 let id = *set.first().expect("one error");
                 let decl = self.world.errors[id as usize].clone();
                 self.notes.error_tags.insert(e.id, decl.tag());
-                self.table_fields(e.span, &decl.name, &decl.fields, items);
+                self.table_fields(e, &decl.name, &decl.fields, items);
                 t.clone()
             }
             _ => self.untyped_table(e, items),
@@ -553,7 +617,7 @@ impl Checker<'_> {
         }
     }
 
-    fn table_fields(&mut self, span: Span, owner: &str, fields: &[(String, Ty)], items: &[Item]) {
+    fn table_fields(&mut self, e: &Expr, owner: &str, fields: &[(String, Ty)], items: &[Item]) {
         let mut seen: Vec<&str> = Vec::new();
         for item in items {
             match item {
@@ -584,9 +648,15 @@ impl Checker<'_> {
                 }
             }
         }
+        self.notes.fills.remove(&e.id);
         for (name, t) in fields {
-            if !seen.contains(&name.as_str()) && !self.apply(t).accepts_nil() {
-                self.error(span, format!("`{owner}` needs the field `{name}`"));
+            if seen.contains(&name.as_str()) {
+                continue;
+            }
+            if let Some(text) = t.only_text() {
+                self.notes.fills.entry(e.id).or_default().push((name.clone(), text.to_string()));
+            } else if !self.apply(t).accepts_nil() {
+                self.error(e.span, format!("`{owner}` needs the field `{name}`"));
             }
         }
     }
@@ -598,6 +668,13 @@ impl Checker<'_> {
                 match want.map(Ty::non_nil) {
                     // Knowing the type parameters gives functions inside their types.
                     Some(w @ Ty::Rec(..)) if matches!(w, Ty::Rec(other, _) if other == id) && !self.is_open(&w) => w,
+                    Some(Ty::Union(all)) if n > 0 => {
+                        let one = all.into_iter().find(|(other, _)| *other == id).map(|(id, args)| Ty::Rec(id, args));
+                        match one {
+                            Some(w) if !self.is_open(&w) => w,
+                            _ => Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect()),
+                        }
+                    }
                     _ => Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect()),
                 }
             }
@@ -610,6 +687,9 @@ impl Checker<'_> {
                 }
                 let msg = match other {
                     Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
+                    Some(TypeDef::Alias(_, Ty::Union(_))) => {
+                        format!("`{}` is a union; write the name of one of its records", name.s)
+                    }
                     Some(_) => format!("`{}` isn't a record or an error", name.s),
                     None if self.lookup(&name.s).is_some() => "a call needs parentheses, as in `f(x)`".to_string(),
                     None => format!("there is no record or error `{}`", name.s),
@@ -638,7 +718,7 @@ impl Checker<'_> {
         let t = self.shallow(&t);
         if op == "-" {
             self.need(inner, &t, &[Ty::Num], "`-` needs a number");
-        } else if !matches!(t, Ty::Str | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
+        } else if !matches!(t, Ty::Str | Ty::Texts(_) | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
             let msg = format!("`#` needs a string or a list, found `{}`", self.world.show(&t));
             self.error(inner.span, msg);
         }
@@ -646,11 +726,11 @@ impl Checker<'_> {
     }
 
     fn need(&mut self, e: &Expr, got: &Ty, allowed: &[Ty], msg: &str) -> bool {
-        if matches!(got, Ty::Bad | Ty::Never) || allowed.contains(got) {
+        if matches!(got, Ty::Bad | Ty::Never) || allowed.contains(&got.plain()) {
             return true;
         }
         let mut d = Diag::new(e.span, format!("{msg}, found `{}`", self.world.show(got)));
-        if allowed.contains(&got.non_nil()) {
+        if allowed.contains(&got.non_nil().plain()) {
             d = d.note("this may be nil; check it first");
         }
         self.report(d);
@@ -659,14 +739,19 @@ impl Checker<'_> {
 
     fn binary(&mut self, op: &str, a: &Expr, b: &Expr) -> Ty {
         let (x, y) = (self.check(a, None), self.check(b, None));
-        let (x, y) = (self.apply(&x), self.apply(&y));
+        let (mut x, mut y) = (self.apply(&x), self.apply(&y));
+        if matches!(op, "==" | "~=") {
+            // Next to a choice of texts, a literal is one of them or a mistake.
+            if let (Ty::Texts(_), ExprKind::Str(raw)) = (x.non_nil(), &unwrap_parens(b).kind) {
+                y = Ty::text(&unquote(raw).0);
+            } else if let (ExprKind::Str(raw), Ty::Texts(_)) = (&unwrap_parens(a).kind, y.non_nil()) {
+                x = Ty::text(&unquote(raw).0);
+            }
+        }
         match op {
             "==" | "~=" => {
                 let odd = |t: &Ty| matches!(t, Ty::Var(_));
-                let overlap = odd(&x)
-                    || odd(&y)
-                    || self.sub(&x, &y.clone().opt()).is_ok()
-                    || self.sub(&y, &x.clone().opt()).is_ok();
+                let overlap = odd(&x) || odd(&y) || self.overlap(&x, &y);
                 if !overlap {
                     let msg = format!("`{}` and `{}` are never equal", self.world.show(&x), self.world.show(&y));
                     self.error(a.span.to(b.span), msg);
@@ -677,7 +762,7 @@ impl Checker<'_> {
                 let msg = format!("`{op}` compares two numbers or two strings");
                 if self.need(a, &x, &[Ty::Num, Ty::Str], &msg)
                     && self.need(b, &y, &[Ty::Num, Ty::Str], &msg)
-                    && x != y
+                    && x.plain() != y.plain()
                     && ![&x, &y].iter().any(|t| matches!(t, Ty::Bad | Ty::Never))
                 {
                     self.error(
@@ -720,7 +805,7 @@ impl Checker<'_> {
                 self.state = l.on_true;
                 let r = self.logic(b, want);
                 let full = match (&l.full, &r.full) {
-                    (Some(x), Some(y)) => self.join(&x.falsy(), y),
+                    (Some(x), Some(y)) => self.join_for(&x.falsy(), y, want),
                     _ => None,
                 };
                 let on_false = self.merge_states(l.on_false, r.on_false);
@@ -731,8 +816,8 @@ impl Checker<'_> {
                 self.state = l.on_false;
                 // Without other guidance, a default takes after what it replaces.
                 let r = self.logic(b, want.or(l.truthy.as_ref()));
-                let either = |x: &Option<Ty>, y: &Option<Ty>| match (x, y) {
-                    (Some(x), Some(y)) => self.join(x, y),
+                let mut either = |x: &Option<Ty>, y: &Option<Ty>| match (x, y) {
+                    (Some(x), Some(y)) => self.join_for(x, y, want),
                     _ => None,
                 };
                 let (full, truthy) = (either(&l.truthy, &r.full), either(&l.truthy, &r.truthy));
@@ -755,6 +840,19 @@ impl Checker<'_> {
                 let (on_true, on_false) = if *op == "==" { (is_nil, not_nil) } else { (not_nil, is_nil) };
                 Logic { full: Some(Ty::Bool), truthy: Some(Ty::Bool), on_true, on_false }
             }
+            ExprKind::Binary(op @ ("==" | "~="), a, b)
+                if matches!(unwrap_parens(a).kind, ExprKind::Str(_))
+                    || matches!(unwrap_parens(b).kind, ExprKind::Str(_)) =>
+            {
+                self.binary(op, a, b);
+                let (x, text) = if matches!(unwrap_parens(b).kind, ExprKind::Str(_)) { (a, b) } else { (b, a) };
+                let (same, other) = match &unwrap_parens(text).kind {
+                    ExprKind::Str(raw) => self.compared(x, &unquote(raw).0),
+                    _ => (self.state.clone(), self.state.clone()),
+                };
+                let (on_true, on_false) = if *op == "==" { (same, other) } else { (other, same) };
+                Logic { full: Some(Ty::Bool), truthy: Some(Ty::Bool), on_true, on_false }
+            }
             ExprKind::Bool(value) => {
                 let (mut on_true, mut on_false) = (self.state.clone(), self.state.clone());
                 if *value { &mut on_false } else { &mut on_true }.reachable = false;
@@ -775,8 +873,42 @@ impl Checker<'_> {
         }
     }
 
+    /// What is known when `x` is this text, and when it isn't.
+    fn compared(&mut self, x: &Expr, text: &str) -> (State, State) {
+        let nothing = (self.state.clone(), self.state.clone());
+        let found = match &unwrap_parens(x).kind {
+            ExprKind::Name(_) => self.narrowable(x).map(|id| (id, None)),
+            ExprKind::Field(base, name) => self.narrowable(base).map(|id| (id, Some(&name.s))),
+            _ => None,
+        };
+        let Some((id, field)) = found else { return nothing };
+        let ty = self.var_ty(id);
+        let (is, isnt) = match (ty.non_nil(), field) {
+            (Ty::Texts(all), None) if all.contains(text) => {
+                let rest: std::collections::BTreeSet<String> = all.into_iter().filter(|t| t != text).collect();
+                (Ty::text(text), if rest.is_empty() { Ty::Never } else { Ty::Texts(rest) })
+            }
+            (Ty::Union(all), Some(field)) => {
+                // Only a field that never changes says for good which record this is.
+                if !all.iter().all(|(id, _)| self.world.fixed_text(*id, field).is_some()) {
+                    return nothing;
+                }
+                let (is, isnt) = all.into_iter().partition(|(id, _)| self.world.fixed_text(*id, field) == Some(text));
+                (Ty::records(is), Ty::records(isnt))
+            }
+            _ => return nothing,
+        };
+        let isnt = if ty.accepts_nil() { isnt.opt() } else { isnt };
+        let mut state = |t: Ty| {
+            let mut state = self.with_narrowed(id, t.clone());
+            state.reachable &= t != Ty::Never;
+            state
+        };
+        (state(is), state(isnt))
+    }
+
     /// The variable an expression names, if checks on it can be remembered.
-    fn narrowable(&self, e: &Expr) -> Option<usize> {
+    pub(super) fn narrowable(&self, e: &Expr) -> Option<usize> {
         match &unwrap_parens(e).kind {
             ExprKind::Name(n) => self.find_var(n),
             _ => None,
@@ -850,7 +982,7 @@ impl Checker<'_> {
             return Vec::new();
         }
 
-        let Some(out) = self.join_results(results) else { return Vec::new() };
+        let Some(out) = self.join_results(results, want) else { return Vec::new() };
         for part in std::iter::once(body).chain(arms.iter().map(|a| &a.body)) {
             // One value comes back, whatever the call inside returns.
             self.notes.truncate.remove(&part.id);
@@ -860,7 +992,7 @@ impl Checker<'_> {
 
     /// The type of an expression that gives what one of several parts gives, or
     /// `None` for no value.
-    pub(super) fn join_results(&mut self, mut results: Vec<(Span, Vec<Ty>)>) -> Option<Ty> {
+    pub(super) fn join_results(&mut self, mut results: Vec<(Span, Vec<Ty>)>, want: Option<&Ty>) -> Option<Ty> {
         // A side that never returns has no say in the result.
         results.retain(|(_, r)| *r != [Ty::Never]);
         if results.is_empty() {
@@ -872,7 +1004,7 @@ impl Checker<'_> {
         let mut out = Ty::Never;
         for (span, rets) in &results {
             let t = self.apply(rets.first().unwrap_or(&Ty::Nil));
-            match self.join(&out, &t) {
+            match self.join_for(&out, &t, want) {
                 Some(j) => out = j,
                 None => {
                     let msg = format!(
@@ -1078,7 +1210,7 @@ impl Checker<'_> {
         if first == Ty::Never {
             return;
         }
-        match self.join(&old, &first) {
+        match self.join_for(&old, &first, hint.as_ref()) {
             Some(t) => {
                 if let Returns::Infer { found, .. } = &mut self.ctx.returns {
                     *found = Some(t);
@@ -1117,7 +1249,7 @@ impl Checker<'_> {
         }
         let recv = self.check(base, None);
         let recv = self.shallow(&recv);
-        let f = if recv == Ty::Str {
+        let f = if recv.plain() == Ty::Str {
             if let Some(t) = self.modules.get("string").and_then(|m| m.values.get(&name.s)).cloned() {
                 self.mark_member(name, "string", &t);
             }

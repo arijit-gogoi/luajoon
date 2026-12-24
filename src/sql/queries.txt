@@ -166,3 +166,19 @@ UPDATE users SET name = 1
  ! `name` holds text, and this is a number [1]
 CREATE TABLE x (a TEXT)
  ! tables can change only in the schema file []
+SELECT status, kind, level, loose, looser, other, either, some, made, later FROM links
+ =  | status unread/it's done, kind page/video?, level num?, loose str?, looser str?, other str?, either l/r?, some x?, made str?, later q?
+SELECT upper(status) AS a, max(status) AS b, coalesce(kind, status) AS c, status || 'x' AS d FROM links
+ =  | a str, b unread/it's done?, c str, d str
+SELECT status AS a, coalesce(kind, 'page') AS b, coalesce(kind, kind) AS c, CASE WHEN level = 1 THEN kind END AS d FROM links WHERE status = ? AND kind IN (?, ?)
+ = str, str, str | a unread/it's done, b str, c page/video, d page/video?
+INSERT INTO links (status, kind, level) VALUES (?, ?, ?) RETURNING status
+ = unread/it's done, page/video?, num? | status unread/it's done
+UPDATE links SET status = coalesce(?, status), kind = ? WHERE status <> ?
+ = unread/it's done?, page/video?, str |
+SELECT status FROM links UNION SELECT status FROM links
+ =  | status unread/it's done
+SELECT status FROM links UNION SELECT kind FROM links
+ =  | status str?
+WITH RECURSIVE w (a, b, c) AS (SELECT status, status, title FROM links, posts UNION ALL SELECT b, c, c FROM w) SELECT a, b FROM w
+ =  | a str, b str

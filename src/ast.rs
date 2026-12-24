@@ -51,6 +51,8 @@ pub enum ExprKind {
     Html(Vec<Part>),
     /// `route req { GET "/" => home(), _ => other() }`
     Route(Box<Expr>, Vec<RouteArm>),
+    /// `match link { Page p => p.title, _ => "" }`
+    Match(Box<Expr>, Vec<Case>),
     /// `layer { a, b }`
     Layers(Vec<Expr>),
 }
@@ -79,6 +81,33 @@ pub struct Arm {
     pub body: Expr,
     /// Whether the handler mentions a variable called `e`.
     pub mentions_e: bool,
+}
+
+/// One line of a `match`.
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub span: Span,
+    pub pattern: Pattern,
+    pub binding: Option<Name>,
+    pub body: CaseBody,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    /// Records or errors.
+    Names(Vec<Name>),
+    /// Texts, without quotes.
+    Texts(Vec<Name>),
+    Nil,
+    /// `_`
+    Rest,
+}
+
+#[derive(Clone, Debug)]
+pub enum CaseBody {
+    Expr(Expr),
+    /// `do ... end`, only where the `match` is a statement.
+    Block(Block),
 }
 
 /// One line of a `route`.
@@ -180,6 +209,8 @@ pub enum TypeKind {
     Union(Vec<Type>),
     /// Several return values, or none for `()`.
     Tuple(Vec<Type>),
+    /// `"done"`, without the quotes.
+    Text(String),
     Fn(Box<FnType>),
     /// `layer Db & Log fails E requires S`. The signature has no result type.
     Layer(Vec<Name>, Box<Sig>),

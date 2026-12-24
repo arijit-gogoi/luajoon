@@ -1,7 +1,7 @@
 //! What a schema file creates, statement by statement.
 
-use super::check::Checker;
-use super::parse::{lex, ColumnDef, Expr, Id, Parser, Statement, Tok};
+use super::check::{conditions, Checker};
+use super::parse::{lex, Check, ColumnDef, Expr, ExprKind, Id, Parser, Statement, Tok};
 use super::{problem, At, Kind, Res, Value};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +30,8 @@ impl Table {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Schema {
     pub tables: Vec<Table>,
+    /// The texts that a `CHECK` allows in a column.
+    pub choices: Vec<Vec<String>>,
     /// The statements, one space between tokens and without comments. This is
     /// what runs, and what tells whether a statement has changed since.
     pub statements: Vec<String>,
@@ -113,8 +115,45 @@ fn free(s: &Schema, name: &Id) -> Res<()> {
     Ok(())
 }
 
-fn check_all(s: &Schema, t: &Table, all: &[Expr]) -> Res<()> {
-    all.iter().try_for_each(|e| Checker::new(s, 0).in_table(t, e))
+fn check_all<'e>(s: &Schema, t: &Table, mut all: impl Iterator<Item = &'e Expr>) -> Res<()> {
+    all.try_for_each(|e| Checker::new(s, 0).in_table(t, e))
+}
+
+/// The column and the texts of a condition such as `status IN ('open', 'done')`.
+fn allowed(e: &Expr) -> Option<(&Id, Vec<String>)> {
+    match &e.kind {
+        ExprKind::InList(x, all, true) => {
+            let ExprKind::Col(_, name) = &x.kind else { return None };
+            let text = |e: &Expr| if let ExprKind::Str(text) = &e.kind { text.clone() } else { None };
+            all.iter().map(text).collect::<Option<Vec<String>>>().filter(|all| !all.is_empty()).map(|all| (name, all))
+        }
+        // A `CHECK` lets null through anyway.
+        ExprKind::Binary("OR", a, b) => match (&a.kind, &b.kind) {
+            (ExprKind::IsNull(x, false), _) => allowed(b).filter(|(c, _)| is_column(x, c)),
+            (_, ExprKind::IsNull(x, false)) => allowed(a).filter(|(c, _)| is_column(x, c)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_column(e: &Expr, name: &Id) -> bool {
+    matches!(&e.kind, ExprKind::Col(_, c) if c.is(&name.s))
+}
+
+/// Give columns the texts that a `CHECK` allows in them.
+fn choices(s: &mut Schema, t: &mut Table, columns: &[ColumnDef], checks: &[Check]) {
+    for check in checks.iter().filter(|c| c.exact) {
+        let mut all = Vec::new();
+        conditions(&check.e, &mut all);
+        for (name, texts) in all.into_iter().filter_map(allowed) {
+            let known = columns.iter().any(|c| c.name.is(&name.s) && c.kind == Kind::Str && !c.collated);
+            if let (true, Some(c)) = (known, t.columns.iter_mut().find(|c| name.is(&c.name))) {
+                c.value.texts = Some(s.choices.len() as u32);
+                s.choices.push(texts);
+            }
+        }
+    }
 }
 
 fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut References) -> Res<()> {
@@ -140,14 +179,15 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
                 }
             }
             columns.iter_mut().for_each(|c| c.integer &= def.rowid);
-            let t = Table {
+            let mut t = Table {
                 name: def.name.s,
                 columns: columns.iter().map(column).collect(),
                 rowid: def.rowid,
                 view: false,
             };
             def.mentioned.iter().try_for_each(|c| find_column(&t, c).map(|_| ()))?;
-            check_all(s, &t, &def.checks)?;
+            check_all(s, &t, def.checks.iter().map(|c| &c.e))?;
+            choices(s, &mut t, &columns, &def.checks);
             references.extend(def.references);
             s.tables.push(t);
         }
@@ -163,7 +203,7 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             }
             s.tables.push(Table { name: name.s, columns, rowid: false, view: true });
         }
-        Statement::CreateIndex(table, exprs) => check_all(s, s.find(&table)?, &exprs)?,
+        Statement::CreateIndex(table, exprs) => check_all(s, s.find(&table)?, exprs.iter())?,
         Statement::AddColumn(table, c, checks, refs) => {
             let at = s.position(&table)?;
             if s.tables[at].column(&c.name.s).is_some() {
@@ -180,7 +220,8 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             }
             let mut t = s.tables[at].clone();
             t.columns.push(column(&c));
-            check_all(s, &t, &checks)?;
+            check_all(s, &t, checks.iter().map(|c| &c.e))?;
+            choices(s, &mut t, &[c], &checks);
             references.extend(refs);
             s.tables[at] = t;
         }

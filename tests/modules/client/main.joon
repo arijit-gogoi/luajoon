@@ -2,7 +2,7 @@
 
 import { Answer, HttpError } from "luajoon.http"
 import {
-  connectPets, createPet, end2, getPetsPetId, listPets, NewPet, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats,
+  addVisit, Born, connectPets, createPet, end2, Event, events, EventSold, getPetsPetId, listPets, NewPet, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats, Vet,
 } from "pets"
 
 fn pretend(status: number, body: string): Pets
@@ -16,6 +16,16 @@ end
 
 fn show(what: string, e: PetsError)
   print(what, e.operation, e.status or 0, e.message)
+end
+
+fn about(event: Event): string
+  match event {
+    EventSold s => do return "sold to " .. s.to end,
+    Born b => do
+      local after = b.next
+      return b.pet .. " was born" .. (after and ", then " .. about(after) or "")
+    end,
+  }
 end
 
 fn run() fails PetsError
@@ -48,6 +58,14 @@ fn run() fails PetsError
     print(stats().dogs)
     --> GET	/stats	-	-
     --> 2
+  end
+  provide Pets = pretend(200, '[{"type":"born","pet":"Tom","next":{"type":"sold","to":"Ann"}},{"type":"sold","to":"Bo"}]') in
+    for _, event in ipairs(events()) do print(about(event)) end
+    --> GET	/events	-	-
+    --> Tom was born, then sold to Ann
+    --> sold to Bo
+    addVisit(Vet {}) --> POST	/events	application/json	{"who":"v"}
+    addVisit({ who = "Guest", name = "Cy" }) --> POST	/events	application/json	{"who":"Guest","name":"Cy"}
   end
   provide Pets = pretend(404, '{"message":"no such pet"}') in
     getPetsPetId(8) catch PetsError e => show(ProblemInfo.fromJson(e.body).message catch _ => "?", e)

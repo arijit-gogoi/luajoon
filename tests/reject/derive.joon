@@ -33,3 +33,17 @@ record Uses derives Own { id: number } --! `Own` can't be derived
 record Sleeps derives sleep { id: number } --! `sleep` isn't a function that records can derive
 record Options derives Json { id: number with { max = 1 } } --! `Json` and `Row` have no options
 record NoDerive { id: number with { max = 1 } } --! options are for what a record derives
+
+record Known derives Json { kind: "known" }
+record Unknown { kind: "unknown" }
+type OnlySome derives Json = Known | Unknown --! `OnlySome` can't derive `Json`
+type Texts derives Json = "a" | "b" --! only records and unions of them can derive `Json`
+record Third derives Json { kind: "third" }
+type AsRow derives Row = Known | Third --! only a record can derive `Row`
+type Underived = Known | Third
+type Derived derives Json = Known | Third
+fn unions()
+  local a = Underived.fromJson("") --! `Underived` has no `fromJson`
+  local b = Derived.fromRow({}) --! `Derived` has no `fromRow`
+  Derived.toJson({ kind = "unknown" }) --! which record of `Known | Third` it is
+end

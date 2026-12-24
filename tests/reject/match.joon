@@ -1,0 +1,112 @@
+type Status = "unread" | "reading" | "done"
+record Page { kind: "page", title: string, n: number }
+record Video { kind: "video", title: string, n: string, minutes: number }
+record Audio { kind: "audio", title: string, n: number }
+type Link = Page | Video
+type All = Link | Audio
+
+record Clip { kind: "video" }
+record Plain { title: string }
+record Box<T> { box: "box", value: T }
+record Empty { box: "empty" }
+error Refused { why: string }
+error Busy {}
+
+type NoTag = Page | Plain --! nothing tells the records of this union apart
+type SameTag = Video | Clip --! `Video` and `Clip` both have the `kind` "video"
+type Mixed = Page | "none" --! a union joins texts, records or errors, but not a mix of them
+type Numbers = string | number --! this is `number`, after `string`
+type Any = "a" | string --! `string` already allows every text
+type Boxes = Box<number> | Box<string> --! the same record can't be in it with different types
+
+fn texts(status: Status, text: string, maybe: Status?)
+  local a: Status = "dnoe" --! expected `"done" | "reading" | "unread"`, found `"dnoe"`
+  local b: Status = text --! a `match` on the text can turn it into a
+  local c = status == "dnoe" --! are never equal
+  if status == "dnoe" then print("x") end --! are never equal
+  local d: string = status
+  local e = "done"
+  local f: Status = e --! expected `"done" | "reading" | "unread"`, found `string`
+  local g: Status = maybe --! this may be nil; check it first
+  local h: Status[] = { "done", "dnoe" } --! found `"dnoe"`
+  local i: string[] = h --! must match exactly
+  local j: {[Status]: number} = { done = 1, dnoe = 2 } --! `dnoe` isn't one of the keys
+  print(j.dnoe) --! has no field `dnoe`
+  if status == "done" then return end
+  if status == "done" then return end --! are never equal
+  print(status.x) --! a string has no fields
+end
+
+fn records(link: Link, all: All, page: Page)
+  print(link.minutes) --! this may be a `Page`, which has no field `minutes`
+  print(link.n) --! `n` holds different things in `Page | Video`
+  print(link.nope) --! this may be a `Page`, which has no field `nope`
+  link.kind = "page" --! `kind` holds different things
+  page.kind = "video" --! expected `"page"`, found `"video"`
+  link.title = "fine"
+  local a: Link = all --! expected `Page | Video`, found `Page | Video | Audio`
+  local b: Link[] = { page }
+  local c: All[] = b --! must match exactly
+  local d: Link = { title = "x", n = 1 } --! this doesn't say which record of `Page | Video` it is
+  local e: Link = { kind = "video", title = "x", n = "1" } --! `Video` needs the field `minutes`
+  local f = Link { title = "x" } --! `Link` is a union; write the name of one of its records
+  local g = link.title == "x" and page or Audio { title = "x", n = 1 } --! the two sides have types that can't be combined
+  local h: Link = Audio { title = "x", n = 1 } --! expected `Page | Video`, found `Audio`
+  local i: Page = link --! expected `Page`, found `Page | Video`
+  if link.kind == "audio" then print("x") end --! are never equal
+end
+
+fn uncovered(link: All, status: Status, text: string, maybe: Page?, n: number): string
+  match link { Page => nil } --! this `match` doesn't cover `Video`, `Audio`
+  match status { "done" => nil } --! this `match` doesn't cover `"reading"`, `"unread"`
+  match text { "done" => nil } --! this `match` needs a `_`, because a `string` can be any text
+  match maybe { Page => nil } --! this `match` doesn't cover `nil`
+  match n { _ => nil } --! `match` can't tell values of `number` apart
+  if link.kind == "page" then
+    match link { Page => nil }
+  else
+    match link { Video => nil } --! this `match` doesn't cover `Audio`
+  end
+  match link { --! this `match` doesn't cover `Audio`
+    Page => do return "a" end,
+    Video => do return "b" end,
+  }
+end
+
+fn cases(link: Link, status: Status, page: Page, maybe: Link?): string
+  match link { Page => nil, Audio => nil, _ => nil } --! this can't be a `Audio`, only `Page | Video`
+  match link { Page => nil, Page => nil, _ => nil } --! `Page` is already matched
+  match link { _ => nil, Page => nil } --! `_` takes everything that is left, so it must come last --! can't be a `Page`
+  match link { Page => nil, Video => nil, _ => nil } --! so `_` does nothing
+  match link { Page => nil, Video => nil, nil => nil } --! this can't be nil here
+  match link { "page" => nil, _ => nil } --! not a text
+  match link { Pgae => nil, _ => nil } --! there is no record or error `Pgae`
+  match link { Status => nil, _ => nil } --! `Status` isn't a record or an error
+  match status { "done" | "dnoe" => nil, _ => nil } --! this can't be "dnoe"
+  match status { "done" => nil, "done" => nil, _ => nil } --! "done" is already matched
+  match status { Page => nil, _ => nil } --! write the text in quotes
+  match page { Page => nil } --! this is always a `Page`, so there is nothing to match
+  match link { Page p => print(p.minutes), Video => print(link.minutes) } --! `Page` has no field `minutes`
+  local x = match link { Page => 1, Video => "2" } --! this gives `string`, but the result so far is `number`
+  local y: number = match link { Page => 1, Video => "2" } --! this gives `string`, but the result so far is `number`
+  local z = match link { Page => print("x"), Video => print("y") } --! this returns nothing
+  match maybe { nil => print(maybe.title), _ m => print(m.title, maybe.title) } --! `maybe` may be nil here
+  return match status { "done" s => s, _ s => s }
+end
+
+fn effects(link: Link): number fails Busy
+  return match link {
+    Page => fail Refused { why = "x" }, --! `effects` can fail with `Refused`
+    Video => fail Busy {},
+  }
+end
+
+fn errors(n: number): number fails Busy | Refused
+  if n == 1 then fail Busy {} end
+  fail Refused { why = "x" }
+end
+
+fn explain<fails e, requires r>(f: fn() fails e requires r) requires r & Fiber
+  local n = errors(1) catch _ err => match err { Busy => 1 } --! this `match` doesn't cover `Refused`
+  f() catch _ err => match err { Busy => nil } --! this `match` needs a `_`, because `e` isn't known here
+end

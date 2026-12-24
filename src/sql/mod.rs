@@ -89,15 +89,32 @@ impl Kind {
 pub struct Value {
     pub kind: Kind,
     pub null: bool,
+    /// The only texts it can be, as a position in `Schema::choices`.
+    pub texts: Option<u32>,
 }
 
 impl Value {
     fn new(kind: Kind, null: bool) -> Value {
-        Value { kind, null: null || kind == Kind::Null }
+        Value { kind, null: null || kind == Kind::Null, texts: None }
     }
 
     fn join(self, other: Value) -> Value {
-        Value::new(self.kind.join(other.kind), self.null || other.null)
+        let texts = match (self.kind, other.kind) {
+            (Kind::Null, _) => other.texts,
+            (_, Kind::Null) => self.texts,
+            _ => self.texts.filter(|_| self.texts == other.texts),
+        };
+        Value { texts, ..Value::new(self.kind.join(other.kind), self.null || other.null) }
+    }
+
+    /// The same, but whether it can be null.
+    fn or_null(self, null: bool) -> Value {
+        Value { null: null || self.kind == Kind::Null, ..self }
+    }
+
+    /// What a `?` that is compared with this is. That can be any text.
+    fn compared(self) -> Value {
+        Value { null: false, texts: None, ..self }
     }
 }
 
@@ -106,7 +123,13 @@ impl Value {
 #[test]
 fn types_queries() {
     let schema = read_schema(include_str!("test.sql")).expect("a schema");
-    let show = |v: &Value| format!("{:?}{}", v.kind, if v.null { "?" } else { "" }).to_lowercase();
+    let show = |v: &Value| {
+        let kind = match v.texts {
+            Some(i) => schema.choices[i as usize].join("/"),
+            None => format!("{:?}", v.kind).to_lowercase(),
+        };
+        format!("{kind}{}", if v.null { "?" } else { "" })
+    };
     let mut lines = include_str!("queries.txt").lines();
     while let (Some(sql), Some(expected)) = (lines.next(), lines.next()) {
         let got = match check(&schema, sql) {

@@ -1,0 +1,32 @@
+-- Unions and choices from another module.
+
+import { JsonError } from "luajoon.json"
+import { Link, Page, Shelf, Status, Video, first } from "links"
+
+type Any derives Json = Page | Video | Audio
+record Audio derives Json { kind: "audio", title: string }
+
+record Board derives Json { links: Link[], status: Status }
+
+fn show(link: Link?): string
+  return match link {
+    Page p => p.title .. " " .. p.status,
+    Video v => v.title .. " " .. v.minutes,
+    nil => "none",
+  }
+end
+
+fn main()
+  local page = Page { title = "a", status = "done" }
+  local video: Link = { kind = "video", title = "b", minutes = 2 }
+  print(show(first({ page, video })), show(first({ video })), show(first({}))) --> a done	b 2	none
+  print(Link.toJson(video)) --> {"kind":"video","title":"b","minutes":2}
+  print(Board.toJson({ links = { page }, status = "unread" })) --> {"links":[{"kind":"page","title":"a","status":"done"}],"status":"unread"}
+  Any.fromJson('{"kind":"x"}') catch JsonError e => print(e.message) --> `kind` must be one of "page", "video", "audio", but is "x"
+  print(Page.about()) --> kind:choice(page) title:string() status:choice(done/unread)
+  print(Shelf.about()) --> name:string() first:union(kind 3) counts:map(number)
+  print(Page.try("done", "page"), Page.try("old", "page")) --> ok	status: `status` must be one of "done", "unread", but is "old"
+  print(Shelf.try("done", "page")) --> ok
+  print(Shelf.try("done", "audio")) --> first: `first.kind` must be one of "page", "video", but is "audio"
+  print(Shelf.try("old", "page")) --> first: `first.status` must be one of "done", "unread", but is "old"
+end

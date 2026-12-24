@@ -207,6 +207,22 @@ fn defects_point_at_the_source_line() {
 }
 
 #[test]
+fn a_match_stops_at_an_unknown_value() {
+    let source = "type S = \"a\" | \"b\"\nfn main()\n  local u: unknown = \"c\" local s = u as S\n  match s {\n    \"a\" => print(1),\n    \"b\" => print(2),\n  }\nend\n";
+    let modules = compile(Path::new("main.joon"), &|_| Some(source.to_string())).expect("compiles");
+    let dir = out_dir("unmatched");
+    write(&dir, "main.lua", &modules[0].lua);
+    for (path, text) in RUNTIME {
+        write(&dir, path, text);
+    }
+    for lua in TARGETS {
+        let out = Command::new(lua).arg("main.lua").current_dir(&dir).output().expect("run");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(err.starts_with("luajoon: main.lua:6: no case of this `match` takes \"c\""), "{lua}: {err}");
+    }
+}
+
+#[test]
 fn reports_luas_limits() {
     let compile_text = |s: String| compile(Path::new("main.joon"), &move |_| Some(s.clone()));
     let many = |n: usize| (0..n).map(|i| format!("local v{i} = {i}\n")).collect::<String>();

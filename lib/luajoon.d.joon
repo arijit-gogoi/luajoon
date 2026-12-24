@@ -10,6 +10,17 @@ extern module "luajoon.std"
   async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T uses Fiber
   timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
 
+  -- Runs `body` again when it fails, at most `times` more, and then fails with
+  -- its last error. `delay` gives the milliseconds to wait before each retry,
+  -- counting from 1.
+  retry: fn<T, !e, uses r>(times: number, body: fn(): T ! e uses r, delay: (fn(attempt: number): number)?): T
+    ! e uses r & Fiber
+
+  -- Runs `body` next to the caller, from when the caller first waits. The result
+  -- is a function that waits for it and gives its value, or fails with its error.
+  -- The end of the scope stops a task that is still running.
+  start: fn<T, !e, uses r>(body: fn(): T ! e uses r): (fn(): T ! e uses Fiber) uses r & Scope
+
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
   all: fn<T, !e, uses r>(tasks: (fn(): T ! e uses r)[], limit: number?): T[] ! e uses r & Fiber

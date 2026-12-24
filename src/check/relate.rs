@@ -170,7 +170,10 @@ impl Checker<'_> {
                 self.same(v, w)
             }
             (Ty::Rec(i, xs), Ty::Rec(j, ys)) if i == j => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
-            (Ty::Errs(x), Ty::Errs(y)) if x.is_subset(y) => Ok(()),
+            (Ty::Errs(x, xs), Ty::Errs(y, ys)) => {
+                let eff = |errs: &Set, vars: &Set| Eff { errs: errs.clone(), err_vars: vars.clone(), ..Eff::default() };
+                self.sub_eff(&eff(x, xs), &eff(y, ys)).map_err(|_| Mismatch::Type)
+            }
             (Ty::Fn(f), Ty::Fn(g)) => self.sub_fn(f, g),
             // Services left out of the type stay hidden: see `Notes::gives`.
             (Ty::Layer(l), Ty::Layer(m)) if m.gives.is_subset(&l.gives) => self.sub_eff(&l.eff, &m.eff),
@@ -265,7 +268,9 @@ impl Checker<'_> {
             (Ty::EmptyTable, t @ (Ty::Array(_) | Ty::Map(..))) | (t @ (Ty::Array(_) | Ty::Map(..)), Ty::EmptyTable) => {
                 t.clone()
             }
-            (Ty::Errs(x), Ty::Errs(y)) => Ty::Errs(x.union(y).copied().collect()),
+            (Ty::Errs(x, xs), Ty::Errs(y, ys)) => {
+                Ty::Errs(x.union(y).copied().collect(), xs.union(ys).copied().collect())
+            }
             (Ty::Fn(f), Ty::Fn(g)) if f.generics.is_empty() && g.generics.is_empty() => {
                 // Same shape: allow what either one may do.
                 if f.params != g.params || f.variadic != g.variadic || f.rets != g.rets {

@@ -1,4 +1,4 @@
-import { all, forEach, scoped, acquireRelease, Scope } from "luajoon.std"
+import { all, forEach, scoped, start, acquireRelease, Scope } from "luajoon.std"
 error Bad {}
 service Db find: fn(id: string): string end
 
@@ -32,5 +32,16 @@ fn kept(): string uses Fiber
   return scoped(fn() --! `kept` needs the service `Db`
     open()
     return Db.find("a")
+  end)
+end
+
+fn unscoped() uses Fiber
+  local wait = start(fn() => 1) --! `unscoped` needs the service `Scope`
+end
+
+fn waits() uses Fiber
+  scoped(fn() --! `waits` can fail with `Bad`
+    local wait = start(fn(): number ! Bad fail Bad {} end)
+    wait()
   end)
 end

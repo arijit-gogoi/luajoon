@@ -50,6 +50,17 @@ fn unwrap_parens(e: &Expr) -> &Expr {
     }
 }
 
+/// Whether a type mentions the errors of a parameter such as `!e` as values.
+fn takes_errors(t: &Ty) -> bool {
+    let mut found = false;
+    let mut leaf = |t: &Ty| {
+        found |= matches!(t, Ty::Errs(_, vars) if !vars.is_empty());
+        None
+    };
+    map_ty(t, &mut leaf, &Eff::clone);
+    found
+}
+
 impl Checker<'_> {
     // Entry points --------------------------------------------------------------
 
@@ -124,11 +135,13 @@ impl Checker<'_> {
     }
 
     /// Report an error unless `got`, the type of `e`, fits `want`.
-    pub(super) fn fit(&mut self, e: &Expr, got: &Ty, want: &Ty) {
-        if let Err(m) = self.sub(got, want) {
+    /// Returns whether it does.
+    pub(super) fn fit(&mut self, e: &Expr, got: &Ty, want: &Ty) -> bool {
+        let fits = self.sub(got, want);
+        if let Err(m) = &fits {
             let (got, want) = (self.apply(got), self.apply(want));
-            let mut d = self.mismatch(e.span, &got, &want, &m);
-            if let (Mismatch::Effects(missing), Some(acc)) = (&m, self.lambda_effects.get(&unwrap_parens(e).id)) {
+            let mut d = self.mismatch(e.span, &got, &want, m);
+            if let (Mismatch::Effects(missing), Some(acc)) = (m, self.lambda_effects.get(&unwrap_parens(e).id)) {
                 let origin = [(&acc.errs, &missing.errs), (&acc.svcs, &missing.svcs)]
                     .iter()
                     .find_map(|(have, miss)| miss.iter().find_map(|id| have.get(id)))
@@ -139,6 +152,7 @@ impl Checker<'_> {
             }
             self.report(d);
         }
+        fits.is_ok()
     }
 
     pub(super) fn mismatch(&self, span: Span, got: &Ty, want: &Ty, m: &Mismatch) -> Diag {
@@ -300,7 +314,15 @@ impl Checker<'_> {
                 }
             }
             Ty::Svc(id) => self.world.services[*id as usize].field(&name.s).cloned().unwrap_or_else(|| no_field(self)),
-            Ty::Errs(set) => {
+            Ty::Errs(_, vars) if !vars.is_empty() => {
+                let shown = self.world.show(&t);
+                self.error(
+                    name.span,
+                    format!("which errors `{shown}` stands for isn't known here, so it has no fields"),
+                );
+                Ty::Bad
+            }
+            Ty::Errs(set, _) => {
                 let mut found: Option<Ty> = None;
                 for id in set {
                     let f = self.world.errors[*id as usize].field(&name.s).cloned();
@@ -426,7 +448,7 @@ impl Checker<'_> {
                 self.table_fields(e.span, &decl.name, &decl.fields, items);
                 t.clone()
             }
-            Some(t @ Ty::Errs(set)) if set.len() == 1 => {
+            Some(t @ Ty::Errs(set, vars)) if set.len() == 1 && vars.is_empty() => {
                 let id = *set.first().expect("one error");
                 let decl = self.world.errors[id as usize].clone();
                 self.notes.error_tags.insert(e.id, decl.tag());
@@ -528,8 +550,8 @@ impl Checker<'_> {
                 let n = self.world.records[id as usize].generics.len();
                 Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect())
             }
-            Some(TypeDef::Error(id)) => Ty::Errs(Set::from([id])),
-            Some(TypeDef::Alias(g, t @ (Ty::Rec(..) | Ty::Errs(_)))) if g.is_empty() => t,
+            Some(TypeDef::Error(id)) => Ty::Errs(Set::from([id]), Set::new()),
+            Some(TypeDef::Alias(g, t @ (Ty::Rec(..) | Ty::Errs(..)))) if g.is_empty() => t,
             other => {
                 for item in items {
                     let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
@@ -732,7 +754,9 @@ impl Checker<'_> {
         let t = self.check(value, None);
         let origin = Origin { span: e.span, callee: None };
         match self.shallow(&t) {
-            Ty::Errs(errs) => self.acc.add(&Eff { errs, ..Eff::default() }.normal(), &origin),
+            Ty::Errs(errs, err_vars) => {
+                self.acc.add(&Eff { errs, err_vars, fiber: true, ..Eff::default() }, &origin);
+            }
             Ty::Bad | Ty::Never => self.acc.fiber = self.acc.fiber.take().or(Some(origin)),
             other => {
                 let d = Diag::new(value.span, format!("`fail` needs an error, found `{}`", self.world.show(&other)));
@@ -826,7 +850,7 @@ impl Checker<'_> {
         } else if left.errs.remove(&id).is_none() && left.err_vars.is_empty() {
             self.error(name.span, format!("`{}` can't happen here, so this `catch` does nothing", name.s));
         }
-        Ty::Errs(Set::from([id]))
+        Ty::Errs(Set::from([id]), Set::new())
     }
 
     /// Take every remaining error out of `left`, and return their union.
@@ -834,21 +858,13 @@ impl Checker<'_> {
         if !last {
             self.error(arm.span, "`_` catches everything, so it must come last");
         }
-        if let Some(v) = left.err_vars.keys().next() {
-            let msg = format!(
-                "`catch _` can't be used here, because the errors in `{}` aren't known",
-                self.world.param_names[*v as usize]
-            );
-            self.error(arm.span, msg);
-            left.err_vars.clear();
-            return Ty::Bad;
-        }
         let all: Set = std::mem::take(&mut left.errs).into_keys().collect();
-        if all.is_empty() {
+        let vars: Set = std::mem::take(&mut left.err_vars).into_keys().collect();
+        if all.is_empty() && vars.is_empty() {
             self.error(arm.span, "nothing can fail here, so this `catch` does nothing");
             return Ty::Bad;
         }
-        Ty::Errs(all)
+        Ty::Errs(all, vars)
     }
 
     // Functions ----------------------------------------------------------------------------
@@ -1100,18 +1116,27 @@ impl Checker<'_> {
         let params: Vec<Ty> = f.params.iter().skip(skip).cloned().collect();
         let param = |i: usize| params.get(i).or(f.variadic.as_ref());
 
-        // Short functions go last, so the other arguments settle their types.
-        let is_fn = |a: &Expr| matches!(unwrap_parens(a).kind, ExprKind::Fn(_));
+        // Short functions go last, so the other arguments settle their types. The
+        // very last take errors, which come from what the others can do.
+        let phase = |i: usize, a: &Expr| match (&unwrap_parens(a).kind, param(i)) {
+            (ExprKind::Fn(_), Some(p)) if takes_errors(p) => 2,
+            (ExprKind::Fn(_), _) => 1,
+            _ => 0,
+        };
+        let mut fitted: Vec<(&Expr, Ty, Ty)> = Vec::new();
         let mut given = args.len();
-        for functions in [false, true] {
-            for (i, arg) in args.iter().enumerate().filter(|(_, a)| is_fn(a) == functions) {
+        for now in 0..3 {
+            for (i, arg) in args.iter().enumerate().filter(|(i, a)| phase(*i, a) == now) {
                 let Some(p) = param(i) else {
                     self.check_multi(arg, None);
                     continue;
                 };
                 let spreads = i + 1 == args.len() && matches!(arg.kind, ExprKind::Call(..) | ExprKind::Method(..));
                 if !spreads {
-                    self.expect(arg, p);
+                    let got = self.check(arg, Some(p));
+                    if self.fit(arg, &got, p) {
+                        fitted.push((arg, got, p.clone()));
+                    }
                     continue;
                 }
                 let got = self.check_multi(arg, Some(p));
@@ -1130,6 +1155,11 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+
+        // Later arguments can add errors that an earlier one doesn't accept.
+        for (arg, got, p) in fitted.iter().filter(|(_, _, p)| takes_errors(p)) {
+            self.fit(arg, got, p);
         }
 
         if args.len() > params.len() && f.variadic.is_none() {

@@ -25,8 +25,8 @@ pub enum Ty {
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
-    /// A union of one or more errors.
-    Errs(Set),
+    /// A union of one or more errors, then of error parameters such as `!e`.
+    Errs(Set, Set),
     /// An implementation of a service.
     Svc(u32),
     Fn(Rc<FnTy>),
@@ -212,7 +212,7 @@ impl World {
                 let args: Vec<String> = args.iter().map(|a| self.show(a)).collect();
                 format!("{name}<{}>", args.join(", "))
             }
-            Ty::Errs(set) => self.list(set, &self.errors, &Set::new(), " | "),
+            Ty::Errs(set, vars) => self.list(set, &self.errors, vars, " | "),
             Ty::Svc(id) => self.services[*id as usize].name.clone(),
             Ty::Var(id) => self.param_names[*id as usize].clone(),
             Ty::Fn(f) => self.show_fn(f),
@@ -227,7 +227,7 @@ impl World {
         let s = self.show(t);
         match t {
             Ty::Fn(_) | Ty::Layer(_) => format!("({s})"),
-            Ty::Errs(set) if set.len() > 1 => format!("({s})"),
+            Ty::Errs(set, vars) if set.len() + vars.len() > 1 => format!("({s})"),
             _ => s,
         }
     }
@@ -316,6 +316,14 @@ pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff
             rets: f.rets.iter().map(|r| map_ty(r, leaf, eff)).collect(),
             eff: eff(&f.eff),
         })),
+        Ty::Errs(errs, vars) if !vars.is_empty() => {
+            let e = eff(&Eff { errs: errs.clone(), err_vars: vars.clone(), ..Eff::default() });
+            if e.errs.is_empty() && e.err_vars.is_empty() {
+                Ty::Never
+            } else {
+                Ty::Errs(e.errs, e.err_vars)
+            }
+        }
         Ty::Layer(l) => Ty::Layer(Rc::new(LayerTy { gives: l.gives.clone(), eff: eff(&l.eff) })),
         other => other.clone(),
     }

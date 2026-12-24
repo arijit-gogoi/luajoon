@@ -44,6 +44,24 @@ The spec leaves these open. Each can still change.
 - **`release` can't fail.** It can use services, and gets the ones that were
   provided when the resource was acquired.
 
+- **`start(body)`** runs `body` next to its caller and returns a function that
+  waits for the result. The errors are in that function's type, so they show up
+  where the program waits. It needs `Scope`, so a task never outlives its scope:
+  the end of the scope stops it. There is no task type, since records can't have
+  error parameters.
+- A task that fails before anything waits for it stays silent until then, as a
+  fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
+- **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
+
+## Errors that aren't known by name
+
+- `catch _ err` also works where the errors include a parameter such as `!e`,
+  which the spec rejects (effect rule 7). `err` then has the type `e`, or
+  `Busy | e` with other errors. It can be passed on or given to `fail`, but has
+  no fields.
+- `e` can be written as a type, as in `again: fn(e): boolean`. The errors are
+  still worked out from what the callbacks can fail with, never from such a type.
+
 ## Real I/O
 
 - Programs run on libuv when the `luv` module is installed, and in plain Lua
@@ -108,9 +126,7 @@ end
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
 - Only locals are narrowed, so `e.name and f(e.name)` needs a copy or a helper.
-- `catch _` can't be used around a function parameter with unknown errors, so a
-  program can't write a general `retry`.
 - There are no string literal types. A status such as "ok" is a plain `string`.
-- Programs can't start a task and wait for it later: `all` and `forEach` are the
-  only ways to run things together.
+- Something started in an outer scope can outlive a `provide` it was started in,
+  and use a service whose layer has already been released.
 - The parser stops at the first syntax error in each file.

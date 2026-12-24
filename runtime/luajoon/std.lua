@@ -27,6 +27,22 @@ function std.timeout(ms, body)
   return run(gen(body):timeoutFail(ms, function() return { _tag = "luajoon.std/Timeout" } end))
 end
 
+function std.retry(times, body, delay)
+  local function try(attempt)
+    return gen(body):catchAll(function(err)
+      if attempt > times then return Effect.fail(err) end
+      if not delay then return try(attempt + 1) end
+      return Effect.sleep(delay(attempt)):flatMap(function() return try(attempt + 1) end)
+    end)
+  end
+  return run(try(1))
+end
+
+function std.start(body)
+  local fiber = run(gen(body):forkScoped())
+  return function() return run(fiber:join()) end
+end
+
 function std.scoped(body) return run(gen(body):scoped()) end
 
 function std.acquireRelease(acquire, release)

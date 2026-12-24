@@ -1,0 +1,100 @@
+import { retry, scoped, sleep, start, timeout, Scope, Timeout } from "luajoon.std"
+
+error Busy { try: number }
+error Broken {}
+service Log line: fn(text: string) end
+
+fn failing(times: number): fn(): string ! Busy uses Log
+  local tries = 0
+  return fn()
+    tries = tries + 1
+    Log.line("try " .. tries)
+    if tries <= times then fail Busy { try = tries } end
+    return "done"
+  end
+end
+
+-- A retry written in LuaJoon: `e` stands for whatever `body` can fail with.
+fn retryIf<T, !e, uses r>(times: number, again: fn(e): boolean, body: fn(): T ! e uses r): T ! e uses r & Fiber
+  fn failed(err: e): T ! e uses r & Fiber
+    if times > 0 and again(err) then return retryIf(times - 1, again, body) end
+    fail err
+  end
+  return body() catch _ err => failed(err)
+end
+
+-- `catch` by name first, then the rest.
+fn quietly<!e>(body: fn() ! Busy | e): string uses Fiber
+  body() catch { Busy b => print("busy " .. b.try), _ => print("other") }
+  return "ok"
+end
+
+fn job(name: string, ms: number): string uses Log
+  Log.line("start " .. name)
+  sleep(ms)
+  Log.line("end " .. name)
+  return name
+end
+
+fn together(): string uses Log
+  return scoped(fn()
+    local a = start(fn() => job("a", 8))
+    local b = start(fn() => job("b", 2))
+    Log.line("both started")
+    -- `c` waits for `b` only.
+    local c = start(fn() => job("after " .. b(), 1))
+    return a() .. ", " .. c() .. ", " .. a()
+  end)
+end
+
+fn failsLater(): string ! Broken uses Fiber
+  return scoped(fn()
+    local wait = start(fn(): string ! Broken
+      sleep(1)
+      fail Broken {}
+    end)
+    sleep(3)
+    return wait()
+  end)
+end
+
+fn main()
+  provide Log = { line = print } in
+    print(retry(2, failing(2)) catch Busy => "gave up")
+    --> try 1
+    --> try 2
+    --> try 3
+    --> done
+    print(retry(1, failing(9), fn(attempt) => attempt * 2) catch Busy e => "gave up after " .. e.try)
+    --> try 1
+    --> try 2
+    --> gave up after 2
+    -- The type of `e` is worked out from the function that can fail.
+    print(retryIf(5, fn(e) => e.try < 2, failing(9)) catch Busy e => "stopped at " .. e.try)
+    --> try 1
+    --> try 2
+    --> stopped at 2
+    print(together())
+    --> both started
+    --> start a
+    --> start b
+    --> end b
+    --> start after b
+    --> end after b
+    --> end a
+    --> a, after b, a
+    scoped(fn()
+      start(fn() => job("long", 500))
+      sleep(2)
+    end)
+    --> start long
+    print("stopped") --> stopped
+  end
+  print(failsLater() catch Broken => "broken") --> broken
+  print(quietly(fn() fail Busy { try = 7 } end))
+  --> busy 7
+  --> ok
+  print(quietly(fn() fail Broken {} end))
+  --> other
+  --> ok
+end

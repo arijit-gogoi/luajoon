@@ -63,7 +63,17 @@ fn useless(): nil
 end
 
 fn catchUnknown<!e>(f: fn() ! e): nil uses Fiber
-  f() catch _ => nil --! `catch _` can't be used here
+  f() catch _ err => fail err --! can fail with the errors in `e`
+  f() catch _ err => print(err.id) --! which errors `e` stands for isn't known here
+end
+
+-- An error parameter as a type: `accept` must take everything `f` can fail with.
+fn unless<!e>(accept: fn(e): boolean, f: fn() ! e) ! e uses Fiber
+  f() catch _ err => (accept(err) and nil or fail err)
+end
+fn onlyTimeout(e: Timeout): boolean return true end
+fn mismatched(): nil ! NotFound | Timeout
+  unless(onlyTimeout, fn() fail NotFound { id = "" } end) --! expected `fn(NotFound): boolean`, found `fn(Timeout): boolean`
 end
 
 -- Catching by name leaves the variable alone, so its errors are still listed.

@@ -152,7 +152,7 @@ impl Checker<'_> {
                 let mut out = Ty::Never;
                 for part in all {
                     let ty = self.resolve(part);
-                    let allowed = matches!(ty, Ty::Nil | Ty::Errs(_) | Ty::Bad);
+                    let allowed = matches!(ty, Ty::Nil | Ty::Errs(..) | Ty::Bad);
                     let first = out == Ty::Never || matches!(out, Ty::Nil);
                     match self.join(&out, &ty) {
                         Some(j) if allowed || first => out = j,
@@ -216,6 +216,11 @@ impl Checker<'_> {
             ok
         };
         if let Some(g) = self.find_generic(&name.s).cloned() {
+            // The errors a function can fail with are also values.
+            if g.kind == GenericKind::Errors {
+                count(self, 0);
+                return Ty::Errs(Set::new(), Set::from([g.id]));
+            }
             if g.kind != GenericKind::Type {
                 self.error(name.span, format!("`{}` stands for {}, not a type", name.s, kind_name(g.kind)));
                 return Ty::Bad;
@@ -245,7 +250,7 @@ impl Checker<'_> {
             }
             Some(TypeDef::Error(id)) => {
                 count(self, 0);
-                Ty::Errs(Set::from([id]))
+                Ty::Errs(Set::from([id]), Set::new())
             }
             Some(TypeDef::Service(id)) => {
                 count(self, 0);
@@ -292,7 +297,7 @@ impl Checker<'_> {
                 Some(TypeDef::Error(id)) => {
                     eff.errs.insert(id);
                 }
-                Some(TypeDef::Alias(_, Ty::Errs(set))) => eff.errs.extend(set),
+                Some(TypeDef::Alias(_, Ty::Errs(set, _))) => eff.errs.extend(set),
                 Some(TypeDef::Alias(_, Ty::Bad)) => {}
                 Some(_) => self.error(name.span, format!("`{}` isn't an error", name.s)),
                 None => self.error(name.span, format!("there is no error `{}`", name.s)),

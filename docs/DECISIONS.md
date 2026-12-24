@@ -208,6 +208,27 @@ They are written here because OpenResty has no HTTP client of its own.
 - It is written in Lua instead of using `cjson`, so that results are the same
   everywhere.
 
+## Derive
+
+```
+record Note derives Json, Row { id: number, title: string, about: string? }
+
+Note.fromJson(text)      -- fails JsonError; `listFromJson` reads a list of them
+Note.toJson(note)
+Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
+```
+
+- The compiler checks that every field can be converted. A record inside must
+  derive `Json` as well.
+- Reading checks everything and says what is wrong and where, as in
+  "`next.tags.a` must be a number, but is a string". Fields that the record
+  doesn't have are ignored, and an optional one may be missing or null.
+- `toJson` knows the types, so an empty map is written as `{}`.
+- The compiler emits a description of the fields, and `derive.lua` does the work.
+  This keeps the output small. The record's name becomes a value that exists at
+  runtime, and importing it imports that value.
+- Records with type parameters can't derive anything.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

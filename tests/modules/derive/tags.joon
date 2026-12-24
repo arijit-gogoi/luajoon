@@ -1,0 +1,2 @@
+record Tag derives Json { name: string }
+type Tags = Tag[]

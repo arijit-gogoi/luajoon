@@ -1,0 +1,59 @@
+-- What records derive.
+
+import { JsonError } from "luajoon.json"
+import { SqliteError } from "luajoon.sqlite"
+
+record Note derives Json, Row { id: number, title: string, done: boolean, about: string? }
+
+record Person derives Json { name: string, extra: unknown }
+
+-- A tree: it contains itself, and what is declared later.
+record Book derives Json {
+  title: string,
+  authors: Person[],
+  tags: {[string]: number},
+  parts: Book[],
+  next: Book?,
+  grid: number[][],
+}
+
+fn read(text: string): string requires Fiber
+  return Book.toJson(Book.fromJson(text)) catch JsonError e => e.message
+end
+
+fn note(text: string): string requires Fiber
+  return Note.toJson(Note.fromJson(text)) catch JsonError e => e.message
+end
+
+fn main()
+  print(note('{"id":1,"title":"é \\"x\\"","done":false,"more":[1]}')) --> {"id":1,"title":"é \"x\"","done":false}
+  print(note('{"id":1,"title":"a","done":true,"about":null}')) --> {"id":1,"title":"a","done":true}
+  print(note('{"id":1,"title":"a","done":true,"about":"b"}')) --> {"id":1,"title":"a","done":true,"about":"b"}
+  print(note('{"id":"1","title":"a","done":true}')) --> `id` must be a number, but is a string
+  print(note('{"id":1,"done":true}')) --> `title` is missing
+  print(note('{"id":1,"title":"a","done":true,"about":5}')) --> `about` must be a string, but is a number
+  print(note('[1]')) --> this must be an object, but is a list
+  print(note('null')) --> this must be an object, but is null
+  print(note('{"id"')) --> expected `:` at character 6
+
+  local book = '{"title":"A","authors":[{"name":"B","extra":[null,{"x":1}]},{"name":"C"}],"tags":{},"parts":[],"next":{"title":"D","authors":[],"tags":{"a":1,"b":2},"parts":[],"grid":[]},"grid":[[1,2],[]]}'
+  print(read(book) == book) --> true
+  print(read((book:gsub('"C"', "3")))) --> `authors[2].name` must be a string, but is a number
+  print(read((book:gsub('"a":1', '"a":"1"')))) --> `next.tags.a` must be a number, but is a string
+  print(read((book:gsub("1,2", "1,null")))) --> `grid[1][2]` must be a number, but is null
+
+  local list = Note.listFromJson('[{"id":1,"title":"a","done":true},{"id":2,"title":"b","done":false}]') catch JsonError => {}
+  print(#list) --> 2
+  Note.listFromJson("{\"a\":1}") catch JsonError e => print(e.message) --> this must be a list, but is an object
+
+  local convert = Note.toJson
+  print(convert({ id = 1.5, title = "", done = true })) --> {"id":1.5,"title":"","done":true}
+
+  local row: {[string]: unknown} = { id = 1, title = "a", done = 0, other = "x" }
+  print(Note.toJson(Note.fromRow(row))) --> {"id":1,"title":"a","done":false}
+    catch SqliteError => nil
+  row.done = "yes"
+  Note.fromRow(row) catch SqliteError e => print(e.message) --> `done` must be a boolean, but is a string
+  row.title = nil
+  Note.fromRow(row) catch SqliteError e => print(e.message) --> the row has no `title`, or it is null
+end

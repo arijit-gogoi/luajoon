@@ -2,12 +2,13 @@
 -- directly.
 
 import { BadRequest, Link, Links, NotFound, Taken, Unavailable, Web } from "links"
-import { asMap, asString, decode, JsonError } from "luajoon.json"
+import { JsonError } from "luajoon.json"
 import { json, Request, Response, text } from "luajoon.openresty"
 import { forEach, timeout, Timeout } from "luajoon.std"
 
 record Status { code: string, status: string }
 record Problem { error: string }
+record NewLink derives Json { url: string, code: string? }
 
 -- Codes are made from the address, so adding it again gives the same one.
 export fn codeFor(url: string): string
@@ -26,13 +27,12 @@ export fn codeFor(url: string): string
 end
 
 fn create(req: Request): Response fails BadRequest | Taken | Unavailable requires Links & Fiber
-  local value = decode(req.body) catch JsonError e => fail BadRequest { message = e.message }
-  local body = asMap(value) or fail BadRequest { message = "expected an object" }
-  local url = asString(body.url) or fail BadRequest { message = "`url` must be a text" }
+  local new = NewLink.fromJson(req.body) catch JsonError e => fail BadRequest { message = e.message }
+  local url = new.url
   if not url:match("^https?://[%w.-]+[^%s%c]*$") then
     fail BadRequest { message = "`url` must be an http or https address" }
   end
-  local code = asString(body.code) or codeFor(url)
+  local code = new.code or codeFor(url)
   if not code:match("^[%w-]+$") then
     fail BadRequest { message = "`code` can have only letters, digits and dashes" }
   end

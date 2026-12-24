@@ -171,6 +171,17 @@ impl Emitter<'_> {
             self.put(&format!("local {} = {}", names.join(", "), values.join(", ")));
             names.iter().for_each(|n| self.local(n, imp.from_span));
         }
+        if !self.notes.derived.is_empty() {
+            let names: Vec<&str> = self.notes.derived.iter().map(|(n, _)| n.as_str()).collect();
+            let tables = vec!["{}"; names.len()];
+            self.put(&format!("; local {} = {}", names.join(", "), tables.join(", ")));
+            names.iter().for_each(|n| self.local(n, start));
+            for (name, fields) in &self.notes.derived {
+                self.put("; ");
+                self.runtime("derive");
+                self.put(&format!("{name}, {fields})"));
+            }
+        }
         if !self.notes.forward.is_empty() {
             let names: Vec<&str> = self.notes.forward.iter().map(String::as_str).collect();
             self.put(&format!("; local {}", names.join(", ")));
@@ -184,7 +195,7 @@ impl Emitter<'_> {
             self.runtime("main");
             self.put("main)");
         }
-        let mut exports = Vec::new();
+        let mut exports: Vec<String> = self.notes.derived.iter().map(|(n, _)| n.clone()).collect();
         for top in ast.stats.iter().filter(|t| t.exported) {
             match &top.stat.kind {
                 StatKind::Fn(def) => exports.extend(def.name.iter().map(|n| n.s.clone())),

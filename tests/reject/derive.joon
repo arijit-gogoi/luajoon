@@ -1,0 +1,25 @@
+-- What can't be derived.
+
+import { JsonError } from "luajoon.json"
+
+error Lost {}
+record Plain { id: number }
+record Box<T> derives Json { value: T } --! a record with type parameters can't derive anything yet
+record Bad derives Json, Xml { --! `Xml` can't be derived, only `Json` and `Row`
+  id: number,
+  run: fn(): string, --! JSON has nothing like `fn(): string`
+  plain: Plain, --! `Plain` must derive it too
+  lost: Lost?, --! JSON has nothing like `Lost`
+  byId: {[number]: string}, --! in JSON, names are text
+}
+record Row1 derives Row, Row { tags: string[] } --! `Row` is derived twice --! a column holds text, a number or a boolean, not `string[]`
+record Good derives Json { id: number }
+
+fn use(): string
+  local a = Plain.toJson(1) --! `Plain` has no `toJson`
+  local b = Good.fromRow({}) --! `Good` has no `fromRow`
+  local c = Good.other --! the type `Good` has no `other`
+  local d = Plain.other --! `Plain` is a type; to make one, write `Plain { ... }`
+  Good.toJson({ id = "1" }) --! expected `number`, found `string`
+  return Good.toJson(Good.fromJson("")) --! can fail with `JsonError`
+end

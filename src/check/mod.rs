@@ -6,6 +6,7 @@
 //! the [`Notes`] for the emitter are taken.
 
 mod decls;
+mod derive;
 mod expr;
 mod facts;
 mod graph;
@@ -73,6 +74,8 @@ pub struct Notes {
     pub forward: BTreeSet<String>,
     /// Imported names that exist at runtime.
     pub value_imports: HashSet<String>,
+    /// Records with derived members, and the Lua that describes their fields.
+    pub derived: Vec<(String, String)>,
     pub has_main: bool,
 }
 
@@ -245,6 +248,9 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
         let mut c = Checker::new(world, modules, &ext.module);
         c.imports(&ast.imports);
         c.declare_types(&ext.types);
+        for d in ext.types.iter().flat_map(|t| &t.derives) {
+            c.error(d.span, "only records in LuaJoon code can derive something");
+        }
         let mut info = ModuleInfo { types: c.own_types(&ext.types), ..ModuleInfo::default() };
         info.places = names_of(&ext.types).chain(ext.members.iter().map(|(n, _)| (n.s.clone(), n.span))).collect();
         for (name, ty) in &ext.members {
@@ -404,6 +410,11 @@ impl<'a> Checker<'a> {
                 if let Some(t) = value {
                     self.add_var(n, t.clone(), VarKind::Import, None);
                     self.notes.value_imports.insert(n.s.clone());
+                }
+                if let Some(TypeDef::Record(id)) = ty {
+                    if !self.world.records[*id as usize].derives.is_empty() {
+                        self.notes.value_imports.insert(n.s.clone());
+                    }
                 }
                 if let Some(t) = ty {
                     self.types.insert(n.s.clone(), t.clone());

@@ -125,6 +125,21 @@ stdin and stdout. Set it up in your editor as the server for `.joon` files. It
 shows errors as you type, types and comments on hover, definitions, completions
 and an outline.
 
+## JSON
+
+A record can derive its conversions. Reading checks every field, and says what is
+wrong and where:
+
+```
+import { JsonError } from "luajoon.json"
+
+record Note derives Json { id: number, title: string, tags: string[] }
+
+fn titleOf(text: string): string fails JsonError
+  return Note.fromJson(text).title
+end
+```
+
 ## A bigger example
 
 [examples/tasks](examples/tasks) is a small task runner, like `make`. It runs

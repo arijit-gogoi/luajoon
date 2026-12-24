@@ -48,6 +48,9 @@ function rt.provideAll(order, entries, body)
   return run(gen(body):provide(rt.layers(order, entries)))
 end
 
+---Add what a record derives; see derive.lua.
+function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
+
 local function newScheduler()
   if pcall(require, "luv") then return require("luajoon.scheduler.luv").default() end
   return require("luajoon.scheduler.blocking").new()

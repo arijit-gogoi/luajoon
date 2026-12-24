@@ -49,7 +49,7 @@ fn main()
 
     print(send("POST", "/links", '{"url":"https://other.org","code":"lua"}')) --> 409 {"error":"`lua` is taken"}
     print(send("POST", "/links", '{"url":"https://other.org","code":"check"}')) --> 409 {"error":"`check` is taken"}
-    print(send("POST", "/links", '{"url":5}')) --> 400 {"error":"`url` must be a text"}
+    print(send("POST", "/links", '{"url":5}')) --> 400 {"error":"`url` must be a string, but is a number"}
     print(send("POST", "/links", '{"url"}')) --> 400 {"error":"expected `:` at character 7"}
     print(send("GET", "/nope", "")) --> 404 {"error":"there is no link `nope`"}
     print(send("DELETE", "/lua", "")) --> 404 {"error":"there is no DELETE /lua"}

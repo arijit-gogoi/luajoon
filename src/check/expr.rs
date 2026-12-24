@@ -282,7 +282,11 @@ impl Checker<'_> {
             }
             Some(_) => None,
             None => {
-                let Some(TypeDef::Service(id)) = self.find_type(n) else { return None };
+                let id = match self.find_type(n) {
+                    Some(TypeDef::Service(id)) => id,
+                    Some(TypeDef::Record(id)) => return self.derived_member(id, base, name),
+                    _ => return None,
+                };
                 self.find_type_at(&Name { s: n.clone(), span: base.span });
                 let decl = &self.world.services[id as usize];
                 self.notes.services.insert(base.id, decl.tag());

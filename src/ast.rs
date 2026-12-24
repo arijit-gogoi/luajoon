@@ -188,6 +188,8 @@ impl Given {
 pub struct TypeDecl {
     pub name: Name,
     pub generics: Vec<GenericName>,
+    /// `record Note derives Json, Row { ... }`
+    pub derives: Vec<Name>,
     pub kind: TypeDeclKind,
 }
 

@@ -30,6 +30,8 @@ impl Checker<'_> {
                 name: name.s.clone(),
                 generics: self.make_generics(&d.generics),
                 fields: Vec::new(),
+                derives: self.derives(d),
+                statics: Vec::new(),
                 places: match &d.kind {
                     TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {
                         f.iter().map(|(n, _)| (n.s.clone(), n.span)).collect()
@@ -89,6 +91,9 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
+        }
+        for d in decls.iter().filter(|d| !d.derives.is_empty()) {
+            self.derive(d);
         }
     }
 

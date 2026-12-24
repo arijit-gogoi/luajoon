@@ -275,6 +275,11 @@ impl Parser {
         self.bump();
         let name = self.name("a name")?;
         let generics = if word == "record" || word == "type" { self.generics()? } else { Vec::new() };
+        let mut derives = Vec::new();
+        if word == "record" && self.is_word("derives") {
+            self.bump();
+            derives = self.names(",", "`Json` or `Row`")?;
+        }
         let kind = match word.as_str() {
             "record" => TypeDeclKind::Record(self.fields()?),
             "error" => TypeDeclKind::Error(self.fields()?),
@@ -294,7 +299,7 @@ impl Parser {
                 TypeDeclKind::Service(members)
             }
         };
-        Ok(Some(TypeDecl { name, generics, kind }))
+        Ok(Some(TypeDecl { name, generics, derives, kind }))
     }
 
     fn fields(&mut self) -> Res<Vec<(Name, Type)>> {

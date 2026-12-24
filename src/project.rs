@@ -19,6 +19,7 @@ const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
+    ("luajoon/derive.lua", include_str!("../runtime/luajoon/derive.lua")),
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
     ("luajoon/exit.lua", include_str!("../runtime/luajoon/exit.lua")),
     ("luajoon/fiber.lua", include_str!("../runtime/luajoon/fiber.lua")),

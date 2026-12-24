@@ -142,6 +142,11 @@ pub struct Decl {
     pub name: String,
     pub generics: Vec<Generic>,
     pub fields: Vec<(String, Ty)>,
+    /// What the compiler writes for it, such as `Json`.
+    pub derives: Vec<&'static str>,
+    /// Members of the name itself, such as `Note.fromJson`. If there are any, the
+    /// name is also a value when the program runs.
+    pub statics: Vec<(String, Ty)>,
     /// Where each field is.
     pub places: HashMap<String, Span>,
 }

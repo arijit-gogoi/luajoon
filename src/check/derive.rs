@@ -10,11 +10,11 @@ use crate::diag::Diag;
 use crate::emit::lua_string;
 use crate::types::*;
 
-const KINDS: [&str; 2] = ["Json", "Row"];
+pub(super) const KINDS: [&str; 2] = ["Json", "Row"];
 
 /// Members by what derives them, for a hint when it is missing.
-const MEMBERS: [(&str, &str); 4] =
-    [("fromJson", "Json"), ("listFromJson", "Json"), ("toJson", "Json"), ("fromRow", "Row")];
+const MEMBERS: [(&str, &str); 5] =
+    [("fromJson", "Json"), ("listFromJson", "Json"), ("toJson", "Json"), ("problems", "Json"), ("fromRow", "Row")];
 
 fn function(param: Ty, ret: Ty, error: Option<u32>) -> Ty {
     let eff = Eff { errs: error.into_iter().collect(), ..Eff::default() }.normal();
@@ -69,9 +69,7 @@ impl Checker<'_> {
     pub(super) fn derive_with(&mut self, d: &TypeDecl) {
         let Some(TypeDef::Record(id)) = self.types.get(&d.name.s).cloned() else { return };
         let decl = self.world.records[id as usize].clone();
-        let mut own = false;
         for name in d.derives.iter().filter(|n| !KINDS.contains(&n.s.as_str()) && decl.derives(&n.s)) {
-            own = true;
             let var = self.find_var(&name.s).expect("found before");
             self.mark_var(name, var);
             let given = match self.vars[var].ty.clone() {
@@ -100,16 +98,18 @@ impl Checker<'_> {
                 .options
                 .iter()
                 .map(|(field, all)| {
-                    let all: Vec<String> = all.iter().map(|(n, v)| format!("[\"{}\"] = {v}", n.s)).collect();
+                    let all: Vec<String> = all
+                        .iter()
+                        .filter_map(|(n, v)| match v {
+                            OptionValue::Literal(v) => Some(format!("[\"{}\"] = {v}", n.s)),
+                            OptionValue::Name(_) => None,
+                        })
+                        .collect();
                     format!("[\"{}\"] = {{ {} }}", field.s, all.join(", "))
                 })
                 .collect();
             let args = format!("\"{}\", \"{}\", {{ {} }}", decl.tag(), name.s, options.join(", "));
             self.notes.with.push((decl.name.clone(), name.s.clone(), args));
-        }
-        if let (false, Some((name, _))) = (own, d.options.first()) {
-            let d = Diag::new(name.span, "`Json` and `Row` have no options");
-            self.report(d.note("options are for functions of your own that a record derives"));
         }
     }
 
@@ -141,6 +141,7 @@ impl Checker<'_> {
                 self.report(Diag::new(at.span, msg).note(why));
             }
         }
+        self.rules(d, id);
         let rec = Ty::Rec(id, Vec::new());
         let mut statics = Vec::new();
         if decl.derives("Json") {
@@ -149,11 +150,14 @@ impl Checker<'_> {
         if decl.derives("Row") {
             let error = self.library_error("luajoon.sqlite", "SqliteError");
             let row = Ty::Map(Rc::new(Ty::Str), Rc::new(Ty::Unknown));
-            statics.push(("fromRow".to_string(), function(row, rec, error)));
+            statics.push(("fromRow".to_string(), function(row, rec.clone(), error)));
+        }
+        if decl.derives("Json") || decl.derives("Row") {
+            statics.extend(self.problems_member(&rec));
         }
         self.world.records[id as usize].statics = statics;
         if !decl.derives.is_empty() {
-            let fields: Vec<String> = decl.fields.iter().map(|(n, t)| self.describe_field(d, n, t)).collect();
+            let fields: Vec<String> = decl.fields.iter().map(|(n, t)| self.describe_field(d, id, n, t)).collect();
             self.notes.made.push((decl.name, "derive", format!("{{ {} }}", fields.join(", "))));
         }
     }
@@ -165,6 +169,12 @@ impl Checker<'_> {
             ("listFromJson".to_string(), function(Ty::Str, t.clone().array(), error)),
             ("toJson".to_string(), function(t.clone(), Ty::Str, None)),
         ]
+    }
+
+    /// `Note.problems(note)` lists what a record made by the program gets wrong.
+    fn problems_member(&self, t: &Ty) -> Option<(String, Ty)> {
+        let Some(TypeDef::Record(id)) = self.modules.get("luajoon.json")?.types.get("Problem") else { return None };
+        Some(("problems".to_string(), function(t.clone(), Ty::Rec(*id, Vec::new()).array(), None)))
     }
 
     /// `type Link derives Json = Page | Video`.
@@ -187,7 +197,8 @@ impl Checker<'_> {
         if let Err(why) = self.convertible(&t, "Json") {
             self.report(Diag::new(d.derives[0].span, format!("`{name}` can't derive `Json`")).note(why));
         }
-        let members = self.json_members(&t);
+        let mut members = self.json_members(&t);
+        members.extend(self.problems_member(&t));
         self.world.unions.insert((self.module.clone(), name.clone()), members);
         self.notes.made.push((name.clone(), "deriveUnion", self.describe_type(&t)));
     }
@@ -243,10 +254,12 @@ impl Checker<'_> {
         }
     }
 
-    fn describe_field(&self, d: &TypeDecl, name: &str, t: &Ty) -> String {
+    fn describe_field(&self, d: &TypeDecl, record: u32, name: &str, t: &Ty) -> String {
         let renamed = d.renamed.iter().find(|(n, _)| n.s == name);
         let outside = renamed.map_or(String::new(), |(_, s)| format!(", {}", lua_string(s)));
-        format!("{{ \"{name}\", {}{outside} }}", self.describe_type(t))
+        let rules = self.world.rules.get(&(record, name.to_string())).filter(|r| !r.lua.is_empty());
+        let rules = rules.map_or(String::new(), |r| format!(", rules = {{ {} }}", r.lua));
+        format!("{{ \"{name}\", {}{outside}{rules} }}", self.describe_type(t))
     }
 
     /// A type as `runtime/luajoon/derive.lua` reads it.

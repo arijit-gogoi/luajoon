@@ -58,6 +58,9 @@ export fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
         if wrong then
           problems[field.name] = wrong
           bad = true
+        elseif field.kind == "number" and field.problem(tonumber(text or "")) then
+          problems[field.name] = field.problem(tonumber(text or "")) or ""
+          bad = true
         elseif field.kind == "number" then
           values[field.name] = tonumber(text or "")
         elseif field.kind == "boolean" then

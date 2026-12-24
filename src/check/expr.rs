@@ -638,6 +638,7 @@ impl Checker<'_> {
                 let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
                 let name = decl.name.clone();
                 self.table_fields(e, &name, &fields, items);
+                self.rules_for(*id, items);
                 t.clone()
             }
             Some(t @ Ty::Svc(id)) => {

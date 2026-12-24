@@ -277,6 +277,19 @@ pub struct World {
     pub param_names: Vec<String>,
     /// Members of the name of a union, such as `Link.fromJson`, by its module and name.
     pub unions: HashMap<(String, String), Vec<(String, Ty)>>,
+    /// What `with { ... }` asks of a field, by its record.
+    pub rules: HashMap<(u32, String), Rules>,
+}
+
+/// The rules that the compiler knows by their values. A pattern, a format and a
+/// function are only tried when the program runs.
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub whole: bool,
+    /// All that were written, as a Lua table for `derive.lua`.
+    pub lua: String,
 }
 
 impl World {

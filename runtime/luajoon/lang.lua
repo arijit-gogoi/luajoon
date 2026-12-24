@@ -69,6 +69,9 @@ function rt.derive(record, fields) require("luajoon.derive").define(record, fiel
 ---The same for a union of records.
 function rt.deriveUnion(union, kind) require("luajoon.derive").union(union, kind) end
 
+---Let a function of the program check a field; see derive.lua.
+function rt.check(...) require("luajoon.derive").check(...) end
+
 ---Add what one of the program's functions gives a record; see derive.lua.
 function rt.deriveWith(...) require("luajoon.derive").with(...) end
 

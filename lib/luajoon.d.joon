@@ -1,6 +1,7 @@
 -- What comes with the LuaJoon runtime. The clients are in clients.d.joon.
 
 import { Html } from "luajoon.html"
+import { Problem } from "luajoon.json"
 
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
@@ -48,21 +49,6 @@ extern module "luajoon.fs"
   appendFile: fn(path: string, text: string) fails FsError
 end
 
-extern module "luajoon.json"
-  error JsonError { message: string }
-  -- A table without entries becomes `[]`. What JSON can't hold, such as a
-  -- function, is a defect.
-  encode: fn(value: unknown): string
-  -- `null` in an object is the same as leaving the name out.
-  decode: fn(text: string): unknown fails JsonError
-  -- These check what a decoded value is, and give nil if it is something else.
-  asString: fn(value: unknown): string?
-  asNumber: fn(value: unknown): number?
-  asBoolean: fn(value: unknown): boolean?
-  asList: fn(value: unknown): unknown[]?
-  asMap: fn(value: unknown): {[string]: unknown}?
-end
-
 -- What a record looks like to a function that gives it members, such as
 -- `fn Form<T>(shape: Shape<T>): Forms<T>`, used as `record Signup derives Form`.
 extern module "luajoon.derive"
@@ -86,6 +72,9 @@ extern module "luajoon.derive"
     -- The value after `with { ... }`, or nil. An option that nothing asks for is
     -- an error in the program.
     option: fn(name: string): unknown,
+    -- What is wrong with a value for this field, such as "must be at least 1, but is 0",
+    -- or nil. This checks the type and the rules, such as `with { min = 1 }`.
+    problem: fn(value: unknown): string?,
   }
   record Shape<T> {
     name: string,
@@ -94,7 +83,8 @@ extern module "luajoon.derive"
     -- Makes a record from the values of its fields, after checking them.
     make: fn(values: {[string]: unknown}): T fails ShapeError,
   }
-  error ShapeError { field: string, message: string }
+  -- The first problem, and all of them.
+  error ShapeError { field: string, message: string, problems: Problem[] }
   -- Stops the compiler, with this message at the field.
   error DeriveError { field: string?, message: string }
 end

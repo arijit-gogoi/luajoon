@@ -44,7 +44,7 @@ struct Parser<'a> {
 struct Body {
     fields: Vec<(Name, Type)>,
     renamed: Vec<(Name, String)>,
-    options: Vec<(Name, Vec<(Name, String)>)>,
+    options: Vec<(Name, Vec<(Name, OptionValue)>)>,
     read: Vec<Name>,
     methods: Vec<(Name, FnType)>,
 }
@@ -649,9 +649,9 @@ impl Parser<'_> {
     }
 
     /// `{ max = 80, label = "Title" }`
-    fn options(&mut self) -> Res<Vec<(Name, String)>> {
+    fn options(&mut self) -> Res<Vec<(Name, OptionValue)>> {
         let open = self.op("{")?;
-        let mut out: Vec<(Name, String)> = Vec::new();
+        let mut out: Vec<(Name, OptionValue)> = Vec::new();
         while !self.is_op("}") {
             let name = self.field_name()?;
             if out.iter().any(|(n, _)| n.s == name.s) {
@@ -660,10 +660,11 @@ impl Parser<'_> {
             self.op("=")?;
             let minus = if self.eat_op("-") { "-" } else { "" };
             let value = match self.tok().clone() {
-                Tok::Num(n) => format!("{minus}{n}"),
-                Tok::Str(s) if minus.is_empty() => s,
-                Tok::Kw(k @ ("true" | "false")) if minus.is_empty() => k.to_string(),
-                _ => return self.unexpected("a string, a number, `true` or `false`"),
+                Tok::Num(n) => OptionValue::Literal(format!("{minus}{n}")),
+                Tok::Str(s) if minus.is_empty() => OptionValue::Literal(s),
+                Tok::Kw(k @ ("true" | "false")) if minus.is_empty() => OptionValue::Literal(k.to_string()),
+                Tok::Name(s) if minus.is_empty() => OptionValue::Name(Name { s, span: self.span() }),
+                _ => return self.unexpected("a string, a number, `true`, `false` or the name of a function"),
             };
             self.bump();
             out.push((name, value));

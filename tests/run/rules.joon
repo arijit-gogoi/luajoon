@@ -1,0 +1,130 @@
+-- Rules on fields, and errors that name every mistake.
+
+import { JsonError, Problem } from "luajoon.json"
+import { SqliteError } from "luajoon.sqlite"
+
+record Signup derives Json, Row {
+  name: string with { min = 1, max = 5 },
+  age: number with { min = 0, max = 150, whole = true },
+  email: string? with { format = "email" },
+  code as "invite-code": string? with { pattern = "%u%d+", check = isCode },
+}
+
+record Order derives Json {
+  items: Item[] with { min = 1, max = 3 },
+  notes: {[string]: string} with { max = 1 },
+  by: Payer?,
+  total: number with { check = isEven },
+}
+record Item derives Json { price: number with { min = 0.5 } }
+
+record Card derives Json { kind: "card", digits: string with { pattern = "^%d%d%d%d$" } }
+record Cash derives Json { kind: "cash" }
+type Payer derives Json = Card | Cash
+
+record Web derives Json { url: string with { format = "url" } }
+record Mail derives Json { to: string with { format = "email" } }
+record Id derives Json { id: string with { format = "uuid" } }
+record Many derives Json { all: number[] }
+
+-- A check may say what is wrong.
+fn isCode(code: string): string?
+  if code == "A0" then return "has been used" end
+  return nil
+end
+
+fn isEven(n: number): boolean
+  return n % 2 == 0
+end
+
+fn show(problems: Problem[])
+  for _, p in ipairs(problems) do print(p.path .. ": " .. p.message) end
+end
+
+fn signup(text: string): string requires Fiber
+  return Signup.toJson(Signup.fromJson(text)) catch JsonError e => e.message
+end
+
+fn order(text: string)
+  Order.fromJson(text) catch JsonError e => show(e.problems)
+end
+
+fn fine(url: string): boolean requires Fiber
+  return #Web.fromJson(Web.toJson(Web { url = url })).url > 0 catch JsonError => false
+end
+
+fn mail(to: string): boolean
+  return #Mail.problems(Mail { to = to }) == 0
+end
+
+fn id(text: string): boolean
+  return #Id.problems(Id { id = text }) == 0
+end
+
+fn main()
+  print(signup('{"name":"Ann","age":31,"email":"a@b.example","invite-code":"B12"}'))
+  --> {"name":"Ann","age":31,"email":"a@b.example","invite-code":"B12"}
+  print(signup('{"name":"Zoë","age":0,"email":null}')) --> {"name":"Zoë","age":0}
+  print(signup('{"name":"","age":200,"email":"ann","invite-code":"b1"}'))
+  --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200; `email` must be an email address; `invite-code` must match the pattern "%u%d+"
+  print(signup('{"name":"Annabel","age":1.5,"invite-code":"A0"}'))
+  --> `name` must have at most 5 characters, but has 7; `age` must be a whole number, but is 1.5; `invite-code` has been used
+  -- A wrong type is reported once, and the pattern takes the whole text.
+  print(signup('{"age":"31","invite-code":"B1x"}'))
+  --> `name` is missing; `age` must be a number, but is a string; `invite-code` must match the pattern "%u%d+"
+  print(signup('{"name":"Ann","age":1e999}')) --> `age` must be at most 150, but is inf
+  print(signup("{")) --> expected a name in quotes at character 2
+
+  order('{"items":[{"price":1},{"price":0.2},{}],"notes":{"a":"1","b":2,"c":3},"by":{"kind":"card","digits":"12345"},"total":3}')
+  --> items[2].price: must be at least 0.5, but is 0.2
+  --> items[3].price: is missing
+  --> notes.b: must be a string, but is a number
+  --> notes.c: must be a string, but is a number
+  --> by.digits: must match the pattern "^%d%d%d%d$"
+  --> total: doesn't pass `isEven`
+  order('{"items":[],"notes":{"a":"1","b":"2"},"by":{"kind":"gold"},"total":"x"}')
+  --> items: must have at least 1 item, but has none
+  --> notes: must have at most 1 item, but has 2
+  --> by.kind: must be one of "card", "cash", but is "gold"
+  --> total: must be a number, but is a string
+  order("{") --> : expected a name in quotes at character 2
+
+  -- Data can be nothing but mistakes. The message stays short.
+  Many.fromJson('{"all":[' .. ("true,"):rep(5000) .. "true]}") catch JsonError e => print(#e.problems, select_end(e.message))
+  --> 100	but is a boolean; and more
+
+  -- What the program itself makes.
+  local zero = 0
+  local made = Signup { name = "Ann", age = zero - 1, code = "x" }
+  show(Signup.problems(made))
+  --> age: must be at least 0, but is -1
+  --> code: must match the pattern "%u%d+"
+  print(#Signup.problems(Signup { name = "Ann", age = 3 })) --> 0
+  print(#Payer.problems(Cash {})) --> 0
+
+  local row: {[string]: unknown} = { name = "Annabel", ["invite-code"] = "B1" }
+  Signup.fromRow(row) catch SqliteError e => print(e.message)
+  --> `name` must have at most 5 characters, but has 7; `age` is null, or not in the row
+
+  for _, url in ipairs({ "https://a.example/x?y=1#z", "HTTP://localhost:8080", "http://[::1]:80/", "https://user@bücher.example." }) do
+    print(fine(url)) --> true
+    --> true
+    --> true
+    --> true
+  end
+  for _, url in ipairs({ "javascript:alert(1)", "a.example", "https://", "https:///x", "http://a b", "http://-a.example", "http://a..b", "http://a:99999", "http://a/\"x" }) do
+    if fine(url) then print("allowed", url) end
+  end
+  for _, to in ipairs({ "a.b+c@d.example", "o'neil@x-y.example" }) do
+    if not mail(to) then print("refused", to) end
+  end
+  for _, to in ipairs({ "a", "a@b", "@b.example", "a@b..example", "a b@c.example", ".a@b.example", "a@b.example\n", "a@@b.example", "a@-b.example" }) do
+    if mail(to) then print("allowed", to) end
+  end
+  print(id("123e4567-e89b-12d3-a456-426614174000"), id("123e4567-e89b-12d3-a456-42661417400"), id("123e456-7e89b-12d3-a456-426614174000"))
+  --> true	false	false
+end
+
+fn select_end(text: string): string
+  return text:sub(-26)
+end

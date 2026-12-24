@@ -1,5 +1,6 @@
 -- What records get from `derives`. The compiler describes each field as
--- `{ name, type, nameOutside }`, the last only if it differs. A type is "string",
+-- `{ name, type, nameOutside, rules = { ... } }`, with the last two only if there are
+-- any. rules.lua explains the rules. A type is "string",
 -- "number", "boolean", "unknown", or a table with `optional`, `list`, `map` or
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
@@ -8,6 +9,7 @@
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local json = require("luajoon.json")
+local rules = require("luajoon.rules")
 
 local derive = {}
 
@@ -46,23 +48,70 @@ local function describe(value, wanted)
   return json.asList(value) and "a list" or "an object"
 end
 
----`texts` is set instead of `wanted` where only these are allowed.
-local function mismatch(value, path, wanted, texts)
-  local where = path == "" and "this" or "`" .. path .. "`"
-  wanted = wanted or oneOf(texts)
-  error({ problem = where .. " must be " .. wanted .. ", but is " .. describe(value, texts) }, 0)
+-- Finding problems ---------------------------------------------------------------
+
+-- Reading goes on after a mistake, so that whoever sent the data sees all of them.
+-- Every function here takes `found`, a list of `{ path, message }`, and adds to it.
+
+---Data can be made of nothing but mistakes, so stop looking at some point.
+local MAX_PROBLEMS = 100
+---How many of them a message has. The rest are in `problems`.
+local MAX_SHOWN = 10
+
+local function add(found, path, message)
+  if #found < MAX_PROBLEMS then found[#found + 1] = { path = path, message = message } end
 end
 
-local function checkName(kind, name, path)
-  if kind.keys and not contains(kind.keys, name) then
-    local where = path == "" and "this" or "`" .. path .. "`"
-    error({ problem = where .. " can't have the name " .. json.encode(name) .. ", only " .. oneOf(kind.keys) }, 0)
+local function isFull(found) return #found >= MAX_PROBLEMS end
+
+---All problems in a sentence.
+local function sentence(found)
+  local out = {}
+  for i = 1, math.min(#found, MAX_SHOWN) do
+    local problem = found[i]
+    out[i] = (problem.path == "" and "this" or "`" .. problem.path .. "`") .. " " .. problem.message
   end
+  return table.concat(out, "; ") .. (#found > MAX_SHOWN and "; and more" or "")
 end
 
-local function missing(path) error({ problem = "`" .. path .. "` is missing" }, 0) end
+---`texts` is set instead of `wanted` where only these are allowed.
+local function mismatch(found, value, path, wanted, texts)
+  add(found, path, "must be " .. (wanted or oneOf(texts)) .. ", but is " .. describe(value, texts))
+end
+
+local function checkName(found, kind, name, path)
+  if not kind.keys or contains(kind.keys, name) then return end
+  add(found, path, "can't have the name " .. json.encode(name) .. ", only " .. oneOf(kind.keys))
+end
 
 local function join(path, name) return path == "" and name or path .. "." .. name end
+
+---Lua gives the entries of a map in any order, but a message shouldn't change.
+local function sortFrom(found, first)
+  if #found <= first then return end
+  local new = {}
+  for i = first, #found do new[#new + 1] = found[i] end
+  table.sort(new, function(a, b)
+    if a.path ~= b.path then return a.path < b.path end
+    return a.message < b.message
+  end)
+  for i, problem in ipairs(new) do found[first + i - 1] = problem end
+end
+
+---Compare a value of the right type with the rules of its field.
+local function obey(found, field, value, path)
+  if value == nil then return end
+  local broken = field.rules and rules.broken(field.rules, value)
+  if not broken and field.check then
+    local answer = field.check(value)
+    if answer == false then
+      broken = "doesn't pass `" .. field.checkName .. "`"
+    elseif type(answer) == "string" then
+      broken = answer
+    end
+  end
+  if broken then add(found, path, broken) end
+end
 
 ---What a field is called outside the program.
 local function outside(record, name)
@@ -72,56 +121,68 @@ local function outside(record, name)
 end
 
 ---Which record of a union this is. In JSON, each may call the field differently.
-local function pick(kind, value, path, inJson)
-  local texts, found, where = {}, nil, nil
+local function pick(found, kind, value, path, inJson)
+  local texts, text, where = {}, nil, nil
   for i, case in ipairs(kind.union) do
     local name = inJson and outside(case[2], kind.tag) or kind.tag
     if value[name] == case[1] then return case[2] end
     texts[i] = case[1]
-    if found == nil and value[name] ~= nil then found, where = value[name], name end
+    if text == nil and value[name] ~= nil then text, where = value[name], name end
     where = where or name
   end
-  if found == nil then missing(join(path, where)) end
-  mismatch(found, join(path, where), nil, texts)
+  if text == nil then return add(found, join(path, where), "is missing") end
+  mismatch(found, text, join(path, where), nil, texts)
 end
 
 ---Check a decoded value, and copy the parts that the type has.
-local function read(kind, value, path)
+local function read(found, kind, value, path)
   if kind == "unknown" then return value end
   if type(kind) == "string" then
-    if type(value) ~= kind then mismatch(value, path, "a " .. kind) end
+    if type(value) ~= kind then return mismatch(found, value, path, "a " .. kind) end
     return value
   end
   if kind.optional then
     if value == nil or value == json.NULL then return nil end
-    return read(kind.optional, value, path)
+    return read(found, kind.optional, value, path)
   end
   if kind.choice then
-    if not contains(kind.choice, value) then mismatch(value, path, nil, kind.choice) end
+    if not contains(kind.choice, value) then return mismatch(found, value, path, nil, kind.choice) end
     return value
   end
   local out = {}
   if kind.list then
-    local list = json.asList(value) or mismatch(value, path, WANTED.list)
-    for i, item in ipairs(list) do out[i] = read(kind.list, item, path .. "[" .. i .. "]") end
-    return out
-  end
-  local map = json.asMap(value) or mismatch(value, path, WANTED.map)
-  if kind.map then
-    for name, item in pairs(map) do
-      checkName(kind, name, path)
-      out[name] = read(kind.map, item, join(path, name))
+    local list = json.asList(value)
+    if not list then return mismatch(found, value, path, WANTED.list) end
+    for i, item in ipairs(list) do
+      if isFull(found) then break end
+      out[i] = read(found, kind.list, item, path .. "[" .. i .. "]")
     end
     return out
   end
-  local record = kind.record or pick(kind, map, path, true)
+  local map = json.asMap(value)
+  if not map then return mismatch(found, value, path, WANTED.map) end
+  if kind.map then
+    local first = #found + 1
+    for name, item in pairs(map) do
+      if isFull(found) then break end
+      checkName(found, kind, name, path)
+      out[name] = read(found, kind.map, item, join(path, name))
+    end
+    sortFrom(found, first)
+    return out
+  end
+  local record = kind.record or pick(found, kind, map, path, true)
+  if not record then return nil end
   for _, field in ipairs(described[record]) do
     local name = field[3] or field[1]
-    local item = map[name]
+    local item, at, before = map[name], join(path, name), #found
     if item == nil and field[2] ~= "unknown" and not (type(field[2]) == "table" and field[2].optional) then
-      missing(join(path, name))
+      add(found, at, "is missing")
+    else
+      item = read(found, field[2], item, at)
+      out[field[1]] = item
+      if #found == before then obey(found, field, item, at) end
     end
-    out[field[1]] = read(field[2], item, join(path, name))
   end
   return out
 end
@@ -142,7 +203,7 @@ local function write(kind, value)
     table.sort(names)
     for i, name in ipairs(names) do out[i] = json.encode(name) .. ":" .. write(kind.map, value[name]) end
   else
-    for _, field in ipairs(described[kind.record or pick(kind, value, "")]) do
+    for _, field in ipairs(described[kind.record or pick({}, kind, value, "")]) do
       local item = value[field[1]]
       if item ~= nil then out[#out + 1] = json.encode(field[3] or field[1]) .. ":" .. write(field[2], item) end
     end
@@ -150,39 +211,86 @@ local function write(kind, value)
   return "{" .. table.concat(out, ",") .. "}"
 end
 
----Run `body`, and turn the problem it finds into a failure.
-local function checked(tag, body, ...)
-  local ok, value = pcall(body, ...)
-  if ok then return value end
-  if type(value) ~= "table" or not value.problem then error(value, 0) end
-  return Effect.run(Effect.fail({ _tag = tag, message = value.problem }))
+---Fail if there are problems.
+local function finish(found, tag, value)
+  if #found == 0 then return value end
+  return Effect.run(Effect.fail({ _tag = tag, message = sentence(found), problems = found }))
 end
 
 local function readRow(record, row)
-  local out = {}
+  local out, found = {}, {}
   for _, field in ipairs(described[record]) do
-    local name, kind = field[3] or field[1], field[2]
+    local name, kind, before = field[3] or field[1], field[2], #found
     local value = row[name]
     local optional = type(kind) == "table" and kind.optional
     if optional then kind = optional end
     if kind == "boolean" and type(value) == "number" then value = value ~= 0 end
     if value == nil and not optional and kind ~= "unknown" then
-      error({ problem = "the row has no `" .. name .. "`, or it is null" }, 0)
+      add(found, name, "is null, or not in the row")
     end
-    if value ~= nil then out[field[1]] = read(kind, value, name) end
+    if value ~= nil then
+      value = read(found, kind, value, name)
+      out[field[1]] = value
+      if #found == before then obey(found, field, value, name) end
+    end
   end
-  return out
+  return finish(found, "luajoon.sqlite/SqliteError", out)
+end
+
+---Check a value that a program made, without copying it.
+local function check(found, kind, value, path)
+  if kind == "unknown" then return end
+  if type(kind) == "string" then
+    if type(value) ~= kind then mismatch(found, value, path, "a " .. kind) end
+    return
+  end
+  if kind.optional then
+    if value ~= nil then check(found, kind.optional, value, path) end
+    return
+  end
+  if kind.choice then
+    if not contains(kind.choice, value) then mismatch(found, value, path, nil, kind.choice) end
+    return
+  end
+  if type(value) ~= "table" then return mismatch(found, value, path, WANTED[nameOf(kind)]) end
+  if kind.list then
+    for i, item in ipairs(value) do
+      if isFull(found) then break end
+      check(found, kind.list, item, path .. "[" .. i .. "]")
+    end
+  elseif kind.map then
+    local first = #found + 1
+    for name, item in pairs(value) do
+      if isFull(found) then break end
+      checkName(found, kind, name, path)
+      check(found, kind.map, item, join(path, name))
+    end
+    sortFrom(found, first)
+  else
+    for _, field in ipairs(described[kind.record or pick(found, kind, value, path)] or {}) do
+      local at, before = join(path, field[1]), #found
+      check(found, field[2], value[field[1]], at)
+      if #found == before then obey(found, field, value[field[1]], at) end
+    end
+  end
 end
 
 local function addJson(target, one)
   local many = { list = one }
   function target.fromJson(text)
-    return checked("luajoon.json/JsonError", read, one, json.decode(text), "")
+    local found = {}
+    return finish(found, "luajoon.json/JsonError", read(found, one, json.decode(text), ""))
   end
   function target.listFromJson(text)
-    return checked("luajoon.json/JsonError", read, many, json.decode(text), "")
+    local found = {}
+    return finish(found, "luajoon.json/JsonError", read(found, many, json.decode(text), ""))
   end
   function target.toJson(value) return write(one, value) end
+  function target.problems(value)
+    local found = {}
+    check(found, one, value, "")
+    return found
+  end
 end
 
 ---@param record table where to put the members
@@ -190,7 +298,18 @@ end
 function derive.define(record, fields)
   described[record] = fields
   addJson(record, { record = record })
-  function record.fromRow(row) return checked("luajoon.sqlite/SqliteError", readRow, record, row) end
+  function record.fromRow(row) return readRow(record, row) end
+end
+
+---Let a function of the program check a field after its rules.
+---@param record table
+---@param name string the field
+---@param checkName string what the function is called
+---@param body fun(value: any): boolean|string|nil
+function derive.check(record, name, checkName, body)
+  for _, field in ipairs(described[record]) do
+    if field[1] == name then field.check, field.checkName = body, checkName end
+  end
 end
 
 ---@param union table where to put the members
@@ -198,34 +317,6 @@ end
 function derive.union(union, kind) addJson(union, kind) end
 
 -- Functions of the program that records derive ----------------------------------
-
----Check a value that a program made, without copying it.
-local function check(kind, value, path)
-  if kind == "unknown" then return end
-  if type(kind) == "string" then
-    if type(value) ~= kind then mismatch(value, path, "a " .. kind) end
-    return
-  end
-  if kind.optional then
-    if value ~= nil then check(kind.optional, value, path) end
-    return
-  end
-  if kind.choice then
-    if not contains(kind.choice, value) then mismatch(value, path, nil, kind.choice) end
-    return
-  end
-  if type(value) ~= "table" then mismatch(value, path, WANTED[nameOf(kind)]) end
-  if kind.list then
-    for i, item in ipairs(value) do check(kind.list, item, path .. "[" .. i .. "]") end
-  elseif kind.map then
-    for name, item in pairs(value) do
-      checkName(kind, name, path)
-      check(kind.map, item, join(path, name))
-    end
-  else
-    for _, field in ipairs(described[kind.record or pick(kind, value, path)]) do check(field[2], value[field[1]], join(path, field[1])) end
-  end
-end
 
 local function fieldsOf(record, options, noteOption)
   local out = {}
@@ -252,7 +343,17 @@ local function fieldsOf(record, options, noteOption)
         fields = function() return type(kind) == "table" and kind.record and fieldsOf(kind.record, {}, noteOption) or {} end,
         option = function(name)
           noteOption(f[1], name)
+          if own[name] == nil and f.rules then return f.rules[name] end
           return own[name]
+        end,
+        -- Only the field itself has rules, not what a list or map holds.
+        problem = function(value)
+          local found = {}
+          check(found, optional and { optional = kind } or kind, value, "")
+          if #found == 0 and kind == (optional or f[2]) then obey(found, f, value, "") end
+          local first = found[1]
+          if not first then return nil end
+          return (first.path == "" and "" or "`" .. first.path .. "` ") .. first.message
         end,
       }
     end
@@ -272,14 +373,21 @@ local function shapeOf(record, tag, options)
     get = function(value, name) return value[name] end,
     make = function(values)
       local out = {}
+      local found = {}
       for _, field in ipairs(described[record]) do
-        local name = field[1]
-        local ok, problem = pcall(check, field[2], values[name], name)
-        if not ok then
-          if type(problem) ~= "table" or not problem.problem then error(problem, 0) end
-          Effect.run(Effect.fail({ _tag = "luajoon.derive/ShapeError", field = name, message = problem.problem }))
-        end
+        local name, before = field[1], #found
+        check(found, field[2], values[name], name)
+        if #found == before then obey(found, field, values[name], name) end
         out[name] = values[name]
+      end
+      local first = found[1]
+      if first then
+        Effect.run(Effect.fail({
+          _tag = "luajoon.derive/ShapeError",
+          field = first.path:match("^[^.%[]*"),
+          message = "`" .. first.path .. "` " .. first.message,
+          problems = found,
+        }))
       end
       return out
     end,

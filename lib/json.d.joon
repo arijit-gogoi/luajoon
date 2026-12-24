@@ -1,0 +1,20 @@
+-- JSON, and what is wrong with data. luajoon.d.joon uses it.
+
+extern module "luajoon.json"
+  -- Something wrong with a value: where, such as `items[2].price`, and what, such as
+  -- "must be a number, but is a string". `path` is empty for the whole value.
+  record Problem { path: string, message: string }
+  -- `message` has the first ten problems in one text, and `problems` up to a hundred.
+  error JsonError { message: string, problems: Problem[] }
+  -- A table without entries becomes `[]`. What JSON can't hold, such as a
+  -- function, is a defect.
+  encode: fn(value: unknown): string
+  -- `null` in an object is the same as leaving the name out.
+  decode: fn(text: string): unknown fails JsonError
+  -- These check what a decoded value is, and give nil if it is something else.
+  asString: fn(value: unknown): string?
+  asNumber: fn(value: unknown): number?
+  asBoolean: fn(value: unknown): boolean?
+  asList: fn(value: unknown): unknown[]?
+  asMap: fn(value: unknown): {[string]: unknown}?
+end

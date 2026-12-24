@@ -183,7 +183,7 @@ function json.decode(text)
     return value
   end
   if type(value) ~= "table" then error(value, 0) end
-  return Effect.run(Effect.fail({ _tag = "luajoon.json/JsonError", message = value.message }))
+  return Effect.run(Effect.fail({ _tag = "luajoon.json/JsonError", message = value.message, problems = { { path = "", message = value.message } } }))
 end
 
 -- Checking what was decoded ------------------------------------------------------------

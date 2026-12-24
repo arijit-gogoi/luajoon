@@ -1,0 +1,4 @@
+export fn isShort(s: string): string?
+  if #s > 3 then return "is too long" end
+  return nil
+end

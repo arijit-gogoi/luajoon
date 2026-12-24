@@ -52,6 +52,7 @@ impl Checker<'_> {
         if consts.is_empty() {
             return;
         }
+        self.use_checks(stats);
         for &i in &consts {
             let needs = reach(&self.uses, [i], is_fn);
             let name = top_names(&stats[i].stat)[0];
@@ -66,8 +67,12 @@ impl Checker<'_> {
         }
         // The program itself starts from its other statements and its exports.
         let is_main = |i: usize| self.notes.has_main && top_names(&stats[i].stat).iter().any(|n| n.s == "main");
+        // A record may be read in another module.
+        let is_check =
+            |i: usize| top_names(&stats[i].stat).iter().any(|n| self.notes.checks.iter().any(|(.., f)| *f == n.s));
         let roots = (0..stats.len()).filter(|i| {
-            !stats[*i].early && (!is_fn(*i) || stats[*i].exported || is_main(*i) || owned(&stats[*i].stat))
+            !stats[*i].early
+                && (!is_fn(*i) || stats[*i].exported || is_main(*i) || owned(&stats[*i].stat) || is_check(*i))
         });
         let roots: Vec<usize> = roots.collect();
         let mut kept = reach(&self.uses, roots.iter().copied(), is_fn);
@@ -81,6 +86,7 @@ impl Checker<'_> {
             (if early { &mut before } else { &mut after }).extend(Scan::stat(&top.stat).names);
         }
         after.extend(self.notes.with.iter().map(|(_, function, _)| function.clone()));
+        after.extend(self.notes.checks.iter().map(|(.., function)| function.clone()));
         // A module with CSS has to be loaded, even if only a constant names a class.
         after.extend(self.types.iter().filter(|(_, t)| matches!(t, TypeDef::Styles(_))).map(|(n, _)| n.clone()));
         self.notes.dropped_imports =

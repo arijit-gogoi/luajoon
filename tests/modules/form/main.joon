@@ -5,7 +5,7 @@ import { Show } from "show"
 
 record Signup derives Json, Form, Show {
   name: string with { label = "Your name", max = 10 },
-  age: number,
+  age: number with { max = 150 },
   email as "e-mail": string?,
   news: boolean,
 }
@@ -24,6 +24,7 @@ fn main()
   --> Signup(name=Ann, age=31, email=a@b.example, news=false)
   try({ name = "Ann of the long name", age = "old" })
   --> no	Your name is too long	age must be a number
+  try({ name = "Ann", age = "200" }) --> no	nil	must be at most 150, but is 200
   print(Signup.toJson(Signup { name = "Bo", age = 5, news = true, email = "x" }))
   --> {"name":"Bo","age":5,"e-mail":"x","news":true}
   print(Tree.show(Tree { value = 1, children = { Tree { value = 2, children = {} } } }))

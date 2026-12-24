@@ -319,14 +319,22 @@ pub struct TypeDecl {
     pub derives: Vec<Name>,
     /// Fields that JSON or a table calls something else: `url as "html_url": string`.
     pub renamed: Vec<(Name, String)>,
-    /// What a field tells the functions it derives: `title: string with { max = 80 }`.
-    /// Each value is a literal as Lua writes it.
-    pub options: Vec<(Name, Vec<(Name, String)>)>,
+    /// Rules for a field, and what it tells the functions that its record derives:
+    /// `title: string with { max = 80 }`.
+    pub options: Vec<(Name, Vec<(Name, OptionValue)>)>,
     /// Fields that are only set when the record is made: `read id: number`.
     pub read: Vec<Name>,
     /// Methods of an interface, or of a record that Lua code provides.
     pub methods: Vec<(Name, FnType)>,
     pub kind: TypeDeclKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum OptionValue {
+    /// As Lua writes it.
+    Literal(String),
+    /// The function in `check = isCode`.
+    Name(Name),
 }
 
 #[derive(Clone, Debug)]

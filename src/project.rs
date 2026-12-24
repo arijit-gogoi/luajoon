@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Module, StatKind, TypeDeclKind};
-use crate::check::{check_externs, check_module, Facts, Modules, Notes};
+use crate::check::{check_externs, check_module, is_rule, Facts, Modules, Notes};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
@@ -22,6 +22,7 @@ use crate::types::World;
 
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
+pub(crate) const JSON_LIB: &str = include_str!("../lib/json.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
@@ -54,6 +55,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
     ("luajoon/route.lua", include_str!("../runtime/luajoon/route.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
+    ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
     ("luajoon/scope.lua", include_str!("../runtime/luajoon/scope.lua")),
     ("luajoon/shared.lua", include_str!("../runtime/luajoon/shared.lua")),
     ("luajoon/socket.lua", include_str!("../runtime/luajoon/socket.lua")),
@@ -293,7 +295,7 @@ fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
             }
             for (field, options) in &d.options {
                 for (option, _) in options {
-                    if !sandbox.used(&format!("{}/{}", u.name, d.name.s), &field.s, &option.s) {
+                    if !is_rule(&option.s) && !sandbox.used(&format!("{}/{}", u.name, d.name.s), &field.s, &option.s) {
                         let msg = format!("nothing that `{}` derives looks at the option `{}`", d.name.s, option.s);
                         found.push(Diag::new(option.span, msg));
                     }
@@ -383,6 +385,7 @@ impl<'a> Loader<'a> {
         for (file, text) in [
             ("lua.d.joon", LUA_LIB),
             ("html.d.joon", HTML_LIB),
+            ("json.d.joon", JSON_LIB),
             ("luajoon.d.joon", STD_LIB),
             ("clients.d.joon", CLIENTS_LIB),
             ("datastar.d.joon", DATASTAR_LIB),

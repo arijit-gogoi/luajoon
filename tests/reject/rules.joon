@@ -1,0 +1,50 @@
+-- Mistakes in the rules on fields.
+
+import { sleep } from "luajoon.std"
+
+service Codes known: fn(code: string): boolean end
+local notFn = 1
+
+record A derives Json {
+  a: number with { mni = 1 }, --! did you mean `min`?
+  b: boolean with { max = 1 }, --! `max` is a rule for a number, a string, a list or a map, not for `boolean`
+  c: string with { whole = true }, --! `whole` is a rule for a number, not for `string`
+  d: number with { min = 5, max = 1 }, --! nothing fits `d`, because `min` is more than `max`
+  e: string with { min = -1 }, --! `min` is a length here
+  f: string with { min = 1.5 }, --! `min` is a length here
+  g: number with { max = "9" }, --! `max` takes a number
+  h: string with { format = "mail" }, --! `format` can be "email", "url", "uuid"
+  i: string with { pattern = "[a-z" }, --! a `[` has no `]`
+  j: string with { pattern = "a|b" }, --! Lua's patterns have no `|`
+  k: number with { whole = false }, --! `whole` can only be `true`
+  l: string with { check = "isGood" }, --! `check` takes the name of a function
+  m: string with { check = isGod }, --! did you mean `isGood`?
+  n: number with { check = isGood }, --! `isGood` can't check this field
+  o: string with { check = notFn }, --! `notFn` isn't a function written with `fn` or imported
+  p: string with { check = isKnown }, --! it can't fail, wait or use services
+  q: string with { check = count }, --! `count` can't check this field
+  r: string with { max = limit }, --! `max` takes a value, not a name
+  s: string with { label = title }, --! only `check` takes a function
+  t: number with { check = sleep }, --! `sleep` can't check this field
+}
+
+record B derives Json {
+  age: number with { min = 0, max = 150, whole = true },
+  name: string? with { min = 2, max = 5 },
+}
+
+fn isGood(s: string): boolean return s ~= "" end
+fn isKnown(s: string): boolean requires Codes return Codes.known(s) end
+fn count(s: string): number return #s end
+
+-- What the program writes itself is compared while compiling.
+fn make(n: number): B[]
+  return {
+    B { age = n },
+    B { age = 200 }, --! `age` must be at most 150, but is 200
+    { age = -1, name = "Bob" }, --! `age` must be at least 0, but is -1
+    B { age = 1.5 }, --! `age` must be a whole number, but is 1.5
+    B { age = 1, name = "é" }, --! `name` must have at least 2 characters, but has 1
+    B { age = 1, name = "Roberta" }, --! `name` must have at most 5 characters, but has 7
+  }
+end

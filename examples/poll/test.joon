@@ -96,7 +96,7 @@ fn main()
     fn suggest(body: string) show(send("POST", "/options", "bob", body)) end
     suggest('{"suggestion":"TEA","problem":""}') --> 200 {"problem":"That one is there already.","suggestion":"TEA"}
     suggest('{"suggestion":"  ","problem":""}') --> 200 {"problem":"Write something first.","suggestion":"  "}
-    suggest('{}') --> 400 `suggestion` is missing
+    suggest('{}') --> 400 `suggestion` is missing; `problem` is missing
     print(send("GET", "/nothing", nil, "").status) --> 404
   end
 end

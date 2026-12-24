@@ -277,7 +277,12 @@ impl Emitter<'_> {
             }
             Want::Derives | Want::Const(_) => {
                 let used = stats.iter().flat_map(|(_, t)| Scan::stat(&t.stat).names);
-                used.chain(self.notes.with.iter().map(|(_, f, _)| f.clone()))
+                let used: HashSet<String> = used.collect();
+                let reads = self.notes.made.iter().any(|(n, ..)| used.contains(n));
+                let checks = self.notes.checks.iter().filter(|_| reads).map(|(.., f)| f.clone()).collect::<Vec<_>>();
+                used.into_iter()
+                    .chain(checks)
+                    .chain(self.notes.with.iter().map(|(_, f, _)| f.clone()))
                     .filter(|n| self.notes.value_imports.contains(n))
                     .collect()
             }
@@ -325,6 +330,14 @@ impl Emitter<'_> {
             let names = forward;
             self.put(&format!("; local {}", names.join(", ")));
             names.iter().for_each(|n| self.local(n, start));
+        }
+        for (record, field, function) in &self.notes.checks {
+            // While compiling, only what is needed is there.
+            if imports.contains(function) || is_kept(&function.as_str()) {
+                self.put("; ");
+                self.runtime("check");
+                self.put(&format!("{record}, \"{field}\", \"{function}\", function(v) return {function}(v) end)"));
+            }
         }
         for (i, top) in stats {
             match (&top.stat.kind, want) {

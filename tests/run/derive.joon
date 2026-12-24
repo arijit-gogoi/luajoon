@@ -55,5 +55,5 @@ fn main()
   row.done = "yes"
   Note.fromRow(row) catch SqliteError e => print(e.message) --> `done` must be a boolean, but is a string
   row.title = nil
-  Note.fromRow(row) catch SqliteError e => print(e.message) --> the row has no `title`, or it is null
+  Note.fromRow(row) catch SqliteError e => print(e.message) --> `title` is null, or not in the row; `done` must be a boolean, but is a string
 end

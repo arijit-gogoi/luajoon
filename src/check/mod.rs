@@ -21,10 +21,12 @@ mod members;
 mod narrow;
 mod relate;
 mod route;
+mod rules;
 mod stat;
 mod styles;
 
 pub(crate) use self::hints::closest;
+pub use self::rules::is_rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -106,6 +108,8 @@ pub struct Notes {
     /// What records derive with functions of the program: the record, the
     /// function, and more arguments for lang.lua.
     pub with: Vec<(String, String, String)>,
+    /// Functions that check a field, after `check =`: the record, the field and the function.
+    pub checks: Vec<(String, String, String)>,
     /// Tables with functions of records, for the emitter to keep at hand.
     pub tables: Vec<Table>,
     /// Calls of methods.
@@ -567,6 +571,7 @@ impl<'a> Checker<'a> {
         if entry {
             self.check_main(stats);
         }
+        self.check_rules(ast);
         self.plan_consts(ast);
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };

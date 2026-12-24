@@ -1,0 +1,11 @@
+import { isShort } from "words"
+
+local least = 2
+
+-- Only the record uses this one, and another module reads the record.
+fn isLong(s: string): boolean return #s >= least end
+
+export record Person derives Json {
+  name: string with { check = isLong },
+  nick: string? with { check = isShort },
+}

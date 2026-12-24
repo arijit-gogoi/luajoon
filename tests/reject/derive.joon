@@ -31,7 +31,7 @@ fn Own<T>(value: T): T
 end
 record Uses derives Own { id: number } --! `Own` can't be derived
 record Sleeps derives sleep { id: number } --! `sleep` isn't a function that records can derive
-record Options derives Json { id: number with { max = 1 } } --! `Json` and `Row` have no options
+record Options derives Json { id: number with { label = "x" } } --! there is no rule `label`
 record NoDerive { id: number with { max = 1 } } --! options are for what a record derives
 
 record Known derives Json { kind: "known" }

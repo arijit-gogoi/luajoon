@@ -102,6 +102,9 @@ end
 local database = layer Sqlite => open("/var/lib/app/app.db")
 ```
 
+Inside nginx, put `thread_pool luajoon threads=8;` at the top of nginx.conf.
+Queries then run on those threads, and nginx answers other requests meanwhile.
+
 nginx's workers can share memory, for caches, counters and queues. This allows 100
 requests a minute from each address:
 

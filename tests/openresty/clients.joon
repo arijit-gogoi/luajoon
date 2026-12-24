@@ -67,6 +67,19 @@ fn count(path: string): number fails SqliteError requires Fiber
   end
 end
 
+-- Counts to `n` in one query, after a write that a deadline should undo.
+fn slow(path: string, n: number): Response fails SqliteError requires Fiber
+  provide layer Sqlite => open(path) in
+    Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")
+    return timeout(2000, fn() => Sqlite.transaction(fn()
+      Sqlite.execute("INSERT INTO slow VALUES (1)")
+      local row = Sqlite.query("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT max(n) AS n FROM c", { n })[1]
+      Sqlite.execute("DELETE FROM slow")
+      return text(200, encode(row and row.n))
+    end)) catch Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow") .. " rows")
+  end
+end
+
 fn route(req: Request): Response fails HttpError | RedisError | SqliteError requires Fiber
   local port = tonumber(req.query.port or "")
   if req.path == "/get" then return get(req) end
@@ -77,6 +90,7 @@ fn route(req: Request): Response fails HttpError | RedisError | SqliteError requ
     get(req)
     return get(req)
   end
+  if req.path == "/slow" then return slow(req.query.file or "", tonumber(req.query.n or "") or 0) end
   if req.path == "/count" then return text(200, "" .. count(req.query.file or "")) end
   if req.path == "/escape" then return text(200, escape("a b&c/é~")) end
   provide Redis = connect({ port = port, database = 1, password = req.query.password }) in

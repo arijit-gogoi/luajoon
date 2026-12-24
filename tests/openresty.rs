@@ -389,27 +389,77 @@ fn lets_workers_communicate() {
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
 }
 
+/// Serve `main` with threads for SQLite, or without. The directory `data` is for
+/// databases: the worker may run as another user, who also adds files next to them.
+fn with_sqlite(name: &str, main: &str, threads: bool) -> Option<App> {
+    App::start_with(name, main, |conf, dir| {
+        let data = dir.join("data");
+        std::fs::create_dir(&data).expect("create directory");
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+        let pool = if threads { "thread_pool luajoon threads=4;\n" } else { "" };
+        pool.to_string() + &conf
+    })
+}
+
 #[test]
 fn shares_a_sqlite_file() {
-    let Some(app) = App::start("sqlite", "tests/openresty/clients.joon") else { return };
-    // The worker may run as another user, who also needs to add files next to it.
-    let data = app.dir.join("data");
-    std::fs::create_dir(&data).expect("create directory");
-    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
-    let path = format!("/count?file={}", data.join("counts.db").display());
-    app.expect("GET", &path, "", 200, "\r\n\r\n1");
-    // Transactions of different requests wait for each other, but nginx doesn't.
+    for threads in [true, false] {
+        let app = with_sqlite(&format!("sqlite-{threads}"), "tests/openresty/clients.joon", threads);
+        let Some(app) = app else { return };
+        let path = format!("/count?file={}", app.dir.join("data/counts.db").display());
+        app.expect("GET", &path, "", 200, "\r\n\r\n1");
+        assert_eq!(app.log().contains("SQLite holds up this worker"), !threads, "{}", app.log());
+        // Transactions of different requests wait for each other, but nginx doesn't.
+        std::thread::scope(|s| {
+            for _ in 0..20 {
+                s.spawn(|| app.expect("GET", &path, "", 200, ""));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            let begin = Instant::now();
+            app.expect("GET", "/escape", "", 200, "a%20b");
+            assert!(begin.elapsed().as_millis() < 100);
+        });
+        app.expect("GET", &path, "", 200, "\r\n\r\n22");
+        app.expect("GET", "/count?file=/none/x.db", "", 500, "can't open /none/x.db: unable to open database file");
+    }
+}
+
+#[test]
+fn runs_slow_queries_on_threads() {
+    let Some(app) = with_sqlite("slow", "tests/openresty/clients.joon", true) else { return };
+    let file = app.dir.join("data/slow.db").display().to_string();
     std::thread::scope(|s| {
-        for _ in 0..20 {
-            s.spawn(|| app.expect("GET", &path, "", 200, ""));
-        }
-        std::thread::sleep(Duration::from_millis(10));
+        let slow = s.spawn(|| {
+            let begin = Instant::now();
+            app.expect("GET", &format!("/slow?n=5000000&file={file}"), "", 200, "\r\n\r\n5000000");
+            begin.elapsed().as_millis()
+        });
+        std::thread::sleep(Duration::from_millis(30));
         let begin = Instant::now();
         app.expect("GET", "/escape", "", 200, "a%20b");
-        assert!(begin.elapsed().as_millis() < 100);
+        let quick = begin.elapsed().as_millis();
+        assert!(!slow.is_finished(), "the slow query was too fast to tell");
+        let slow = slow.join().expect("an answer");
+        assert!(quick < 50 && slow > 100, "quick: {quick} ms, slow: {slow} ms");
     });
-    app.expect("GET", &path, "", 200, "\r\n\r\n22");
-    app.expect("GET", "/count?file=/none/x.db", "", 500, "can't open /none/x.db: unable to open database file");
+    // A deadline stops a query that would take minutes, and undoes its transaction.
+    let begin = Instant::now();
+    app.expect("GET", &format!("/slow?n=5000000000&file={file}"), "", 504, "late, 0 rows");
+    let took = begin.elapsed().as_millis();
+    assert!((2000..2500).contains(&took), "took {took} ms");
+}
+
+/// The program that runs without nginx gives the same results on its threads.
+#[test]
+fn runs_the_sqlite_program() {
+    let Some(app) = with_sqlite("sqlite-program", "tests/luajit/sqlite.joon", true) else { return };
+    app.expect("GET", "/", "", 200, "");
+    let log = app.log();
+    let mut rest = log.as_str();
+    for line in include_str!("luajit/sqlite.joon").lines().filter_map(|l| l.split_once("--> ")) {
+        let at = rest.find(&format!(": {}", line.1));
+        rest = &rest[at.unwrap_or_else(|| panic!("expected {}\n{log}", line.1))..][1..];
+    }
 }
 
 #[test]

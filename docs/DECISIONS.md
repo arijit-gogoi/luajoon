@@ -175,8 +175,16 @@ They are written here because OpenResty has no HTTP client of its own.
 - It calls the C library through LuaJIT's FFI, so nothing has to be compiled.
   Plain Lua 5.4 would need a C module, and there `open` fails with `SqliteError`.
   This is the only part of the runtime that doesn't run on both.
-- A statement holds up the whole process, or nginx worker, until it is done.
-  Waiting for another connection's transaction doesn't.
+- **Threads:** in nginx, statements run on the threads of `thread_pool luajoon`,
+  through `ngx.run_worker_thread`. An interrupt or a `timeout` stops a statement
+  that is running. Without the pool, a statement holds up the whole worker, and a
+  warning in the log says so. A small query costs about 30% more on a thread.
+- Outside nginx, a statement holds up the whole program until it is done.
+- Waiting for another connection's transaction never holds up anything else.
+- Each connection runs one statement at a time. Fibers of the same request share
+  a connection, so their queries take turns; those of other requests don't.
+- Prepared statements are kept only when there are no threads, because a thread
+  can't hand them to the next.
 - After 5 seconds of waiting for a lock, a statement fails with "database is
   locked".
 - `open` turns on foreign keys and the write-ahead log, which adds two files next

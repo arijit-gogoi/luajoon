@@ -1,197 +1,24 @@
--- SQLite for .joon programs, declared in lib/luajoon.d.joon. It calls the C
--- library through LuaJIT's FFI, so plain Lua can't use it.
+-- SQLite for .joon programs, declared in lib/clients.d.joon. This part decides
+-- which fiber may use a connection when; sqlite_native.lua does the work. Inside
+-- nginx, that runs on a pool of threads, so nginx goes on meanwhile.
 
 local Effect = require("luajoon.effect")
-local Exit = require("luajoon.exit")
 local FiberRef = require("luajoon.fiber_ref")
+local native = require("luajoon.sqlite_native")
 local NULL = require("luajoon.json").NULL
 require("luajoon.scope") -- adds acquireRelease
 
 local gen, run = Effect.gen, Effect.run
+local unpack = unpack or table.unpack
 
 ---How long to wait for another connection's transaction, in milliseconds.
 local PATIENCE = 5000
----How many prepared statements a connection keeps.
-local MAX_STATEMENTS = 100
 ---How many unused connections to a file an nginx worker keeps.
 local MAX_IDLE = 8
-
-local BUSY, LOCKED, ROW, DONE = 5, 6, 100, 101
-local INTEGER, FLOAT, TEXT, BLOB = 1, 2, 3, 4
+---The threads, as in `thread_pool luajoon threads=8;` in nginx.conf.
+local POOL = "luajoon"
 
 local sqlite = {}
-
--- The C library ---------------------------------------------------------------------
-
-local ffi, C, TRANSIENT, dbPointer, statementPointer, textPointer
-
-local function load()
-  if C then return end
-  local found
-  found, ffi = pcall(require, "ffi")
-  if not found then return "SQLite needs LuaJIT" end
-  -- nginx can load this file twice in one process.
-  pcall(ffi.cdef, [[
-    typedef struct sqlite3 sqlite3;
-    typedef struct sqlite3_stmt sqlite3_stmt;
-    int sqlite3_open_v2(const char *path, sqlite3 **db, int flags, const char *vfs);
-    int sqlite3_close_v2(sqlite3 *db);
-    const char *sqlite3_errmsg(sqlite3 *db);
-    int sqlite3_changes(sqlite3 *db);
-    int sqlite3_total_changes(sqlite3 *db);
-    int sqlite3_get_autocommit(sqlite3 *db);
-    int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int size, sqlite3_stmt **out, const char **tail);
-    int sqlite3_step(sqlite3_stmt *s);
-    int sqlite3_reset(sqlite3_stmt *s);
-    int sqlite3_finalize(sqlite3_stmt *s);
-    int sqlite3_clear_bindings(sqlite3_stmt *s);
-    int sqlite3_bind_parameter_count(sqlite3_stmt *s);
-    int sqlite3_bind_text(sqlite3_stmt *s, int at, const char *text, int size, void (*free)(void *));
-    int sqlite3_bind_double(sqlite3_stmt *s, int at, double value);
-    int sqlite3_bind_int64(sqlite3_stmt *s, int at, int64_t value);
-    int sqlite3_column_count(sqlite3_stmt *s);
-    const char *sqlite3_column_name(sqlite3_stmt *s, int at);
-    int sqlite3_column_type(sqlite3_stmt *s, int at);
-    int64_t sqlite3_column_int64(sqlite3_stmt *s, int at);
-    double sqlite3_column_double(sqlite3_stmt *s, int at);
-    const char *sqlite3_column_blob(sqlite3_stmt *s, int at);
-    int sqlite3_column_bytes(sqlite3_stmt *s, int at);
-  ]])
-  -- The first name exists only where the development files are installed.
-  for _, name in ipairs({ "sqlite3", "libsqlite3.so.0", "libsqlite3.0.dylib" }) do
-    local ok, lib = pcall(ffi.load, name)
-    if ok then
-      TRANSIENT = ffi.cast("void (*)(void *)", -1) -- SQLite makes its own copy
-      dbPointer = ffi.typeof("sqlite3 *[1]")
-      statementPointer = ffi.typeof("sqlite3_stmt *[1]")
-      textPointer = ffi.typeof("const char *[1]")
-      C = lib
-      return
-    end
-  end
-  return "the SQLite library isn't installed"
-end
-
--- Connections -----------------------------------------------------------------------
--- Nothing here waits. Functions return their result, or nil, a message, and
--- whether trying again later could help.
-
-local Connection = {}
-Connection.__index = Connection
-
-function Connection:problem(code)
-  return nil, ffi.string(C.sqlite3_errmsg(self.db)), code % 256 == BUSY or code % 256 == LOCKED
-end
-
-local function openConnection(path)
-  local out = dbPointer()
-  local flags = 0x2 + 0x4 + 0x40 -- read and write, create, and take `file:` addresses
-  local code = C.sqlite3_open_v2(path, out, flags, nil)
-  local self = setmetatable({ path = path, db = ffi.gc(out[0], C.sqlite3_close_v2) }, Connection)
-  self.statements, self.count = {}, 0
-  if code ~= 0 then
-    local _, message = self:problem(code)
-    self:close()
-    return nil, message
-  end
-  return self
-end
-
-function Connection:close()
-  for _, statement in pairs(self.statements) do C.sqlite3_finalize(statement) end
-  self.statements = {}
-  C.sqlite3_close_v2(ffi.gc(self.db, nil))
-  self.db = nil
-end
-
----Returns the statement, or false if there is only a comment, and the rest.
-function Connection:prepare(sql)
-  local out, tail = statementPointer(), textPointer()
-  local start = ffi.cast("const char *", sql)
-  local code = C.sqlite3_prepare_v2(self.db, start, #sql, out, tail)
-  if code ~= 0 then return self:problem(code) end
-  return out[0] ~= nil and out[0], sql:sub(tonumber(tail[0] - start) + 1)
-end
-
-local function bind(statement, at, value)
-  local kind = type(value)
-  if kind == "string" then return C.sqlite3_bind_text(statement, at, value, #value, TRANSIENT) end
-  if kind == "boolean" then return C.sqlite3_bind_int64(statement, at, value and 1 or 0) end
-  if kind == "number" then
-    if value % 1 == 0 and math.abs(value) <= 2 ^ 53 then return C.sqlite3_bind_int64(statement, at, value) end
-    return C.sqlite3_bind_double(statement, at, value)
-  end
-  if value ~= nil and value ~= NULL then error("SQLite can't hold a " .. kind, 0) end
-  return 0 -- what isn't bound is null
-end
-
-local function column(statement, at)
-  local kind = C.sqlite3_column_type(statement, at)
-  if kind == INTEGER then return tonumber(C.sqlite3_column_int64(statement, at)) end
-  if kind == FLOAT then return C.sqlite3_column_double(statement, at) end
-  if kind == TEXT or kind == BLOB then
-    local bytes = C.sqlite3_column_blob(statement, at)
-    return bytes == nil and "" or ffi.string(bytes, C.sqlite3_column_bytes(statement, at))
-  end
-  return nil
-end
-
----Run a prepared statement to its end. Returns the rows and how many changed.
-function Connection:step(statement, values)
-  local count = C.sqlite3_bind_parameter_count(statement)
-  for at in pairs(values) do
-    if at > count then return nil, "there are more values than places for them in the statement" end
-  end
-  for at = 1, count do
-    local code = bind(statement, at, values[at])
-    if code ~= 0 then return self:problem(code) end
-  end
-  local names, rows = {}, {}
-  local before = C.sqlite3_total_changes(self.db)
-  for at = 0, C.sqlite3_column_count(statement) - 1 do names[at] = ffi.string(C.sqlite3_column_name(statement, at)) end
-  while true do
-    local code = C.sqlite3_step(statement)
-    if code == DONE then break end
-    if code ~= ROW then return self:problem(code) end
-    local row = {}
-    for at = 0, #names do
-      if names[at] then row[names[at]] = column(statement, at) end
-    end
-    rows[#rows + 1] = row
-  end
-  return rows, C.sqlite3_total_changes(self.db) ~= before and C.sqlite3_changes(self.db) or 0
-end
-
----Run one statement, which is kept for the next time.
-function Connection:execute(sql, values)
-  local statement = self.statements[sql]
-  if not statement then
-    local rest, busy
-    statement, rest, busy = self:prepare(sql)
-    if statement == nil then return nil, rest, busy end
-    if not statement then return nil, "there is no statement" end
-    if rest:find("[^%s;]") then
-      local more = self:prepare(rest)
-      if more ~= false then
-        if more then C.sqlite3_finalize(more) end
-        C.sqlite3_finalize(statement)
-        return nil, "only `script` can run more than one statement"
-      end
-    end
-    if self.count >= MAX_STATEMENTS then
-      for _, old in pairs(self.statements) do C.sqlite3_finalize(old) end
-      self.statements, self.count = {}, 0
-    end
-    self.statements[sql], self.count = statement, self.count + 1
-  end
-  local ok, rows, extra, busy = pcall(self.step, self, statement, values)
-  C.sqlite3_reset(statement)
-  C.sqlite3_clear_bindings(statement)
-  if not ok then error(rows, 0) end
-  return rows, extra, busy
-end
-
--- Waiting ---------------------------------------------------------------------------
 
 local function identity(x) return x end
 
@@ -199,23 +26,13 @@ local function fail(message)
   return Effect.fail({ _tag = "luajoon.sqlite/SqliteError", message = message })
 end
 
----Call `attempt` until another connection no longer stands in the way. SQLite
----could wait by itself, but then every fiber would. `wait` may change the
----effects that wait, here and in `turn`.
-local function patiently(attempt, wait)
-  local waited, pause = 0, 1
-  while true do
-    local result, extra, busy = attempt()
-    if result ~= nil then return result, extra end
-    if not busy or waited >= PATIENCE then return run(fail(extra)) end
-    run((wait or identity)(Effect.sleep(pause)))
-    waited, pause = waited + pause, math.min(pause * 2, 50)
-  end
-end
-
+-- Taking turns ------------------------------------------------------------------------
 -- A transaction belongs to the fiber that began it and those it started. Other
--- fibers with the same connection wait until it ends. `level` is a transaction,
+-- fibers with the same connection wait until it ends. A `level` is a transaction,
 -- or at the bottom the connection itself; `inner` is the transaction open in it.
+-- A connection is `running` while a thread uses it. Levels and connections both
+-- have a list of who is `waiting`.
+
 local current = FiberRef.make(false)
 
 local function currentLevel(db)
@@ -224,167 +41,228 @@ local function currentLevel(db)
   return level or db.bottom
 end
 
----Wait until the transaction in `level` ends.
-local function awaitInner(level, wait)
-  local waiting = level.waiting
-  run((wait or identity)(Effect.async(function(resume)
+local function taken(holder) return holder.inner or holder.running end
+
+local function awaitFree(holder, wait)
+  run(wait(Effect.async(function(resume)
     local function wake() resume(Effect.void) end
+    if not taken(holder) then return wake() end
+    local waiting = holder.waiting
     waiting[wake] = true
     return function() waiting[wake] = nil end
   end)))
 end
 
----Wait for the right to use the connection, and return the level to use it in.
-local function turn(db, wait)
-  while true do
-    if db.closed then return run(fail("the database is closed")) end
-    local level = currentLevel(db)
-    if not level.inner then return level end
-    awaitInner(level, wait)
-  end
-end
-
-local function execute(db, sql, values)
-  return patiently(function()
-    turn(db)
-    return db.connection:execute(sql, values)
-  end)
-end
-
----Only the waiting in here can be interrupted, so a transaction that has begun is
----always ended.
-local function begin(db, wait)
-  local level
-  -- Taking the lock for writing at once avoids a failure halfway.
-  patiently(function()
-    level = turn(db, wait)
-    return db.connection:execute(level == db.bottom and "BEGIN IMMEDIATE" or "SAVEPOINT joon", {})
-  end, wait)
-  level.inner = { db = db, parent = level, waiting = {} }
-  return level.inner
-end
-
-local function close(level)
-  local parent, waiting = level.parent, level.parent.waiting
-  level.done = true
-  parent.inner, parent.waiting = nil, {}
+local function wakeAll(holder)
+  local waiting = holder.waiting
+  holder.waiting = {}
   for wake in pairs(waiting) do wake() end
 end
 
-local function rollback(level)
-  local connection = level.db.connection
-  -- SQLite has already gone back by itself after some errors.
-  if C.sqlite3_get_autocommit(connection.db) == 0 then
-    if level.parent ~= level.db.bottom then
-      connection:execute("ROLLBACK TO joon", {})
-      connection:execute("RELEASE joon", {})
+---Wait for the right to use the connection, and return the level to use it in:
+---`level`, or else the running fiber's.
+local function turn(db, level, wait)
+  while true do
+    if db.closed then return run(fail("the database is closed")) end
+    local at = level or currentLevel(db)
+    if not taken(at) and not taken(db) then return at end
+    awaitFree(taken(at) and at or db, wait)
+  end
+end
+
+-- Doing the work ----------------------------------------------------------------------
+
+local AGAIN = {}
+
+---Call a function of sqlite_native.lua on a thread. Gives AGAIN if another fiber
+---was faster. An interrupt stops the statement, and waits until it has stopped.
+local function onThread(db, level, name, args)
+  return Effect.withFiber(function(fiber)
+    return Effect.async(function(resume)
+      if taken(level) or taken(db) then return resume(Effect.succeed(AGAIN)) end
+      db.running = true
+      fiber.scheduler:spawn(function()
+        local ok, result = ngx.run_worker_thread(POOL, "luajoon.sqlite_native", name, unpack(args, 1, 3))
+        return ok and result or { problem = tostring(result), busy = true }
+      end, function(ok, result)
+        db.running = false
+        wakeAll(db)
+        resume(ok and Effect.succeed(result) or Effect.die(result.defect))
+      end)
+      return gen(function()
+        while db.running do
+          -- More than once, since the statement may not have started yet.
+          if db.address then native.interrupt(db.address) end
+          run(Effect.sleep(2))
+        end
+      end)
+    end)
+  end)
+end
+
+---Call a function of sqlite_native.lua until no other connection stands in the
+---way. SQLite could wait by itself, but then every fiber would. `wait` may change
+---the effects that wait.
+local function request(db, level, wait, name, ...)
+  local args = { ... }
+  local waited, pause = 0, 1
+  while true do
+    local at = turn(db, level, wait)
+    local result
+    if db.threaded then
+      result = run(onThread(db, at, name, args))
     else
-      connection:execute("ROLLBACK", {})
+      result = native[name](unpack(args, 1, 3))
+    end
+    if result ~= AGAIN then
+      if not result.problem then return result end
+      if not result.busy or waited >= PATIENCE then return run(fail(result.problem)) end
+      run(wait(Effect.sleep(pause)))
+      waited, pause = waited + pause, math.min(pause * 2, 50)
     end
   end
 end
 
+---Copy the values for a statement, which must be able to go to another Lua state.
+local function plain(values)
+  local out = {}
+  for at, value in pairs(values or {}) do
+    local kind = type(value)
+    if value ~= NULL then
+      if kind ~= "string" and kind ~= "number" and kind ~= "boolean" then error("SQLite can't hold a " .. kind, 0) end
+      out[at] = value
+    end
+  end
+  return out
+end
+
+local function execute(db, sql, values)
+  return request(db, nil, identity, "execute", db.address, sql, plain(values))
+end
+
+-- Transactions --------------------------------------------------------------------------
+
+local function enter(db, wait)
+  local parent = turn(db, nil, wait)
+  parent.inner = { db = db, parent = parent, waiting = {}, inside = parent ~= db.bottom }
+  return parent.inner
+end
+
+local function leave(level)
+  level.done = true
+  level.parent.inner = nil
+  wakeAll(level.parent)
+end
+
+local function begin(level, wait)
+  -- Taking the lock for writing at once avoids a failure halfway.
+  local sql = level.inside and "SAVEPOINT joon" or "BEGIN IMMEDIATE"
+  request(level.db, level, wait, "execute", level.db.address, sql, {})
+  level.begun = true
+end
+
 local function finish(level, exit)
+  local db = level.db
+  local function rollback()
+    return Effect.exit(gen(function() request(db, level, identity, "rollback", db.address, level.inside) end))
+  end
   return gen(function()
     -- A task from `start` can still be in a transaction inside this one.
-    while level.inner do awaitInner(level) end
-    if exit._op ~= "Success" then
-      rollback(level)
-      return close(level)
+    while level.inner do awaitFree(level, identity) end
+    local result = exit
+    if level.begun and exit._op ~= "Success" then
+      result = run(rollback())
+    elseif level.begun then
+      result = run(Effect.exit(gen(function()
+        request(db, level, identity, "execute", db.address, level.inside and "RELEASE joon" or "COMMIT", {})
+      end)))
+      if result._op ~= "Success" then run(rollback()) end
     end
-    local sql = level.parent == level.db.bottom and "COMMIT" or "RELEASE joon"
-    local result = run(Effect.exit(gen(function()
-      patiently(function() return level.db.connection:execute(sql, {}) end)
-    end)))
-    if result._op ~= "Success" then rollback(level) end
-    close(level)
-    return run(result)
+    leave(level)
+    if level.begun then run(result) end
   end)
 end
 
--- What programs see -----------------------------------------------------------------
+local function transaction(db, body)
+  return Effect.uninterruptibleMask(function(restore)
+    -- Only the waiting before it can be interrupted, so what begins also ends.
+    return gen(function() return enter(db, restore) end):flatMap(function(level)
+      return gen(function() begin(level, restore) end)
+        :flatMap(function() return restore(current:locally(gen(body), level)) end)
+        :onExit(function(exit) return finish(level, exit) end)
+    end)
+  end)
+end
+
+-- Connections -----------------------------------------------------------------------------
 
 ---Unused connections by path. Without nginx there is nothing to keep them for.
 local idle = {}
 
+---Whether nginx has the threads. Found out once for each worker.
+local threads
+
+local function hasThreads()
+  local ngx = rawget(_G, "ngx")
+  if not (ngx and ngx.run_worker_thread and native.threadsafe()) then return false end
+  if threads == nil then
+    local ok, problem = ngx.run_worker_thread(POOL, "luajoon.sqlite_native", "threadsafe")
+    threads = ok
+    if not ok then
+      ngx.log(ngx.WARN, "luajoon: SQLite holds up this worker, without `thread_pool ", POOL, " threads=8;`: ", problem)
+    end
+  end
+  return threads
+end
+
 local function acquire(path)
-  local problem = load()
+  local problem = native.load()
   if problem then return run(fail(problem)) end
   local kept = idle[path] and table.remove(idle[path])
-  if kept then return kept end
-  local connection, message = openConnection(path)
-  if not connection then return run(fail("can't open " .. path .. ": " .. message)) end
+  local db = { path = path, bottom = { waiting = {} }, waiting = {}, threaded = hasThreads() }
+  if kept then
+    db.address, db.guard = kept.address, kept.guard
+    return db
+  end
+  local opened = Effect.catchAll(gen(function() return request(db, db.bottom, identity, "open", path) end), function(err)
+    return fail("can't open " .. path .. ": " .. err.message)
+  end)
+  db.address = run(opened).address
+  db.guard = native.guard(db.address)
+  if not db.threaded then native.keepStatements(db.address) end
   -- With this log, readers and the writer don't stand in each other's way.
-  patiently(function() return connection:execute("PRAGMA journal_mode = WAL", {}) end)
-  patiently(function() return connection:execute("PRAGMA foreign_keys = ON", {}) end)
-  return connection
+  execute(db, "PRAGMA journal_mode = WAL")
+  execute(db, "PRAGMA foreign_keys = ON")
+  return db
 end
 
 local function release(db)
-  db.closed = true
-  local connection = db.connection
-  local clean = C.sqlite3_get_autocommit(connection.db) ~= 0
-  local path = connection.path
+  local path = db.path
   local private = path == "" or path == ":memory:" or path:find("mode=memory", 1, true)
-  local shared = rawget(_G, "ngx") and not private
   local kept = idle[path] or {}
-  if clean and shared and #kept < MAX_IDLE then
+  if rawget(_G, "ngx") and not private and #kept < MAX_IDLE and not native.inTransaction(db.address) then
     idle[path] = kept
-    kept[#kept + 1] = connection
+    kept[#kept + 1] = { address = db.address, guard = db.guard }
   else
-    connection:close()
+    native.release(db.guard)
+    request(db, { waiting = {} }, identity, "close", db.address)
   end
+  db.closed = true
 end
 
-local function service(db)
-  return {
-    query = function(sql, values) return (execute(db, sql, values or {})) end,
-    execute = function(sql, values)
-      local _, changed = execute(db, sql, values or {})
-      return changed
-    end,
-    script = function(sql)
-      while sql:find("%S") do
-        local rest
-        patiently(function()
-          turn(db)
-          local connection = db.connection
-          local statement, after, busy = connection:prepare(sql)
-          if statement == nil then return nil, after, busy end
-          if statement then
-            local rows, message
-            rows, message, busy = connection:step(statement, {})
-            C.sqlite3_finalize(statement)
-            if not rows then return nil, message, busy end
-          elseif #after == #sql then
-            return nil, "there is something in the script that isn't SQL"
-          end
-          rest = after
-          return true
-        end)
-        sql = rest
-      end
-    end,
-    transaction = function(body)
-      return run(Effect.uninterruptibleMask(function(restore)
-        return gen(function() return begin(db, restore) end):flatMap(function(level)
-          return restore(current:locally(gen(body), level)):onExit(function(exit) return finish(level, exit) end)
-        end)
-      end))
-    end,
-  }
-end
-
+---@param path string
 function sqlite.open(path)
-  local db = run(Effect.acquireRelease(
-    gen(function()
-      return { connection = acquire(path), bottom = { waiting = {} } }
-    end),
-    function(db)
-      return Effect.sync(function() release(db) end)
-    end
-  ))
-  return service(db)
+  local db = run(Effect.acquireRelease(gen(function() return acquire(path) end), function(db)
+    return gen(function() release(db) end)
+  end))
+  return {
+    query = function(sql, values) return execute(db, sql, values).rows end,
+    execute = function(sql, values) return execute(db, sql, values).changed end,
+    script = function(sql)
+      while sql:find("%S") do sql = request(db, nil, identity, "first", db.address, sql).rest end
+    end,
+    transaction = function(body) return run(transaction(db, body)) end,
+  }
 end
 
 return sqlite

@@ -47,7 +47,9 @@ extern module "luajoon.redis"
 end
 
 -- SQLite, on LuaJIT and in OpenResty. It needs the SQLite library, which most
--- systems have. While a statement runs, nothing else in the process does.
+-- systems have. In nginx, statements run on threads if nginx.conf has
+-- `thread_pool luajoon threads=8;` at the top. Otherwise nothing else in the
+-- process runs until a statement is done.
 extern module "luajoon.sqlite"
   error SqliteError { message: string }
   service Sqlite

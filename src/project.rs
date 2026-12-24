@@ -37,6 +37,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/shared.lua", include_str!("../runtime/luajoon/shared.lua")),
     ("luajoon/socket.lua", include_str!("../runtime/luajoon/socket.lua")),
     ("luajoon/sqlite.lua", include_str!("../runtime/luajoon/sqlite.lua")),
+    ("luajoon/sqlite_native.lua", include_str!("../runtime/luajoon/sqlite_native.lua")),
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
     ("luajoon/scheduler/test.lua", include_str!("../runtime/luajoon/scheduler/test.lua")),

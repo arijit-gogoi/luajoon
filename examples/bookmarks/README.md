@@ -22,16 +22,16 @@ Without it, the app can't read the titles of pages.
 
 ### On Windows
 
-`start.nu` does all of the above. It needs [Nushell](https://www.nushell.sh), and
+`examples/start.nu` does all of the above. It needs [Nushell](https://www.nushell.sh), and
 `luajoon` built with `cargo build --release` or installed:
 
 ```sh
-nu start.nu
+nu ../start.nu bookmarks
 ```
 
 It looks for OpenResty, SQLite, OpenSSL and certificates in the
 [Scoop](https://scoop.sh) packages `openresty`, `mingw-winlibs-llvm-ucrt` and `git`.
-`nu start.nu --help` lists options for files that are elsewhere. Errors go to
+`nu ../start.nu --help` lists options for files that are elsewhere. Errors go to
 `logs/error.log`.
 
 OpenResty must come with its `lualib` folder. The Windows package of 1.31.9.1 lacks it;

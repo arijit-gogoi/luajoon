@@ -49,4 +49,7 @@ jobs:
       - if: always()
         run: |
           curl -sSfL -o o.zip https://openresty.org/download/openresty-1.29.2.1-win64.zip
-          unzip -q o.zip && ls openresty-*/ && ./openresty-*/nginx.exe -V
+          /c/Windows/System32/tar.exe -xf o.zip
+          npm install --global --no-audit --no-fund nushell@0.118.0
+          mv openresty-*/ openresty
+          bash tests/windows.sh

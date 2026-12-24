@@ -1,6 +1,10 @@
-# Builds and starts the bookmark manager on Windows. README.md says what it needs.
+# Builds and starts one of the web examples on Windows:
+#
+#   nu start.nu bookmarks
+#
+# bookmarks/README.md says what it needs.
 
-const app = path self | path dirname
+const here = path self | path dirname
 
 # The first of these files that exists.
 def first-of [what: string, option: string, paths: list<path>]: nothing -> path {
@@ -15,12 +19,17 @@ def first-of [what: string, option: string, paths: list<path>]: nothing -> path 
 def slashes []: string -> string { str replace --all '\' '/' }
 
 def main [
+  app: string            # the example's folder, such as bookmarks
   --port: int = 8080     # where the app listens, on this computer only
   --openresty: path      # OpenResty's folder
   --sqlite: path         # SQLite's DLL
   --crypto: path         # OpenSSL's libcrypto DLL
   --certificates: path   # the certificates to trust, as one PEM file
 ] {
+  let app = $here | path join $app
+  if not ($app | path join nginx.conf | path exists) {
+    error make --unspanned { msg: $"($app) isn't a web example: it has no nginx.conf." }
+  }
   let scoop = $env.SCOOP? | default ($env.USERPROFILE | path join scoop) | path join apps
   let gcc = $scoop | path join mingw-winlibs-llvm-ucrt current bin
   let git = $scoop | path join git current
@@ -43,7 +52,7 @@ def main [
   }
 
   cd $app
-  let local = $app | path join .. .. target release luajoon.exe | path expand
+  let local = $here | path join .. target release luajoon.exe | path expand
   let luajoon = if ($local | path exists) { $local } else { "luajoon" }
   ^$luajoon build main.joon -o build
   mkdir data logs build/dll
@@ -60,7 +69,7 @@ def main [
   open --raw nginx.conf
     | str replace --all "\r\n" "\n"
     # OpenResty has no threads on Windows.
-    | str replace "thread_pool luajoon threads=8;\n" ""
+    | str replace --regex 'thread_pool [^;]*;\n' ""
     | str replace "error_log stderr;" "error_log logs/error.log;"
     | str replace "/etc/ssl/certs/ca-certificates.crt" $"\"($certificates | slashes)\""
     | str replace "127.0.0.1:8080" $"127.0.0.1:($port)"

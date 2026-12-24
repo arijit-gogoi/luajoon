@@ -66,6 +66,104 @@ extern module "luajoon.json"
   asMap: fn(value: unknown): {[string]: unknown}?
 end
 
+-- Data structures, for when a list or a map isn't enough. They work everywhere, and
+-- nothing in them waits. In nginx, each worker has its own copy: what all workers must
+-- agree on belongs in `luajoon.shared`, Redis or a database. None can hold nil, and a
+-- record is found again only by the same table, not by an equal one.
+-- Stability: unstable
+extern module "luajoon.collections"
+  -- Holds each item once, in the order they were added.
+  record Set<T> {
+    -- Says whether the item is new.
+    add: fn(self: Set<T>, item: T): boolean,
+    has: fn(self: Set<T>, item: T): boolean,
+    -- Says whether it was there.
+    remove: fn(self: Set<T>, item: T): boolean,
+    clear: fn(self: Set<T>),
+    size: fn(self: Set<T>): number,
+    -- For loops: `for item in set:each() do`. The set can be changed meanwhile.
+    each: fn(self: Set<T>): fn(): T?,
+    toList: fn(self: Set<T>): T[],
+    -- These make a new set: what is in either, in both, or only in the first.
+    union: fn(self: Set<T>, other: Set<T>): Set<T>,
+    intersection: fn(self: Set<T>, other: Set<T>): Set<T>,
+    difference: fn(self: Set<T>, other: Set<T>): Set<T>,
+    isSubsetOf: fn(self: Set<T>, other: Set<T>): boolean,
+    opaque: never,
+  }
+  newSet: fn<T>(items: T[]?): Set<T>
+
+  -- A map that keeps its keys in the order they were added, where `pairs` gives them in
+  -- any order.
+  record OrderedMap<K, V> {
+    get: fn(self: OrderedMap<K, V>, key: K): V?,
+    -- A key that is there already keeps its place.
+    set: fn(self: OrderedMap<K, V>, key: K, value: V),
+    has: fn(self: OrderedMap<K, V>, key: K): boolean,
+    -- Says whether it was there.
+    remove: fn(self: OrderedMap<K, V>, key: K): boolean,
+    clear: fn(self: OrderedMap<K, V>),
+    size: fn(self: OrderedMap<K, V>): number,
+    -- For loops: `for key, value in map:each() do`. The map can be changed meanwhile.
+    each: fn(self: OrderedMap<K, V>): fn(): (K?, V),
+    keys: fn(self: OrderedMap<K, V>): K[],
+    values: fn(self: OrderedMap<K, V>): V[],
+    opaque: never,
+  }
+  newOrderedMap: fn<K, V>(): OrderedMap<K, V>
+
+  -- First in, first out. `pop` is as fast for a long queue as for a short one, unlike
+  -- `table.remove(list, 1)`.
+  record Queue<T> {
+    push: fn(self: Queue<T>, item: T),
+    -- Takes the first item, or gives nil if there is none.
+    pop: fn(self: Queue<T>): T?,
+    -- The first item, which stays.
+    peek: fn(self: Queue<T>): T?,
+    clear: fn(self: Queue<T>),
+    size: fn(self: Queue<T>): number,
+    -- For loops: `for item in queue:each() do`. The queue can be changed meanwhile.
+    each: fn(self: Queue<T>): fn(): T?,
+    toList: fn(self: Queue<T>): T[],
+    opaque: never,
+  }
+  newQueue: fn<T>(items: T[]?): Queue<T>
+
+  -- Gives the item that comes before all others, whenever it was added. Items that
+  -- neither comes before the other keep the order they were added in.
+  record PriorityQueue<T> {
+    push: fn(self: PriorityQueue<T>, item: T),
+    -- Takes the first item, or gives nil if there is none.
+    pop: fn(self: PriorityQueue<T>): T?,
+    -- The first item, which stays.
+    peek: fn(self: PriorityQueue<T>): T?,
+    clear: fn(self: PriorityQueue<T>),
+    size: fn(self: PriorityQueue<T>): number,
+    -- Every item, first to last. The queue keeps them.
+    toList: fn(self: PriorityQueue<T>): T[],
+    opaque: never,
+  }
+  -- `before` compares as for `table.sort`: `newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)`.
+  -- Don't change what it looks at while an item is in the queue.
+  newPriorityQueue: fn<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
+
+  -- Keeps at most `limit` entries. When it is full, a new one replaces the one that
+  -- `get` or `set` used longest ago. An entry never gets too old by itself, so `remove`
+  -- what has changed.
+  record Cache<K, V> {
+    get: fn(self: Cache<K, V>, key: K): V?,
+    set: fn(self: Cache<K, V>, key: K, value: V),
+    -- Doesn't count as use.
+    has: fn(self: Cache<K, V>, key: K): boolean,
+    -- Says whether it was there.
+    remove: fn(self: Cache<K, V>, key: K): boolean,
+    clear: fn(self: Cache<K, V>),
+    size: fn(self: Cache<K, V>): number,
+    opaque: never,
+  }
+  newCache: fn<K, V>(limit: number): Cache<K, V>
+end
+
 -- What a record looks like to a function that gives it members, such as
 -- `fn Form<T>(shape: Shape<T>): Forms<T>`, used as `record Signup derives Form`.
 -- Stability: unstable

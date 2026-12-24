@@ -185,7 +185,8 @@ end
   every service is provided. `serve(handler)` reads the request, calls the
   handler and writes the response.
 - Layers are built for each request too. What must last longer goes in a shared
-  dictionary, in a module-level variable (one for each nginx worker), or in a
+  dictionary, in a variable of an imported module (one for each nginx worker; those of
+  the program's first file start anew with each request), or in a
   cosocket's connection pool.
 - Each request has a scheduler of its own. It runs fibers on the request's Lua
   thread and waits on an `ngx.semaphore` when none can go on, so other requests
@@ -369,6 +370,30 @@ They are written here because OpenResty has no HTTP client of its own.
 - A row is a map, since the compiler doesn't read SQL. Whole numbers above 2^53
   lose their last digits.
 - An nginx worker keeps up to 8 unused connections to each file.
+
+## Data structures
+
+`luajoon.collections` has `Set`, `OrderedMap`, `Queue`, `PriorityQueue` and `Cache`. More are
+added only when a program needs them.
+
+- **They keep an order** wherever a program can see one: sets and maps the one in which
+  things were added, as in JavaScript, and equal items of a priority queue too. So a
+  program prints the same each time.
+- **`each()` is for loops**, and everything else gives a list. A loop may change what it goes
+  over: it skips what was removed and reaches what was added.
+- Every change takes the same time whatever the size, except in a priority queue, where it
+  grows with the logarithm.
+- `add` and `remove` say whether they changed anything.
+- **Nil can't be held**, because `get` and `pop` give it for "nothing". It is a defect
+  instead of being ignored: a cache that silently kept no nil would ask the database for a
+  missing row every time. NaN can't be a key.
+- Records are the same key only if they are the same table, as in Lua's own maps.
+- `encode` writes them as lists, and an ordered map as an object in its order. Records that
+  derive `Json` can't have them as fields; use a list there.
+- They never wait, so fibers can share one. Between a `get` and a later `set` others can run,
+  if there is something in between that waits.
+- **A cache has no time limit**, since what is in one worker's memory can't be corrected by
+  the others anyway. `set` in `luajoon.shared` takes `seconds`.
 
 ## JSON
 

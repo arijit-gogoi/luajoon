@@ -12,6 +12,10 @@ local json = {}
 local NULL = setmetatable({}, { __tostring = function() return "null" end })
 json.NULL = NULL -- for redis.lua, whose lists have the same gap
 
+-- How to write tables with these metatables: as the list that a function gives, or as an
+-- object with the names and values of an iterator. collections.lua adds its own.
+json.lists, json.objects = {}, {}
+
 -- Encoding --------------------------------------------------------------------------
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
@@ -34,6 +38,13 @@ local function encodeTable(t, depth)
   if secret.is(t) then return quote(secret.SHOWN) end
   if depth > MAX_DEPTH then error("this is nested too deeply for JSON, or contains itself", 0) end
   local out = {}
+  local meta = getmetatable(t)
+  if meta and json.lists[meta] then
+    t = json.lists[meta](t)
+  elseif meta and json.objects[meta] then
+    for k, v in json.objects[meta](t) do out[#out + 1] = quote(tostring(k)) .. ":" .. encode(v, depth) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
   if #t > 0 or next(t) == nil then
     for i, v in ipairs(t) do out[i] = encode(v, depth) end
     return "[" .. table.concat(out, ",") .. "]"

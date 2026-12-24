@@ -157,7 +157,8 @@ refuses two routes that match the same address.
 ## A larger example
 
 `examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
-checked SQL, HTML, CSS and routes. The top of its `nginx.conf` says how to run it.
+checked SQL, HTML, CSS and routes, and runs on your own computer. Its
+[README](examples/bookmarks/README.md) says how.
 
 ## Clients for other APIs
 

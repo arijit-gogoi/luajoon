@@ -55,3 +55,12 @@ end
 fn quiet() requires Notes
   Notes.execute("DELETE FROM notes") --! can fail with `SqliteError`
 end
+
+fn choices(text: string) fails SqliteError requires Notes
+  Notes.execute("INSERT INTO notes (title, state) VALUES (?, ?)", "a", text) --! expected `"new" | "old"`, found `string`
+  Notes.execute("UPDATE notes SET state = ?", "odl") --! expected `"new" | "old"`, found `"odl"`
+  Notes.execute("DELETE FROM notes WHERE state = ?", text)
+  for _, note in ipairs(Notes.query("SELECT state FROM notes")) do
+    match note.state { "new" => print("new") } --! this `match` doesn't cover `"old"`
+  end
+end

@@ -68,7 +68,7 @@ fn mixed(x: number)
   return 1 --! an earlier `return` gives `string`
 end
 
-fn unions(e: A | B, x: string | number) --! a union can only join errors
+fn unions(e: A | B, x: string | number) --! a union joins texts, records or errors, but not a mix of them
   print(e.x)
   print(e.y) --! has no field `y`
 end

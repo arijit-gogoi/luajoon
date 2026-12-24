@@ -21,6 +21,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Values worked out while compiling (`const table = build()`), beyond the spec | Done |
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
+| Unions of records and texts, and `match`, beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
@@ -37,7 +38,7 @@ metatables, varargs, `catch` around a block, concurrency syntax.
 ```
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
-src/check/                        types and effects; mod.rs explains the passes
+src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
 src/css.rs                        reads a CSS file and names its classes

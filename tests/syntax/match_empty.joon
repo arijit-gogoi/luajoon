@@ -1,0 +1,3 @@
+fn f(s: string)
+  match s { } --! `match` needs at least one case
+end

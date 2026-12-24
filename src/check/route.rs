@@ -112,7 +112,7 @@ impl Checker<'_> {
             self.state.reachable = true;
             results.push((e.span, vec![response]));
         }
-        match self.join_results(results) {
+        match self.join_results(results, want) {
             Some(t) => t,
             None => {
                 self.error(e.span, "none of these routes gives anything");

@@ -5,7 +5,8 @@
 //! so everything after it works as for a module written by hand. What a program
 //! doesn't use isn't written to its output.
 //!
-//! What has no type in LuaJoon, such as one of several objects, becomes `unknown`.
+//! One of several objects becomes a union if a field tells them apart. What has no
+//! type in LuaJoon, such as text or a number, becomes `unknown`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -80,6 +81,8 @@ struct Generator<'a> {
     names: HashSet<String>,
     /// The LuaJoon name of each schema that has one.
     schemas: HashMap<String, String>,
+    /// The text in a field of a schema that tells it from the others of a union.
+    tags: HashMap<(String, String), String>,
     out: String,
 }
 
@@ -152,6 +155,25 @@ fn entries(v: &Json) -> &[(String, Json)] {
     }
 }
 
+/// The name of a schema that this refers to.
+fn target(schema: &Json) -> Option<&str> {
+    schema.at(&["$ref"]).str()?.strip_prefix("#/components/schemas/")
+}
+
+/// The only text that a schema allows.
+fn only_text(schema: &Json) -> Option<&str> {
+    match schema.at(&["enum"]).items() {
+        [one] => one.str(),
+        _ => schema.at(&["const"]).str(),
+    }
+}
+
+/// The schemas that something is one of, without null.
+fn choices(schema: &Json) -> Option<Vec<&Json>> {
+    let all = ["oneOf", "anyOf"].iter().map(|key| schema.at(&[key]).items()).find(|all| !all.is_empty())?;
+    Some(all.iter().filter(|s| s.at(&["type"]).str() != Some("null")).collect())
+}
+
 fn optional(t: String) -> String {
     if t == "unknown" || t.ends_with('?') {
         t
@@ -202,11 +224,28 @@ pub fn generate(text: &str, module: &str) -> Result<String, String> {
         root: &root,
         names: TAKEN.iter().map(|s| s.to_string()).chain([api.clone(), format!("{api}Error")]).collect(),
         schemas: HashMap::new(),
+        tags: HashMap::new(),
         out: String::new(),
         api,
     };
+    g.find_tags(&root);
     g.module();
     Ok(g.out)
+}
+
+/// The text that a `discriminator` gives one of its schemas: from its `mapping`, or
+/// else the schema's name.
+fn mapped(schema: &Json, one: &Json) -> Option<String> {
+    let name = target(one)?;
+    let mapping = entries(schema.at(&["discriminator", "mapping"]));
+    let leads = |to: &Json| to.str().is_some_and(|to| to == name || to.ends_with(&format!("/schemas/{name}")));
+    let mut texts = mapping.iter().filter(|(_, to)| leads(to)).map(|(text, _)| text.clone());
+    match (texts.next(), texts.next()) {
+        (Some(text), None) => Some(text),
+        (None, _) => Some(name.to_string()),
+        // Several texts for one record.
+        _ => None,
+    }
 }
 
 impl<'a> Generator<'a> {
@@ -264,10 +303,17 @@ end
             self.out.push('\n');
             comment(&mut self.out, schema.at(&["description"]).str().unwrap_or(""));
             match self.fields_of(schema) {
-                Some(fields) => self.record(&ours, &fields),
+                Some(fields) => {
+                    let tag = fields.iter().find_map(|(f, ..)| {
+                        let text = self.tags.get(&(name.clone(), f.clone()))?;
+                        Some((f.clone(), text.clone()))
+                    });
+                    self.record(&ours, &fields, tag);
+                }
                 None => {
                     let ty = self.type_of(schema, &ours, &mut vec![name.clone()]);
-                    let _ = writeln!(self.out, "type {ours} = {ty}");
+                    let derives = if ty.starts_with('(') && ty.ends_with(')') { " derives Json" } else { "" };
+                    let _ = writeln!(self.out, "type {ours}{derives} = {ty}");
                 }
             }
         }
@@ -335,7 +381,90 @@ end
         Some(out)
     }
 
-    fn record(&mut self, name: &str, fields: &[(String, &Json, bool)]) {
+    /// The field that tells the objects of a union apart, and its text in each.
+    fn tag_of(&self, schema: &Json, all: &[&Json]) -> Option<(String, Vec<String>)> {
+        if all.len() < 2 {
+            return None;
+        }
+        let mut records = Vec::new();
+        for one in all {
+            let full = self.follow(one);
+            if one.at(&["$ref"]).str().is_some() && target(one).is_none() || nullable(full) {
+                return None;
+            }
+            records.push(self.fields_of(full)?);
+        }
+        let named = schema.at(&["discriminator", "propertyName"]).str();
+        let names = named.into_iter().chain(records[0].iter().map(|f| f.0.as_str()));
+        for name in names {
+            let mut texts: Vec<String> = Vec::new();
+            for (one, fields) in all.iter().zip(&records) {
+                // It must have the same name in every record.
+                let clash = |f: &str| f != name && value_name(f) == value_name(name);
+                let Some((_, field, true)) = fields.iter().find(|f| f.0 == name) else { break };
+                if !is_name(name) && fields.iter().any(|f| clash(&f.0)) {
+                    break;
+                }
+                let field = self.follow(field);
+                let text = match only_text(field) {
+                    Some(text) => Some(text.to_string()),
+                    None if named == Some(name) && field.at(&["type"]).str() == Some("string") => mapped(schema, one),
+                    None => None,
+                };
+                texts.extend(text.filter(|t| !texts.contains(t)));
+            }
+            if texts.len() == all.len() {
+                return Some((name.to_string(), texts));
+            }
+        }
+        None
+    }
+
+    /// Find the unions in the description first, because a record comes before the
+    /// unions that it is in.
+    fn find_tags(&mut self, v: &Json) {
+        if let Some(all) = choices(v) {
+            if let Some((field, texts)) = self.tag_of(v, &all) {
+                for (one, text) in all.iter().zip(texts) {
+                    if let Some(name) = target(one) {
+                        self.tags.entry((name.to_string(), field.clone())).or_insert(text);
+                    }
+                }
+            }
+        }
+        match v {
+            Json::Arr(all) => all.iter().for_each(|v| self.find_tags(v)),
+            Json::Obj(all) => all.iter().for_each(|(_, v)| self.find_tags(v)),
+            _ => {}
+        }
+    }
+
+    /// One of several objects, if they can be told apart.
+    fn union(&mut self, schema: &Json, all: &[&Json], name: &str) -> Option<String> {
+        let (field, texts) = self.tag_of(schema, all)?;
+        let known = |one: &&Json, text: &String| {
+            // A schema can be in several unions, but has one text.
+            target(one).is_none_or(|t| self.tags.get(&(t.to_string(), field.clone())) == Some(text))
+        };
+        if !all.iter().zip(&texts).all(|(one, text)| known(one, text)) {
+            return None;
+        }
+        let mut out = Vec::new();
+        for (one, text) in all.iter().zip(texts) {
+            if let Some(ours) = target(one).and_then(|t| self.schemas.get(t)) {
+                out.push(ours.clone());
+                continue;
+            }
+            let fields = self.fields_of(one)?;
+            let ours = fresh(&format!("{name}{}", type_name(&text)), &mut self.names);
+            self.record(&ours, &fields, Some((field.clone(), text)));
+            self.out.push('\n');
+            out.push(ours);
+        }
+        Some(format!("({})", out.join(" | ")))
+    }
+
+    fn record(&mut self, name: &str, fields: &[(String, &Json, bool)], tag: Option<(String, String)>) {
         let mut taken = HashSet::from(["_tag".to_string()]);
         let mut lines = String::new();
         // Types of fields may add records of their own, which go before this one.
@@ -343,7 +472,10 @@ end
             let ours = if is_name(original) { original.clone() } else { value_name(original) };
             let ours = fresh(&ours, &mut taken);
             let inner = format!("{name}{}", type_name(original));
-            let ty = self.type_of(schema, &inner, &mut Vec::new());
+            let ty = match &tag {
+                Some((field, text)) if field == original => quoted(text),
+                _ => self.type_of(schema, &inner, &mut Vec::new()),
+            };
             let ty = if *required { ty } else { optional(ty) };
             let rename = if ours == *original { String::new() } else { format!(" as {}", quoted(original)) };
             let _ = writeln!(lines, "  {ours}{rename}: {ty},");
@@ -405,8 +537,10 @@ end
             }
             let is_null = |s: &&Json| s.at(&["type"]).str() == Some("null");
             let rest: Vec<&Json> = all.iter().filter(|s| !is_null(s)).collect();
-            let [one] = rest.as_slice() else { return "unknown".into() };
-            let ty = self.type_of(one, name, within);
+            let ty = match rest.as_slice() {
+                [one] => self.type_of(one, name, within),
+                _ => self.union(schema, &rest, name).unwrap_or("unknown".into()),
+            };
             return if rest.len() < all.len() { optional(ty) } else { ty };
         }
         if let [one] = schema.at(&["allOf"]).items() {
@@ -416,7 +550,7 @@ end
         }
         if let Some(fields) = self.fields_of(schema) {
             let name = fresh(name, &mut self.names);
-            self.record(&name, &fields);
+            self.record(&name, &fields, None);
             self.out.push('\n');
             return name;
         }
@@ -474,7 +608,7 @@ end
             }
             let schema = self.follow(p.at(&["schema"])).clone();
             let ty = match self.type_of(&schema, &format!("{name}{}", type_name(original)), &mut Vec::new()) {
-                t if t.starts_with(['{', 'u']) || self.fields_of(&schema).is_some() => {
+                t if t.starts_with(['{', 'u', '(']) || self.fields_of(&schema).is_some() => {
                     if t == "unknown[]" {
                         t
                     } else {

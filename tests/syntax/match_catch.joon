@@ -1,0 +1,4 @@
+error E {}
+fn f(s: string)
+  match s { _ => do fail E {} end } catch E => print("x") --! `do` can't be used in a `match` with a `catch` around it
+end

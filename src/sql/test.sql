@@ -22,3 +22,8 @@ CREATE TABLE strict_one (id INTEGER NOT NULL, name TEXT NOT NULL, flag BOOLEAN, 
 CREATE VIEW v (a, b) AS SELECT qty, total FROM "Order";
 INSERT INTO "Order" ("group", qty, price) VALUES ('a', 2, 1.5), ('b', 3, NULL);
 UPDATE "Order" SET qty = 4 WHERE "group" = 'b';
+
+-- Columns with a few texts.
+CREATE TABLE links (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'it''s done')), kind TEXT CHECK (kind IN ('page', 'video') AND length(kind) > 1), level INTEGER CHECK (level IN (1, 2)), loose TEXT COLLATE NOCASE CHECK (loose IN ('a')), looser TEXT CHECK (looser COLLATE NOCASE IN ('a')), other TEXT CHECK (other NOT IN ('a')), either TEXT, some TEXT CHECK (some IS NULL OR some IN ('x')), made TEXT GENERATED ALWAYS AS (status IN ('a', 'b')), CHECK (either IN ('l', 'r')));
+ALTER TABLE links ADD COLUMN later TEXT CHECK (later IN ('q'));
+INSERT INTO links (kind) VALUES ('page');

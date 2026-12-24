@@ -1,0 +1,37 @@
+import { Field, Shape, ShapeError } from "luajoon.derive"
+
+export record Abouts<T> {
+  about: fn(): string,
+  try: fn(status: string, kind: string): string requires Fiber,
+}
+
+fn about(f: Field): string
+  local item = f.item
+  local more = match f.kind {
+    "choice" => table.concat(f.choices, "/"),
+    "union" => (f.tag or "") .. " " .. #(f.cases().video or {}),
+    "map" | "list" => item and item.kind or "",
+    _ => "",
+  }
+  return f.name .. ":" .. f.kind .. "(" .. more .. ")"
+end
+
+export fn About<T>(shape: Shape<T>): Abouts<T>
+  return {
+    about = fn()
+      local out: string[] = {}
+      for _, f in ipairs(shape.fields) do table.insert(out, about(f)) end
+      return table.concat(out, " ")
+    end,
+    try = fn(status, kind)
+      local link: {[string]: unknown} = { kind = kind, title = "a", status = status }
+      local made: {[string]: unknown} = { name = "x", first = link, counts = { [status] = 1 }, kind = kind, title = "t", status = status }
+      return tried(shape, made) catch ShapeError e => e.field .. ": " .. e.message
+    end,
+  }
+end
+
+fn tried<T>(shape: Shape<T>, values: {[string]: unknown}): string fails ShapeError
+  shape.make(values)
+  return "ok"
+end

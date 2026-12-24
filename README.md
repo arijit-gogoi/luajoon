@@ -34,6 +34,24 @@ fn main()
 end
 ```
 
+A value can be one of several records, and `match` has to cover each of them:
+
+```
+record Page { kind: "page", title: string }
+record Video { kind: "video", title: string, minutes: number }
+type Link = Page | Video
+
+fn label(link: Link): string
+  return match link {
+    Page p => p.title,
+    Video v => v.title .. " (" .. v.minutes .. " min)",
+  }
+end
+```
+
+`Page { title = "Lua" }` is a plain table with `kind = "page"`, which the compiler
+fills in. Texts work too, as in `type Status = "unread" | "done"`.
+
 ## Use
 
 ```sh

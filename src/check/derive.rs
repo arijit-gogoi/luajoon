@@ -21,6 +21,10 @@ fn function(param: Ty, ret: Ty, error: Option<u32>) -> Ty {
     Ty::Fn(Rc::new(FnTy { generics: Vec::new(), params: vec![param], variadic: None, rets: vec![ret], eff }))
 }
 
+fn text_list(all: &std::collections::BTreeSet<String>) -> String {
+    format!("{{ {} }}", all.iter().map(|t| lua_string(t)).collect::<Vec<_>>().join(", "))
+}
+
 impl Checker<'_> {
     /// The kinds a declaration names, reporting unknown ones.
     pub(super) fn derives(&mut self, d: &TypeDecl) -> Vec<String> {
@@ -117,6 +121,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn derive(&mut self, d: &TypeDecl) {
+        if let TypeDeclKind::Alias(_) = &d.kind {
+            return self.derive_union(d);
+        }
         let (Some(TypeDef::Record(id)), TypeDeclKind::Record(written)) = (self.types.get(&d.name.s).cloned(), &d.kind)
         else {
             return;
@@ -137,10 +144,7 @@ impl Checker<'_> {
         let rec = Ty::Rec(id, Vec::new());
         let mut statics = Vec::new();
         if decl.derives("Json") {
-            let error = self.library_error("luajoon.json", "JsonError");
-            statics.push(("fromJson".to_string(), function(Ty::Str, rec.clone(), error)));
-            statics.push(("listFromJson".to_string(), function(Ty::Str, rec.clone().array(), error)));
-            statics.push(("toJson".to_string(), function(rec.clone(), Ty::Str, None)));
+            statics = self.json_members(&rec);
         }
         if decl.derives("Row") {
             let error = self.library_error("luajoon.sqlite", "SqliteError");
@@ -154,15 +158,71 @@ impl Checker<'_> {
         }
     }
 
+    fn json_members(&self, t: &Ty) -> Vec<(String, Ty)> {
+        let error = self.library_error("luajoon.json", "JsonError");
+        vec![
+            ("fromJson".to_string(), function(Ty::Str, t.clone(), error)),
+            ("listFromJson".to_string(), function(Ty::Str, t.clone().array(), error)),
+            ("toJson".to_string(), function(t.clone(), Ty::Str, None)),
+        ]
+    }
+
+    /// `type Link derives Json = Page | Video`.
+    fn derive_union(&mut self, d: &TypeDecl) {
+        let name = &d.name.s;
+        let Some(TypeDef::Alias(generics, t)) = self.types.get(name).cloned() else { return };
+        if t == Ty::Bad {
+            return;
+        }
+        if let Some(other) = d.derives.iter().find(|n| n.s != "Json") {
+            if KINDS.contains(&other.s.as_str()) || self.find_var(&other.s).is_some() {
+                self.error(other.span, format!("only a record can derive `{}`", other.s));
+            }
+            return;
+        }
+        if !matches!(t, Ty::Union(_)) || !generics.is_empty() {
+            self.error(d.derives[0].span, "only records and unions of them can derive `Json`");
+            return;
+        }
+        if let Err(why) = self.convertible(&t, "Json") {
+            self.report(Diag::new(d.derives[0].span, format!("`{name}` can't derive `Json`")).note(why));
+        }
+        let members = self.json_members(&t);
+        self.world.unions.insert((self.module.clone(), name.clone()), members);
+        self.notes.made.push((name.clone(), "deriveUnion", self.describe_type(&t)));
+    }
+
+    /// The type of `Link.fromJson` and the like, where `Link` names a union.
+    pub(super) fn union_member(&mut self, base: &Expr, union: &str, name: &Name) -> Option<Ty> {
+        let module = self.places.get(union)?.0.clone();
+        let members = self.world.unions.get(&(module, union.to_string())).cloned().unwrap_or_default();
+        if let Some((_, t)) = members.iter().find(|(n, _)| *n == name.s) {
+            self.find_type_at(&Name { s: union.to_string(), span: base.span });
+            self.mark_field(name, t);
+            return Some(t.clone());
+        }
+        self.complete_fields(&name.s, &members);
+        let json = MEMBERS.iter().any(|(n, kind)| *n == name.s && *kind == "Json");
+        if members.is_empty() && !json {
+            return None;
+        }
+        let d = Diag::new(name.span, format!("`{union}` has no `{}`", name.s));
+        let hint = format!("it gets one from `type {union} derives Json = ...`");
+        self.report(if json { d.note(hint) } else { d });
+        Some(Ty::Bad)
+    }
+
     /// Whether `kind` can convert a value of this type, or why not.
     fn convertible(&self, t: &Ty, kind: &str) -> Result<(), String> {
         let shown = || self.world.show(t);
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Unknown | Ty::Bad => Ok(()),
+            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Unknown | Ty::Bad => Ok(()),
             Ty::Opt(t) => self.convertible(t, kind),
             _ if kind == "Row" => Err(format!("a column holds text, a number or a boolean, not `{}`", shown())),
             Ty::Array(t) => self.convertible(t, kind),
-            Ty::Map(k, _) if **k != Ty::Str => Err(format!("in JSON, names are text, but this is `{}`", shown())),
+            Ty::Map(k, _) if !matches!(**k, Ty::Str | Ty::Texts(_)) => {
+                Err(format!("in JSON, names are text, but this is `{}`", shown()))
+            }
             Ty::Map(_, v) => self.convertible(v, kind),
             Ty::Rec(id, _) => {
                 let decl = &self.world.records[*id as usize];
@@ -172,6 +232,7 @@ impl Checker<'_> {
                 let it = if KINDS.contains(&kind) { "it" } else { "something" };
                 Err(format!("`{0}` must derive {it} too: `record {0} derives Json {{ ... }}`", decl.name))
             }
+            Ty::Union(all) => all.iter().try_for_each(|(id, args)| self.convertible(&Ty::Rec(*id, args.clone()), kind)),
             _ if !KINDS.contains(&kind) => Err(format!("records that derive something hold data, not `{}`", shown())),
             _ => Err(format!("JSON has nothing like `{}`", shown())),
         }
@@ -191,16 +252,30 @@ impl Checker<'_> {
             Ty::Str => "\"string\"".into(),
             Ty::Opt(t) => format!("{{ optional = {} }}", self.describe_type(t)),
             Ty::Array(t) => format!("{{ list = {} }}", self.describe_type(t)),
-            Ty::Map(_, v) => format!("{{ map = {} }}", self.describe_type(v)),
-            Ty::Rec(id, _) => {
-                let decl = &self.world.records[*id as usize];
-                if decl.module == self.module {
-                    format!("{{ record = {} }}", decl.name)
-                } else {
-                    format!("{{ record = require(\"{}\").{} }}", decl.module, decl.name)
-                }
+            Ty::Map(k, v) => match &**k {
+                Ty::Texts(all) => format!("{{ map = {}, keys = {} }}", self.describe_type(v), text_list(all)),
+                _ => format!("{{ map = {} }}", self.describe_type(v)),
+            },
+            Ty::Rec(id, _) => format!("{{ record = {} }}", self.made_record(*id)),
+            Ty::Texts(all) => format!("{{ choice = {} }}", text_list(all)),
+            Ty::Union(all) => {
+                let Some(tag) = self.world.tag_field(all) else { return "\"unknown\"".into() };
+                let text = |id| lua_string(self.world.fixed_text(id, &tag).unwrap_or_default());
+                let all: Vec<String> =
+                    all.iter().map(|(id, _)| format!("{{ {}, {} }}", text(*id), self.made_record(*id))).collect();
+                format!("{{ union = {{ {} }}, tag = \"{tag}\" }}", all.join(", "))
             }
             _ => "\"unknown\"".into(),
+        }
+    }
+
+    /// The table with the members of a record that derives something.
+    fn made_record(&self, id: u32) -> String {
+        let decl = &self.world.records[id as usize];
+        if decl.module == self.module {
+            decl.name.clone()
+        } else {
+            format!("require(\"{}\").{}", decl.module, decl.name)
         }
     }
 

@@ -14,6 +14,7 @@ mod facts;
 mod graph;
 mod html;
 mod layers;
+mod matching;
 mod relate;
 mod route;
 mod stat;
@@ -91,6 +92,11 @@ pub struct Notes {
     pub classes: HashMap<ExprId, String>,
     /// What each `route` matches, by the id of the expression; see route.lua.
     pub routes: HashMap<ExprId, String>,
+    /// How to tell the cases of each `match` apart.
+    pub matches: HashMap<ExprId, MatchNote>,
+    /// Fields that a record needs and that can only hold one text, for tables
+    /// that leave them out.
+    pub fills: HashMap<ExprId, Vec<(String, String)>>,
     /// What records derive with functions of the program: the record, the
     /// function, and more arguments for lang.lua.
     pub with: Vec<(String, String, String)>,
@@ -102,6 +108,26 @@ pub struct Notes {
     /// The Lua for each constant, by its statement. Filled in by `project.rs`.
     pub values: HashMap<usize, String>,
     pub has_main: bool,
+}
+
+/// How to tell the cases of a `match` apart.
+#[derive(Debug)]
+pub struct MatchNote {
+    /// The field to look at, or `None` for the value itself.
+    pub field: Option<String>,
+    pub may_be_nil: bool,
+    pub tests: Vec<Test>,
+}
+
+/// When a case of a `match` applies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    /// It is one of these texts.
+    Texts(Vec<String>),
+    Nil,
+    /// It is anything but nil.
+    Some,
+    Rest,
 }
 
 /// A `const`, by the position of its statement.
@@ -259,6 +285,8 @@ pub struct Checker<'a> {
     uses: BTreeMap<usize, BTreeSet<usize>>,
     /// The module and place that define each imported name and each type.
     places: HashMap<String, (String, Span)>,
+    /// Unions that are written, to be checked once every record has its fields.
+    unions: Vec<(Span, Ty)>,
     facts: Facts,
 }
 
@@ -275,6 +303,7 @@ pub fn check_module(world: &mut World, modules: &Modules, name: &str, ast: &Modu
     c.imports(&ast.imports);
     c.declare_types(&ast.types);
     let info = c.module_body(ast, entry);
+    c.check_unions();
     Checked { info, notes: c.notes, facts: c.facts, diags: c.diags }
 }
 
@@ -300,6 +329,7 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
         info.places = names_of(&ext.types).chain(ext.members.iter().map(|(n, _)| (n.s.clone(), n.span))).collect();
         for (name, ty) in &ext.members {
             let t = c.resolve(ty);
+            c.check_unions();
             if info.values.insert(name.s.clone(), t).is_some() {
                 c.error(name.span, format!("`{}` is declared twice", name.s));
             }
@@ -344,6 +374,7 @@ impl<'a> Checker<'a> {
             notes: Notes::default(),
             uses: BTreeMap::new(),
             places: HashMap::new(),
+            unions: Vec::new(),
             facts: Facts::default(),
         }
     }
@@ -396,7 +427,7 @@ impl<'a> Checker<'a> {
         }
         let mut narrow = BTreeMap::new();
         for (id, t) in &a.narrow {
-            let joined = b.narrow.get(id).and_then(|u| self.join(t, u));
+            let joined = b.narrow.get(id).and_then(|u| self.unite(t, u));
             if let Some(j) = joined.filter(|j| *j != self.vars[*id].ty) {
                 narrow.insert(*id, j);
             }
@@ -461,6 +492,9 @@ impl<'a> Checker<'a> {
                 let made = match ty {
                     Some(TypeDef::Record(id)) => !self.world.records[*id as usize].derives.is_empty(),
                     Some(TypeDef::Service(id)) => self.world.services[*id as usize].schema.is_some(),
+                    Some(TypeDef::Alias(..)) => {
+                        self.world.unions.contains_key(&(self.places[&n.s].0.clone(), n.s.clone()))
+                    }
                     // Loading that module is what adds the CSS to the page's.
                     Some(TypeDef::Styles(sheet)) => sheet.is_some(),
                     _ => false,

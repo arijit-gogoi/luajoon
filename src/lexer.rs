@@ -297,3 +297,66 @@ impl Lexer<'_> {
         Ok(())
     }
 }
+
+/// The text of a string literal, and for each of its bytes where it is in the
+/// source, counted from the start of the literal. The end is included.
+pub fn unquote(raw: &str) -> (String, Vec<usize>) {
+    let bytes = raw.as_bytes();
+    let (mut out, mut places) = (Vec::new(), Vec::new());
+    if bytes[0] == b'[' {
+        let fence = raw[1..].find('[').unwrap_or(0) + 2;
+        let first = &raw[fence..];
+        // Lua drops a line break right after the brackets.
+        let skip = if first.starts_with("\r\n") { 2 } else { usize::from(first.starts_with('\n')) };
+        let end = raw.len() - fence;
+        return (raw[fence + skip..end].to_string(), (fence + skip..=end).collect());
+    }
+    let end = raw.len() - 1;
+    let mut at = 1;
+    while at < end {
+        let start = at;
+        let mut put = |all: &[u8]| {
+            out.extend_from_slice(all);
+            places.extend(all.iter().map(|_| start));
+        };
+        at += 1;
+        if bytes[start] != b'\\' {
+            put(&bytes[start..at]);
+            continue;
+        }
+        at += 1;
+        match bytes[start + 1] {
+            b'n' | b'\n' => put(b"\n"),
+            b'\r' => {
+                at += 1;
+                put(b"\n");
+            }
+            b't' => put(b"\t"),
+            b'r' => put(b"\r"),
+            b'a' => put(b"\x07"),
+            b'b' => put(b"\x08"),
+            b'f' => put(b"\x0c"),
+            b'v' => put(b"\x0b"),
+            b'z' => at += raw[at..end].len() - raw[at..end].trim_start().len(),
+            b'x' => {
+                at += 2;
+                put(&[u8::from_str_radix(&raw[start + 2..at], 16).unwrap_or(b'?')]);
+            }
+            b'u' => {
+                at = start + raw[start..].find('}').unwrap_or(1) + 1;
+                let c = u32::from_str_radix(&raw[start + 3..at - 1], 16).ok().and_then(char::from_u32);
+                put(c.unwrap_or('?').to_string().as_bytes());
+            }
+            c if c.is_ascii_digit() => {
+                at = start + 1 + bytes[start + 1..end].iter().take(3).take_while(|c| c.is_ascii_digit()).count();
+                put(&[raw[start + 1..at].parse().unwrap_or(b'?')]);
+            }
+            c => put(&[c]),
+        }
+    }
+    places.push(end);
+    // Escapes can make bytes that aren't text. Only their place matters then.
+    let text = String::from_utf8(out)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|b| if b.is_ascii() { char::from(*b) } else { '?' }).collect());
+    (text, places)
+}

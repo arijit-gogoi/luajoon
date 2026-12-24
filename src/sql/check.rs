@@ -89,7 +89,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// The conditions that must all hold.
-fn conditions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+pub fn conditions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match &e.kind {
         ExprKind::Binary("AND", a, b) => {
             conditions(a, out);
@@ -108,7 +108,7 @@ fn proven<'e>(e: &'e Expr, out: &mut Vec<(Option<&'e Id>, &'e Id)>) {
             ExprKind::IsNull(x, true) => vec![x],
             ExprKind::Binary("=" | "==" | "<>" | "!=" | "<" | "<=" | ">" | ">=" | "LIKE" | "GLOB", a, b) => vec![a, b],
             ExprKind::Between(x, ..) => vec![x],
-            ExprKind::InList(x, all) if !all.is_empty() => vec![x],
+            ExprKind::InList(x, all, _) if !all.is_empty() => vec![x],
             _ => continue,
         };
         for side in sides {
@@ -314,7 +314,9 @@ impl<'a> Checker<'a> {
                 // The first part doesn't mention the table, and gives its types.
                 let first =
                     Select { cores: vec![s.cores[0].clone()], order: Vec::new(), limit: Vec::new(), ..s.clone() };
-                let cols = rename(self.select(&first)?)?;
+                let mut cols = rename(self.select(&first)?)?;
+                // Later rows may have other texts.
+                cols.iter_mut().for_each(|(_, v)| v.texts = None);
                 self.with.push((name.s.clone(), cols));
             }
             let cols = rename(self.select(s)?)?;
@@ -635,7 +637,7 @@ impl<'a> Checker<'a> {
     /// other side is.
     fn pair(&mut self, a: &Expr, b: &Expr, null: bool) -> Res<(Value, Value)> {
         let is_param = |e: &Expr| matches!(e.kind, ExprKind::Param(_));
-        let as_want = |v: Value| Value { null, ..v };
+        let as_want = |v: Value| v.compared().or_null(null);
         if is_param(a) && !is_param(b) {
             let y = self.value(b, None)?;
             return Ok((self.value(a, Some(as_want(y)))?, y));
@@ -651,7 +653,7 @@ impl<'a> Checker<'a> {
         Ok(match &e.kind {
             ExprKind::Null => Value::new(Kind::Null, true),
             ExprKind::Num(_) => Value::new(Kind::Num, false),
-            ExprKind::Str => Value::new(Kind::Str, false),
+            ExprKind::Str(_) => Value::new(Kind::Str, false),
             ExprKind::Bool => Value::new(Kind::Bool, false),
             ExprKind::Param(i) => {
                 let v = match want {
@@ -724,23 +726,23 @@ impl<'a> Checker<'a> {
             ExprKind::Between(x, low, high) => {
                 let v = if let ExprKind::Param(_) = x.kind {
                     let v = self.value(low, None)?;
-                    self.value(x, Some(Value { null: false, ..v }))?
+                    self.value(x, Some(v.compared()))?
                 } else {
                     self.value(x, None)?
                 };
                 let mut null = v.null;
                 for side in [low, high] {
-                    let s = self.value(side, Some(Value { null: false, ..v }))?;
+                    let s = self.value(side, Some(v.compared()))?;
                     self.comparable(v, s, side.at)?;
                     null |= s.null;
                 }
                 Value::new(Kind::Bool, null)
             }
-            ExprKind::InList(x, all) => {
+            ExprKind::InList(x, all, _) => {
                 let v = self.value(x, None)?;
                 let mut null = v.null;
                 for item in all {
-                    let i = self.value(item, Some(Value { null: false, ..v }))?;
+                    let i = self.value(item, Some(v.compared()))?;
                     self.comparable(v, i, item.at)?;
                     null |= i.null;
                 }
@@ -748,7 +750,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::InSelect(x, s) => {
                 let one = self.single(s)?;
-                let v = self.value(x, Some(Value { null: false, ..one }))?;
+                let v = self.value(x, Some(one.compared()))?;
                 self.comparable(v, one, x.at)?;
                 Value::new(Kind::Bool, v.null || one.null)
             }
@@ -758,13 +760,13 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Select(s) => {
                 let one = self.single(s)?;
-                Value::new(one.kind, one.null || !always_one_row(s))
+                one.or_null(one.null || !always_one_row(s))
             }
             ExprKind::Case(subject, arms, other) => {
                 let v = subject.as_ref().map(|s| self.value(s, None)).transpose()?;
                 let mut out: Option<Value> = None;
                 for (when, then) in arms {
-                    let w = self.value(when, v.map(|v| Value { null: false, ..v }))?;
+                    let w = self.value(when, v.map(Value::compared))?;
                     if let Some(v) = v {
                         self.comparable(v, w, when.at)?;
                     }
@@ -873,7 +875,7 @@ impl<'a> Checker<'a> {
                 Some(text)
             }
             "substr" | "substring" => Some(if i == 0 { text } else { number }),
-            "coalesce" | "ifnull" | "nullif" => want.map(|w| Value { null: true, ..w }),
+            "coalesce" | "ifnull" | "nullif" => want.map(|w| w.or_null(true)),
             "iif" if i > 0 => want,
             _ => None,
         };
@@ -881,7 +883,7 @@ impl<'a> Checker<'a> {
         for (i, a) in c.args.iter().enumerate() {
             // A `?` next to another argument takes its type.
             let near = match &*name {
-                "coalesce" | "ifnull" | "min" | "max" => args.first().map(|v: &Value| Value { null: true, ..*v }),
+                "coalesce" | "ifnull" | "min" | "max" => args.first().map(|v: &Value| v.or_null(true)),
                 _ => None,
             };
             let h = near.or(hint(i));
@@ -909,11 +911,11 @@ impl<'a> Checker<'a> {
             "row_number" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile" => number,
             "sum" | "avg" => Value::new(Kind::Num, null || none),
             "group_concat" | "string_agg" => Value::new(Kind::Str, null || none),
-            "min" | "max" if aggregate => Value::new(first.kind, null || none),
+            "min" | "max" if aggregate => first.or_null(null || none),
             "min" | "max" => all(),
             "lag" | "lead" | "first_value" | "last_value" | "nth_value" => {
                 let sure = matches!(&*name, "first_value" | "last_value");
-                Value::new(first.kind, null || !sure)
+                first.or_null(null || !sure)
             }
             "coalesce" | "ifnull" => {
                 let v = all();
@@ -923,9 +925,9 @@ impl<'a> Checker<'a> {
                         format!("the arguments of `{name}` are {} and {}", args[0].kind.name(), args[1].kind.name()),
                     );
                 }
-                Value::new(v.kind, args.iter().all(|a| a.null))
+                v.or_null(args.iter().all(|a| a.null))
             }
-            "nullif" => Value::new(first.kind, true),
+            "nullif" => first.or_null(true),
             "iif" => args[1].join(args[2]),
             "likely" | "unlikely" => first,
             "length" | "octet_length" | "instr" | "abs" | "round" | "sign" | "ceil" | "ceiling" | "floor" | "trunc" => {
@@ -953,7 +955,7 @@ impl<'a> Checker<'a> {
 /// Whether a call such as `datetime('now')` has only fixed arguments. Others may
 /// not be dates, which gives null.
 fn clock(c: &Call) -> bool {
-    c.args.iter().all(|a| matches!(a.kind, ExprKind::Str))
+    c.args.iter().all(|a| matches!(a.kind, ExprKind::Str(_)))
 }
 
 /// Whether a query gives one row whatever the tables hold, as `count` does.

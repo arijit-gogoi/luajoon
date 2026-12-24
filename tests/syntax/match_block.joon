@@ -1,0 +1,3 @@
+fn f(s: string): number
+  return match s { _ => do print(s) end } --! `do` only works where the `match` stands as a statement
+end

@@ -9,14 +9,19 @@ use super::{Checker, Origin, TypeDef};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::emit::lua_string;
+use crate::lexer::unquote;
 use crate::sql::{check, Checked, Kind, Schema, Value};
 use crate::types::*;
 
 /// Members that take SQL. They are part of the language, not functions.
 const CHECKED: [&str; 3] = ["query", "first", "execute"];
 
-fn lua_type(v: Value) -> Ty {
+fn lua_type(v: Value, schema: &Schema) -> Ty {
     let t = match v.kind {
+        Kind::Str if v.texts.is_some() => {
+            let texts = v.texts.and_then(|i| schema.choices.get(i as usize));
+            Ty::Texts(texts.into_iter().flatten().cloned().collect())
+        }
         Kind::Num => Ty::Num,
         Kind::Str => Ty::Str,
         Kind::Bool => Ty::Bool,
@@ -27,69 +32,6 @@ fn lua_type(v: Value) -> Ty {
     } else {
         t
     }
-}
-
-/// The text of a string literal, and for each of its bytes where it is in the
-/// source, counted from the start of the literal. The end is included.
-fn unquote(raw: &str) -> (String, Vec<usize>) {
-    let bytes = raw.as_bytes();
-    let (mut out, mut places) = (Vec::new(), Vec::new());
-    if bytes[0] == b'[' {
-        let fence = raw[1..].find('[').unwrap_or(0) + 2;
-        let first = &raw[fence..];
-        // Lua drops a line break right after the brackets.
-        let skip = if first.starts_with("\r\n") { 2 } else { usize::from(first.starts_with('\n')) };
-        let end = raw.len() - fence;
-        return (raw[fence + skip..end].to_string(), (fence + skip..=end).collect());
-    }
-    let end = raw.len() - 1;
-    let mut at = 1;
-    while at < end {
-        let start = at;
-        let mut put = |all: &[u8]| {
-            out.extend_from_slice(all);
-            places.extend(all.iter().map(|_| start));
-        };
-        at += 1;
-        if bytes[start] != b'\\' {
-            put(&bytes[start..at]);
-            continue;
-        }
-        at += 1;
-        match bytes[start + 1] {
-            b'n' | b'\n' => put(b"\n"),
-            b'\r' => {
-                at += 1;
-                put(b"\n");
-            }
-            b't' => put(b"\t"),
-            b'r' => put(b"\r"),
-            b'a' => put(b"\x07"),
-            b'b' => put(b"\x08"),
-            b'f' => put(b"\x0c"),
-            b'v' => put(b"\x0b"),
-            b'z' => at += raw[at..end].len() - raw[at..end].trim_start().len(),
-            b'x' => {
-                at += 2;
-                put(&[u8::from_str_radix(&raw[start + 2..at], 16).unwrap_or(b'?')]);
-            }
-            b'u' => {
-                at = start + raw[start..].find('}').unwrap_or(1) + 1;
-                let c = u32::from_str_radix(&raw[start + 3..at - 1], 16).ok().and_then(char::from_u32);
-                put(c.unwrap_or('?').to_string().as_bytes());
-            }
-            c if c.is_ascii_digit() => {
-                at = start + 1 + bytes[start + 1..end].iter().take(3).take_while(|c| c.is_ascii_digit()).count();
-                put(&[raw[start + 1..at].parse().unwrap_or(b'?')]);
-            }
-            c => put(&[c]),
-        }
-    }
-    places.push(end);
-    // Escapes can make bytes that aren't text. Only their place matters then.
-    let text = String::from_utf8(out)
-        .unwrap_or_else(|e| e.as_bytes().iter().map(|b| if b.is_ascii() { char::from(*b) } else { '?' }).collect());
-    (text, places)
 }
 
 impl Checker<'_> {
@@ -159,7 +101,7 @@ impl Checker<'_> {
         let params = checked.as_ref().map(|c| c.params.clone()).unwrap_or_default();
         for (i, arg) in args.iter().enumerate().skip(1) {
             match params.get(i - 1) {
-                Some(p) => self.expect(arg, &lua_type(*p)),
+                Some(p) => self.expect(arg, &lua_type(*p, &schema)),
                 None => drop(self.check(arg, None)),
             }
         }
@@ -187,8 +129,8 @@ impl Checker<'_> {
             _ => None,
         };
         let row = match wanted {
-            Some(t @ Ty::Rec(..)) => self.row_as(&t, &rows, args[0].span),
-            _ => self.world.shape(rows.into_iter().map(|(n, v)| (n, lua_type(v))).collect()),
+            Some(t @ Ty::Rec(..)) => self.row_as(&t, &rows, &schema, args[0].span),
+            _ => self.world.shape(rows.into_iter().map(|(n, v)| (n, lua_type(v, &schema))).collect()),
         };
         Some(vec![if first { row.opt() } else { row.array() }])
     }
@@ -240,7 +182,7 @@ impl Checker<'_> {
     }
 
     /// Check that rows can be used as a record.
-    fn row_as(&mut self, t: &Ty, rows: &[(String, Value)], at: Span) -> Ty {
+    fn row_as(&mut self, t: &Ty, rows: &[(String, Value)], schema: &Schema, at: Span) -> Ty {
         let Ty::Rec(id, args) = t else { return Ty::Bad };
         let decl = self.world.records[*id as usize].clone();
         let types = Subst::for_generics(&decl.generics, args);
@@ -250,7 +192,7 @@ impl Checker<'_> {
                 None if field.accepts_nil() => continue,
                 None => format!("`{}` needs the field `{name}`, and the rows have no such column", decl.name),
                 Some((_, v)) => {
-                    let got = lua_type(*v);
+                    let got = lua_type(*v, schema);
                     if self.sub(&got, &field).is_ok() {
                         continue;
                     }

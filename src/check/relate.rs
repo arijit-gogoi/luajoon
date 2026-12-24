@@ -169,6 +169,15 @@ impl Checker<'_> {
                 self.same(k, l)?;
                 self.same(v, w)
             }
+            (Ty::Texts(x), Ty::Texts(y)) if x.is_subset(y) => Ok(()),
+            (Ty::Texts(_), Ty::Str) => Ok(()),
+            (Ty::Rec(i, xs), Ty::Union(all)) => match all.iter().find(|(j, _)| i == j) {
+                Some((_, ys)) => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
+                None => Err(Mismatch::Type),
+            },
+            (Ty::Union(all), Ty::Union(_)) => {
+                all.iter().try_for_each(|(id, args)| self.sub(&Ty::Rec(*id, args.clone()), b))
+            }
             (Ty::Rec(i, xs), Ty::Rec(j, ys)) if i == j => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
             (Ty::Errs(x, xs), Ty::Errs(y, ys)) => {
                 let eff = |errs: &Set, vars: &Set| Eff { errs: errs.clone(), err_vars: vars.clone(), ..Eff::default() };
@@ -265,6 +274,16 @@ impl Checker<'_> {
             (Ty::Nil, t) | (t, Ty::Nil) => t.clone().opt(),
             (Ty::Opt(x), Ty::Opt(y)) => self.join(x, y)?.opt(),
             (Ty::Opt(x), y) | (y, Ty::Opt(x)) => self.join(x, y)?.opt(),
+            (Ty::Texts(x), Ty::Texts(y)) => Ty::Texts(x.union(y).cloned().collect()),
+            (Ty::Texts(_), Ty::Str) | (Ty::Str, Ty::Texts(_)) => Ty::Str,
+            // Two records only become a union where one is written.
+            (Ty::Rec(..) | Ty::Union(_), Ty::Rec(..) | Ty::Union(_)) => {
+                let all = Ty::records(united(&a.members(), &b.members())?);
+                if all != *a && all != *b {
+                    return None;
+                }
+                all
+            }
             (Ty::EmptyTable, t @ (Ty::Array(_) | Ty::Map(..))) | (t @ (Ty::Array(_) | Ty::Map(..)), Ty::EmptyTable) => {
                 t.clone()
             }
@@ -288,4 +307,54 @@ impl Checker<'_> {
             _ => return None,
         })
     }
+
+    /// Like [`Checker::join`], but two records give a union. Only for types that
+    /// come from one that is written somewhere.
+    pub(super) fn unite(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+        if let Some(t) = self.join(a, b) {
+            return Some(t);
+        }
+        let all = Ty::records(united(&a.non_nil().members(), &b.non_nil().members())?);
+        Some(if a.accepts_nil() || b.accepts_nil() { all.opt() } else { all })
+    }
+
+    /// Join two results where `want` is expected, which can be a union.
+    pub(super) fn join_for(&mut self, a: &Ty, b: &Ty, want: Option<&Ty>) -> Option<Ty> {
+        if let Some(t) = self.join(a, b) {
+            return Some(t);
+        }
+        let want = self.apply(want?);
+        let all = self.unite(a, b)?;
+        (matches!(want.non_nil(), Ty::Union(_)) && self.sub(&all, &want.opt()).is_ok()).then_some(all)
+    }
+
+    /// Whether some value could have both types.
+    pub(super) fn overlap(&mut self, a: &Ty, b: &Ty) -> bool {
+        let (x, y) = (a.non_nil(), b.non_nil());
+        if a.accepts_nil() && b.accepts_nil() {
+            return true;
+        }
+        match (&x, &y) {
+            (Ty::Texts(p), Ty::Texts(q)) => !p.is_disjoint(q),
+            (Ty::Union(p), Ty::Union(q)) => p.iter().any(|(id, _)| q.iter().any(|(other, _)| id == other)),
+            _ => self.sub(a, &b.clone().opt()).is_ok() || self.sub(b, &a.clone().opt()).is_ok(),
+        }
+    }
+}
+
+/// All the records of both, or `None` if one appears with different parameters.
+fn united(a: &[(u32, Vec<Ty>)], b: &[(u32, Vec<Ty>)]) -> Option<Vec<(u32, Vec<Ty>)>> {
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    let mut out = a.to_vec();
+    for (id, args) in b {
+        match out.iter().find(|(other, _)| id == other) {
+            Some((_, old)) if old != args => return None,
+            Some(_) => {}
+            None => out.push((*id, args.clone())),
+        }
+    }
+    out.sort_by_key(|(id, _)| *id);
+    Some(out)
 }

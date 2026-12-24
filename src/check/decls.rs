@@ -6,6 +6,7 @@ use std::rc::Rc;
 use super::facts::What;
 use super::{Checker, TypeDef};
 use crate::ast::*;
+use crate::diag::Diag;
 use crate::types::*;
 
 const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber", "layer"];
@@ -96,6 +97,7 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        self.check_unions();
         for (name, _) in decls.iter().filter(|d| d.derives.is_empty()).flat_map(|d| &d.renamed) {
             self.error(name.span, "another name only matters for a record that derives `Json` or `Row`");
         }
@@ -108,6 +110,37 @@ impl Checker<'_> {
         }
         for (name, _) in decls.iter().filter(|d| d.derives.is_empty()).flat_map(|d| &d.options) {
             self.error(name.span, "options are for what a record derives, and this derives nothing");
+        }
+    }
+
+    /// Check that the records of each union written so far can be told apart.
+    pub(super) fn check_unions(&mut self) {
+        for (span, t) in std::mem::take(&mut self.unions) {
+            let all = t.members();
+            if self.world.tag_field(&all).is_some() {
+                continue;
+            }
+            let name = |id: u32| self.world.records[id as usize].name.clone();
+            // Two with the same text in the same field are the likeliest mistake.
+            let mut same = None;
+            for (i, (b, _)) in all.iter().enumerate() {
+                for (a, _) in &all[..i] {
+                    for (field, _) in &self.world.records[*a as usize].fields {
+                        let text = self.world.fixed_text(*a, field);
+                        if text.is_some() && text == self.world.fixed_text(*b, field) {
+                            let text = text.unwrap_or_default();
+                            same.get_or_insert(format!(
+                                "`{}` and `{}` both have the `{field}` \"{text}\"",
+                                name(*a),
+                                name(*b)
+                            ));
+                        }
+                    }
+                }
+            }
+            let d = Diag::new(span, "nothing tells the records of this union apart");
+            let example = "give each a field with a text of its own, as in `kind: \"page\"`".to_string();
+            self.report(d.note(same.unwrap_or(example)));
         }
     }
 
@@ -188,19 +221,37 @@ impl Checker<'_> {
                 }
                 Ty::Map(Rc::new(key), Rc::new(self.resolve(v).non_nil()))
             }
+            TypeKind::Text(s) => Ty::text(s),
             TypeKind::Union(all) => {
                 let mut out = Ty::Never;
                 for part in all {
                     let ty = self.resolve(part);
-                    let allowed = matches!(ty, Ty::Nil | Ty::Errs(..) | Ty::Bad);
+                    let allowed = matches!(ty.non_nil(), Ty::Never | Ty::Errs(..) | Ty::Bad)
+                        || matches!((out.non_nil(), ty.non_nil()), (Ty::Texts(_), Ty::Texts(_)))
+                        || !out.non_nil().members().is_empty() && !ty.non_nil().members().is_empty();
                     let first = out == Ty::Never || matches!(out, Ty::Nil);
-                    match self.join(&out, &ty) {
+                    match self.unite(&out, &ty) {
                         Some(j) if allowed || first => out = j,
                         _ => {
-                            self.error(part.span, "a union can only join errors, or one type with `nil`");
+                            let (a, b) = (out.non_nil(), ty.non_nil());
+                            let d =
+                                Diag::new(part.span, "a union joins texts, records or errors, but not a mix of them");
+                            let note = match (&a, &b) {
+                                (Ty::Texts(_), Ty::Str) | (Ty::Str, Ty::Texts(_)) => {
+                                    "`string` already allows every text".to_string()
+                                }
+                                (Ty::Rec(..) | Ty::Union(_), Ty::Rec(..) | Ty::Union(_)) => {
+                                    "the same record can't be in it with different types".to_string()
+                                }
+                                _ => format!("this is `{}`, after `{}`", self.world.show(&b), self.world.show(&a)),
+                            };
+                            self.report(d.note(note));
                             return Ty::Bad;
                         }
                     }
+                }
+                if let u @ Ty::Union(_) = out.non_nil() {
+                    self.unions.push((t.span, u));
                 }
                 out
             }

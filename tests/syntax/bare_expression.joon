@@ -1,0 +1,3 @@
+fn f(x: number)
+  x + 1 --! only a call can stand on its own
+end

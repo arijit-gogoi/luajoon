@@ -1,0 +1,615 @@
+//! The type and effect checker.
+//!
+//! One [`Checker`] handles one module. Functions without a signature are
+//! inferred first, in dependency order, with messages muted. Then the whole
+//! module is checked once in source order, which is when errors are reported and
+//! the [`Notes`] for the emitter are taken.
+
+mod decls;
+mod expr;
+mod graph;
+mod relate;
+mod stat;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::scan::Scan;
+use crate::types::*;
+
+/// Rounds of inference before giving up on a function whose type keeps growing.
+const MAX_ROUNDS: usize = 60;
+
+/// Lua's standard modules, available without an import.
+pub const AMBIENT: &[&str] = &["string", "table", "math", "os", "io"];
+
+#[derive(Clone, Debug)]
+pub enum TypeDef {
+    Record(u32),
+    Error(u32),
+    Service(u32),
+    Alias(Vec<Generic>, Ty),
+}
+
+/// What a checked module offers to others.
+#[derive(Clone, Debug, Default)]
+pub struct ModuleInfo {
+    pub types: HashMap<String, TypeDef>,
+    pub values: HashMap<String, Ty>,
+    /// Values that exist but aren't exported, for a better message.
+    pub private: HashSet<String>,
+}
+
+pub type Modules = HashMap<String, ModuleInfo>;
+
+/// What the emitter needs to know beyond the syntax.
+#[derive(Debug, Default)]
+pub struct Notes {
+    /// The `_tag` to add to an error's table.
+    pub error_tags: HashMap<ExprId, String>,
+    /// Names that refer to a service, with its id.
+    pub services: HashMap<ExprId, String>,
+    /// Calls with several results where only the first is wanted.
+    pub truncate: HashSet<ExprId>,
+    /// The tag each handler catches, by the id of the handler's expression.
+    pub arms: HashMap<ExprId, String>,
+    /// The service each `provide` sets, by the start of its name.
+    pub provides: HashMap<u32, String>,
+    /// Functions used before the line that defines them.
+    pub forward: BTreeSet<String>,
+    /// Imported names that exist at runtime.
+    pub value_imports: HashSet<String>,
+    pub has_main: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarKind {
+    Local,
+    Fn,
+    Import,
+}
+
+#[derive(Clone, Debug)]
+struct Var {
+    name: String,
+    span: Span,
+    ty: Ty,
+    kind: VarKind,
+    /// A nested function assigns to it, so checks on it don't last.
+    no_narrow: bool,
+    /// For module-level variables, the statement that defines it.
+    order: Option<usize>,
+}
+
+/// What is known at a point in the code.
+#[derive(Clone, Debug)]
+struct State {
+    /// Variables whose type is currently narrower than declared.
+    narrow: BTreeMap<usize, Ty>,
+    reachable: bool,
+}
+
+/// The place that introduced an effect.
+#[derive(Clone, Debug, PartialEq)]
+struct Origin {
+    span: Span,
+    /// The function called, or `None` for `fail`, `catch` and so on.
+    callee: Option<String>,
+}
+
+/// The effects of the code being checked, with where each came from.
+#[derive(Clone, Debug, Default)]
+struct Acc {
+    errs: BTreeMap<u32, Origin>,
+    err_vars: BTreeMap<u32, Origin>,
+    svcs: BTreeMap<u32, Origin>,
+    svc_vars: BTreeMap<u32, Origin>,
+    fiber: Option<Origin>,
+}
+
+impl Acc {
+    fn eff(&self) -> Eff {
+        Eff {
+            errs: self.errs.keys().copied().collect(),
+            err_vars: self.err_vars.keys().copied().collect(),
+            svcs: self.svcs.keys().copied().collect(),
+            svc_vars: self.svc_vars.keys().copied().collect(),
+            fiber: self.fiber.is_some(),
+        }
+        .normal()
+    }
+
+    fn add(&mut self, e: &Eff, origin: &Origin) {
+        let put = |map: &mut BTreeMap<u32, Origin>, ids: &Set| {
+            for id in ids {
+                map.entry(*id).or_insert_with(|| origin.clone());
+            }
+        };
+        put(&mut self.errs, &e.errs);
+        put(&mut self.err_vars, &e.err_vars);
+        put(&mut self.svcs, &e.svcs);
+        put(&mut self.svc_vars, &e.svc_vars);
+        if e.fiber && self.fiber.is_none() {
+            self.fiber = Some(origin.clone());
+        }
+    }
+
+    fn merge(&mut self, other: Acc) {
+        for (into, from) in [
+            (&mut self.errs, other.errs),
+            (&mut self.err_vars, other.err_vars),
+            (&mut self.svcs, other.svcs),
+            (&mut self.svc_vars, other.svc_vars),
+        ] {
+            for (id, origin) in from {
+                into.entry(id).or_insert(origin);
+            }
+        }
+        if self.fiber.is_none() {
+            self.fiber = other.fiber;
+        }
+    }
+}
+
+/// What the function being checked returns.
+#[derive(Clone, Debug)]
+enum Returns {
+    /// Declared: check each `return` against it.
+    Known(Vec<Ty>),
+    /// Collect the types of every `return`.
+    /// `bare` notes one that gives no value.
+    Infer { hint: Option<Ty>, found: Option<Ty>, bare: bool },
+}
+
+struct FnCtx {
+    returns: Returns,
+    /// Loops that a `break` here could leave.
+    loops: u32,
+    /// Inside `provide`, `return` works only if nothing follows the block.
+    return_blocked: bool,
+    in_provide: bool,
+}
+
+pub struct Checker<'a> {
+    world: &'a mut World,
+    modules: &'a Modules,
+    module: String,
+    types: HashMap<String, TypeDef>,
+    pending_aliases: HashMap<String, TypeDecl>,
+    /// Aliases being resolved, to notice one that refers to itself.
+    resolving: Vec<String>,
+    generics: Vec<Vec<Generic>>,
+    vars: Vec<Var>,
+    scopes: Vec<HashMap<String, usize>>,
+    /// Names assigned anywhere in the module.
+    assigned: HashSet<String>,
+    exported_fns: HashSet<Span>,
+    state: State,
+    acc: Acc,
+    ctx: FnCtx,
+    fn_depth: u32,
+    /// The module-level statement being checked.
+    item: usize,
+    /// Set while checking an expression whose value is dropped.
+    discard: bool,
+    infer: Vec<Option<Ty>>,
+    /// Parameters whose binding can no longer be widened.
+    fixed: HashSet<u32>,
+    flex_errs: HashMap<u32, Eff>,
+    flex_svcs: HashMap<u32, Eff>,
+    /// Effects of function expressions, to explain a rejected callback.
+    lambda_effects: HashMap<ExprId, Acc>,
+    muted: u32,
+    diags: Vec<Diag>,
+    notes: Notes,
+}
+
+pub struct Checked {
+    pub info: ModuleInfo,
+    pub notes: Notes,
+    pub diags: Vec<Diag>,
+}
+
+/// Check one source module. Everything it imports must already be in `modules`.
+pub fn check_module(world: &mut World, modules: &Modules, name: &str, ast: &Module, entry: bool) -> Checked {
+    let mut c = Checker::new(world, modules, name);
+    c.imports(&ast.imports);
+    c.declare_types(&ast.types);
+    let info = c.module_body(ast, entry);
+    Checked { info, notes: c.notes, diags: c.diags }
+}
+
+/// Read the modules described by a declaration file.
+pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec<(String, ModuleInfo)>, Vec<Diag>) {
+    let mut out: Vec<(String, ModuleInfo)> = Vec::new();
+    let mut diags = Vec::new();
+    for ext in &ast.externs {
+        let mut c = Checker::new(world, modules, &ext.module);
+        c.imports(&ast.imports);
+        c.declare_types(&ext.types);
+        let mut info = ModuleInfo { types: c.own_types(&ext.types), ..ModuleInfo::default() };
+        for (name, ty) in &ext.members {
+            let t = c.resolve(ty);
+            if info.values.insert(name.s.clone(), t).is_some() {
+                c.error(name.span, format!("`{}` is declared twice", name.s));
+            }
+        }
+        if out.iter().any(|(m, _)| *m == ext.module) {
+            c.error(ext.span, format!("module `{}` is declared twice", ext.module));
+        }
+        diags.append(&mut c.diags);
+        out.push((ext.module.clone(), info));
+    }
+    (out, diags)
+}
+
+impl<'a> Checker<'a> {
+    fn new(world: &'a mut World, modules: &'a Modules, module: &str) -> Checker<'a> {
+        Checker {
+            world,
+            modules,
+            module: module.to_string(),
+            types: HashMap::new(),
+            pending_aliases: HashMap::new(),
+            resolving: Vec::new(),
+            generics: Vec::new(),
+            vars: Vec::new(),
+            scopes: vec![HashMap::new()],
+            assigned: HashSet::new(),
+            exported_fns: HashSet::new(),
+            state: State { narrow: BTreeMap::new(), reachable: true },
+            acc: Acc::default(),
+            ctx: FnCtx { returns: Returns::Known(Vec::new()), loops: 0, return_blocked: false, in_provide: false },
+            fn_depth: 0,
+            item: 0,
+            discard: false,
+            infer: Vec::new(),
+            fixed: HashSet::new(),
+            flex_errs: HashMap::new(),
+            flex_svcs: HashMap::new(),
+            lambda_effects: HashMap::new(),
+            muted: 0,
+            diags: Vec::new(),
+            notes: Notes::default(),
+        }
+    }
+
+    fn error(&mut self, span: Span, msg: impl Into<String>) {
+        self.report(Diag::new(span, msg));
+    }
+
+    fn report(&mut self, d: Diag) {
+        if self.muted == 0 && !self.diags.contains(&d) {
+            self.diags.push(d);
+        }
+    }
+
+    // Variables -----------------------------------------------------------------
+
+    fn add_var(&mut self, name: &Name, ty: Ty, kind: VarKind, order: Option<usize>) -> usize {
+        let id = self.vars.len();
+        self.vars.push(Var { name: name.s.clone(), span: name.span, ty, kind, no_narrow: false, order });
+        self.scopes.last_mut().expect("a scope").insert(name.s.clone(), id);
+        id
+    }
+
+    fn find_var(&self, name: &str) -> Option<usize> {
+        self.scopes.iter().rev().find_map(|s| s.get(name)).copied()
+    }
+
+    /// The variable's type here, taking earlier checks into account.
+    fn var_ty(&self, id: usize) -> Ty {
+        self.state.narrow.get(&id).unwrap_or(&self.vars[id].ty).clone()
+    }
+
+    fn narrow(&mut self, id: usize, ty: Ty) {
+        if self.vars[id].no_narrow || self.vars[id].ty == ty {
+            self.state.narrow.remove(&id);
+        } else {
+            self.state.narrow.insert(id, ty);
+        }
+    }
+
+    fn merge_states(&self, a: State, b: State) -> State {
+        if !a.reachable {
+            return b;
+        }
+        if !b.reachable {
+            return a;
+        }
+        let mut narrow = BTreeMap::new();
+        for (id, t) in &a.narrow {
+            let joined = b.narrow.get(id).and_then(|u| self.join(t, u));
+            if let Some(j) = joined.filter(|j| *j != self.vars[*id].ty) {
+                narrow.insert(*id, j);
+            }
+        }
+        State { narrow, reachable: true }
+    }
+
+    fn forget(&mut self, names: &HashSet<String>) {
+        for n in names {
+            if let Some(id) = self.find_var(n) {
+                self.state.narrow.remove(&id);
+            }
+        }
+    }
+
+    /// Variables that a nested function assigns to are never narrowed again.
+    fn captured(&mut self, names: &HashSet<String>) {
+        for n in names {
+            if let Some(id) = self.find_var(n) {
+                self.vars[id].no_narrow = true;
+                self.state.narrow.remove(&id);
+            }
+        }
+    }
+
+    // Module level ----------------------------------------------------------------
+
+    fn imports(&mut self, imports: &[Import]) {
+        for imp in imports {
+            let Some(info) = self.modules.get(&imp.from) else {
+                self.error(imp.from_span, format!("module `{}` can't be found", imp.from));
+                continue;
+            };
+            for n in &imp.names {
+                let (value, ty) = (info.values.get(&n.s), info.types.get(&n.s));
+                if value.is_none() && ty.is_none() {
+                    let msg = if info.private.contains(&n.s) {
+                        format!("`{}` isn't exported from `{}`; add `export` to it there", n.s, imp.from)
+                    } else {
+                        format!("module `{}` has no `{}`", imp.from, n.s)
+                    };
+                    self.error(n.span, msg);
+                    // Avoid a second error for every use.
+                    self.add_var(n, Ty::Bad, VarKind::Import, None);
+                    self.types.insert(n.s.clone(), TypeDef::Alias(Vec::new(), Ty::Bad));
+                    continue;
+                }
+                if self.find_var(&n.s).is_some() || self.types.contains_key(&n.s) {
+                    self.error(n.span, format!("`{}` is imported twice", n.s));
+                    continue;
+                }
+                if let Some(t) = value {
+                    self.add_var(n, t.clone(), VarKind::Import, None);
+                    self.notes.value_imports.insert(n.s.clone());
+                }
+                if let Some(t) = ty {
+                    self.types.insert(n.s.clone(), t.clone());
+                }
+            }
+        }
+    }
+
+    fn module_body(&mut self, ast: &Module, entry: bool) -> ModuleInfo {
+        let stats = &ast.stats;
+        for top in stats {
+            let scan = Scan::stat(&top.stat);
+            self.assigned.extend(scan.assigned);
+        }
+        self.define_top_level(stats);
+        self.infer_top_level(stats);
+
+        for (i, top) in stats.iter().enumerate() {
+            self.item = i;
+            if let StatKind::Fn(def) = &top.stat.kind {
+                let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
+                self.function_item(def, id);
+            } else {
+                self.acc = Acc::default();
+                self.stat(&top.stat, false);
+                let acc = std::mem::take(&mut self.acc);
+                if let Some(origin) = first_origin(&acc) {
+                    let d = Diag::new(origin.span, "code outside functions can't fail, use services or suspend")
+                        .note("it runs when the module is loaded, before there is a fiber; move it into a function");
+                    self.report(d);
+                }
+            }
+        }
+        if entry {
+            self.check_main(stats);
+        }
+
+        let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };
+        for top in stats {
+            for name in top_names(&top.stat) {
+                if top.exported {
+                    if let Some(id) = self.find_var(&name.s) {
+                        info.values.insert(name.s.clone(), self.vars[id].ty.clone());
+                    }
+                } else {
+                    info.private.insert(name.s.clone());
+                }
+            }
+        }
+        info
+    }
+
+    /// Create every module-level variable, so functions can refer to later ones.
+    fn define_top_level(&mut self, stats: &[TopStat]) {
+        for (i, top) in stats.iter().enumerate() {
+            for name in top_names(&top.stat) {
+                if let Some(old) = self.find_var(&name.s) {
+                    let d = Diag::new(name.span, format!("`{}` is already defined", name.s))
+                        .note_at(self.vars[old].span, "it was first defined here");
+                    self.report(d);
+                }
+                if let Some(TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_)) = self.types.get(&name.s) {
+                    self.error(name.span, format!("`{}` is already the name of a type", name.s));
+                }
+                let kind = if matches!(top.stat.kind, StatKind::Fn(_)) { VarKind::Fn } else { VarKind::Local };
+                let id = self.add_var(name, Ty::Never, kind, Some(i));
+                self.vars[id].no_narrow = self.assigned.contains(&name.s)
+                    && stats.iter().any(|t| Scan::stat(&t.stat).assigned_in_fn.contains(&name.s));
+            }
+            if let StatKind::Fn(def) = &top.stat.kind {
+                if top.exported {
+                    self.exported_fns.insert(def.span);
+                }
+                let sig = self.signature_of(def);
+                let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
+                self.vars[id].ty = Ty::Fn(Rc::new(sig));
+            }
+        }
+        for top in stats {
+            if let StatKind::Local(names, _) = &top.stat.kind {
+                for (name, ty) in names {
+                    if let (Some(ty), Some(id)) = (ty, self.find_var(&name.s)) {
+                        self.vars[id].ty = self.resolve(ty);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Work out the types that aren't written, repeating within each group of
+    /// definitions that refer to each other until nothing changes.
+    fn infer_top_level(&mut self, stats: &[TopStat]) {
+        for group in graph::groups(stats) {
+            let open: Vec<usize> = group.into_iter().filter(|i| needs_inference(&stats[*i])).collect();
+            if open.is_empty() {
+                continue;
+            }
+            self.muted += 1;
+            let mut stable = false;
+            for _ in 0..MAX_ROUNDS {
+                stable = true;
+                for &i in &open {
+                    self.item = i;
+                    let ids: Vec<usize> =
+                        top_names(&stats[i].stat).iter().filter_map(|n| self.find_var(&n.s)).collect();
+                    let before: Vec<Ty> = ids.iter().map(|id| self.vars[*id].ty.clone()).collect();
+                    match &stats[i].stat.kind {
+                        StatKind::Fn(def) => self.function_item(def, ids[0]),
+                        _ => self.stat(&stats[i].stat, false),
+                    }
+                    stable &= ids.iter().zip(&before).all(|(id, old)| self.vars[*id].ty == *old);
+                }
+                if stable {
+                    break;
+                }
+            }
+            self.muted -= 1;
+            self.state = State { narrow: BTreeMap::new(), reachable: true };
+            if !stable {
+                for &i in &open {
+                    let name = top_names(&stats[i].stat)[0];
+                    self.error(name.span, format!("can't work out the type of `{}`; write it out", name.s));
+                }
+            }
+        }
+        self.acc = Acc::default();
+    }
+
+    /// Check a named function whose signature is already in its variable, and
+    /// complete the signature if it is inferred.
+    fn function_item(&mut self, def: &FnDef, id: usize) {
+        let Ty::Fn(sig) = self.vars[id].ty.clone() else { return };
+        // Exported functions are always checked, even with nothing written.
+        let inferred = def.sig.is_empty() && !self.exported_fns.contains(&def.span);
+        let (rets, acc) = self.function_body(def, &sig, inferred.then_some(None));
+        if inferred {
+            let done = FnTy { rets, eff: acc.eff(), ..(*sig).clone() };
+            self.vars[id].ty = Ty::Fn(Rc::new(done));
+        } else {
+            let name = def.name.as_ref().map_or("this function".to_string(), |n| format!("`{}`", n.s));
+            self.check_declared(&name, &acc, &sig.eff);
+        }
+    }
+
+    /// Report every effect of `acc` that `declared` leaves out.
+    fn check_declared(&mut self, name: &str, acc: &Acc, declared: &Eff) {
+        let missing = "but its signature doesn't say so";
+        let mut out = Vec::new();
+        for (id, o) in acc.errs.iter().filter(|(id, _)| !declared.errs.contains(id)) {
+            let e = &self.world.errors[*id as usize].name;
+            let mut d = Diag::new(o.span, format!("{name} can fail with `{e}`, {missing}"));
+            if let Some(c) = &o.callee {
+                d = d.note(format!("the call to `{c}` can fail with `{e}`; catch it, or add `! {e}` to the signature"));
+            }
+            out.push(d);
+        }
+        for (id, o) in acc.err_vars.iter().filter(|(id, _)| !declared.err_vars.contains(id)) {
+            let e = &self.world.param_names[*id as usize];
+            out.push(Diag::new(o.span, format!("{name} can fail with the errors in `{e}`, {missing}")));
+        }
+        for (id, o) in acc.svcs.iter().filter(|(id, _)| !declared.svcs.contains(id)) {
+            let s = &self.world.services[*id as usize].name;
+            let mut d = Diag::new(o.span, format!("{name} needs the service `{s}`, {missing}"));
+            if let Some(c) = &o.callee {
+                d = d.note(format!("the call to `{c}` needs `{s}`; provide it, or add `uses {s}` to the signature"));
+            }
+            out.push(d);
+        }
+        for (id, o) in acc.svc_vars.iter().filter(|(id, _)| !declared.svc_vars.contains(id)) {
+            let s = &self.world.param_names[*id as usize];
+            out.push(Diag::new(o.span, format!("{name} needs the services in `{s}`, {missing}")));
+        }
+        if let (Some(o), false, true) = (&acc.fiber, declared.fiber, out.is_empty()) {
+            let d = Diag::new(o.span, format!("{name} must run inside a fiber, {missing}"));
+            out.push(d.note("add `uses Fiber` to the signature"));
+        }
+        out.into_iter().for_each(|d| self.report(d));
+    }
+
+    fn check_main(&mut self, stats: &[TopStat]) {
+        let main = stats.iter().find_map(|t| match &t.stat.kind {
+            StatKind::Fn(def) if def.name.as_ref().is_some_and(|n| n.s == "main") => Some(def),
+            _ => None,
+        });
+        let Some(def) = main else { return };
+        self.notes.has_main = true;
+        let name = def.name.as_ref().expect("a named function");
+        if !def.params.is_empty() || !def.generics.is_empty() {
+            self.error(name.span, "`main` can't take parameters");
+            return;
+        }
+        // Check the body once more, muted, to find where each effect came from.
+        let id = self.find_var("main").expect("defined");
+        let Ty::Fn(sig) = self.vars[id].ty.clone() else { return };
+        self.muted += 1;
+        let (_, acc) = self.function_body(def, &sig, Some(None));
+        self.muted -= 1;
+        for (id, o) in &acc.errs {
+            let e = self.world.errors[*id as usize].name.clone();
+            let mut d = Diag::new(o.span, format!("`main` can fail with `{e}`, which nothing catches"));
+            if let Some(c) = &o.callee {
+                d = d.note(format!("the call to `{c}` can fail with `{e}`"));
+            }
+            self.report(d);
+        }
+        for (id, o) in &acc.svcs {
+            let s = self.world.services[*id as usize].name.clone();
+            let mut d = Diag::new(o.span, format!("`main` needs the service `{s}`, which nothing provides"));
+            if let Some(c) = &o.callee {
+                d = d.note(format!("the call to `{c}` needs `{s}`"));
+            }
+            self.report(d);
+        }
+    }
+}
+
+fn first_origin(acc: &Acc) -> Option<Origin> {
+    let maps = [&acc.errs, &acc.err_vars, &acc.svcs, &acc.svc_vars];
+    maps.iter().find_map(|m| m.values().next()).or(acc.fiber.as_ref()).cloned()
+}
+
+/// The variables a module-level statement defines.
+fn top_names(stat: &Stat) -> Vec<&Name> {
+    match &stat.kind {
+        StatKind::Fn(def) => def.name.iter().collect(),
+        StatKind::Local(names, _) => names.iter().map(|(n, _)| n).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn needs_inference(top: &TopStat) -> bool {
+    match &top.stat.kind {
+        StatKind::Fn(def) => !top.exported && def.sig.is_empty(),
+        StatKind::Local(names, _) => names.iter().any(|(_, ty)| ty.is_none()),
+        _ => false,
+    }
+}

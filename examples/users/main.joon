@@ -1,0 +1,14 @@
+import { getUser, map, User, NotFound, Db } from "users"
+local guest: User = { id = "0", name = "guest" }
+local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
+
+fn nameOf(id: string): string uses Db
+  local user = getUser(id) catch NotFound => guest
+  return user.name
+end
+
+fn main()
+  provide Db = memoryDb in
+    for _, name in ipairs(map({ "a", "zz" }, nameOf)) do print(name) end
+  end
+end

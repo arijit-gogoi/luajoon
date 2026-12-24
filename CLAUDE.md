@@ -1,0 +1,74 @@
+# LuaJoon
+
+A typed Lua dialect with effects (`.joon` files): a compiler in Rust that emits
+plain Lua, and the Lua runtime library its output calls. The runtime was
+previously planned as "Leffect".
+
+`docs/SPEC.md` is the reference for the language. Where it leaves something
+open, `docs/DECISIONS.md` records the choice; add to it when you make another.
+
+## Status
+
+| Part | State |
+|---|---|
+| Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
+| Runtime M0 to M2 (effects, `gen`, services, fibers) | Done |
+| Runtime M3 (Scope, `acquireRelease`, `all`, `forEach` with limits) | Next |
+| Runtime M4 (luv adapter, `runCallback`, Layer, FiberRef) | After M3 |
+
+Not planned for the first version: language server, formatter, classes and
+metatables, varargs, `catch` around a block, concurrency syntax.
+
+## Layout
+
+```
+src/lexer.rs, parser.rs, ast.rs   text to syntax tree
+src/check/                        types and effects; mod.rs explains the passes
+src/emit.rs                       syntax tree to Lua, keeping line numbers
+src/project.rs                    finds, checks and compiles modules
+lib/*.d.joon                      declarations for Lua and luajoon.std
+runtime/luajoon/                  the runtime; lang.lua is what output calls
+spec/                             runtime tests (busted)
+tests/                            compiler tests; programs.rs explains them
+```
+
+## Commands
+
+```sh
+cargo test                      # needs luajit and lua5.4 on the PATH
+cargo clippy --all-targets
+cargo fmt
+luajit /usr/bin/busted          # runtime tests; run with both Luas
+lua5.4 /usr/bin/busted
+```
+
+On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted`.
+
+## Compiler rules
+
+- Every statement is emitted on its source line. Lua's error messages rely on it.
+- Report an error once. Give anything already wrong the type `Bad`, which fits
+  everywhere.
+- A new check needs a line in `tests/reject/`; new behaviour needs a program in
+  `tests/run/`, which runs on both targets.
+- No dependencies so far. Keep it that way unless one clearly pays for itself.
+
+## Runtime rules
+
+- **Targets:** LuaJIT 2.1 and Lua 5.4. Write Lua 5.1 syntax plus yieldable
+  `pcall`: no `//`, bitwise operators, `<close>`, or integer-only functions.
+- **Effect TS (v4) is the reference.** When in doubt, match its behaviour, and
+  write specs for the edge cases first.
+- Effects are data: tables with an `_op`. Nothing runs until a fiber runs it.
+- The run loop is a `while` loop over an explicit stack of frames. It never
+  recurses.
+- Every wakeup goes through `scheduler:schedule`, so run loops never nest. A
+  scheduler has `schedule(fn)`, `after(ms, fn)` returning a cancel function, and
+  `now()`.
+- Every async operation returns a canceler: a function, an effect, or nil.
+- Interruption is a Cause, not a failure, so `catchAll` never sees it.
+  Finalizers always run, uninterruptibly, and their errors join the Cause.
+- The runtime never throws into user code. On failure or interrupt, the `gen`
+  coroutine is abandoned.
+- Follow `docs/DESIGN-fibers.md`. Change the document before deviating in code.
+- Annotate public functions with LuaLS `---@` types.

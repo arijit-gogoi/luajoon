@@ -1,0 +1,24 @@
+import {
+  load,
+  kinds,
+  Pet,
+  NotFound,
+  BadAge,
+} from "db.pets"
+import { inspect, version } from "inspect"
+
+fn show(name: string, years: string): string uses Fiber
+  local pet = load(name, years) catch {
+    NotFound => Pet { name = "nobody", age = 0 },
+    BadAge e => Pet { name = e.reason, age = -1 },
+  }
+  return pet.name .. " " .. pet.age
+end
+
+fn main()
+  print(show("Tom", "3")) --> Tom 3
+  print(show("", "3")) --> nobody 0
+  print(show("Tom", "x")) --> not a number: x -1
+  print(inspect("v", { suffix = "!" }), inspect(1), version) --> <v!>	<1>	1.0
+  print(#kinds) --> 2
+end

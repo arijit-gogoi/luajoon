@@ -1,0 +1,2 @@
+local x = 1
+import { y } from "z" --! imports must come before

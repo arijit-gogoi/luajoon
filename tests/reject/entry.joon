@@ -1,0 +1,10 @@
+error Bad {}
+service Db find: fn(id: string): string? end
+
+fn load(): string ! Bad uses Db
+  return Db.find("x") or fail Bad {}
+end
+
+fn main()
+  load() --! `main` can fail with `Bad`, which nothing catches --! `main` needs the service `Db`, which nothing provides
+end

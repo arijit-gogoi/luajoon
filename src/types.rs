@@ -1,0 +1,296 @@
+//! Types, effects, and the declarations they refer to.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
+use std::rc::Rc;
+
+use crate::ast::GenericKind;
+
+pub type Set = BTreeSet<u32>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Nil,
+    Bool,
+    Num,
+    Str,
+    Unknown,
+    Never,
+    /// The type of something that already has an error. Fits everywhere.
+    Bad,
+    /// `{}` before anything says what it holds.
+    EmptyTable,
+    Array(Rc<Ty>),
+    Map(Rc<Ty>, Rc<Ty>),
+    /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
+    Opt(Rc<Ty>),
+    Rec(u32, Vec<Ty>),
+    /// A union of one or more errors.
+    Errs(Set),
+    /// An implementation of a service.
+    Svc(u32),
+    Fn(Rc<FnTy>),
+    /// A type parameter.
+    Var(u32),
+    /// A type parameter of the function being called, still being worked out.
+    Infer(u32),
+}
+
+impl Ty {
+    pub fn opt(self) -> Ty {
+        match self {
+            Ty::Nil | Ty::Never => Ty::Nil,
+            Ty::Opt(_) | Ty::Unknown | Ty::Bad => self,
+            t => Ty::Opt(Rc::new(t)),
+        }
+    }
+
+    pub fn array(self) -> Ty {
+        Ty::Array(Rc::new(self))
+    }
+
+    pub fn accepts_nil(&self) -> bool {
+        matches!(self, Ty::Nil | Ty::Opt(_) | Ty::Unknown | Ty::Bad)
+    }
+
+    /// The type without `nil`.
+    pub fn non_nil(&self) -> Ty {
+        match self {
+            Ty::Opt(t) => (**t).clone(),
+            Ty::Nil => Ty::Never,
+            t => t.clone(),
+        }
+    }
+
+    /// The part of the type that counts as false in a condition.
+    pub fn falsy(&self) -> Ty {
+        match self {
+            Ty::Opt(t) => t.falsy().opt(),
+            Ty::Nil | Ty::Bool | Ty::Unknown | Ty::Bad | Ty::Var(_) => self.clone(),
+            _ => Ty::Never,
+        }
+    }
+}
+
+/// What a function may do besides returning.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Eff {
+    pub errs: Set,
+    /// Error parameters such as `!e`.
+    pub err_vars: Set,
+    pub svcs: Set,
+    /// Service parameters such as `uses r`.
+    pub svc_vars: Set,
+    /// Must run inside a fiber. Implied by any error or service.
+    pub fiber: bool,
+}
+
+impl Eff {
+    pub fn normal(mut self) -> Eff {
+        self.fiber |= !self.errs.is_empty() || !self.svcs.is_empty();
+        self
+    }
+
+    pub fn is_pure(&self) -> bool {
+        *self == Eff::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Generic {
+    pub kind: GenericKind,
+    pub name: String,
+    pub id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnTy {
+    pub generics: Vec<Generic>,
+    pub params: Vec<Ty>,
+    pub variadic: Option<Ty>,
+    /// Result types; empty when nothing is returned.
+    pub rets: Vec<Ty>,
+    pub eff: Eff,
+}
+
+/// A record, error or service. Records are the only ones with generics.
+#[derive(Clone, Debug)]
+pub struct Decl {
+    pub module: String,
+    pub name: String,
+    pub generics: Vec<Generic>,
+    pub fields: Vec<(String, Ty)>,
+}
+
+impl Decl {
+    pub fn field(&self, name: &str) -> Option<&Ty> {
+        self.fields.iter().find(|(n, _)| n == name).map(|(_, t)| t)
+    }
+
+    /// The runtime name, such as `users/NotFound`.
+    pub fn tag(&self) -> String {
+        format!("{}/{}", self.module, self.name)
+    }
+}
+
+/// Every declaration in the program, shared by all modules.
+#[derive(Default)]
+pub struct World {
+    pub records: Vec<Decl>,
+    pub errors: Vec<Decl>,
+    pub services: Vec<Decl>,
+    /// Names of type, error and service parameters, for messages.
+    pub param_names: Vec<String>,
+}
+
+impl World {
+    pub fn fresh_param(&mut self, name: &str) -> u32 {
+        self.param_names.push(name.to_string());
+        self.param_names.len() as u32 - 1
+    }
+
+    fn list(&self, ids: &Set, decls: &[Decl], vars: &Set, sep: &str) -> String {
+        let mut names: Vec<&str> = ids.iter().map(|i| decls[*i as usize].name.as_str()).collect();
+        names.extend(vars.iter().map(|v| self.param_names[*v as usize].as_str()));
+        names.join(sep)
+    }
+
+    /// The effects as written in a signature, with a leading space, or nothing.
+    pub fn show_eff(&self, e: &Eff) -> String {
+        let mut out = String::new();
+        if !e.errs.is_empty() || !e.err_vars.is_empty() {
+            let _ = write!(out, " ! {}", self.list(&e.errs, &self.errors, &e.err_vars, " | "));
+        }
+        if !e.svcs.is_empty() || !e.svc_vars.is_empty() {
+            let _ = write!(out, " uses {}", self.list(&e.svcs, &self.services, &e.svc_vars, " & "));
+        }
+        if e.fiber && e.errs.is_empty() && e.svcs.is_empty() {
+            out.push_str(if e.svc_vars.is_empty() { " uses Fiber" } else { " & Fiber" });
+        }
+        out
+    }
+
+    pub fn show(&self, t: &Ty) -> String {
+        match t {
+            Ty::Nil => "nil".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Num => "number".into(),
+            Ty::Str => "string".into(),
+            Ty::Unknown => "unknown".into(),
+            Ty::Never => "never".into(),
+            Ty::Bad | Ty::Infer(_) => "_".into(),
+            Ty::EmptyTable => "{}".into(),
+            Ty::Array(t) => format!("{}[]", self.show_atom(t)),
+            Ty::Opt(t) => format!("{}?", self.show_atom(t)),
+            Ty::Map(k, v) => format!("{{[{}]: {}}}", self.show(k), self.show(v)),
+            Ty::Rec(id, args) => {
+                let name = &self.records[*id as usize].name;
+                if args.is_empty() {
+                    return name.clone();
+                }
+                let args: Vec<String> = args.iter().map(|a| self.show(a)).collect();
+                format!("{name}<{}>", args.join(", "))
+            }
+            Ty::Errs(set) => self.list(set, &self.errors, &Set::new(), " | "),
+            Ty::Svc(id) => self.services[*id as usize].name.clone(),
+            Ty::Var(id) => self.param_names[*id as usize].clone(),
+            Ty::Fn(f) => self.show_fn(f),
+        }
+    }
+
+    fn show_atom(&self, t: &Ty) -> String {
+        let s = self.show(t);
+        match t {
+            Ty::Fn(_) => format!("({s})"),
+            Ty::Errs(set) if set.len() > 1 => format!("({s})"),
+            _ => s,
+        }
+    }
+
+    fn show_fn(&self, f: &FnTy) -> String {
+        let mut params: Vec<String> = f.params.iter().map(|p| self.show(p)).collect();
+        if let Some(v) = &f.variadic {
+            params.push(format!("...{}", self.show(v)));
+        }
+        let mut out = format!("fn({})", params.join(", "));
+        match f.rets.as_slice() {
+            [] => {}
+            [one] => {
+                let _ = write!(out, ": {}", self.show(one));
+            }
+            many => {
+                let all: Vec<String> = many.iter().map(|r| self.show(r)).collect();
+                let _ = write!(out, ": ({})", all.join(", "));
+            }
+        }
+        out + &self.show_eff(&f.eff)
+    }
+}
+
+/// Replaces type, error and service parameters.
+#[derive(Clone, Debug, Default)]
+pub struct Subst {
+    pub types: HashMap<u32, Ty>,
+    pub errs: HashMap<u32, Eff>,
+    pub svcs: HashMap<u32, Eff>,
+}
+
+impl Subst {
+    pub fn for_generics(generics: &[Generic], args: &[Ty]) -> Subst {
+        let types = generics.iter().zip(args).map(|(g, a)| (g.id, a.clone())).collect();
+        Subst { types, ..Subst::default() }
+    }
+
+    pub fn eff(&self, e: &Eff) -> Eff {
+        let mut out = Eff { errs: e.errs.clone(), svcs: e.svcs.clone(), fiber: e.fiber, ..Eff::default() };
+        for v in &e.err_vars {
+            match self.errs.get(v) {
+                Some(to) => {
+                    out.errs.extend(&to.errs);
+                    out.err_vars.extend(&to.err_vars);
+                }
+                None => {
+                    out.err_vars.insert(*v);
+                }
+            }
+        }
+        for v in &e.svc_vars {
+            match self.svcs.get(v) {
+                Some(to) => {
+                    out.svcs.extend(&to.svcs);
+                    out.svc_vars.extend(&to.svc_vars);
+                    out.fiber |= to.fiber;
+                }
+                None => {
+                    out.svc_vars.insert(*v);
+                }
+            }
+        }
+        out.normal()
+    }
+
+    pub fn ty(&self, t: &Ty) -> Ty {
+        map_ty(t, &mut |t| if let Ty::Var(id) = t { self.types.get(id).cloned() } else { None }, &|e| self.eff(e))
+    }
+}
+
+/// Rebuild a type, replacing the parts for which `leaf` returns something.
+pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff) -> Eff) -> Ty {
+    if let Some(new) = leaf(t) {
+        return new;
+    }
+    match t {
+        Ty::Array(x) => map_ty(x, leaf, eff).array(),
+        Ty::Opt(x) => map_ty(x, leaf, eff).opt(),
+        Ty::Map(k, v) => Ty::Map(Rc::new(map_ty(k, leaf, eff)), Rc::new(map_ty(v, leaf, eff))),
+        Ty::Rec(id, args) => Ty::Rec(*id, args.iter().map(|a| map_ty(a, leaf, eff)).collect()),
+        Ty::Fn(f) => Ty::Fn(Rc::new(FnTy {
+            generics: f.generics.clone(),
+            params: f.params.iter().map(|p| map_ty(p, leaf, eff)).collect(),
+            variadic: f.variadic.as_ref().map(|v| map_ty(v, leaf, eff)),
+            rets: f.rets.iter().map(|r| map_ty(r, leaf, eff)).collect(),
+            eff: eff(&f.eff),
+        })),
+        other => other.clone(),
+    }
+}

@@ -1,0 +1,57 @@
+-- The behaviour the spec lists under "Cases that must pass".
+error A { from: string }
+error B {}
+service S get: fn(): string end
+
+fn failA(): string ! A
+  fail A { from = "failA" }
+end
+
+fn main()
+  -- A handler for A fails with B, and an outer catch takes it.
+  print((failA() catch A => fail B {}) catch B => "outer") --> outer
+
+  -- A handler that fails with A isn't handled by its own catch.
+  print(failA() catch A => fail A { from = "handler" } catch A e => e.from) --> handler
+
+  -- A failure inside an inner provide sees the outer service in its handler.
+  provide S = { get = fn() => "outer service" } in
+    print(inner() catch A => S.get()) --> outer service
+    provide S = { get = fn() => "inner service" } in
+      print(S.get()) --> inner service
+    end
+    print(S.get()) --> outer service
+  end
+
+  -- pcall doesn't swallow a failure, but still catches defects.
+  local r = throughPcall() catch A => "passed through"
+  print(r) --> passed through
+  local ok = pcall(fn() error("defect") end)
+  print(ok) --> false
+
+  print(nest(10000) catch _ => "deep") --> deep
+  print(pick(1) catch { B => "b", A e => "a" .. e.from }) --> a
+  print(pick(1) catch _ => "any") --> any
+end
+
+fn inner(): string ! A
+  provide S = { get = fn() => "inner service" } in
+    fail A { from = S.get() }
+  end
+end
+
+fn throughPcall()
+  pcall(fn() => failA())
+  return "swallowed"
+end
+
+fn nest(n: number): string ! A | B
+  if n == 0 then return failA() end
+  return nest(n - 1) catch B => "never"
+end
+
+fn pick(n: number)
+  if n == 1 then fail A { from = "" } end
+  if n == 2 then fail B {} end
+  return "none"
+end

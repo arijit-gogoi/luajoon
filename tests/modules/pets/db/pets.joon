@@ -1,0 +1,19 @@
+import { parse } from "inspect"
+
+error NotFound { name: string }
+error BadAge { reason: string }
+record Pet { name: string, age: number }
+type LoadError = NotFound | BadAge
+
+export local kinds = { "cat", "dog" }
+
+-- Turns a Lua-style `nil, message` into a typed error.
+export fn age(text: string): number ! BadAge
+  local n, reason = parse(text)
+  return n or fail BadAge { reason = reason or "unknown" }
+end
+
+export fn load(name: string, years: string): Pet ! LoadError
+  if name == "" then fail NotFound { name = name } end
+  return { name = name, age = age(years) }
+end

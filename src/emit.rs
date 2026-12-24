@@ -1,0 +1,539 @@
+//! Writing Lua. Every statement stays on its source line, so Lua's own error
+//! messages point to the right place.
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::ast::*;
+use crate::check::Notes;
+use crate::diag::{Diag, Span};
+
+/// LuaJIT's limits. Lua 5.4 allows the same locals and more captures.
+const MAX_LOCALS: usize = 200;
+const MAX_CAPTURES: usize = 60;
+
+/// The locals of one Lua function being written, to notice Lua's limits.
+struct Frame {
+    locals: Vec<(String, usize)>,
+    captures: BTreeSet<usize>,
+    span: Span,
+}
+
+struct Emitter<'a> {
+    notes: &'a Notes,
+    lines: Vec<&'a str>,
+    out: String,
+    line: u32,
+    /// What the runtime module is called, avoiding the program's names.
+    rt: String,
+    frames: Vec<Frame>,
+    next_local: usize,
+    diags: Vec<Diag>,
+}
+
+/// Write a checked module as Lua.
+pub fn emit(ast: &Module, notes: &Notes, text: &str, entry: bool) -> Result<String, Vec<Diag>> {
+    let mut e = Emitter {
+        notes,
+        lines: text.lines().collect(),
+        out: String::new(),
+        line: 1,
+        rt: runtime_name(text),
+        frames: Vec::new(),
+        next_local: 0,
+        diags: Vec::new(),
+    };
+    e.module(ast, entry);
+    if e.diags.is_empty() {
+        Ok(e.out)
+    } else {
+        Err(e.diags)
+    }
+}
+
+/// `rt`, or the first of `rt1`, `rt2` and so on that the source doesn't contain.
+fn runtime_name(text: &str) -> String {
+    let words: HashSet<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+    let mut name = "rt".to_string();
+    let mut n = 0;
+    while words.contains(name.as_str()) {
+        n += 1;
+        name = format!("rt{n}");
+    }
+    name
+}
+
+impl Emitter<'_> {
+    // Text -----------------------------------------------------------------------
+
+    fn put(&mut self, s: &str) {
+        self.line += s.matches('\n').count() as u32;
+        self.out.push_str(s);
+    }
+
+    /// Move down to a source line, copying its indentation.
+    fn sync(&mut self, at: Span) {
+        if at.line <= self.line {
+            return;
+        }
+        while self.out.ends_with(' ') {
+            self.out.pop();
+        }
+        while self.line < at.line {
+            self.put("\n");
+        }
+        let line = self.lines.get(at.line as usize - 1).copied().unwrap_or("");
+        let indent = &line[..line.len() - line.trim_start().len()];
+        self.out.push_str(indent);
+    }
+
+    /// Go to a source line, or add a space if already there.
+    fn space(&mut self, at: Span) {
+        if at.line > self.line {
+            self.sync(at);
+        } else if !self.out.is_empty() && !self.out.ends_with([' ', '\n']) {
+            self.put(" ");
+        }
+    }
+
+    // Scopes ------------------------------------------------------------------------
+
+    fn open_frame(&mut self, span: Span) {
+        self.frames.push(Frame { locals: Vec::new(), captures: BTreeSet::new(), span });
+    }
+
+    fn close_frame(&mut self) {
+        let f = self.frames.pop().expect("a frame");
+        if f.captures.len() > MAX_CAPTURES {
+            let msg =
+                format!("this uses {} variables from outside it, and LuaJIT allows {MAX_CAPTURES}", f.captures.len());
+            self.diags.push(Diag::new(f.span, msg).note("put related variables in one record"));
+        }
+    }
+
+    fn local(&mut self, name: &str, span: Span) {
+        let id = self.next_local;
+        self.next_local += 1;
+        let locals = &mut self.frames.last_mut().expect("a frame").locals;
+        locals.push((name.to_string(), id));
+        if locals.len() == MAX_LOCALS + 1 {
+            let d = Diag::new(
+                span,
+                format!("Lua allows {MAX_LOCALS} local variables in one function, and this is one more"),
+            );
+            self.diags.push(d.note("functions and imports at the top of a module count too"));
+        }
+    }
+
+    fn mark(&self) -> usize {
+        self.frames.last().expect("a frame").locals.len()
+    }
+
+    fn release(&mut self, mark: usize) {
+        self.frames.last_mut().expect("a frame").locals.truncate(mark);
+    }
+
+    /// Note a use of a variable, which may capture it from an outer function.
+    fn used(&mut self, name: &str) {
+        for depth in (0..self.frames.len()).rev() {
+            let found = self.frames[depth].locals.iter().rev().find(|(n, _)| n == name).map(|(_, id)| *id);
+            if let Some(id) = found {
+                for f in &mut self.frames[depth + 1..] {
+                    f.captures.insert(id);
+                }
+                return;
+            }
+        }
+    }
+
+    fn runtime(&mut self, member: &str) {
+        let rt = self.rt.clone();
+        self.used(&rt);
+        self.put(&format!("{rt}.{member}("));
+    }
+
+    // Modules --------------------------------------------------------------------------
+
+    fn module(&mut self, ast: &Module, entry: bool) {
+        let start = Span { line: 1, ..Span::default() };
+        self.open_frame(start);
+        let rt = self.rt.clone();
+        self.put(&format!("local {rt} = require(\"luajoon.lang\")"));
+        self.local(&rt, start);
+        for imp in &ast.imports {
+            let names: Vec<&str> =
+                imp.names.iter().map(|n| n.s.as_str()).filter(|n| self.notes.value_imports.contains(*n)).collect();
+            if names.is_empty() {
+                continue;
+            }
+            let values: Vec<String> = names.iter().map(|n| format!("require(\"{}\").{n}", imp.from)).collect();
+            self.put("; ");
+            self.sync(imp.names[0].span);
+            self.put(&format!("local {} = {}", names.join(", "), values.join(", ")));
+            names.iter().for_each(|n| self.local(n, imp.from_span));
+        }
+        if !self.notes.forward.is_empty() {
+            let names: Vec<&str> = self.notes.forward.iter().map(String::as_str).collect();
+            self.put(&format!("; local {}", names.join(", ")));
+            names.iter().for_each(|n| self.local(n, start));
+        }
+        for top in &ast.stats {
+            self.separated(&top.stat);
+        }
+        if entry && self.notes.has_main {
+            self.put("\n");
+            self.runtime("main");
+            self.put("main)");
+        }
+        let mut exports = Vec::new();
+        for top in ast.stats.iter().filter(|t| t.exported) {
+            match &top.stat.kind {
+                StatKind::Fn(def) => exports.extend(def.name.iter().map(|n| n.s.clone())),
+                StatKind::Local(names, _) => exports.extend(names.iter().map(|(n, _)| n.s.clone())),
+                _ => {}
+            }
+        }
+        if !exports.is_empty() {
+            let fields: Vec<String> = exports.iter().map(|n| format!("{n} = {n}")).collect();
+            self.put(&format!("\nreturn {{ {} }}", fields.join(", ")));
+        }
+        self.put("\n");
+        self.close_frame();
+    }
+
+    // Statements --------------------------------------------------------------------------
+
+    /// Write a statement after another one.
+    fn separated(&mut self, st: &Stat) {
+        let before = self.out.len();
+        if st.span.line <= self.line {
+            self.put("; ");
+        } else {
+            self.sync(st.span);
+        }
+        let at = self.out.len();
+        self.stat(st);
+        // Lua would read `f` and `(g)()` on the next line as one call.
+        if self.out[at..].starts_with('(') && !self.out[before..].starts_with(';') {
+            self.out.insert(before, ';');
+        }
+    }
+
+    /// Write a block, up to but not including its closing word.
+    fn block(&mut self, b: &Block) {
+        let mark = self.mark();
+        self.stats(b);
+        self.release(mark);
+        self.space(b.close);
+    }
+
+    fn stats(&mut self, b: &Block) {
+        for (i, st) in b.stats.iter().enumerate() {
+            if i == 0 {
+                self.space(st.span);
+                self.stat(st);
+            } else {
+                self.separated(st);
+            }
+        }
+    }
+
+    fn stat(&mut self, st: &Stat) {
+        match &st.kind {
+            StatKind::Local(names, values) => {
+                let list: Vec<&str> = names.iter().map(|(n, _)| n.s.as_str()).collect();
+                self.put(&format!("local {}", list.join(", ")));
+                if !values.is_empty() {
+                    self.put(" = ");
+                    self.list(values);
+                }
+                names.iter().for_each(|(n, _)| self.local(&n.s, n.span));
+            }
+            StatKind::Assign(targets, values) => {
+                self.list(targets);
+                self.put(" = ");
+                self.list(values);
+            }
+            StatKind::Expr(e) => self.expr(e),
+            StatKind::Do(b) => {
+                self.put("do");
+                self.block(b);
+                self.put("end");
+            }
+            StatKind::While(cond, body) => {
+                self.put("while ");
+                self.expr(cond);
+                self.put(" do");
+                self.block(body);
+                self.put("end");
+            }
+            StatKind::Repeat(body, cond) => {
+                self.put("repeat");
+                let mark = self.mark();
+                self.stats(body);
+                self.space(body.close);
+                self.put("until ");
+                self.expr(cond);
+                self.release(mark);
+            }
+            StatKind::If(arms, other) => {
+                for (i, (cond, body)) in arms.iter().enumerate() {
+                    self.put(if i == 0 { "if " } else { "elseif " });
+                    self.expr(cond);
+                    self.put(" then");
+                    self.block(body);
+                }
+                if let Some(b) = other {
+                    self.put("else");
+                    self.block(b);
+                }
+                self.put("end");
+            }
+            StatKind::NumFor(name, bounds, body) => {
+                self.put(&format!("for {} = ", name.s));
+                self.list(bounds);
+                self.for_body(&[name], 3, body);
+            }
+            StatKind::GenFor(names, iter, body) => {
+                let list: Vec<&str> = names.iter().map(|n| n.s.as_str()).collect();
+                self.put(&format!("for {} in ", list.join(", ")));
+                self.expr(iter);
+                self.for_body(&names.iter().collect::<Vec<_>>(), 4, body);
+            }
+            StatKind::Fn(def) => {
+                let name = def.name.as_ref().expect("a named function");
+                let forward = self.frames.len() == 1 && self.notes.forward.contains(&name.s);
+                if !forward {
+                    self.put("local ");
+                    self.local(&name.s, name.span);
+                }
+                self.put(&format!("function {}", name.s));
+                self.function(def);
+            }
+            StatKind::Provide(name, value, body) => {
+                if crate::scan::Scan::block(body).returns {
+                    self.put("return ");
+                }
+                self.runtime("provide");
+                let id = self.notes.provides.get(&name.span.start).cloned().unwrap_or_default();
+                self.put(&format!("\"{id}\", "));
+                self.expr(value);
+                self.put(", function()");
+                self.open_frame(st.span);
+                self.block(body);
+                self.close_frame();
+                self.put("end)");
+            }
+            StatKind::Return(value) => {
+                self.put("return");
+                if let Some(v) = value {
+                    self.put(" ");
+                    self.expr(v);
+                }
+            }
+            StatKind::Break => self.put("break"),
+        }
+    }
+
+    /// `hidden` is how many locals Lua itself uses to run the loop.
+    fn for_body(&mut self, names: &[&Name], hidden: usize, body: &Block) {
+        self.put(" do");
+        let mark = self.mark();
+        for _ in 0..hidden {
+            self.local("(for)", names[0].span);
+        }
+        names.iter().for_each(|n| self.local(&n.s, n.span));
+        self.block(body);
+        self.put("end");
+        self.release(mark);
+    }
+
+    /// Parameters, body and `end`.
+    fn function(&mut self, def: &FnDef) {
+        self.open_frame(def.span);
+        let names: Vec<&str> = def.params.iter().map(|(n, _)| n.s.as_str()).collect();
+        self.put(&format!("({})", names.join(", ")));
+        def.params.iter().for_each(|(n, _)| self.local(&n.s, n.span));
+        match &def.body {
+            FnBody::Block(b) => self.block(b),
+            FnBody::Expr(e) => {
+                self.space(e.span);
+                self.put("return ");
+                self.expr(e);
+                self.put(" ");
+            }
+        }
+        self.put("end");
+        self.close_frame();
+    }
+
+    // Expressions -------------------------------------------------------------------------------
+
+    fn list(&mut self, all: &[Expr]) {
+        for (i, e) in all.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            self.expr(e);
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        let truncate = self.notes.truncate.contains(&e.id);
+        if truncate {
+            self.put("(");
+        }
+        self.expr_inner(e);
+        if truncate {
+            self.put(")");
+        }
+    }
+
+    fn expr_inner(&mut self, e: &Expr) {
+        self.sync(e.span);
+        match &e.kind {
+            ExprKind::Nil => self.put("nil"),
+            ExprKind::Bool(b) => self.put(if *b { "true" } else { "false" }),
+            ExprKind::Num(s) | ExprKind::Str(s) => self.put(s),
+            ExprKind::Name(n) => match self.notes.services.get(&e.id).cloned() {
+                Some(id) => {
+                    self.runtime("use");
+                    self.put(&format!("\"{id}\")"));
+                }
+                None => {
+                    self.used(n);
+                    self.put(n);
+                }
+            },
+            ExprKind::Paren(inner) => {
+                self.put("(");
+                self.expr(inner);
+                self.put(")");
+            }
+            ExprKind::Field(base, name) => {
+                self.expr(base);
+                self.put(&format!(".{}", name.s));
+            }
+            ExprKind::Index(base, index) => {
+                self.expr(base);
+                self.put("[");
+                self.bracketed(index);
+                self.put("]");
+            }
+            ExprKind::Call(f, args) => {
+                self.expr(f);
+                self.put("(");
+                self.list(args);
+                self.put(")");
+            }
+            ExprKind::Method(base, name, args) => {
+                self.expr(base);
+                self.put(&format!(":{}(", name.s));
+                self.list(args);
+                self.put(")");
+            }
+            ExprKind::Table(items) | ExprKind::Construct(_, items) => self.table(e, items),
+            ExprKind::Unary(op, inner) => {
+                // Two minus signs in a row would start a comment.
+                if *op == "-" && self.out.ends_with('-') {
+                    self.put(" ");
+                }
+                self.put(op);
+                if *op == "not" {
+                    self.put(" ");
+                }
+                self.expr(inner);
+            }
+            ExprKind::Binary(op, a, b) => {
+                self.expr(a);
+                self.put(&format!(" {op} "));
+                self.expr(b);
+            }
+            ExprKind::Fail(value) => {
+                self.runtime("fail");
+                self.expr(value);
+                self.put(")");
+            }
+            ExprKind::Cast(inner, _) => self.expr(inner),
+            ExprKind::Fn(def) => {
+                self.put("function");
+                self.function(def);
+            }
+            ExprKind::Catch(body, arms) => self.catch(e, body, arms),
+        }
+    }
+
+    /// An index or key. `[[` would start a long string.
+    fn bracketed(&mut self, e: &Expr) {
+        let at = self.out.len();
+        self.expr(e);
+        if self.out[at..].starts_with('[') {
+            self.out.insert(at, ' ');
+            self.out.push(' ');
+        }
+    }
+
+    fn table(&mut self, e: &Expr, items: &[Item]) {
+        let tag = self.notes.error_tags.get(&e.id).cloned();
+        if tag.is_none() && items.is_empty() {
+            self.put("{}");
+            return;
+        }
+        self.put("{ ");
+        if let Some(tag) = &tag {
+            self.put(&format!("_tag = \"{tag}\""));
+        }
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 || tag.is_some() {
+                self.put(", ");
+            }
+            match item {
+                Item::Pos(v) => self.expr(v),
+                Item::Named(name, v) => {
+                    self.sync(name.span);
+                    self.put(&format!("{} = ", name.s));
+                    self.expr(v);
+                }
+                Item::Keyed(k, v) => {
+                    self.sync(k.span);
+                    self.put("[");
+                    self.bracketed(k);
+                    self.put("] = ");
+                    self.expr(v);
+                }
+            }
+        }
+        self.put(" }");
+    }
+
+    fn catch(&mut self, e: &Expr, body: &Expr, arms: &[Arm]) {
+        self.runtime("catch");
+        self.put("function() return ");
+        self.open_frame(e.span);
+        self.expr(body);
+        self.close_frame();
+        self.put(" end, { ");
+        for (i, arm) in arms.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            self.sync(arm.span);
+            match self.notes.arms.get(&arm.body.id).cloned() {
+                Some(tag) => self.put(&format!("[\"{tag}\"] = ")),
+                None => self.put("_ = "),
+            }
+            // Without a name, the parameter must not hide a variable called `e`.
+            let param = match &arm.binding {
+                Some(b) => b.s.as_str(),
+                None if arm.mentions_e => "",
+                None => "e",
+            };
+            self.put(&format!("function({param}) return "));
+            self.open_frame(arm.span);
+            self.local(param, arm.span);
+            self.expr(&arm.body);
+            self.close_frame();
+            self.put(" end");
+        }
+        self.put(" })");
+    }
+}

@@ -1,0 +1,67 @@
+import { sleep, timeout, Timeout } from "luajoon.std"
+
+error NotFound { id: string }
+error Denied {}
+service Log
+  write: fn(text: string)
+end
+service Db
+  find: fn(id: string): string ! NotFound uses Log
+end
+
+local printer: Log = { write = fn(text) print("log: " .. text) end }
+local db: Db = {
+  find = fn(id)
+    Log.write("find " .. id)
+    if id == "a" then
+      return "Ari"
+    end
+    fail NotFound { id = id }
+  end,
+}
+
+fn each<T, !e, uses r>(xs: T[], f: fn(T) ! e uses r) ! e uses r
+  for _, x in ipairs(xs) do f(x) end
+end
+
+fn slow(ms: number)
+  sleep(ms)
+  return "slept"
+end
+
+fn load(id: string)
+  if id == "" then fail Denied {} end
+  return Db.find(id)
+end
+
+fn main()
+  provide Log = printer in
+    provide Db = db in
+      each({ "a", "b", "" }, fn(id)
+        local e = "outer"
+        local name = load(id) catch {
+          NotFound err => "no " .. err.id,
+          Denied => "denied " .. e,
+        }
+        print(name)
+      end)
+    end
+  end
+  --> log: find a
+  --> Ari
+  --> log: find b
+  --> no b
+  --> denied outer
+  print(timeout(20, fn() => slow(1)) catch Timeout => "late") --> slept
+  print(timeout(5, fn() => slow(200)) catch Timeout => "late") --> late
+  local shown = tail("x")
+  print(shown) --> tail x
+
+end
+
+fn tail(x: string): string uses Fiber
+  provide Log = printer in
+    if x == "x" then return "tail " .. x end
+    return "other"
+  end
+end

@@ -1,0 +1,51 @@
+# Decisions made while building
+
+The spec leaves these open. Each can still change.
+
+## Language
+
+- **Statements:** a `catch` around a call can be a statement, as in
+  `save(x) catch Failed => print("not saved")`. Its results are dropped.
+- **Several variables:** `local a, b = f()` and `a, b = b, a` work, because
+  declared Lua functions can return several values. LuaJoon functions return at
+  most one.
+- **Extra results are cut off.** A declared function with several results gives
+  only the first wherever one value is wanted. So
+  `table.insert(xs, s:gsub("a", "b"))` inserts a string, where plain Lua would
+  pass a third argument.
+- **`as` binds tightly:** `x as number + 1` is `(x as number) + 1`.
+- **Order of definitions:** functions can call functions defined further down.
+  Variables, and code outside functions, only see what is above them.
+- **`for` loops** go over `ipairs(...)`, `pairs(...)`, or a declared function
+  that returns an iterator, such as `s:gmatch(...)`.
+- **Map entries** can be set to nil, which removes them. List entries can't.
+- **Comparing with `==`** is an error when the two types have no value in common.
+- **Ternaries:** `a and b or c` has the type of `b` or `c`, not of `a`.
+
+## Modules and declarations
+
+- `import ... from "db.users"` reads `db/users.joon`, or `db/users.d.joon`,
+  relative to the entry file. Only functions and variables need `export`; types,
+  errors and services can always be imported.
+- Modules can't import each other in a cycle, because Lua's `require` can't
+  either.
+- `lib/lua.d.joon` lists the parts of Lua's standard library that programs can
+  use. It leaves out what differs between the two targets, such as `unpack`.
+- `build` writes the runtime next to the program, so the output runs as it is.
+
+## Lua output
+
+- A `catch _` handler is passed to `rt.catch` under the key `_`.
+- A handler that doesn't name its error gets a parameter `e`, as in the spec,
+  unless it uses a variable called `e` of its own.
+- Functions used before their definition are declared on the first line.
+
+## Known gaps
+
+- A variable defined by calling a function can run code that uses a function
+  defined further down, which is still nil then. The compiler doesn't notice.
+- On Lua 5.4, `4 / 2` prints as `2.0`, and on LuaJIT as `2`. There is one
+  `number` type, so the compiler can't tell them apart.
+- `sleep` and `timeout` keep the CPU busy while they wait, because plain Lua
+  can't sleep. The luv adapter (M4) will fix that.
+- The parser stops at the first syntax error in each file.

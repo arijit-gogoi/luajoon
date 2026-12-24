@@ -1,0 +1,44 @@
+record User { name: string }
+
+-- A nested function assigns `u`, so a check on it doesn't last.
+fn captured(start: User?)
+  local u: User? = start
+  local reset = fn() u = nil end
+  if u ~= nil then
+    reset()
+    print(u.name) --! `u` may be nil here
+  end
+end
+
+fn loops(start: User?)
+  local u: User? = start
+  if u == nil then return end
+  print(u.name)
+  while true do
+    print(u.name) --! `u` may be nil here
+    u = nil
+  end
+end
+
+fn late(start: User?)
+  local u: User? = start
+  if u == nil then return end
+  local f = fn() => u.name --! `u` may be nil here
+  u = nil
+  print(f())
+end
+
+fn afterBreak(start: User?)
+  local u: User? = start
+  while u == nil do
+    if #"x" == 1 then break end
+  end
+  print(u.name) --! `u` may be nil here
+end
+
+fn eitherSide(a: User?, b: User?)
+  if a ~= nil or b ~= nil then
+    print(a.name) --! `a` may be nil here
+  end
+  if a and b then print(a.name, b.name) end
+end

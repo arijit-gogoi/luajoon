@@ -1,0 +1,86 @@
+record User { id: string, name: string, age: number? }
+record Box<T> { value: T }
+error A { x: number }
+error B { x: number, y: string }
+type Pair<K, V> = {[K]: V}
+
+fn show(u: User): string
+  return u.name
+end
+
+fn literals()
+  local a: User = { id = "a" } --! `User` needs the field `name`
+  local b: User = { id = "a", name = "b", nme = 1 } --! `User` has no field `nme`
+  local c: User = { id = 1, name = "b" } --! expected `string`, found `number`
+  local d = { id = "a" } --! nothing says what type this table is
+  local e = {} --! nothing says what `e` holds
+  local f: number[] = { 1, "2" } --! expected `number`, found `string`
+  local g: {[string]: number} = { a = 1, b = "x" } --! expected `number`, found `string`
+  local h = { 1, "2" } --! this is `string`, but the entries before it are `number`
+  local i = nil --! nothing says what `i` can be besides nil
+  local j: string --! `j` starts as nil
+  local k = Box { value = 1 }
+  local l: string = k.value --! expected `string`, found `number`
+  local m: Pair<string, number> = { a = 1 }
+  local n: string? = m.a --! expected `string?`, found `number?`
+end
+
+fn uses_(u: User, xs: User[], maybe: User?)
+  show(1) --! expected `User`, found `number`
+  show() --! `show` needs 1 argument, found 0
+  show(u, u) --! `show` takes 1 argument, found 2
+  show(maybe) --! this may be nil; check it first
+  show(xs[1]) --! this may be nil
+  print(maybe.name) --! `maybe` may be nil here
+  print(u.nme) --! `User` has no field `nme`
+  print(u.name + 1) --! `+` needs numbers, found `string`
+  print(u.age + 1) --! may be nil
+  print(u < u) --! compares two numbers or two strings
+  print(1 < "2") --! compares two numbers or two strings
+  print(1 == "2") --! `number` and `string` are never equal
+  print(#u) --! `#` needs a string or a list
+  print(nothing) --! `nothing` isn't defined
+  print(string) --! `string` can only be used as `string.name`
+  print(User) --! `User` is a type
+  u() --! `User` can't be called
+  other = 1 --! `other` isn't defined
+  show = show --! can't be assigned to
+  u.name = nil --! expected `string`, found `nil`
+  xs[1] = nil --! expected `User`, found `nil`
+  local both = maybe and 1 or "x" --! the two sides have types that can't be combined
+  local s = u.name as string --! `as` only works on `unknown`
+  local n: number = print("x") --! this returns nothing
+  for x in xs do end --! wrap it in `ipairs(...)` or `pairs(...)`
+  for k, v in ipairs(u) do end --! `ipairs` needs a list
+end
+
+-- Lists and maps can be written to, so what they hold must match exactly.
+fn invariant(xs: string[]): (string?)[]
+  return xs --! must match exactly
+end
+
+fn noReturn(x: number): string
+  if x > 1 then return "big" end
+end --! `noReturn` can reach its end without returning a `string`
+
+fn mixed(x: number)
+  if x > 1 then return "big" end
+  return 1 --! an earlier `return` gives `string`
+end
+
+fn unions(e: A | B, x: string | number) --! a union can only join errors
+  print(e.x)
+  print(e.y) --! has no field `y`
+end
+
+fn missing(x: Nope): Box --! there is no type `Nope` --! `Box` takes 1 type parameter, found 0
+  return x
+end
+
+type Loop = Loop[] --! refers to itself
+
+early() --! `early` is used before it is defined
+fn early() end
+fn early() end --! `early` is already defined
+
+local f = fn(x) => x --! parameter `x` needs a type

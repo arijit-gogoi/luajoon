@@ -1,0 +1,365 @@
+//! Turning written types, declarations and signatures into [`Ty`]s.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use super::{Checker, TypeDef};
+use crate::ast::*;
+use crate::types::*;
+
+const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber"];
+
+impl Checker<'_> {
+    /// Declare every type first, then resolve the fields, so declarations can
+    /// refer to each other in any order.
+    pub(super) fn declare_types(&mut self, decls: &[TypeDecl]) {
+        let mut open = Vec::new();
+        for d in decls {
+            let name = &d.name;
+            if BUILTIN_TYPES.contains(&name.s.as_str()) {
+                self.error(name.span, format!("`{}` is built in and can't be declared", name.s));
+                continue;
+            }
+            if self.types.contains_key(&name.s) || self.pending_aliases.contains_key(&name.s) {
+                self.error(name.span, format!("`{}` is already defined", name.s));
+                continue;
+            }
+            let decl = Decl {
+                module: self.module.clone(),
+                name: name.s.clone(),
+                generics: self.make_generics(&d.generics),
+                fields: Vec::new(),
+            };
+            for g in &d.generics {
+                if g.kind != GenericKind::Type {
+                    self.error(g.name.span, "only functions can have error or service parameters");
+                }
+            }
+            let def = match &d.kind {
+                TypeDeclKind::Record(_) => {
+                    self.world.records.push(decl);
+                    TypeDef::Record(self.world.records.len() as u32 - 1)
+                }
+                TypeDeclKind::Error(_) => {
+                    self.world.errors.push(decl);
+                    TypeDef::Error(self.world.errors.len() as u32 - 1)
+                }
+                TypeDeclKind::Service(_) => {
+                    self.world.services.push(decl);
+                    TypeDef::Service(self.world.services.len() as u32 - 1)
+                }
+                TypeDeclKind::Alias(_) => {
+                    self.pending_aliases.insert(name.s.clone(), d.clone());
+                    continue;
+                }
+            };
+            self.types.insert(name.s.clone(), def.clone());
+            open.push((d, def));
+        }
+        for d in decls {
+            self.force_alias(&d.name.s);
+        }
+        for (d, def) in open {
+            match (&d.kind, def) {
+                (TypeDeclKind::Record(fields), TypeDef::Record(id)) => {
+                    let generics = self.world.records[id as usize].generics.clone();
+                    self.generics.push(generics);
+                    let fields = self.fields(fields);
+                    self.generics.pop();
+                    self.world.records[id as usize].fields = fields;
+                }
+                (TypeDeclKind::Error(fields), TypeDef::Error(id)) => {
+                    let fields = self.fields(fields);
+                    self.world.errors[id as usize].fields = fields;
+                }
+                (TypeDeclKind::Service(fields), TypeDef::Service(id)) => {
+                    let fields = self.fields(fields);
+                    self.world.services[id as usize].fields = fields;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn own_types(&self, decls: &[TypeDecl]) -> std::collections::HashMap<String, TypeDef> {
+        decls.iter().filter_map(|d| Some((d.name.s.clone(), self.types.get(&d.name.s)?.clone()))).collect()
+    }
+
+    fn fields(&mut self, fields: &[(Name, Type)]) -> Vec<(String, Ty)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (name, ty) in fields {
+            if name.s == "_tag" {
+                self.error(name.span, "`_tag` is reserved for the runtime");
+            } else if !seen.insert(name.s.clone()) {
+                self.error(name.span, format!("field `{}` is declared twice", name.s));
+            } else {
+                out.push((name.s.clone(), self.resolve(ty)));
+            }
+        }
+        out
+    }
+
+    /// Resolve an alias on first use. While it is being resolved it is absent
+    /// from both tables, which is how a cycle is noticed.
+    fn force_alias(&mut self, name: &str) {
+        let Some(d) = self.pending_aliases.remove(name) else { return };
+        let TypeDeclKind::Alias(target) = &d.kind else { return };
+        let generics = self.make_generics(&d.generics);
+        self.resolving.push(name.to_string());
+        let outer = std::mem::replace(&mut self.generics, vec![generics.clone()]);
+        let ty = self.resolve(target);
+        self.generics = outer;
+        self.resolving.pop();
+        self.types.insert(name.to_string(), TypeDef::Alias(generics, ty));
+    }
+
+    fn make_generics(&mut self, generics: &[GenericName]) -> Vec<Generic> {
+        let mut out: Vec<Generic> = Vec::new();
+        for g in generics {
+            if out.iter().any(|o| o.name == g.name.s) {
+                self.error(g.name.span, format!("`{}` is declared twice", g.name.s));
+            }
+            let id = self.world.fresh_param(&g.name.s);
+            out.push(Generic { kind: g.kind, name: g.name.s.clone(), id });
+        }
+        out
+    }
+
+    fn find_generic(&self, name: &str) -> Option<&Generic> {
+        self.generics.iter().rev().flatten().find(|g| g.name == name)
+    }
+
+    pub(super) fn find_type(&mut self, name: &str) -> Option<TypeDef> {
+        self.force_alias(name);
+        self.types.get(name).cloned()
+    }
+
+    /// The type for a written type.
+    pub(super) fn resolve(&mut self, t: &Type) -> Ty {
+        match &t.kind {
+            TypeKind::Nil => Ty::Nil,
+            TypeKind::Array(x) => self.resolve(x).array(),
+            TypeKind::Optional(x) => self.resolve(x).opt(),
+            TypeKind::Map(k, v) => {
+                let key = self.resolve(k);
+                if key.accepts_nil() && key != Ty::Bad {
+                    self.error(k.span, "the keys of a map can't be nil");
+                }
+                Ty::Map(Rc::new(key), Rc::new(self.resolve(v).non_nil()))
+            }
+            TypeKind::Union(all) => {
+                let mut out = Ty::Never;
+                for part in all {
+                    let ty = self.resolve(part);
+                    let allowed = matches!(ty, Ty::Nil | Ty::Errs(_) | Ty::Bad);
+                    let first = out == Ty::Never || matches!(out, Ty::Nil);
+                    match self.join(&out, &ty) {
+                        Some(j) if allowed || first => out = j,
+                        _ => {
+                            self.error(part.span, "a union can only join errors, or one type with `nil`");
+                            return Ty::Bad;
+                        }
+                    }
+                }
+                out
+            }
+            TypeKind::Tuple(_) => {
+                self.error(t.span, "several values are only allowed as the result of a declared function");
+                Ty::Bad
+            }
+            TypeKind::Fn(f) => {
+                let generics = self.make_generics(&f.generics);
+                self.generics.push(generics.clone());
+                let params: Vec<Ty> = f.params.iter().map(|(_, p)| self.resolve(p)).collect();
+                let variadic = f.variadic.as_ref().map(|v| self.resolve(v));
+                let (rets, eff) = self.signature(&f.sig);
+                self.generics.pop();
+                self.check_effect_params(&f.generics, &generics, &params);
+                Ty::Fn(Rc::new(FnTy { generics, params, variadic, rets, eff }))
+            }
+            TypeKind::Name(name, args) => self.resolve_name(name, args),
+        }
+    }
+
+    fn resolve_name(&mut self, name: &Name, args: &[Type]) -> Ty {
+        let args_ty: Vec<Ty> = args.iter().map(|a| self.resolve(a)).collect();
+        let count = |c: &mut Self, want: usize| {
+            let ok = want == args.len();
+            if !ok {
+                c.error(
+                    name.span,
+                    format!("`{}` takes {want} type parameter{}, found {}", name.s, plural(want), args.len()),
+                );
+            }
+            ok
+        };
+        if let Some(g) = self.find_generic(&name.s).cloned() {
+            if g.kind != GenericKind::Type {
+                self.error(name.span, format!("`{}` stands for {}, not a type", name.s, kind_name(g.kind)));
+                return Ty::Bad;
+            }
+            count(self, 0);
+            return Ty::Var(g.id);
+        }
+        let basic = match name.s.as_str() {
+            "boolean" => Some(Ty::Bool),
+            "number" => Some(Ty::Num),
+            "string" => Some(Ty::Str),
+            "unknown" => Some(Ty::Unknown),
+            "never" => Some(Ty::Never),
+            _ => None,
+        };
+        if let Some(t) = basic {
+            return t;
+        }
+        match self.find_type(&name.s) {
+            Some(TypeDef::Record(id)) => {
+                let want = self.world.records[id as usize].generics.len();
+                if count(self, want) {
+                    Ty::Rec(id, args_ty)
+                } else {
+                    Ty::Bad
+                }
+            }
+            Some(TypeDef::Error(id)) => {
+                count(self, 0);
+                Ty::Errs(Set::from([id]))
+            }
+            Some(TypeDef::Service(id)) => {
+                count(self, 0);
+                Ty::Svc(id)
+            }
+            Some(TypeDef::Alias(generics, ty)) => {
+                if ty != Ty::Bad && !count(self, generics.len()) {
+                    return Ty::Bad;
+                }
+                Subst::for_generics(&generics, &args_ty).ty(&ty)
+            }
+            None => {
+                let msg = if self.resolving.contains(&name.s) {
+                    format!("the type `{}` refers to itself; use a `record` for that", name.s)
+                } else if name.s == "Fiber" {
+                    "`Fiber` can only follow `uses`".to_string()
+                } else {
+                    format!("there is no type `{}`", name.s)
+                };
+                self.error(name.span, msg);
+                Ty::Bad
+            }
+        }
+    }
+
+    /// Result types and effects of a written signature.
+    pub(super) fn signature(&mut self, sig: &Sig) -> (Vec<Ty>, Eff) {
+        let rets = match &sig.ret {
+            None => Vec::new(),
+            Some(Type { kind: TypeKind::Tuple(all), .. }) => all.iter().map(|t| self.resolve(t)).collect(),
+            Some(t) => vec![self.resolve(t)],
+        };
+        let mut eff = Eff::default();
+        for name in sig.errors.iter().flatten() {
+            if let Some(g) = self.find_generic(&name.s).cloned() {
+                if g.kind == GenericKind::Errors {
+                    eff.err_vars.insert(g.id);
+                } else {
+                    self.error(name.span, format!("`{0}` isn't an error; declare the parameter as `!{0}`", name.s));
+                }
+                continue;
+            }
+            match self.find_type(&name.s) {
+                Some(TypeDef::Error(id)) => {
+                    eff.errs.insert(id);
+                }
+                Some(TypeDef::Alias(_, Ty::Errs(set))) => eff.errs.extend(set),
+                Some(TypeDef::Alias(_, Ty::Bad)) => {}
+                Some(_) => self.error(name.span, format!("`{}` isn't an error", name.s)),
+                None => self.error(name.span, format!("there is no error `{}`", name.s)),
+            }
+        }
+        for name in sig.services.iter().flatten() {
+            if name.s == "Fiber" {
+                eff.fiber = true;
+                continue;
+            }
+            if let Some(g) = self.find_generic(&name.s).cloned() {
+                if g.kind == GenericKind::Services {
+                    eff.svc_vars.insert(g.id);
+                } else {
+                    self.error(
+                        name.span,
+                        format!("`{0}` isn't a service; declare the parameter as `uses {0}`", name.s),
+                    );
+                }
+                continue;
+            }
+            match self.find_type(&name.s) {
+                Some(TypeDef::Service(id)) => {
+                    eff.svcs.insert(id);
+                }
+                Some(TypeDef::Alias(_, Ty::Bad)) => {}
+                Some(_) => self.error(name.span, format!("`{}` isn't a service", name.s)),
+                None => self.error(name.span, format!("there is no service `{}`", name.s)),
+            }
+        }
+        (rets, eff.normal())
+    }
+
+    /// The type of a named function. What isn't written starts as "never
+    /// returns, no effects" and is filled in by inference.
+    pub(super) fn signature_of(&mut self, def: &FnDef) -> FnTy {
+        let generics = self.make_generics(&def.generics);
+        self.generics.push(generics.clone());
+        let params: Vec<Ty> = def.params.iter().map(|(_, t)| t.as_ref().map_or(Ty::Bad, |t| self.resolve(t))).collect();
+        let (mut rets, eff) = self.signature(&def.sig);
+        self.generics.pop();
+        if rets.len() > 1 {
+            let span = def.sig.ret.as_ref().map_or(def.span, |t| t.span);
+            self.error(span, "a function returns one value; only declared Lua functions return several");
+        }
+        self.check_effect_params(&def.generics, &generics, &params);
+        if def.sig.is_empty() && !self.exported_fns.contains(&def.span) {
+            rets = vec![Ty::Never];
+        }
+        FnTy { generics, params, variadic: None, rets, eff }
+    }
+
+    /// An error or service parameter is worked out from a callback, so at least
+    /// one callback has to mention it.
+    fn check_effect_params(&mut self, written: &[GenericName], generics: &[Generic], params: &[Ty]) {
+        for (w, g) in written.iter().zip(generics) {
+            let mut found = g.kind == GenericKind::Type;
+            for p in params {
+                let mut leaf = |t: &Ty| {
+                    if let Ty::Fn(f) = t {
+                        found |= f.eff.err_vars.contains(&g.id) || f.eff.svc_vars.contains(&g.id);
+                    }
+                    None
+                };
+                map_ty(p, &mut leaf, &Eff::clone);
+            }
+            if !found {
+                self.error(
+                    w.name.span,
+                    format!("nothing determines `{}`; it must appear in the type of a callback parameter", g.name),
+                );
+            }
+        }
+    }
+}
+
+pub(super) fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+fn kind_name(k: GenericKind) -> &'static str {
+    match k {
+        GenericKind::Type => "a type",
+        GenericKind::Errors => "errors",
+        GenericKind::Services => "services",
+    }
+}

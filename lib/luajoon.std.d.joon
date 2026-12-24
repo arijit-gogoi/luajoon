@@ -1,0 +1,7 @@
+-- Effects that come with the LuaJoon runtime.
+
+extern module "luajoon.std"
+  error Timeout {}
+  sleep: fn(ms: number) uses Fiber
+  timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
+end

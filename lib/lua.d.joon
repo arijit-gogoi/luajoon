@@ -1,0 +1,80 @@
+-- The parts of Lua's standard library that LuaJoon programs can use without an
+-- import. Only what works the same on LuaJIT 2.1 and Lua 5.4 is listed.
+
+extern module "_G"
+  print: fn(...unknown)
+  type: fn(value: unknown): string
+  tostring: fn(value: unknown): string
+  tonumber: fn(value: unknown, base: number?): number?
+  -- Raises a defect, which `catch` doesn't see. For expected errors, use `fail`.
+  error: fn(message: unknown, level: number?): never
+  assert: fn<T>(value: T?, message: string?): T
+  -- Catches defects only. A `fail` inside passes through it.
+  pcall: fn<T, !e, uses r>(f: fn(): T ! e uses r): (boolean, unknown) ! e uses r
+end
+
+extern module "string"
+  byte: fn(s: string, i: number?): number?
+  char: fn(...number): string
+  find: fn(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
+  format: fn(format: string, ...unknown): string
+  gmatch: fn(s: string, pattern: string): fn(): (string?, string?, string?)
+  gsub: fn(s: string, pattern: string, repl: string, n: number?): (string, number)
+  len: fn(s: string): number
+  lower: fn(s: string): string
+  match: fn(s: string, pattern: string, init: number?): (string?, string?, string?)
+  rep: fn(s: string, n: number): string
+  reverse: fn(s: string): string
+  sub: fn(s: string, i: number, j: number?): string
+  upper: fn(s: string): string
+end
+
+extern module "table"
+  concat: fn(xs: string[], sep: string?, i: number?, j: number?): string
+  insert: fn<T>(xs: T[], value: T)
+  remove: fn<T>(xs: T[], pos: number?): T?
+  -- The comparator is called from C, so it can't suspend.
+  sort: fn<T>(xs: T[], less: (fn(T, T): boolean)?)
+end
+
+extern module "math"
+  abs: fn(x: number): number
+  ceil: fn(x: number): number
+  cos: fn(x: number): number
+  exp: fn(x: number): number
+  floor: fn(x: number): number
+  fmod: fn(x: number, y: number): number
+  huge: number
+  log: fn(x: number): number
+  max: fn(x: number, ...number): number
+  min: fn(x: number, ...number): number
+  pi: number
+  random: fn(m: number?, n: number?): number
+  randomseed: fn(seed: number)
+  sin: fn(x: number): number
+  sqrt: fn(x: number): number
+  tan: fn(x: number): number
+end
+
+extern module "os"
+  clock: fn(): number
+  date: fn(format: string?, time: number?): string
+  exit: fn(code: number?): never
+  getenv: fn(name: string): string?
+  remove: fn(path: string): (boolean?, string?)
+  rename: fn(from: string, to: string): (boolean?, string?)
+  time: fn(): number
+  tmpname: fn(): string
+end
+
+extern module "io"
+  record File {
+    read: fn(self: File, format: string?): string?,
+    write: fn(self: File, ...string),
+    lines: fn(self: File): fn(): string?,
+    close: fn(self: File),
+  }
+  open: fn(path: string, mode: string?): (File?, string?)
+  read: fn(format: string?): string?
+  write: fn(...string)
+end

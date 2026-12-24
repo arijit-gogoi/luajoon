@@ -1,0 +1,13 @@
+error NotFound { id: string }
+record User { id: string, name: string }
+service Db find: fn(id: string): User? end
+
+export fn getUser(id: string): User ! NotFound uses Db
+  return Db.find(id) or fail NotFound { id = id }
+end
+
+export fn map<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r): U[] ! e uses r
+  local out: U[] = {}
+  for i, x in ipairs(xs) do out[i] = f(x) end
+  return out
+end

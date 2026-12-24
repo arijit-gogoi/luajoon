@@ -1,0 +1,57 @@
+record User { name: string, boss: User? }
+
+error Missing {}
+
+fn name(u: User?): string
+  if u == nil then return "none" end
+  return u.name
+end
+
+fn both(a: User?, b: User?): string
+  if a ~= nil and b ~= nil then return a.name .. b.name end
+  if a == nil or b == nil then return "one" end
+  return a.name
+end
+
+fn orElse(u: User?): string
+  return u and u.name or "nobody"
+end
+
+fn closure(u: User?)
+  if not u then return "none" end
+  -- `u` is never assigned to, so the check still holds inside.
+  local f = fn() => u.name
+  return f()
+end
+
+fn reassigned(u: User?)
+  local v: User? = u
+  if v == nil then v = User { name = "new" } end
+  return v.name
+end
+
+fn climb(u: User): string
+  local top = u
+  local next: User? = u.boss
+  while next ~= nil do
+    top = next
+    next = top.boss
+  end
+  return top.name
+end
+
+fn required(u: User?): string ! Missing
+  local v = u or fail Missing {}
+  return v.name .. u.name
+end
+
+fn main()
+  local ann = User { name = "Ann" }
+  local bob = User { name = "Bob", boss = ann }
+  print(name(nil), name(ann)) --> none	Ann
+  print(both(ann, bob), both(ann, nil)) --> AnnBob	one
+  print(orElse(nil), orElse(bob)) --> nobody	Bob
+  print(closure(bob), reassigned(nil), climb(bob)) --> Bob	new	Ann
+  print(required(nil) catch Missing => "missing") --> missing
+  print(required(bob) catch Missing => "missing") --> BobBob
+end

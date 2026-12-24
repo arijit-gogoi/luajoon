@@ -1,0 +1,102 @@
+record Point { x: number, y: number }
+record Stack<T> { items: T[], size: number }
+type Names = {[string]: number}
+
+fn push<T>(s: Stack<T>, item: T)
+  s.size = s.size + 1
+  s.items[s.size] = item
+end
+
+fn first<T>(xs: T[]): T?
+  return xs[1]
+end
+
+fn isEven(n: number): boolean
+  if n == 0 then return true end
+  return isOdd(n - 1)
+end
+fn isOdd(n: number): boolean
+  if n == 0 then return false end
+  return isEven(n - 1)
+end
+
+fn fact(n: number)
+  if n <= 1 then return 1 end
+  return n * fact(n - 1)
+end
+
+fn describe(p: Point?)
+  if not p then return "nothing" end
+  return "(" .. p.x .. ", " .. p.y .. ")"
+end
+
+fn sum(xs: number[]): number
+  local total = 0
+  for _, x in ipairs(xs) do total = total + x end
+  return total
+end
+
+fn main()
+  local s: Stack<string> = Stack { items = {}, size = 0 }
+  push(s, "a")
+  push(s, "b")
+  print(s.size, table.concat(s.items, "-")) --> 2	a-b
+  print(first({ 10, 20 })) --> 10
+  print(isEven(10), fact(5)) --> true	120
+  print(describe(Point { x = 1, y = 2 }), describe(nil)) --> (1, 2)	nothing
+
+  local names: Names = { one = 1, ["two"] = 2 }
+  names.three = 3
+  names["one"] = nil
+  local keys: string[] = {}
+  for k in pairs(names) do table.insert(keys, k) end
+  table.sort(keys)
+  print(table.concat(keys, " ")) --> three two
+  table.sort(keys, fn(a, b) => a > b)
+  print(keys[1]) --> two
+
+  local n = 0
+  repeat
+    local step = 2
+    n = n + step
+  until step * n > 9
+  print(n) --> 6
+  while true do
+    n = n - 1
+    if n < 3 then break end
+  end
+  for i = 3, 1, -1 do n = n * 10 + i end
+  print(n) --> 2321
+
+  -- Lua's precedence: unary minus binds looser than `^`.
+  print(-2 ^ 2 + 2 * 3 == 2, 2 ^ 3 ^ 2 == 512, not true == false) --> true	true	true
+  print(1 - -1, - -1) --> 2	1
+  print("a" .. 1 .. "b", #"abc", #{ 1, 2 }) --> a1b	3	2
+
+  -- Several results: kept where they fit, cut to one elsewhere.
+  local from, to = string.find("hello", "ll")
+  print(from, to) --> 3	4
+  local words: string[] = {}
+  table.insert(words, ("a b"):gsub(" ", "_"))
+  print(words[1], #words) --> a_b	1
+  for w in ("x y"):gmatch("%a") do table.insert(words, w) end
+  print(table.concat(words, ",")) --> a_b,x,y
+  print(("shout"):upper()) --> SHOUT
+
+  -- `(` on a new line starts a new statement.
+  local cb: fn(number) = fn(x) print("cb", x) end
+  local t = sum({ 1, 2, 3 })
+  (cb)(t) --> cb	6
+
+  local value: unknown = "text"
+  print((value as string):len()) --> 4
+  local a: number, b = 1, 2
+  a, b = b, a
+  print(a, b) --> 2	1
+  local e = 5
+  print([[long
+string]], e)
+  --> long
+  --> string	5
+  do local rt = "mine" print(rt) end --> mine
+end

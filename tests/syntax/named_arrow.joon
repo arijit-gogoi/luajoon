@@ -1,0 +1,1 @@
+fn f() => 1 --! only for functions without a name

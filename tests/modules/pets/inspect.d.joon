@@ -1,0 +1,6 @@
+extern module "inspect"
+  record Options { suffix: string? }
+  inspect: fn(value: unknown, options: Options?): string
+  parse: fn(text: string): (number?, string?)
+  version: string
+end

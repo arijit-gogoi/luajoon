@@ -1,0 +1,3 @@
+fn f()
+  record A { x: number } --! declarations must be at the top level
+end

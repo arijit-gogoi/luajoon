@@ -1,0 +1,89 @@
+error NotFound { id: string }
+error Timeout {}
+record User { id: string, name: string }
+service Db
+  find: fn(id: string): User?
+end
+local guest = User { id = "0", name = "guest" }
+
+fn getUser(id: string): User ! NotFound uses Db
+  return Db.find(id) or fail NotFound { id = id }
+end
+
+fn map<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r): U[] ! e uses r
+  local out: U[] = {}
+  for i, x in ipairs(xs) do out[i] = f(x) end
+  return out
+end
+
+-- A missing catch names the call that can fail.
+fn nameOf(id: string): string uses Db
+  local user = getUser(id) --! `nameOf` can fail with `NotFound`, but its signature doesn't say so
+  return user.name
+end
+
+-- Effects of a callback pass through a generic function.
+fn all(ids: string[]): User[]
+  return map(ids, getUser) --! `all` can fail with `NotFound` --! `all` needs the service `Db`
+end
+
+-- Errors and services are inferred through mutual recursion.
+fn even(n: number)
+  if n == 0 then return end
+  odd(n - 1)
+end
+fn odd(n: number)
+  if n == 0 then fail NotFound { id = "" } end
+  even(n - 1)
+end
+fn callsEven(): nil
+  even(2) --! `callsEven` can fail with `NotFound`
+end
+fn callsOdd(): nil
+  odd(2) --! `callsOdd` can fail with `NotFound`
+end
+
+-- A comparator that catches everything still can't run inside table.sort.
+fn sorted(ids: string[]) uses Db
+  table.sort(ids, fn(a, b) --! this function needs `Db`, which isn't allowed here
+    local x = Db.find(a) == nil
+    return x
+  end)
+  table.sort(ids, fn(a, b) => (fail Timeout {} catch Timeout => a < b)) --! needs `Fiber`
+  table.sort(ids, fn(a, b) => a < b)
+end
+
+-- A handler's own errors aren't caught by the same catch.
+fn again(): nil
+  local x = getUser("a") catch NotFound => fail NotFound { id = "b" } --! `again` can fail with `NotFound` --! `again` needs the service `Db`
+end
+
+fn useless(): nil
+  local x = 1 catch NotFound => 2 --! `NotFound` can't happen here --! must run inside a fiber
+end
+
+fn catchUnknown<!e>(f: fn() ! e): nil uses Fiber
+  f() catch _ => nil --! `catch _` can't be used here
+end
+
+-- Catching by name leaves the variable alone, so its errors are still listed.
+fn leaves<!e>(f: fn() ! e): nil uses Fiber
+  f() catch NotFound => nil --! can fail with the errors in `e`
+end
+
+fn undetermined<!e>(x: number) end --! nothing determines `e`
+
+export fn exported()
+  getUser("a") --! `exported` can fail with `NotFound` --! `exported` needs the service `Db`
+end
+
+fn callback(f: fn(): number) end
+fn passes()
+  callback(fn() => fail Timeout {}) --! this function can fail with `Timeout`
+end
+
+getUser("x") --! code outside functions can't fail
+
+fn failsWithText()
+  fail "text" --! `fail` needs an error, found `string`
+end

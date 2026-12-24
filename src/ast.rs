@@ -1,0 +1,210 @@
+//! The syntax tree. `docs/SPEC.md` has the grammar.
+
+use crate::diag::Span;
+
+#[derive(Clone, Debug)]
+pub struct Name {
+    pub s: String,
+    pub span: Span,
+}
+
+/// Identifies an expression, so the checker can leave notes for the emitter.
+pub type ExprId = u32;
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub id: ExprId,
+    pub span: Span,
+    pub kind: ExprKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Nil,
+    Bool(bool),
+    Num(String),
+    /// The literal as written, with its quotes.
+    Str(String),
+    Name(String),
+    Paren(Box<Expr>),
+    Field(Box<Expr>, Name),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>),
+    Method(Box<Expr>, Name, Vec<Expr>),
+    Table(Vec<Item>),
+    /// `NotFound { id = id }`
+    Construct(Name, Vec<Item>),
+    Unary(&'static str, Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
+    Fail(Box<Expr>),
+    Cast(Box<Expr>, Type),
+    Catch(Box<Expr>, Vec<Arm>),
+    Fn(Box<FnDef>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Item {
+    Pos(Expr),
+    Named(Name, Expr),
+    Keyed(Expr, Expr),
+}
+
+/// `NotFound e => handler`, or `_ e => handler` when `error` is `None`.
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub span: Span,
+    pub error: Option<Name>,
+    pub binding: Option<Name>,
+    pub body: Expr,
+    /// Whether the handler mentions a variable called `e`.
+    pub mentions_e: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenericKind {
+    Type,
+    Errors,
+    Services,
+}
+
+#[derive(Clone, Debug)]
+pub struct GenericName {
+    pub kind: GenericKind,
+    pub name: Name,
+}
+
+/// The parts of a signature after the parameters. `None` means not written.
+#[derive(Clone, Debug, Default)]
+pub struct Sig {
+    pub ret: Option<Type>,
+    pub errors: Option<Vec<Name>>,
+    pub services: Option<Vec<Name>>,
+}
+
+impl Sig {
+    pub fn is_empty(&self) -> bool {
+        self.ret.is_none() && self.errors.is_none() && self.services.is_none()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FnDef {
+    pub span: Span,
+    /// `None` for a function expression.
+    pub name: Option<Name>,
+    pub generics: Vec<GenericName>,
+    pub params: Vec<(Name, Option<Type>)>,
+    pub sig: Sig,
+    pub body: FnBody,
+}
+
+#[derive(Clone, Debug)]
+pub enum FnBody {
+    Block(Block),
+    /// `fn(x) => expr`
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Type {
+    pub span: Span,
+    pub kind: TypeKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeKind {
+    Nil,
+    Name(Name, Vec<Type>),
+    Array(Box<Type>),
+    Map(Box<Type>, Box<Type>),
+    Optional(Box<Type>),
+    Union(Vec<Type>),
+    /// Several return values, or none for `()`.
+    Tuple(Vec<Type>),
+    Fn(Box<FnType>),
+}
+
+#[derive(Clone, Debug)]
+pub struct FnType {
+    pub generics: Vec<GenericName>,
+    pub params: Vec<(Option<Name>, Type)>,
+    pub variadic: Option<Type>,
+    pub sig: Sig,
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub stats: Vec<Stat>,
+    /// The token that closes the block, such as `end` or `else`.
+    pub close: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stat {
+    pub span: Span,
+    pub kind: StatKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum StatKind {
+    Local(Vec<(Name, Option<Type>)>, Vec<Expr>),
+    Assign(Vec<Expr>, Vec<Expr>),
+    /// A call, a `fail`, or a `catch` around one.
+    Expr(Expr),
+    Do(Block),
+    While(Expr, Block),
+    Repeat(Block, Expr),
+    If(Vec<(Expr, Block)>, Option<Block>),
+    NumFor(Name, Vec<Expr>, Block),
+    GenFor(Vec<Name>, Expr, Block),
+    Fn(FnDef),
+    Provide(Name, Expr, Block),
+    Return(Option<Expr>),
+    Break,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeDecl {
+    pub name: Name,
+    pub generics: Vec<GenericName>,
+    pub kind: TypeDeclKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeDeclKind {
+    Record(Vec<(Name, Type)>),
+    Error(Vec<(Name, Type)>),
+    Service(Vec<(Name, Type)>),
+    Alias(Type),
+}
+
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub names: Vec<Name>,
+    pub from: String,
+    pub from_span: Span,
+}
+
+/// `extern module "name" ... end`, found only in declaration files.
+#[derive(Clone, Debug)]
+pub struct Extern {
+    pub module: String,
+    pub span: Span,
+    pub types: Vec<TypeDecl>,
+    pub members: Vec<(Name, Type)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TopStat {
+    pub exported: bool,
+    pub stat: Stat,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Module {
+    pub imports: Vec<Import>,
+    pub types: Vec<TypeDecl>,
+    pub stats: Vec<TopStat>,
+    pub externs: Vec<Extern>,
+    pub end: Span,
+}

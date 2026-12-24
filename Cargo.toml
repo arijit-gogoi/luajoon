@@ -1,0 +1,9 @@
+[package]
+name = "luajoon"
+version = "0.1.0"
+edition = "2021"
+description = "Compiler for LuaJoon, a typed Lua with effects"
+publish = false
+
+[lints.rust]
+unused_must_use = "deny"

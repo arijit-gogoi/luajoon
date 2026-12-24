@@ -1,0 +1,2 @@
+extern module "x" --! belongs in a declaration file
+end

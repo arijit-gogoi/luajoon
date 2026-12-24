@@ -1,0 +1,260 @@
+//! Turns source text into tokens. Comments are dropped; literals keep their
+//! source text, because Lua reads them the same way.
+
+use crate::diag::{Diag, Span};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tok {
+    Name(String),
+    /// A reserved word, from Lua or LuaJoon.
+    Kw(&'static str),
+    /// An operator or punctuation.
+    Op(&'static str),
+    Num(String),
+    /// A string literal, exactly as written.
+    Str(String),
+    Eof,
+}
+
+#[derive(Clone, Debug)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+const KEYWORDS: &[&str] = &[
+    "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "false", "fn", "for", "function", "goto",
+    "if", "in", "local", "nil", "not", "or", "provide", "repeat", "return", "then", "true", "until", "uses", "while",
+];
+
+/// Keywords that Lua doesn't reserve, so they still work as field names.
+pub const JOON_ONLY: &[&str] = &["catch", "export", "fail", "fn", "provide", "uses"];
+
+/// Longest first, so that `...` isn't read as three dots.
+const OPS: &[&str] = &[
+    "...", "..", "==", "~=", "<=", ">=", "=>", "+", "-", "*", "/", "%", "^", "#", "<", ">", "=", "(", ")", "{", "}",
+    "[", "]", ";", ":", ",", ".", "!", "?", "|", "&",
+];
+
+struct Lexer<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    line: u32,
+}
+
+pub fn lex(text: &str) -> Result<Vec<Token>, Diag> {
+    let mut lx = Lexer { text, bytes: text.as_bytes(), pos: 0, line: 1 };
+    if text.starts_with("#!") {
+        lx.skip_line();
+    }
+    let mut out = Vec::new();
+    loop {
+        lx.skip_blank()?;
+        let (start, line) = (lx.pos, lx.line);
+        let tok = lx.next()?;
+        let done = tok == Tok::Eof;
+        out.push(Token { tok, span: Span { start: start as u32, end: lx.pos as u32, line } });
+        if done {
+            return Ok(out);
+        }
+    }
+}
+
+impl Lexer<'_> {
+    fn peek(&self, ahead: usize) -> u8 {
+        self.bytes.get(self.pos + ahead).copied().unwrap_or(0)
+    }
+
+    fn here(&self, len: usize) -> Span {
+        Span { start: self.pos as u32, end: (self.pos + len) as u32, line: self.line }
+    }
+
+    fn skip_line(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+            self.pos += 1;
+        }
+    }
+
+    fn skip_blank(&mut self) -> Result<(), Diag> {
+        loop {
+            match self.peek(0) {
+                b'\n' => {
+                    self.line += 1;
+                    self.pos += 1;
+                }
+                b' ' | b'\t' | b'\r' => self.pos += 1,
+                b'-' if self.peek(1) == b'-' => {
+                    let open = self.here(2);
+                    self.pos += 2;
+                    match self.long_bracket_level() {
+                        Some(level) => self.long_bracket(level, open, "comment")?,
+                        None => self.skip_line(),
+                    }
+                }
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    /// The level of a long bracket (`[[` is 0, `[=[` is 1) if one starts here.
+    fn long_bracket_level(&self) -> Option<usize> {
+        if self.peek(0) != b'[' {
+            return None;
+        }
+        let mut n = 0;
+        while self.peek(1 + n) == b'=' {
+            n += 1;
+        }
+        (self.peek(1 + n) == b'[').then_some(n)
+    }
+
+    fn long_bracket(&mut self, level: usize, open: Span, what: &str) -> Result<(), Diag> {
+        let close = format!("]{}]", "=".repeat(level));
+        match self.text[self.pos..].find(&close) {
+            Some(i) => {
+                let body = &self.text[self.pos..self.pos + i];
+                self.line += body.matches('\n').count() as u32;
+                self.pos += i + close.len();
+                Ok(())
+            }
+            None => Err(Diag::new(open, format!("this {what} is never closed with `{close}`"))),
+        }
+    }
+
+    fn next(&mut self) -> Result<Tok, Diag> {
+        let start = self.pos;
+        if start >= self.bytes.len() {
+            return Ok(Tok::Eof);
+        }
+        let c = self.peek(0);
+        if c.is_ascii_alphabetic() || c == b'_' {
+            while self.peek(0).is_ascii_alphanumeric() || self.peek(0) == b'_' {
+                self.pos += 1;
+            }
+            let word = &self.text[start..self.pos];
+            return Ok(match KEYWORDS.iter().find(|k| **k == word) {
+                Some(k) => Tok::Kw(k),
+                None => Tok::Name(word.to_string()),
+            });
+        }
+        if c.is_ascii_digit() || c == b'.' && self.peek(1).is_ascii_digit() {
+            return self.number();
+        }
+        if c == b'"' || c == b'\'' {
+            return self.string(c);
+        }
+        if let Some(level) = self.long_bracket_level() {
+            let open = self.here(level + 2);
+            self.long_bracket(level, open, "string")?;
+            return Ok(Tok::Str(self.text[start..self.pos].to_string()));
+        }
+        let rest = &self.text[self.pos..];
+        for (bad, help) in [("!=", "write `~=`"), ("//", "write `math.floor(a / b)`"), ("::", "there is no `goto`")] {
+            if rest.starts_with(bad) {
+                return Err(Diag::new(self.here(2), format!("LuaJoon has no `{bad}`; {help}")));
+            }
+        }
+        if let Some(op) = OPS.iter().find(|op| rest.starts_with(**op)) {
+            self.pos += op.len();
+            return Ok(Tok::Op(op));
+        }
+        let ch = rest.chars().next().unwrap_or(' ');
+        Err(Diag::new(self.here(ch.len_utf8()), format!("unexpected character `{ch}`")))
+    }
+
+    fn number(&mut self) -> Result<Tok, Diag> {
+        let start = self.pos;
+        let hex = self.peek(0) == b'0' && matches!(self.peek(1), b'x' | b'X');
+        if hex {
+            self.pos += 2;
+        }
+        let (mut digits, mut dots, mut bad) = (0, 0, false);
+        loop {
+            match self.peek(0) {
+                b'.' if self.peek(1) != b'.' => dots += 1,
+                b'e' | b'E' if !hex => {
+                    self.pos += 1;
+                    if matches!(self.peek(0), b'+' | b'-') {
+                        self.pos += 1;
+                    }
+                    bad |= !self.peek(0).is_ascii_digit();
+                    while self.peek(0).is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                    break;
+                }
+                c if c.is_ascii_digit() || hex && c.is_ascii_hexdigit() => digits += 1,
+                _ => break,
+            }
+            self.pos += 1;
+        }
+        while self.peek(0).is_ascii_alphanumeric() || self.peek(0) == b'_' {
+            bad = true;
+            self.pos += 1;
+        }
+        // Hexadecimal fractions are read differently by the two targets.
+        if bad || digits == 0 || dots > 1 || hex && dots > 0 {
+            let span = Span { start: start as u32, end: self.pos as u32, line: self.line };
+            return Err(Diag::new(span, "malformed number"));
+        }
+        Ok(Tok::Num(self.text[start..self.pos].to_string()))
+    }
+
+    fn string(&mut self, quote: u8) -> Result<Tok, Diag> {
+        let (start, open) = (self.pos, self.here(1));
+        self.pos += 1;
+        loop {
+            match self.peek(0) {
+                c if c == quote => {
+                    self.pos += 1;
+                    return Ok(Tok::Str(self.text[start..self.pos].to_string()));
+                }
+                b'\\' => self.escape()?,
+                b'\n' => return Err(Diag::new(open, "this string is never closed")),
+                _ if self.pos >= self.bytes.len() => {
+                    return Err(Diag::new(open, "this string is never closed"));
+                }
+                _ => self.pos += 1,
+            }
+        }
+    }
+
+    fn escape(&mut self) -> Result<(), Diag> {
+        let len = match self.peek(1) {
+            b'\n' => {
+                self.line += 1;
+                2
+            }
+            b'\r' if self.peek(2) == b'\n' => {
+                self.line += 1;
+                3
+            }
+            b'a' | b'b' | b'f' | b'n' | b'r' | b't' | b'v' | b'\\' | b'"' | b'\'' | b'z' => 2,
+            b'x' if self.peek(2).is_ascii_hexdigit() && self.peek(3).is_ascii_hexdigit() => 4,
+            b'u' if self.peek(2) == b'{' => {
+                let digits = self.bytes[self.pos + 3..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                let text = &self.text[self.pos + 3..self.pos + 3 + digits];
+                let valid = u32::from_str_radix(text, 16).is_ok_and(|n| n <= 0x10FFFF);
+                if !valid || self.peek(3 + digits) != b'}' {
+                    return Err(Diag::new(self.here(3), "malformed `\\u{...}` escape"));
+                }
+                4 + digits
+            }
+            c if c.is_ascii_digit() => {
+                let digits = (1..=3).take_while(|i| self.peek(*i).is_ascii_digit()).count();
+                let text = &self.text[self.pos + 1..self.pos + 1 + digits];
+                if text.parse::<u32>().map_or(true, |n| n > 255) {
+                    return Err(Diag::new(self.here(1 + digits), "a decimal escape can't be larger than 255"));
+                }
+                1 + digits
+            }
+            _ => {
+                let len = 1 + self.text[self.pos + 1..].chars().next().map_or(0, char::len_utf8);
+                return Err(Diag::new(self.here(len), "unknown escape in a string"));
+            }
+        };
+        self.pos += len;
+        Ok(())
+    }
+}

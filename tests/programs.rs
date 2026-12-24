@@ -1,0 +1,200 @@
+//! Runs the programs under `tests/`:
+//!
+//! - `reject/*.joon` must fail to compile. `--! text` on a line expects an
+//!   error there containing `text`, and there must be no others.
+//! - `syntax/*.joon` do the same for syntax errors, one per file.
+//! - `run/*.joon` and `modules/*/main.joon` must compile and print the lines
+//!   given in comments starting with `--> `, on both LuaJIT and Lua 5.4.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use luajoon::project::{compile, RUNTIME};
+
+const TARGETS: [&str; 2] = ["luajit", "lua5.4"];
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn joon_files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(root().join("tests").join(dir))
+        .expect("test directory")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "joon"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    files
+}
+
+fn read(p: &Path) -> Option<String> {
+    fs::read_to_string(p).ok()
+}
+
+fn out_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().expect("a parent")).expect("create directory");
+    fs::write(path, text).expect("write file");
+}
+
+/// Compile, then run on every target and compare what is printed.
+fn run_program(entry: &Path, name: &str) {
+    let expected: Vec<String> = read(entry)
+        .expect("source")
+        .lines()
+        .filter_map(|l| l.split_once("--> ").map(|(_, out)| out.trim_end().to_string()))
+        .collect();
+    let modules = compile(entry, &read).unwrap_or_else(|e| panic!("{name}:\n{}", e.join("\n")));
+    let dir = out_dir(name);
+    for m in &modules {
+        write(&dir, &m.path, &m.lua);
+    }
+    for (path, text) in RUNTIME {
+        write(&dir, path, text);
+    }
+    let main = format!("{}.lua", entry.file_stem().and_then(|s| s.to_str()).expect("a name"));
+    for lua in TARGETS {
+        // Tests may add Lua modules of their own next to the program.
+        let path = format!("./?.lua;./?/init.lua;{}/?.lua", entry.parent().expect("a parent").display());
+        let out = Command::new(lua)
+            .arg(&main)
+            .env("LUA_PATH", path)
+            .current_dir(&dir)
+            .output()
+            .unwrap_or_else(|e| panic!("can't run {lua}: {e}"));
+        let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines, expected, "{name} on {lua}");
+    }
+}
+
+/// Whether a line of a message quotes the source, as in ` 12 | code`.
+fn quoted(line: &str) -> bool {
+    line.split_once(" |").is_some_and(|(n, _)| n.chars().all(|c| c == ' ' || c.is_ascii_digit()))
+}
+
+/// Compare the errors for a file with its `--!` comments.
+fn check_rejected(entry: &Path) -> Vec<String> {
+    let name = entry.file_name().and_then(|n| n.to_str()).expect("a name").to_string();
+    let text = read(entry).expect("source");
+    let mut expected: Vec<(usize, &str)> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        expected.extend(line.split("--!").skip(1).map(|m| (i + 1, m.trim())));
+    }
+    let errors = compile(entry, &read).err().unwrap_or_default();
+    let mut problems = Vec::new();
+    for e in &errors {
+        let line: usize =
+            e.split(".joon:").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse().ok()).unwrap_or(0);
+        // Leave out the quoted source, which includes the comments.
+        let text: String = e.lines().filter(|l| !quoted(l)).collect();
+        match expected.iter().position(|(l, m)| *l == line && text.contains(m)) {
+            Some(i) => drop(expected.remove(i)),
+            None => problems.push(format!("{name}: unexpected\n{e}")),
+        }
+    }
+    problems.extend(expected.iter().map(|(l, m)| format!("{name}:{l}: expected an error with: {m}\n")));
+    problems
+}
+
+#[test]
+fn rejects_programs() {
+    let problems: Vec<String> =
+        joon_files("reject").iter().chain(&joon_files("syntax")).flat_map(|f| check_rejected(f)).collect();
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+#[test]
+fn runs_programs() {
+    for f in joon_files("run") {
+        let stem = f.file_stem().and_then(|s| s.to_str()).expect("a name").to_string();
+        run_program(&f, &stem);
+    }
+}
+
+#[test]
+fn runs_programs_with_several_modules() {
+    for dir in fs::read_dir(root().join("tests/modules")).expect("modules") {
+        let dir = dir.expect("entry").path();
+        let name = format!("modules-{}", dir.file_name().and_then(|n| n.to_str()).expect("a name"));
+        run_program(&dir.join("main.joon"), &name);
+    }
+}
+
+/// The example from the spec compiles to exactly the Lua shown there.
+#[test]
+fn spec_example() {
+    let spec = read(&root().join("docs/SPEC.md")).expect("spec");
+    let block = |after: &str, n: usize| -> String {
+        let rest = &spec[spec.find(after).expect("heading")..];
+        rest.split("```").nth(n * 2 + 1).expect("code block").to_string()
+    };
+    let strip = |s: String, lang: &str| s.strip_prefix(lang).unwrap_or(&s).trim_start_matches('\n').to_string();
+    let source = |p: &Path| match p.to_str() {
+        Some("users.joon") => Some(strip(block("### users.joon", 0), "")),
+        Some("main.joon") => Some(strip(block("### main.joon", 0), "")),
+        _ => None,
+    };
+    let out = compile(Path::new("main.joon"), &source).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert_eq!(out[0].path, "users.lua");
+    assert_eq!(out[0].lua, strip(block("### users.joon", 1), "lua"));
+    assert_eq!(out[1].path, "main.lua");
+    assert_eq!(out[1].lua, strip(block("### main.joon", 1), "lua"));
+}
+
+/// Lua's messages name the line of the `.joon` file, because lines are kept.
+#[test]
+fn defects_point_at_the_source_line() {
+    let source = "fn main()\n  local xs: string[] = {}\n\n  -- a comment\n  error(\"boom\")\nend\n";
+    let modules = compile(Path::new("main.joon"), &|_| Some(source.to_string())).expect("compiles");
+    let dir = out_dir("defect");
+    write(&dir, "main.lua", &modules[0].lua);
+    for (path, text) in RUNTIME {
+        write(&dir, path, text);
+    }
+    for lua in TARGETS {
+        let out = Command::new(lua).arg("main.lua").current_dir(&dir).output().expect("run");
+        assert_eq!(out.status.code(), Some(1), "{lua}");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(err.starts_with("luajoon: main.lua:5: boom"), "{lua}: {err}");
+    }
+}
+
+#[test]
+fn reports_luas_limits() {
+    let compile_text = |s: String| compile(Path::new("main.joon"), &move |_| Some(s.clone()));
+    let many = |n: usize| (0..n).map(|i| format!("local v{i} = {i}\n")).collect::<String>();
+    assert!(compile_text(many(199)).is_ok()); // and one for the runtime
+    let err = compile_text(many(200)).err().expect("too many locals");
+    assert!(err[0].contains("200 local variables"), "{}", err[0]);
+    let sum = |n: usize| {
+        many(n) + "fn main() print(" + &(0..n).map(|i| format!("v{i}")).collect::<Vec<_>>().join(" + ") + ") end\n"
+    };
+    assert!(compile_text(sum(60)).is_ok());
+    let err = compile_text(sum(61)).err().expect("too many captures");
+    assert!(err[0].contains("61 variables from outside"), "{}", err[0]);
+}
+
+#[test]
+fn reports_import_problems() {
+    let run = |files: &'static [(&'static str, &'static str)]| {
+        let read = move |p: &Path| files.iter().find(|(n, _)| p.to_str() == Some(n)).map(|(_, t)| t.to_string());
+        compile(Path::new("main.joon"), &read).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    let missing = run(&[("main.joon", "import { x } from \"nowhere\"\n")]);
+    assert!(missing.contains("module `nowhere` can't be found"), "{missing}");
+    let cycle = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "import { y } from \"main\"\n")]);
+    assert!(cycle.contains("modules import each other: main -> a -> main"), "{cycle}");
+    let private = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "fn x() end\n")]);
+    assert!(private.contains("`x` isn't exported from `a`"), "{private}");
+    let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
+    assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
+}

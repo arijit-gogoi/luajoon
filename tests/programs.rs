@@ -407,6 +407,7 @@ fn reports_mistakes_in_routes() {
 }
 
 /// Ctrl+C interrupts `main`, which still cleans up.
+#[cfg(unix)]
 #[test]
 fn stops_cleanly_on_a_signal() {
     let source = "import { scoped, acquireRelease, sleep } from \"luajoon.std\"

@@ -85,7 +85,9 @@ impl Editor {
     }
 
     fn uri(&self, file: &str) -> String {
-        format!("file://{}/{file}", self.dir.display())
+        // As VS Code writes it on Windows: `file:///c%3A/dir/file`.
+        let dir = self.dir.display().to_string().replace('\\', "/").replace(':', "%3A");
+        format!("file:///{}/{file}", dir.trim_start_matches('/'))
     }
 
     /// Set a file's text, then wait for its errors.

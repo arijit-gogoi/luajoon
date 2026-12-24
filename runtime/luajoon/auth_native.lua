@@ -23,7 +23,10 @@ local function load()
     C = ffi.C
     return
   end
-  for _, name in ipairs({ "crypto", "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.3.dylib" }) do
+  for _, name in ipairs({
+    "crypto", "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.3.dylib",
+    "libcrypto-3-x64", "libcrypto-4-x64", "libcrypto-1_1-x64",
+  }) do
     local ok, lib = pcall(ffi.load, name)
     if ok then
       C = lib

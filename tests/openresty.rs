@@ -1,6 +1,8 @@
 //! Runs web apps in a real nginx: OpenResty, or nginx with its Lua module.
 //! Without either these tests do nothing, unless `CI_OPENRESTY` is set.
 
+#![cfg(unix)]
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;

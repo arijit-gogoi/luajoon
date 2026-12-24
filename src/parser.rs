@@ -329,14 +329,14 @@ impl Parser {
         Ok(e)
     }
 
-    /// `record`, `error`, `service`, `type` and `database` start a declaration only when a
+    /// `record`, `error`, `service`, `type`, `database` and `styles` start a declaration only when a
     /// name follows, so `error("x")` and `type(x)` are still calls.
     fn type_decl(&mut self) -> Res<Option<TypeDecl>> {
         let word = match (self.tok(), self.ahead(1)) {
             (Tok::Name(w), Tok::Name(_)) => w.clone(),
             _ => return Ok(None),
         };
-        if !matches!(word.as_str(), "record" | "error" | "service" | "type" | "database") {
+        if !matches!(word.as_str(), "record" | "error" | "service" | "type" | "database" | "styles") {
             return Ok(None);
         }
         self.bump();
@@ -367,6 +367,14 @@ impl Parser {
                 self.bump();
                 let (path, path_span) = self.string("the path of the file with the tables")?;
                 TypeDeclKind::Database(DatabaseDecl { path, path_span, schema: None })
+            }
+            "styles" => {
+                if !self.is_word("from") {
+                    return self.unexpected("`from` and the file with the CSS, as in `from \"card.css\"`");
+                }
+                self.bump();
+                let (path, path_span) = self.string("the path of the CSS file")?;
+                TypeDeclKind::Styles(StylesDecl { path, path_span, sheet: None })
             }
             "type" => {
                 self.op("=")?;

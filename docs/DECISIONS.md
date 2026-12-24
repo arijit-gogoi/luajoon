@@ -384,6 +384,25 @@ it returns become members, such as `Signup.fromForm`.
   for during compiling is an error, which catches misspelled ones. So a derive asks
   for all of its options up front.
 
+## Checked CSS
+
+`styles Card from "card.css"` reads an ordinary CSS file next to the module.
+`Card.mainTitle` is the class `.main-title`, and a misspelled one is an error.
+
+- Classes get the file's name in front, `card__main-title`, so files can't clash. So
+  do animations. Elements, ids and variables such as `--ink` stay as they are, and
+  `:global(.name)` keeps a class as it is.
+- `Card.title` is a plain string that the compiler fills in.
+- A class that no code names is a warning, because it does no harm. It is the only
+  warning so far. The editor doesn't show it.
+- Browsers skip what they don't understand without a word, so missing braces and
+  semicolons are errors. A property is an error only if it is one letter off a known
+  one, because new properties appear all the time.
+- Each module adds its CSS when it is loaded, after that of its imports. The app
+  sends all of it as one file with `stylesheet()`. `stylesheetUrl` puts a number in
+  the address that changes with the CSS, so browsers can keep the file.
+- `@import` is refused. `style="..."` in HTML isn't checked.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

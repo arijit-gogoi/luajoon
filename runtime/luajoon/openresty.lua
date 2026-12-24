@@ -4,6 +4,7 @@ local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
+local styles = require("luajoon.styles")
 
 local openresty = {}
 
@@ -75,6 +76,13 @@ end
 function openresty.html(status, page)
   return { status = status, headers = { ["Content-Type"] = "text/html; charset=utf-8" }, body = html.render(page) }
 end
+
+function openresty.stylesheet()
+  local headers = { ["Content-Type"] = "text/css; charset=utf-8", ["Cache-Control"] = "public, max-age=31536000, immutable" }
+  return { status = 200, headers = headers, body = styles.css() }
+end
+
+function openresty.stylesheetUrl(path) return path .. "?v=" .. styles.version() end
 
 function openresty.json(status, value)
   return { status = status, headers = { ["Content-Type"] = "application/json" }, body = json.encode(value) }

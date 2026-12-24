@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{top_names, Acc, Checker, Const};
+use super::{top_names, Acc, Checker, Const, TypeDef};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::scan::Scan;
@@ -79,6 +79,8 @@ impl Checker<'_> {
             (if early { &mut before } else { &mut after }).extend(Scan::stat(&top.stat).names);
         }
         after.extend(self.notes.with.iter().map(|(_, function, _)| function.clone()));
+        // A module with CSS has to be loaded, even if only a constant names a class.
+        after.extend(self.types.iter().filter(|(_, t)| matches!(t, TypeDef::Styles(_))).map(|(n, _)| n.clone()));
         self.notes.dropped_imports =
             self.notes.value_imports.iter().filter(|n| before.contains(*n) && !after.contains(*n)).cloned().collect();
     }

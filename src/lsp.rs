@@ -391,6 +391,10 @@ fn describe(world: &World, name: &str, what: &What) -> String {
             let members: String = d.fields.iter().map(|(n, t)| format!("  {n}: {}\n", world.show(t))).collect();
             format!("service {}\n{members}end", d.name)
         }
+        What::Type(TypeDef::Styles(sheet)) => match sheet {
+            Some(sheet) => format!("styles {name} from \"{}\"", sheet.path),
+            None => format!("styles {name}"),
+        },
         What::Type(TypeDef::Alias(g, t)) => format!("type {name}{} = {}", generics(g), world.show(t)),
     }
 }
@@ -458,7 +462,7 @@ fn symbols(text: &str) -> Json {
     let mut out: Vec<(Span, Json)> = Vec::new();
     for t in &types {
         let kind = match &t.kind {
-            TypeDeclKind::Service(_) | TypeDeclKind::Database(_) => 11,
+            TypeDeclKind::Service(_) | TypeDeclKind::Database(_) | TypeDeclKind::Styles(_) => 11,
             TypeDeclKind::Record(_) | TypeDeclKind::Error(_) | TypeDeclKind::Alias(_) => 23,
         };
         out.push((t.name.span, symbol(&t.name.s, kind, t.name.span, t.name.span)));

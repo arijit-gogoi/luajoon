@@ -113,6 +113,10 @@ extern module "luajoon.openresty"
   serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   text: fn(status: number, body: string): Response
   html: fn(status: number, page: Html): Response
+  -- The CSS of every `styles` in the program. Browsers keep it for a year, so link
+  -- to it with `stylesheetUrl("/app.css")`, which changes when the CSS does.
+  stylesheet: fn(): Response
+  stylesheetUrl: fn(path: string): string
   -- `value` is written as JSON.
   json: fn(status: number, value: unknown): Response
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and

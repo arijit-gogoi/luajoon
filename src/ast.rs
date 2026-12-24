@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use crate::css::Sheet;
 use crate::diag::Span;
 use crate::html::Hole;
 use crate::sql::Schema;
@@ -260,6 +261,16 @@ pub enum TypeDeclKind {
     Alias(Type),
     /// `database Notes from "schema.sql"`
     Database(DatabaseDecl),
+    /// `styles Card from "card.css"`
+    Styles(StylesDecl),
+}
+
+#[derive(Clone, Debug)]
+pub struct StylesDecl {
+    pub path: String,
+    pub path_span: Span,
+    /// Filled in when the module is loaded. `None` if the file has errors.
+    pub sheet: Option<Rc<Sheet>>,
 }
 
 #[derive(Clone, Debug)]

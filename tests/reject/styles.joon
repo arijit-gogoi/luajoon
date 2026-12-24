@@ -1,0 +1,13 @@
+-- Classes come from the CSS file.
+
+styles Card from "card.css"
+styles Gone from "gone.css" --! can't read
+
+fn main()
+  print(Card.title, Card.bigBox)
+  print(Card.titel) --! has no class for `Card.titel`
+  print(Card.other) --! has no class for `Card.other`
+  print(Card) --! `Card` is a CSS file; write one of its classes
+  local x: Card? = nil --! `Card` is a CSS file, not a type
+  print(Gone.x)
+end

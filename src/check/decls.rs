@@ -36,7 +36,7 @@ impl Checker<'_> {
                     TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {
                         f.iter().map(|(n, _)| (n.s.clone(), n.span)).collect()
                     }
-                    TypeDeclKind::Alias(_) | TypeDeclKind::Database(_) => Default::default(),
+                    TypeDeclKind::Alias(_) | TypeDeclKind::Database(_) | TypeDeclKind::Styles(_) => Default::default(),
                 },
                 schema: None,
             };
@@ -58,6 +58,7 @@ impl Checker<'_> {
                     self.world.services.push(decl);
                     TypeDef::Service(self.world.services.len() as u32 - 1)
                 }
+                TypeDeclKind::Styles(styles) => TypeDef::Styles(styles.sheet.clone()),
                 TypeDeclKind::Alias(_) => {
                     self.pending_aliases.insert(name.s.clone(), d.clone());
                     continue;
@@ -91,6 +92,7 @@ impl Checker<'_> {
                     self.world.services[id as usize].fields = fields;
                 }
                 (TypeDeclKind::Database(db), TypeDef::Service(id)) => self.declare_database(id, db),
+                (_, TypeDef::Styles(Some(sheet))) => self.declare_styles(&d.name, &sheet),
                 _ => {}
             }
         }
@@ -289,6 +291,10 @@ impl Checker<'_> {
             Some(TypeDef::Error(id)) => {
                 count(self, 0);
                 Ty::Errs(Set::from([id]), Set::new())
+            }
+            Some(TypeDef::Styles(_)) => {
+                self.error(name.span, format!("`{}` is a CSS file, not a type", name.s));
+                Ty::Bad
             }
             Some(TypeDef::Service(id)) => {
                 count(self, 0);

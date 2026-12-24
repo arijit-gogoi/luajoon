@@ -1,0 +1,7 @@
+import { Html } from "luajoon.html"
+
+export styles Card from "card.css"
+
+export fn button(text: string): Html
+  return <button class={Card.card}>{text}</button>
+end

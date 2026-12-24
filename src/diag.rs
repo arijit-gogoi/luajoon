@@ -68,8 +68,13 @@ impl Source {
     }
 
     pub fn render(&self, d: &Diag) -> String {
+        self.render_as("error", d)
+    }
+
+    /// `kind` is "error" or "warning".
+    pub fn render_as(&self, kind: &str, d: &Diag) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "{}:{}:{}: error: {}", self.path, d.span.line, self.column(d.span), d.msg);
+        let _ = writeln!(out, "{}:{}:{}: {kind}: {}", self.path, d.span.line, self.column(d.span), d.msg);
         self.excerpt(&mut out, d.span);
         for (span, msg) in &d.notes {
             match span {

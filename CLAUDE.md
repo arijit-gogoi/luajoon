@@ -20,6 +20,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
 | Values worked out while compiling (`const table = build()`), beyond the spec | Done |
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
+| Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
@@ -38,6 +39,7 @@ src/html.rs                       the part of the lexer that reads HTML in code,
 src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
+src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules

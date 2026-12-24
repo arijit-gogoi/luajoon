@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use luajoon::project::{compile, RUNTIME};
+use luajoon::project::{compile, compile_warning, RUNTIME};
 
 const TARGETS: [&str; 2] = ["luajit", "lua5.4"];
 
@@ -473,4 +473,25 @@ fn reports_what_a_derive_rejects() {
     assert!(got.contains("main.joon:4:3: error: a form can't hold a list"), "{got}");
     let got = run("import { Form } from \"form\"\nrecord A derives Form {\n  x: number with { mxa = 5 },\n}\n");
     assert!(got.contains("main.joon:3:20: error: nothing that `A` derives looks at the option `mxa`"), "{got}");
+}
+
+#[test]
+fn reports_problems_in_css() {
+    let run = |main: &'static str, css: &'static str| {
+        let read = move |p: &Path| match p.to_str() {
+            Some("app/main.joon") => Some(main.to_string()),
+            Some("app/css/card.css") => Some(css.to_string()),
+            _ => None,
+        };
+        compile_warning(Path::new("app/main.joon"), &read).map(|(_, warnings)| warnings)
+    };
+    let main = "styles Card from \"css/card.css\"\nlocal box = Card.box\n";
+    assert_eq!(run(main, ".box { color: red }"), Ok(vec![]));
+    let warnings = run(main, ".box { color: red }\n.box .old {}\n").expect("compiles");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].starts_with("app/css/card.css:2:7: warning: nothing uses the class `old`"), "{}", warnings[0]);
+    // The mistake in the file is the only error.
+    let errors = run(main, "\n.box { colr: red }").expect_err("a misspelled property");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("app/css/card.css:2:8: error: there is no property `colr`"), "{}", errors[0]);
 }

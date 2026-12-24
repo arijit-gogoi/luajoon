@@ -1,11 +1,13 @@
 //! Finding, checking and compiling a program's modules.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
+use crate::css::{prefix, read_css, Sheet};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, runtime_name, Want};
 use crate::openapi::generate;
@@ -48,6 +50,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/socket.lua", include_str!("../runtime/luajoon/socket.lua")),
     ("luajoon/sqlite.lua", include_str!("../runtime/luajoon/sqlite.lua")),
     ("luajoon/sqlite_native.lua", include_str!("../runtime/luajoon/sqlite_native.lua")),
+    ("luajoon/styles.lua", include_str!("../runtime/luajoon/styles.lua")),
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
     ("luajoon/scheduler/test.lua", include_str!("../runtime/luajoon/scheduler/test.lua")),
@@ -61,6 +64,12 @@ pub struct Output {
 
 /// Rendered messages, one per error.
 pub type Errors = Vec<String>;
+
+/// A place in a file that isn't LuaJoon.
+fn span_in(text: &str, at: Range<usize>) -> Span {
+    let line = text[..at.start].matches('\n').count() as u32 + 1;
+    Span { start: at.start as u32, end: at.end as u32, line }
+}
 
 struct Unit {
     name: String,
@@ -92,6 +101,8 @@ struct Loader<'a> {
     /// The file that defines each module.
     sources: HashMap<String, Rc<Source>>,
     problems: Vec<(Rc<Source>, Diag)>,
+    /// CSS files by path. `None` for one with errors.
+    sheets: Vec<(PathBuf, Rc<Source>, Option<Rc<Sheet>>)>,
 }
 
 /// What an editor needs to know about one module.
@@ -137,6 +148,11 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
 
 /// Check the program that starts at `entry` and compile it to Lua.
 pub fn compile(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
+    compile_warning(entry, read).map(|(out, _)| out)
+}
+
+/// Like [`compile`], and also gives warnings.
+pub fn compile_warning(entry: &Path, read: Reader) -> Result<(Vec<Output>, Errors), Errors> {
     std::thread::scope(|s| {
         let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, || compile_here(entry, read));
         match worker.map(|w| w.join()) {
@@ -147,7 +163,7 @@ pub fn compile(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     })
 }
 
-fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
+fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Errors), Errors> {
     let name = entry.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".joon"));
     let Some(name) = name.filter(|n| !n.contains('.')) else {
         return Err(vec![format!("error: `{}` isn't a .joon source file\n", entry.display())]);
@@ -178,7 +194,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
         }
     }
     if l.problems.is_empty() {
-        Ok(out)
+        Ok((out, l.unused_classes()))
     } else {
         Err(l.rendered())
     }
@@ -294,6 +310,7 @@ impl<'a> Loader<'a> {
             failed: HashMap::new(),
             sources: HashMap::new(),
             problems: Vec::new(),
+            sheets: Vec::new(),
         };
         for (file, text) in [
             ("lua.d.joon", LUA_LIB),
@@ -331,6 +348,7 @@ impl<'a> Loader<'a> {
             return;
         }
         self.schemas(&source, &mut ast);
+        self.stylesheets(&source, &mut ast);
         let checked = check_module(&mut self.world, &self.modules, name, &ast, entry);
         self.report(&source, checked.diags);
         self.modules.insert(name.to_string(), checked.info);
@@ -361,13 +379,65 @@ impl<'a> Loader<'a> {
             match read_schema(&text) {
                 Ok(schema) => db.schema = Some(Rc::new(schema)),
                 Err(p) => {
-                    let line = text[..p.at.start].matches('\n').count() as u32 + 1;
-                    let mut d = Diag::new(Span { start: p.at.start as u32, end: p.at.end as u32, line }, p.msg);
+                    let mut d = Diag::new(span_in(&text, p.at.start..p.at.end), p.msg);
                     d.notes.extend(p.note.map(|n| (None, n)));
                     self.report(&Rc::new(Source { path: path.display().to_string(), text }), vec![d]);
                 }
             }
         }
+    }
+
+    /// Read the CSS files that a module names.
+    fn stylesheets(&mut self, source: &Rc<Source>, ast: &mut Module) {
+        for d in &mut ast.types {
+            let TypeDeclKind::Styles(styles) = &mut d.kind else { continue };
+            let path = Path::new(&source.path).with_file_name(&styles.path);
+            if let Some((_, _, sheet)) = self.sheets.iter().find(|(p, ..)| *p == path) {
+                styles.sheet = sheet.clone();
+                continue;
+            }
+            let Some(text) = (self.read)(&path) else {
+                let msg = format!("can't read `{}`", path.display());
+                let d = Diag::new(styles.path_span, msg).note("the path starts at this file's directory");
+                self.report(source, vec![d]);
+                continue;
+            };
+            // Two directories can each have a `card.css`.
+            let stem = prefix(path.file_stem().and_then(|s| s.to_str()).unwrap_or_default());
+            let taken = |p: &str| self.sheets.iter().any(|(.., s)| s.as_ref().is_some_and(|s| s.prefix == p));
+            let mut unique = stem.clone();
+            let mut n = 1;
+            while taken(&unique) {
+                n += 1;
+                unique = format!("{stem}-{n}");
+            }
+            let file = Rc::new(Source { path: path.display().to_string(), text });
+            match read_css(&file.path, &unique, &file.text) {
+                Ok(sheet) => styles.sheet = Some(Rc::new(sheet)),
+                Err(p) => {
+                    let mut d = Diag::new(span_in(&file.text, p.at), p.msg);
+                    d.notes.extend(p.note.map(|n| (None, n.to_string())));
+                    self.report(&file, vec![d]);
+                }
+            }
+            self.sheets.push((path, file, styles.sheet.clone()));
+        }
+    }
+
+    /// Classes that no code names.
+    fn unused_classes(&self) -> Errors {
+        let used: HashSet<&String> = self.units.iter().flat_map(|u| u.notes.classes.values()).collect();
+        let mut out = Vec::new();
+        for (_, source, sheet) in &self.sheets {
+            let mut unused: Vec<_> =
+                sheet.iter().flat_map(|s| s.classes.values()).filter(|c| !used.contains(&c.name)).collect();
+            unused.sort_by_key(|c| c.at.start);
+            for c in unused {
+                let msg = format!("nothing uses the class `{}`", c.written);
+                out.push(source.render_as("warning", &Diag::new(span_in(&source.text, c.at.clone()), msg)));
+            }
+        }
+        out
     }
 
     /// Read a declaration file and add the modules it describes.

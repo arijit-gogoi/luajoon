@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use luajoon::project::{compile, describe, RUNTIME};
+use luajoon::project::{compile_warning, describe, RUNTIME};
 
 const USAGE: &str = "\
 Usage:
@@ -49,8 +49,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let modules = match compile(Path::new(file), &|p| std::fs::read_to_string(p).ok()) {
-        Ok(modules) => modules,
+    let modules = match compile_warning(Path::new(file), &|p| std::fs::read_to_string(p).ok()) {
+        Ok((modules, warnings)) => {
+            warnings.iter().for_each(|w| eprintln!("{w}"));
+            modules
+        }
         Err(errors) => {
             eprintln!("{}", errors.join("\n"));
             let n = errors.len();

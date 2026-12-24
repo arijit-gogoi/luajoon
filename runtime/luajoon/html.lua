@@ -64,6 +64,12 @@ function html.each(list, body)
   return html.make(out)
 end
 
+function html.classes(...)
+  local out = {}
+  for i = 1, select("#", ...) do out[#out + 1] = (select(i, ...)) end
+  return table.concat(out, " ")
+end
+
 function html.render(value) return value[1] end
 
 function html.trusted(text) return html.make({ text }) end

@@ -505,6 +505,10 @@ impl Emitter<'_> {
                 self.expr(inner);
                 self.put(")");
             }
+            ExprKind::Field(base, _) if self.notes.classes.contains_key(&base.id) => {
+                let class = lua_string(&self.notes.classes[&base.id]);
+                self.put(&class);
+            }
             ExprKind::Field(base, name) => {
                 self.expr(base);
                 self.put(&format!(".{}", name.s));

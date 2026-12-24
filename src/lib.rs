@@ -3,6 +3,7 @@
 
 mod ast;
 mod check;
+mod css;
 mod diag;
 mod emit;
 mod html;

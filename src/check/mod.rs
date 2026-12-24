@@ -17,6 +17,7 @@ mod layers;
 mod relate;
 mod route;
 mod stat;
+mod styles;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -24,6 +25,7 @@ use std::rc::Rc;
 pub use facts::{Facts, Found, Mark, What, PLACEHOLDER};
 
 use crate::ast::*;
+use crate::css::Sheet;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
 use crate::types::*;
@@ -40,6 +42,8 @@ pub enum TypeDef {
     Error(u32),
     Service(u32),
     Alias(Vec<Generic>, Ty),
+    /// A CSS file, or `None` if it has errors.
+    Styles(Option<Rc<Sheet>>),
 }
 
 /// What a checked module offers to others.
@@ -83,6 +87,8 @@ pub struct Notes {
     pub made: Vec<(String, &'static str, String)>,
     /// For each call that runs checked SQL, which columns are booleans.
     pub queries: HashMap<ExprId, Vec<String>>,
+    /// The class each `Card.title` stands for, by the id of `Card`.
+    pub classes: HashMap<ExprId, String>,
     /// What each `route` matches, by the id of the expression; see route.lua.
     pub routes: HashMap<ExprId, String>,
     /// What records derive with functions of the program: the record, the
@@ -284,8 +290,10 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
             c.error(d.span, "only records in LuaJoon code can derive something");
         }
         for d in &ext.types {
-            if let TypeDeclKind::Database(_) = d.kind {
-                c.error(d.name.span, "only LuaJoon code can declare a `database`");
+            match d.kind {
+                TypeDeclKind::Database(_) => c.error(d.name.span, "only LuaJoon code can declare a `database`"),
+                TypeDeclKind::Styles(_) => c.error(d.name.span, "only LuaJoon code can declare `styles`"),
+                _ => {}
             }
         }
         let mut info = ModuleInfo { types: c.own_types(&ext.types), ..ModuleInfo::default() };
@@ -453,6 +461,8 @@ impl<'a> Checker<'a> {
                 let made = match ty {
                     Some(TypeDef::Record(id)) => !self.world.records[*id as usize].derives.is_empty(),
                     Some(TypeDef::Service(id)) => self.world.services[*id as usize].schema.is_some(),
+                    // Loading that module is what adds the CSS to the page's.
+                    Some(TypeDef::Styles(sheet)) => sheet.is_some(),
                     _ => false,
                 };
                 if made {
@@ -531,7 +541,9 @@ impl<'a> Checker<'a> {
                         .note_at(self.vars[old].span, "it was first defined here");
                     self.report(d);
                 }
-                if let Some(TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_)) = self.types.get(&name.s) {
+                if let Some(TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_) | TypeDef::Styles(_)) =
+                    self.types.get(&name.s)
+                {
                     self.error(name.span, format!("`{}` is already the name of a type", name.s));
                 }
                 let kind = match &top.stat.kind {

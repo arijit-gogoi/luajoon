@@ -171,6 +171,24 @@ local pets = layer Pets => connectPets("https://pets.example", { Authorization =
 
 `luajoon client pets.openapi.json` lists what it offers.
 
+## Checked CSS
+
+```
+styles Card from "card.css"
+
+return <article class={Card.box}><h2 class={Card.title}>{note.title}</h2></article>
+```
+
+`card.css` is ordinary CSS. A misspelled class doesn't compile, classes of different
+files can't clash, and you get a warning for one that nothing uses. In a web app,
+one route sends the CSS of the whole program:
+
+```
+GET "/app.css" => stylesheet()
+```
+
+Link to it in the page with `<link rel="stylesheet" href={stylesheetUrl("/app.css")}>`.
+
 ## Values worked out while compiling
 
 `const` runs code while your program is compiled and keeps the result:

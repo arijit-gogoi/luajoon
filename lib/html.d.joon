@@ -5,6 +5,8 @@ extern module "luajoon.html"
   record Html {}
   -- The HTML of every item, one after the other.
   each: fn<T, fails e, requires r>(list: T[], body: fn(item: T): Html fails e requires r): Html fails e requires r
+  -- Joins the names of classes, leaving out nil: `classes(Card.box, extra)`.
+  classes: fn(...string?): string
   -- HTML as a string.
   render: fn(html: Html): string
   -- A string that is HTML already. Whoever wrote it can run scripts in the page, so

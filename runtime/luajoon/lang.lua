@@ -62,6 +62,9 @@ function rt.derive(record, fields) require("luajoon.derive").define(record, fiel
 ---Add what one of the program's functions gives a record; see derive.lua.
 function rt.deriveWith(...) require("luajoon.derive").with(...) end
 
+---Add a CSS file to the program's; see styles.lua.
+function rt.styles(_, ...) require("luajoon.styles").add(...) end
+
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 

@@ -234,6 +234,10 @@ impl Checker<'_> {
                         Diag::new(e.span, format!("`{name}` is a type; to make one, write `{name} {{ ... }}`"))
                     }
                     Some(TypeDef::Alias(..)) => Diag::new(e.span, format!("`{name}` is a type, not a value")),
+                    Some(TypeDef::Styles(_)) => Diag::new(
+                        e.span,
+                        format!("`{name}` is a CSS file; write one of its classes, as in `{name}.title`"),
+                    ),
                     None if matches!(name, "ipairs" | "pairs") => {
                         Diag::new(e.span, format!("`{name}` can only be used in a `for` loop"))
                     }
@@ -289,6 +293,7 @@ impl Checker<'_> {
                 let id = match self.find_type(n) {
                     Some(TypeDef::Service(id)) => id,
                     Some(TypeDef::Record(id)) => return self.derived_member(id, base, name),
+                    Some(TypeDef::Styles(sheet)) => return Some(self.class(sheet, base, n, name)),
                     _ => return None,
                 };
                 if let Some(t) = self.database_member(id, base, name) {

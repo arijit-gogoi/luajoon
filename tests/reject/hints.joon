@@ -39,6 +39,11 @@ fn types(
 ) fails Timeout --! add `import { Timeout } from "luajoon.std"`
 end
 
+fn paused()
+  local task = coroutine.create(fn() print(1) end) --! LuaJoon has fibers instead
+  coroutine.yield() --! LuaJoon has fibers instead
+end
+
 fn risky() fails Missing fail Missing { id = 1 } end
 
 fn handlers() requires Fiber

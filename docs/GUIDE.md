@@ -303,7 +303,39 @@ end
 ```
 
 Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
-`scoped` and `acquireRelease` close things whatever happens.
+
+Each of these runs in a *fiber*, a task that can wait without stopping the others. There
+are no coroutines in LuaJoon, and nothing to create, resume or yield:
+
+| To | Use |
+|---|---|
+| wait for something, one after the other | an ordinary call, as in `slow(1)` |
+| do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
+| do a few different things at once, with one type of result | `all({ f, g })` |
+| go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
+| give up after a while, or try again | `timeout`, `retry` |
+| close something whatever happens | `acquireRelease` in a `scoped` |
+| give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
+
+```joon
+import { scoped, sleep, start } from "luajoon.std"
+
+fn slow(n: number): number requires Fiber
+  sleep(n)
+  return n * 2
+end
+
+fn main()
+  local sum = scoped(fn()
+    local later = start(fn() => slow(2))
+    local now = slow(1)     -- `later` runs in the meantime
+    return now + later()    -- waits for it
+  end)
+  print(sum) --> 6
+end
+```
+
+When a `scoped` ends, it stops what `start` left running in it.
 
 ## Data from outside
 

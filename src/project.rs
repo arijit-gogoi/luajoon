@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Module, StatKind, TypeDeclKind};
-use crate::check::{check_externs, check_module, Effect, Facts, Modules, Notes, Probe};
+use crate::check::{check_externs, check_module, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
@@ -653,6 +653,9 @@ impl<'a> Loader<'a> {
             return Err(Some(d.note("most converters can do that, such as `yq -o json`")));
         }
         let d = Diag::new(span, format!("module `{name}` can't be found"));
+        if name == "coroutine" {
+            return Err(Some(d.note(COROUTINES)));
+        }
         Err(Some(d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()))))
     }
 }

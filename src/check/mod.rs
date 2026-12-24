@@ -24,7 +24,7 @@ mod route;
 mod stat;
 mod styles;
 
-pub(crate) use self::hints::closest;
+pub(crate) use self::hints::{closest, COROUTINES};
 pub use self::probe::{Effect, Probe};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;

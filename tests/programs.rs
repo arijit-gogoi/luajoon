@@ -269,6 +269,8 @@ fn reports_import_problems() {
     };
     let missing = run(&[("main.joon", "import { x } from \"nowhere\"\n")]);
     assert!(missing.contains("module `nowhere` can't be found"), "{missing}");
+    let fibers = run(&[("main.joon", "import { wrap } from \"coroutine\"\n")]);
+    assert!(fibers.contains("LuaJoon has fibers instead"), "{fibers}");
     let cycle = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "import { y } from \"main\"\n")]);
     assert!(cycle.contains("modules import each other: main -> a -> main"), "{cycle}");
     let private = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "fn x() end\n")]);

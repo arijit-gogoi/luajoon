@@ -580,6 +580,10 @@ it returns become members, such as `Signup.fromForm`.
   meant to be read before every task: a graph helps with "what does this reach", and
   hardly with finding things.
 
+- `coroutine` is refused, with what to use instead. Fibers are coroutines underneath, so
+  a `yield` of the program's own would reach the runtime. A Lua library can still use
+  coroutines inside, behind a declaration file.
+
 ## Windows
 
 - `examples/start.nu` starts a web example. It writes an `nginx.conf` of its own,

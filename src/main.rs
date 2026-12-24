@@ -23,7 +23,8 @@ Usage:
 
 The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
-Lua 5.4; `--lua <command>` right after them names another.
+Lua 5.4; `--lua <command>` right after them names another. `run --trace` also writes
+every step with its time to stderr, when the program ends.
 
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
 table. It and `map` look at every program in a directory (default: here). A
@@ -52,6 +53,15 @@ fn main() -> ExitCode {
         args.retain(|a| *a != "--strict");
     }
     let how = How { json, strict };
+    // Before the file of `run`, `--trace` can stand on either side of `--lua <command>`.
+    let mut trace = false;
+    if let ["run", rest @ ..] = args.as_slice() {
+        let at = if rest.first() == Some(&"--lua") { 3 } else { 1 };
+        if args.get(at) == Some(&"--trace") {
+            trace = true;
+            args.remove(at);
+        }
+    }
     let mut lua = None;
     if let (Some("run" | "test"), Some(at)) = (args.first().copied(), args.iter().position(|a| *a == "--lua")) {
         if at + 1 < args.len() && (at == 1 || args[0] == "test") {
@@ -63,7 +73,7 @@ fn main() -> ExitCode {
         ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, how),
         ["build", file] => build(file, Path::new("build"), how),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
-        ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
+        ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
         ["impact", name] => ask(impact::impact(name, Path::new("."), json)),

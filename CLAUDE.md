@@ -31,6 +31,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
+| Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
+| A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -115,4 +117,9 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
 - The runtime never throws into user code. On failure or interrupt, the `gen`
   coroutine is abandoned.
 - Follow `docs/DESIGN-fibers.md`. Change the document before deviating in code.
+- Whatever writes to a log, or shows an error, passes it through `secret.hide`. A client
+  for another server is a `log.step`, whose name and fields never hold values.
+- Everything in `lib/` is stable, unstable or deprecated: `-- Stability: ...` above the
+  module, or above one name in it. New things start as unstable. What is stable is also in
+  `tests/stable.txt`, and a test fails when it changes.
 - Annotate public functions with LuaLS `---@` types.

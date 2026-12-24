@@ -99,8 +99,9 @@ fn no_lua(lua: Option<&str>) -> String {
     }
 }
 
-/// Run a program in place of this one, with the same input and output.
-pub fn run(entry: &Path, lua: Option<&str>, args: &[&str]) -> ExitCode {
+/// Run a program in place of this one, with the same input and output. With `trace`, it
+/// also writes what `luajoon.log` calls a trace.
+pub fn run(entry: &Path, lua: Option<&str>, trace: bool, args: &[&str]) -> ExitCode {
     let path = match prepare(entry) {
         Ok(path) => path,
         Err(text) => {
@@ -112,6 +113,9 @@ pub fn run(entry: &Path, lua: Option<&str>, args: &[&str]) -> ExitCode {
     for command in luas {
         let mut command = interpreter(command);
         command.arg(&path).args(args);
+        if trace {
+            command.env("LUAJOON_TRACE", "tree");
+        }
         // Ctrl+C must reach the program, and its cleanup must finish first.
         #[cfg(unix)]
         let _ = std::os::unix::process::CommandExt::exec(&mut command);

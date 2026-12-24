@@ -74,7 +74,7 @@ impl App {
         let conf = conf
             .replace("127.0.0.1:8080", &format!("127.0.0.1:{port}"))
             .replace("build/main.lua", &format!("build/{}.lua", entry.file_stem().expect("a name").to_string_lossy()))
-            .replace("error_log stderr", "error_log errors.log notice")
+            .replace("error_log stderr notice", "error_log errors.log notice")
             .replace("http {\n", &format!("http {{\n{temp}"));
         let conf = change(conf, &dir);
         std::fs::write(dir.join("nginx.conf"), load + &conf).expect("write file");
@@ -578,6 +578,66 @@ fn links_example() {
     app.expect("POST", "/links", r#"{"url":"http://lua.org","code":"up"}"#, 409, "`up` is taken");
     app.expect("POST", "/links", "oops", 400, "expected a value at character 1");
     start("links-down", 1).expect("nginx").expect("GET", "/links", "", 503, "try again later");
+}
+
+/// The steps of a request, in the log or in a file, without passwords and without what
+/// follows the `?` of an address.
+#[test]
+fn traces_requests() {
+    let Some(redis) = Redis::start() else { return };
+    let start = |name, trace: &str| {
+        App::start_with(name, "examples/links/main.joon", |conf, dir| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+            conf.replace("env REDIS_PORT;", &format!("env REDIS_PORT={};", redis.port))
+                .replace("env REDIS_PASSWORD;", "env REDIS_PASSWORD=secret;")
+                .replace(
+                    "env LUAJOON_TRACE;",
+                    &format!("env LUAJOON_TRACE={};", trace.replace("DIR", dir.to_str().expect("a path"))),
+                )
+        })
+    };
+    let Some(app) = start("trace", "tree") else { return };
+    let here = format!("http://127.0.0.1:{}/?key=private", app.port);
+    app.expect("POST", "/links", &format!("{{\"url\":\"{here}\",\"code\":\"up\"}}"), 201, "");
+    app.expect("GET", "/check", "", 200, "");
+    app.expect("GET", "/nothing", "", 404, "");
+    let log = app.log();
+    let has = |text: &str| assert!(log.contains(text), "no `{text}` in:\n{log}");
+    has("trace: POST /links  ");
+    has("path=/links status=201");
+    has("\n  Redis HSETNX  ");
+    has(&format!("\n  HEAD http://127.0.0.1:{}/  ", app.port));
+    has("trace: HEAD /  ");
+    has("trace: GET /:code  ");
+    let ours = log.split("trace: ").skip(1).map(|t| t.split(", client: ").next().unwrap_or(t));
+    assert!(ours.into_iter().all(|t| !t.contains("private") && !t.contains("AUTH")), "{log}");
+
+    let app = start("trace-file", "DIR/traces.jsonl").expect("nginx");
+    let here = format!("http://127.0.0.1:{}/", app.port);
+    app.expect("POST", "/links", &format!("{{\"url\":\"{here}\",\"code\":\"itself\"}}"), 201, "");
+    app.expect("GET", "/check", "", 200, "");
+    let text = std::fs::read_to_string(app.dir.join("traces.jsonl")).unwrap_or_else(|e| panic!("{e}\n{}", app.log()));
+    let after = |text: &str, name: &str| {
+        let from = text.find(name).unwrap_or_else(|| panic!("no `{name}` in {text}")) + name.len();
+        text[from..].split('"').next().expect("a value").to_string()
+    };
+    // The request that this app sends to itself is in the same trace.
+    let sent = text.lines().find(|l| l.contains("\"name\":\"GET /check\"")).expect("a line");
+    let received = text.lines().filter(|l| l.contains(&after(sent, "\"traceId\":\"")));
+    assert_eq!(received.count(), 2, "{text}");
+}
+
+#[test]
+fn says_when_nginx_leaves_out_the_log() {
+    let app = App::start_with("quiet", "tests/openresty/main.joon", |conf, _| {
+        conf.replace("errors.log notice", "errors.log error").replace("env LUAJOON_TRACE;", "env LUAJOON_TRACE=tree;")
+    });
+    let Some(app) = app else { return };
+    app.expect("GET", "/hello", "", 200, "hello");
+    app.expect("GET", "/broken", "", 500, "");
+    let log = app.log();
+    assert_eq!(log.matches("write `error_log stderr notice;` in nginx.conf").count(), 1, "{log}");
+    assert!(log.contains("a bug") && log.contains("\n  inside: GET /broken"), "{log}");
 }
 
 /// The poll in nginx, with one worker for each visitor.

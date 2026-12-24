@@ -39,6 +39,9 @@ end
 
 function TestScheduler:now() return self.time end
 
+---The most exact clock there is, in milliseconds, to measure how long something takes.
+function TestScheduler:precise() return self:now() end
+
 ---Run the oldest task.
 function TestScheduler:runTask()
   local task = self.tasks[self.head]

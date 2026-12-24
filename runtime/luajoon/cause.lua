@@ -1,8 +1,8 @@
 -- Why an effect failed: a flat list of reasons, as in Effect v4.
 
 ---@alias Reason
----| { _tag: "Fail", error: any }
----| { _tag: "Die", defect: any, trace: string? }
+---| { _tag: "Fail", error: any, inside: string? }
+---| { _tag: "Die", defect: any, trace: string?, inside: string? }
 ---| { _tag: "Interrupt", fiberId: integer? }
 
 ---@class Cause
@@ -94,6 +94,7 @@ function Cause.pretty(cause)
     else
       lines[#lines + 1] = r.fiberId and "interrupted by fiber " .. r.fiberId or "interrupted"
     end
+    if r.inside then lines[#lines + 1] = "  inside: " .. r.inside end
   end
   return table.concat(lines, "\n")
 end

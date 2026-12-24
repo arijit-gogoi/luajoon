@@ -62,6 +62,38 @@ fn runs_a_program() {
 }
 
 #[test]
+fn traces_a_program() {
+    let main = "import { logInfo, span } from \"luajoon.log\"
+fn main()
+  span(\"load\", fn() logInfo(\"loaded\", { n = 2 }) end)
+  print(\"done\")
+end
+";
+    let here = dir("trace", &[("main.joon", main)]);
+    for lua in ["luajit", "lua5.4"] {
+        for args in [["--lua", lua, "--trace"], ["--trace", "--lua", lua]] {
+            let out = luajoon(&here, &[&["run"], &args[..], &["main.joon"]].concat());
+            let err = text(&out.stderr);
+            assert_eq!(text(&out.stdout), "done\n", "{err}");
+            assert!(err.contains("Z  INFO  loaded  n=2  [main > load]\ntrace: main  "), "{err}");
+            assert!(err.contains("\n  load  ") && err.ends_with("\n    info: loaded  n=2\n"), "{err}");
+        }
+    }
+    let run = |name: &str, value: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+        let out = command.args(["run", "main.joon"]).current_dir(&here).env(name, value).output().expect("run luajoon");
+        text(&out.stderr)
+    };
+    assert_eq!(run("LUAJOON_LOG", "warning"), "");
+    assert!(run("LUAJOON_LOG", "all").contains("LUAJOON_LOG can be debug, info, warning, error or none, not `all`"));
+    assert!(run("LUAJOON_TRACE", "none/t.jsonl").contains("traces can't be written: none/t.jsonl"));
+    run("LUAJOON_TRACE", "t.jsonl");
+    run("LUAJOON_TRACE", "t.jsonl");
+    let lines = std::fs::read_to_string(here.join("t.jsonl")).expect("traces");
+    assert_eq!(lines.lines().filter(|l| l.starts_with("{\"resourceSpans\":[")).count(), 2, "{lines}");
+}
+
+#[test]
 fn runs_tests() {
     let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";
     let files = [
@@ -131,7 +163,7 @@ fn writes_errors_as_json() {
 fn explains_itself() {
     let here = dir("doc", &[("x", "")]);
     assert!(text(&luajoon(&here, &["guide"]).stdout).starts_with("# Writing LuaJoon"));
-    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs: FsError, readFile"));
+    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs, stable: FsError, readFile"));
     assert!(text(&luajoon(&here, &["doc", "readFile"]).stdout).contains("import { readFile } from \"luajoon.fs\""));
     assert_eq!(luajoon(&here, &["doc", "nothing"]).status.code(), Some(1));
     assert_eq!(luajoon(&here, &["compile"]).status.code(), Some(2));

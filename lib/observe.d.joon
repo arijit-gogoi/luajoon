@@ -1,0 +1,56 @@
+-- Seeing what a program does, and telling it how to run. Both come with the LuaJoon runtime.
+
+import { DeriveError, Shape } from "luajoon.derive"
+
+-- Logs and traces. Messages go to stderr, and in nginx to its error log. The
+-- environment decides how much, without a change to the program:
+--   LUAJOON_LOG    debug, info (the usual), warning, error or none
+--   LUAJOON_TRACE  `tree` writes every step with its time, as text; `luajoon run --trace`
+--                  does the same. A file such as traces.jsonl gets them in the format of
+--                  OpenTelemetry.
+-- Secrets are left out of both.
+-- Stability: unstable
+extern module "luajoon.log"
+  -- `fields` are values that belong to the message, as in
+  -- `logInfo("saved", { id = note.id })`. Put them there instead of in the text.
+  logDebug: fn(message: string, fields: {[string]: unknown}?)
+  logInfo: fn(message: string, fields: {[string]: unknown}?)
+  logWarning: fn(message: string, fields: {[string]: unknown}?)
+  logError: fn(message: string, fields: {[string]: unknown}?)
+  -- Runs `body` as a step with a name, and gives its result. A step knows the one around
+  -- it, how long it took and how it failed. Requests, SQL, `fetch` and Redis are steps
+  -- already.
+  span: fn<T, fails e, requires r>(name: string, body: fn(): T fails e requires r, fields: {[string]: unknown}?): T
+    fails e requires r & Fiber
+  -- Adds fields to the innermost step, such as what it found.
+  annotate: fn(fields: {[string]: unknown})
+  -- For tests: what `body` logs and which steps it runs, as text without times.
+  capture: fn<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber
+end
+
+-- Settings from the environment, checked all at once, and values that must stay secret:
+--
+--   record Settings derives Config {
+--     port: number with { default = 8080 },   -- PORT
+--     redisPassword: Secret,                  -- REDIS_PASSWORD
+--     region as "AWS_REGION": string?,
+--   }
+--   local settings = Settings.fromEnv() catch ConfigError e => error(e.message)
+-- Stability: unstable
+extern module "luajoon.config"
+  -- Names every setting that is missing or wrong.
+  error ConfigError { message: string }
+  -- Text that shows as `<secret>` wherever it is printed, logged or put in JSON.
+  record Secret {}
+  secret: fn(text: string): Secret
+  -- The text itself, for the one place that needs it. Logs and traces still leave it out,
+  -- if it has at least 4 letters.
+  reveal: fn(secret: Secret): string
+  record Configs<T> {
+    fromEnv: fn(): T fails ConfigError,
+    -- The same from a table, for tests: `Settings.fromMap({ PORT = "80" })`.
+    fromMap: fn(values: {[string]: string}): T fails ConfigError,
+  }
+  -- What `derives Config` uses. An empty text counts as missing.
+  Config: fn<T>(shape: Shape<T>): Configs<T> fails DeriveError
+end

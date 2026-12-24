@@ -1,3 +1,4 @@
 /target
 /build
+/examples/tasks/demo/*.cache
 *.rock

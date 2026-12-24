@@ -1,6 +1,8 @@
 -- What comes with the LuaJoon runtime.
 
 extern module "luajoon.std"
+  -- What the program was started with, as in `lua main.lua one two`.
+  args: fn(): string[]
   error Timeout {}
   sleep: fn(ms: number) uses Fiber
   -- Waits for a callback. `start` begins the work and may return a function that

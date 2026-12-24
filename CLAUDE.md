@@ -30,6 +30,7 @@ lib/*.d.joon                      declarations for Lua and luajoon.std
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv
 ```
 
 ## Commands

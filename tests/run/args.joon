@@ -1,0 +1,9 @@
+-- The test harness passes `one` and `two words`.
+
+import { args } from "luajoon.std"
+
+fn main()
+  for i, a in ipairs(args()) do print(i, a) end
+  --> 1	one
+  --> 2	two words
+end

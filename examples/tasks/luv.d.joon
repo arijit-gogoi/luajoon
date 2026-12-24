@@ -1,0 +1,15 @@
+-- The parts of the luv library (https://github.com/luvit/luv) used here.
+extern module "luv"
+  record Pipe {
+    read_start: fn(self: Pipe, onRead: fn(err: string?, chunk: string?)): unknown,
+    close: fn(self: Pipe),
+  }
+  record Process { close: fn(self: Process) }
+  record SpawnOptions { args: string[], stdio: (Pipe?)[], detached: boolean }
+  new_pipe: fn(ipc: boolean): Pipe
+  spawn: fn(path: string, options: SpawnOptions, onExit: fn(code: number, signal: number)): (Process?, unknown)
+  kill: fn(pid: number, signal: string): unknown
+  hrtime: fn(): number
+  fs_mkdir: fn(path: string, mode: number): (boolean?, string?)
+  fs_rmdir: fn(path: string): (boolean?, string?)
+end

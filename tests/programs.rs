@@ -70,7 +70,7 @@ fn run_program(entry: &Path, name: &str) {
             command.env("LUA_CPATH", "./none/?.so");
         }
         let out = command
-            .arg(&main)
+            .args([&main, "one", "two words"])
             .env("LUA_PATH", path)
             .current_dir(&dir)
             .output()
@@ -123,6 +123,14 @@ fn runs_programs() {
         let stem = f.file_stem().and_then(|s| s.to_str()).expect("a name").to_string();
         run_program(&f, &stem);
     }
+}
+
+/// The example's tests replace its shell, files and clock with fakes.
+#[test]
+fn task_runner_example() {
+    let dir = root().join("examples/tasks");
+    run_program(&dir.join("test.joon"), "example-tasks");
+    compile(&dir.join("main.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }
 
 #[test]

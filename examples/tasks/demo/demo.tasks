@@ -1,0 +1,30 @@
+# Each wave runs in parallel, up to four commands at once.
+task fetch
+  run sleep 0.2; echo "3 files"
+
+task tools
+  run sleep 0.3; echo "tools ready"
+
+task compile
+  needs fetch tools
+  inputs demo/source.txt
+  run sleep 0.1; echo "compiled $(wc -l < demo/source.txt) lines"
+
+# Fails the first time and works the second.
+task flaky
+  needs fetch
+  retries 2
+  run if [ -e /tmp/luajoon-flaky ]; then rm /tmp/luajoon-flaky; echo "worked"; else touch /tmp/luajoon-flaky; exit 7; fi
+
+task hangs
+  needs tools
+  timeout 150
+  run sleep 30
+
+task test
+  needs compile flaky
+  run echo "12 passed"
+
+task deploy
+  needs test hangs
+  run echo "never runs"

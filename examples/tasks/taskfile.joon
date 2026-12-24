@@ -1,0 +1,71 @@
+-- Reads task files:
+--
+--   task test
+--     needs compile
+--     inputs src/a.txt src/b.txt
+--     timeout 500
+--     retries 2
+--     run ./check.sh
+
+import { lines, words } from "list"
+
+error SyntaxError { line: number, message: string }
+
+record Task {
+  name: string,
+  command: string,
+  needs: string[],
+  inputs: string[],
+  timeout: number,
+  retries: number,
+}
+
+local defaultTimeout = 10000
+
+fn count(line: number, setting: string, text: string): number ! SyntaxError
+  local n = tonumber(text)
+  if n == nil or n < 0 or n % 1 ~= 0 then
+    fail SyntaxError { line = line, message = "`" .. setting .. "` needs a whole number, not `" .. text .. "`" }
+  end
+  return n
+end
+
+fn apply(task: Task, line: number, setting: string, value: string) ! SyntaxError
+  if setting == "run" then
+    task.command = value
+  elseif setting == "needs" then
+    task.needs = words(value)
+  elseif setting == "inputs" then
+    task.inputs = words(value)
+  elseif setting == "timeout" then
+    task.timeout = count(line, setting, value)
+  elseif setting == "retries" then
+    task.retries = count(line, setting, value)
+  else
+    fail SyntaxError { line = line, message = "there is no setting `" .. setting .. "`" }
+  end
+end
+
+export fn parse(text: string): Task[] ! SyntaxError
+  local tasks: Task[] = {}
+  local current: Task? = nil
+  for number, line in ipairs(lines(text)) do
+    local setting, value = line:match("^%s*(%S+)%s*(.-)%s*$")
+    if setting == nil or setting:sub(1, 1) == "#" then
+      -- a blank line or a comment
+    elseif setting == "task" then
+      if value == nil or not value:match("^[%w_-]+$") then
+        fail SyntaxError { line = number, message = "a task needs a name made of letters, digits, `-` and `_`" }
+      end
+      current = Task {
+        name = value, command = "", needs = {}, inputs = {}, timeout = defaultTimeout, retries = 0,
+      }
+      table.insert(tasks, current)
+    elseif current == nil then
+      fail SyntaxError { line = number, message = "settings must follow a `task` line" }
+    else
+      apply(current, number, setting, value or "")
+    end
+  end
+  return tasks
+end

@@ -1,0 +1,63 @@
+-- Puts tasks into waves. Everything in a wave can run at the same time, because
+-- all it needs is in earlier waves.
+
+import { filter, find, map } from "list"
+import { Task } from "taskfile"
+
+error UnknownTask { name: string, neededBy: string? }
+error DuplicateTask { name: string }
+error Cycle { path: string[] }
+
+type PlanError = UnknownTask | DuplicateTask | Cycle
+
+fn index(tasks: Task[]): {[string]: Task} ! DuplicateTask
+  local byName: {[string]: Task} = {}
+  for _, task in ipairs(tasks) do
+    if byName[task.name] then fail DuplicateTask { name = task.name } end
+    byName[task.name] = task
+  end
+  return byName
+end
+
+-- The wave of `name`: one more than the latest wave among what it needs.
+-- `path` is how we got here, which is the cycle if we come back.
+fn waveOf(
+  name: string,
+  neededBy: string?,
+  byName: {[string]: Task},
+  waves: {[string]: number},
+  path: string[]
+): number ! UnknownTask | Cycle
+  local known = waves[name]
+  if known then return known end
+  local task = byName[name] or fail UnknownTask { name = name, neededBy = neededBy }
+  local seen = find(path, fn(p) => p == name)
+  table.insert(path, name)
+  if seen then fail Cycle { path = path } end
+
+  local wave = 1
+  for _, need in ipairs(task.needs) do
+    wave = math.max(wave, waveOf(need, name, byName, waves, path) + 1)
+  end
+  table.remove(path)
+  waves[name] = wave
+  return wave
+end
+
+-- Plans the tasks in `goals` and what they need, or everything without goals.
+export fn plan(tasks: Task[], goals: string[]): Task[][] ! PlanError
+  local byName = index(tasks)
+  local waves: {[string]: number} = {}
+  local wanted = goals
+  if #goals == 0 then wanted = map(tasks, fn(t) => t.name) end
+
+  local last = 0
+  for _, goal in ipairs(wanted) do
+    last = math.max(last, waveOf(goal, nil, byName, waves, {}))
+  end
+  local out: Task[][] = {}
+  for wave = 1, last do
+    out[wave] = filter(tasks, fn(t) => waves[t.name] == wave)
+  end
+  return out
+end

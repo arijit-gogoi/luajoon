@@ -1,0 +1,70 @@
+-- A small task runner, like `make`.
+--
+--   luajit main.lua demo/demo.tasks [task...]
+--
+-- The README says how to build it. Commands run in the current directory.
+
+import { FsError, readFile } from "luajoon.fs"
+import { args, scoped } from "luajoon.std"
+import { Cycle, DuplicateTask, plan, UnknownTask } from "plan"
+import { failures, Result, runAll } from "runner"
+import { Cache, Clock, Files, LockHeld, Log, Shell } from "services"
+import { clock, console, files, lock, openCache, shell } from "system"
+import { parse, SyntaxError } from "taskfile"
+
+local marks: {[string]: string} = { ok = "+", cached = "=", failed = "x", skipped = "-" }
+
+fn show(r: Result) uses Log
+  local mark = marks[r.status] or "?"
+  local time = r.status == "ok" and r.ms .. " ms" or r.status
+  Log.line(("%s %-10s %8s  %s"):format(mark, r.task, time, r.detail))
+end
+
+-- Everything that can go wrong before a task runs is listed in the signature.
+fn build(path: string, goals: string[]): number
+    ! FsError | SyntaxError | UnknownTask | DuplicateTask | Cycle | LockHeld
+    uses Cache & Clock & Files & Log & Shell
+  local waves = plan(parse(readFile(path)), goals)
+  return scoped(fn()
+    lock(path .. ".lock")
+    local started = Clock.now()
+    local results = runAll(waves, 4, show)
+    local failed = failures(results)
+    Log.line(#results .. " tasks, " .. failed .. " failed, " .. (Clock.now() - started) .. " ms")
+    return failed
+  end)
+end
+
+fn problem(text: string): number
+  print("error: " .. text)
+  return 1
+end
+
+fn neededBy(name: string?): string
+  return name and ", which `" .. name .. "` needs" or ""
+end
+
+fn main()
+  local path = "demo/demo.tasks"
+  local goals: string[] = {}
+  for i, a in ipairs(args()) do
+    if i == 1 then path = a else table.insert(goals, a) end
+  end
+
+  local failed = 0
+  provide Shell = shell in
+  provide Files = files in
+  provide Log = console in
+  provide Clock = clock in
+  provide Cache = openCache(path .. ".cache") in
+    failed = build(path, goals) catch {
+      FsError e => problem(e.message),
+      SyntaxError e => problem(path .. ":" .. e.line .. ": " .. e.message),
+      UnknownTask e => problem("there is no task `" .. e.name .. "`" .. neededBy(e.neededBy)),
+      DuplicateTask e => problem("`" .. e.name .. "` is defined twice"),
+      Cycle e => problem("tasks need each other: " .. table.concat(e.path, " -> ")),
+      LockHeld e => problem("another run is busy here (remove `" .. e.path .. "` if not)"),
+    }
+  end end end end end
+  if failed > 0 then os.exit(1) end
+end

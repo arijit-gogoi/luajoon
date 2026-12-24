@@ -50,6 +50,8 @@ The spec leaves these open. Each can still change.
   otherwise.
 - With luv, Ctrl+C interrupts `main` and waits for its cleanup, then exits with
   status 130. A second Ctrl+C stops at once.
+- `args` in `luajoon.std` gives the command line's arguments, without the
+  script's name. `main` itself still takes no parameters.
 - `luajoon.fs` has `readFile`, `writeFile` and `appendFile`. For anything else,
   `async` in `luajoon.std` turns a callback into an ordinary call.
 - **Layers and fiber references are for plain Lua code.** LuaJoon programs use
@@ -71,4 +73,10 @@ The spec leaves these open. Each can still change.
   `number` type, so the compiler can't tell them apart.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
+- Only locals are narrowed, so `e.name and f(e.name)` needs a copy or a helper.
+- `catch _` can't be used around a function parameter with unknown errors, so a
+  program can't write a general `retry`.
+- There are no string literal types. A status such as "ok" is a plain `string`.
+- Programs can't start a task and wait for it later: `all` and `forEach` are the
+  only ways to run things together.
 - The parser stops at the first syntax error in each file.

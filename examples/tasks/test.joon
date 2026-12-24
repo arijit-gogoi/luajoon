@@ -1,0 +1,80 @@
+-- Tests the runner without running any command: every service is a fake.
+
+import { sleep } from "luajoon.std"
+import { Cycle, DuplicateTask, plan, UnknownTask } from "plan"
+import { Result, runAll } from "runner"
+import { Cache, Clock, Files, Log, Output, Shell } from "services"
+import { map } from "list"
+import { parse, SyntaxError } from "taskfile"
+
+local quiet: Log = { line = fn(text) end }
+local frozen: Clock = { now = fn() => 0 }
+
+-- Commands are little scripts: "ok", "exit N", "sleep N" or "flaky N".
+fn fakeShell(calls: string[]): Shell
+  local tries: {[string]: number} = {}
+  return {
+    run = fn(command)
+      table.insert(calls, command)
+      local word, amount = command:match("^(%a+) ?(%d*)")
+      local n = tonumber(amount) or 0
+      if word == "exit" then return Output { code = n, text = "" } end
+      if word == "sleep" then sleep(n) end
+      if word == "flaky" then
+        local count = (tries[command] or 0) + 1
+        tries[command] = count
+        if count <= n then return Output { code = 1, text = "" } end
+      end
+      return Output { code = 0, text = command .. "\n" }
+    end,
+  }
+end
+
+fn memoryCache(): Cache
+  local known: {[string]: string} = {}
+  return { get = fn(task) => known[task], put = fn(task, print) known[task] = print end }
+end
+
+fn describe(r: Result): string
+  return r.task .. " " .. r.status
+end
+
+-- Plans and runs a task file, and gives one line per task.
+fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string uses Fiber
+  provide Shell = fakeShell(calls) in
+  provide Files = { read = fn(path) => files[path] } in
+  provide Cache = cache in
+  provide Log = quiet in
+  provide Clock = frozen in
+    return table.concat(map(runAll(plan(parse(text), {}), 2, fn(r) end), describe), ", ") catch {
+      SyntaxError e => "line " .. e.line .. ": " .. e.message,
+      UnknownTask e => "unknown " .. e.name,
+      DuplicateTask e => "duplicate " .. e.name,
+      Cycle e => "cycle " .. table.concat(e.path, ">"),
+    }
+  end end end end end
+end
+
+fn simple(text: string): string uses Fiber
+  return try(text, {}, memoryCache(), {})
+end
+
+fn main()
+  print(simple("task a\nneeds b\nrun ok\ntask b\nrun ok")) --> b ok, a ok
+  print(simple("task a\nrun exit 3\ntask b\nneeds a\nrun ok\ntask c\nneeds b\nrun ok")) --> a failed, b skipped, c skipped
+  print(simple("task a\nrun sleep 40\ntimeout 5\ntask b\nrun ok")) --> b ok, a failed
+  print(simple("task a\nneeds b\ntask b\nneeds c\ntask c\nneeds b")) --> cycle a>b>c>b
+  print(simple("task a\nneeds zed")) --> unknown zed
+  print(simple("task a\ntask a")) --> duplicate a
+  print(simple("task a\nretries many")) --> line 2: `retries` needs a whole number, not `many`
+
+  local calls: string[] = {}
+  print(try("task a\nrun flaky 2\nretries 2", {}, memoryCache(), calls), #calls) --> a ok	3
+
+  -- A task runs again only when one of its inputs changes.
+  local cache, files: {[string]: string} = memoryCache(), { x = "1" }
+  local text = "task a\ninputs x\nrun ok"
+  print(try(text, files, cache, {}), try(text, files, cache, {})) --> a ok	a cached
+  files.x = "2"
+  print(try(text, files, cache, {})) --> a ok
+end

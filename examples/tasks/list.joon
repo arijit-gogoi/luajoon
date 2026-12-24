@@ -1,0 +1,40 @@
+-- Generic helpers. The callbacks' errors and services pass straight through.
+
+export fn map<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r): U[] ! e uses r
+  local out: U[] = {}
+  for i, x in ipairs(xs) do out[i] = f(x) end
+  return out
+end
+
+export fn filter<T, !e, uses r>(xs: T[], keep: fn(T): boolean ! e uses r): T[] ! e uses r
+  local out: T[] = {}
+  for _, x in ipairs(xs) do
+    if keep(x) then table.insert(out, x) end
+  end
+  return out
+end
+
+export fn find<T, !e, uses r>(xs: T[], test: fn(T): boolean ! e uses r): T? ! e uses r
+  for _, x in ipairs(xs) do
+    if test(x) then return x end
+  end
+  return nil
+end
+
+export fn fold<T, A, !e, uses r>(xs: T[], start: A, f: fn(A, T): A ! e uses r): A ! e uses r
+  local acc = start
+  for _, x in ipairs(xs) do acc = f(acc, x) end
+  return acc
+end
+
+export fn words(text: string): string[]
+  local out: string[] = {}
+  for word in text:gmatch("%S+") do table.insert(out, word) end
+  return out
+end
+
+export fn lines(text: string): string[]
+  local out: string[] = {}
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do table.insert(out, line) end
+  return out
+end

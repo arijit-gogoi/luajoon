@@ -1,0 +1,110 @@
+-- Runs a plan: each wave in parallel, with timeouts, retries and a cache.
+
+import { find, fold } from "list"
+import { Cache, Clock, Files, Log, Output, Shell, SpawnFailed } from "services"
+import { forEach, sleep, timeout, Timeout } from "luajoon.std"
+import { Task } from "taskfile"
+
+error CommandFailed { code: number, text: string }
+error TookTooLong { limit: number }
+
+record Result {
+  task: string,
+  -- "ok", "cached", "failed" or "skipped"
+  status: string,
+  ms: number,
+  detail: string,
+}
+
+-- A task has to run again when its command or the text of an input changes.
+fn fingerprint(task: Task): string uses Files
+  local hash = 5381
+  fn add(text: string)
+    for i = 1, #text do
+      hash = (hash * 33 + (text:byte(i) or 0)) % 4294967296
+    end
+  end
+  add(task.command)
+  for _, path in ipairs(task.inputs) do
+    add(path)
+    add(Files.read(path) or "(missing)")
+  end
+  return ("%08x"):format(hash)
+end
+
+fn runOnce(task: Task): string ! CommandFailed | SpawnFailed | TookTooLong uses Shell
+  local out = timeout(task.timeout, fn() => Shell.run(task.command))
+    catch Timeout => fail TookTooLong { limit = task.timeout }
+  if out.code ~= 0 then fail CommandFailed { code = out.code, text = out.text } end
+  return out.text
+end
+
+fn again(task: Task, attempt: number, reason: string): string
+    ! CommandFailed | SpawnFailed | TookTooLong uses Shell & Log
+  Log.line("  " .. task.name .. ": " .. reason .. ", trying again")
+  sleep(20 * 2 ^ attempt)
+  return attempts(task, attempt + 1)
+end
+
+fn attempts(task: Task, attempt: number): string ! CommandFailed | SpawnFailed | TookTooLong uses Shell & Log
+  if attempt >= task.retries then return runOnce(task) end
+  return runOnce(task) catch {
+    CommandFailed e => again(task, attempt, "exit code " .. e.code),
+    TookTooLong => again(task, attempt, "too slow"),
+  }
+end
+
+fn lastLine(text: string): string
+  return text:match("([^\n]*)%s*$") or ""
+end
+
+fn runTask(task: Task, blockedBy: string?): Result uses Cache & Clock & Files & Log & Shell
+  local started = Clock.now()
+  fn result(status: string, detail: string): Result uses Clock
+    return { task = task.name, status = status, ms = Clock.now() - started, detail = detail }
+  end
+
+  if blockedBy then return result("skipped", "needs " .. blockedBy) end
+  local print = fingerprint(task)
+  if Cache.get(task.name) == print then return result("cached", "") end
+
+  fn run(): Result ! CommandFailed | SpawnFailed | TookTooLong uses Cache & Clock & Log & Shell
+    local text = attempts(task, 0)
+    Cache.put(task.name, print)
+    return result("ok", lastLine(text))
+  end
+  return run() catch {
+    CommandFailed e => result("failed", "exit code " .. e.code .. ": " .. lastLine(e.text)),
+    TookTooLong e => result("failed", "stopped after " .. e.limit .. " ms"),
+    SpawnFailed e => result("failed", e.reason),
+  }
+end
+
+-- `report` hears about each task as it finishes. Its own errors and services
+-- become part of what `runAll` can do.
+export fn runAll<!e, uses r>(waves: Task[][], limit: number, report: fn(Result) ! e uses r): Result[] ! e
+    uses Cache & Clock & Files & Log & Shell & r
+  local done: {[string]: Result} = {}
+  local results: Result[] = {}
+
+  fn blocker(task: Task): string?
+    return find(task.needs, fn(need)
+      local r = done[need]
+      return r ~= nil and (r.status == "failed" or r.status == "skipped")
+    end)
+  end
+
+  for _, wave in ipairs(waves) do
+    forEach(wave, fn(task)
+      local r = runTask(task, blocker(task))
+      done[task.name] = r
+      table.insert(results, r)
+      report(r)
+    end, limit)
+  end
+  return results
+end
+
+export fn failures(results: Result[]): number
+  return fold(results, 0, fn(n, r) => r.status == "failed" and n + 1 or n)
+end

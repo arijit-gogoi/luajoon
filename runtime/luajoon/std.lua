@@ -7,6 +7,14 @@ local gen, run = Effect.gen, Effect.run
 
 local std = {}
 
+-- The arguments after the script's name. `arg` also has the interpreter and the
+-- script, at 0 and below.
+function std.args()
+  local out = {}
+  for i, a in ipairs(rawget(_G, "arg") or {}) do out[i] = a end
+  return out
+end
+
 function std.sleep(ms) run(Effect.sleep(ms)) end
 
 function std.async(start)

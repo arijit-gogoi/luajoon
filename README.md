@@ -34,6 +34,20 @@ Install the [luv](https://github.com/luvit/luv) module for real timers, files an
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
 
+## A bigger example
+
+[examples/tasks](examples/tasks) is a small task runner, like `make`. It runs
+commands in parallel with timeouts, retries and a cache, and needs luv.
+
+```sh
+luajoon build examples/tasks/main.joon -o build
+cd examples/tasks
+LUA_PATH="../../build/?.lua;../../build/?/init.lua" luajit ../../build/main.lua demo/demo.tasks
+```
+
+Its `test.joon` runs the same code without running any command, by providing
+fakes for the shell, the files and the clock.
+
 ## Read more
 
 - [docs/SPEC.md](docs/SPEC.md): the language and the build order

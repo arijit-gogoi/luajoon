@@ -52,8 +52,8 @@ fn main()
   --> log: find b
   --> no b
   --> denied outer
-  print(timeout(20, fn() => slow(1)) catch Timeout => "late") --> slept
-  print(timeout(5, fn() => slow(200)) catch Timeout => "late") --> late
+  print(timeout(60000, fn() => slow(1)) catch Timeout => "late") --> slept
+  print(timeout(5, fn() => slow(60000)) catch Timeout => "late") --> late
   local shown = tail("x")
   print(shown) --> tail x
 

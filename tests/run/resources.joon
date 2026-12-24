@@ -29,7 +29,7 @@ fn main()
     --> close a
     --> using a
     print(withConn("bad", fn(c) => c.name) catch Broken e => "broken " .. e.name) --> broken bad
-    local late = timeout(5, fn() => withConn("slow", fn(c) => after(500, c.name))) catch {
+    local late = timeout(5, fn() => withConn("slow", fn(c) => after(60000, c.name))) catch {
       Timeout => "late",
       Broken => "broken",
     }

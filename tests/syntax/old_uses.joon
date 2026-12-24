@@ -1,0 +1,2 @@
+fn f(): number uses Db --! write `requires` instead of `uses`
+end

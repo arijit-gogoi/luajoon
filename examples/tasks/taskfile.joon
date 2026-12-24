@@ -22,7 +22,7 @@ record Task {
 
 local defaultTimeout = 10000
 
-fn count(line: number, setting: string, text: string): number ! SyntaxError
+fn count(line: number, setting: string, text: string): number fails SyntaxError
   local n = tonumber(text)
   if n == nil or n < 0 or n % 1 ~= 0 then
     fail SyntaxError { line = line, message = "`" .. setting .. "` needs a whole number, not `" .. text .. "`" }
@@ -30,7 +30,7 @@ fn count(line: number, setting: string, text: string): number ! SyntaxError
   return n
 end
 
-fn apply(task: Task, line: number, setting: string, value: string) ! SyntaxError
+fn apply(task: Task, line: number, setting: string, value: string) fails SyntaxError
   if setting == "run" then
     task.command = value
   elseif setting == "needs" then
@@ -46,7 +46,7 @@ fn apply(task: Task, line: number, setting: string, value: string) ! SyntaxError
   end
 end
 
-export fn parse(text: string): Task[] ! SyntaxError
+export fn parse(text: string): Task[] fails SyntaxError
   local tasks: Task[] = {}
   local current: Task? = nil
   for number, line in ipairs(lines(text)) do

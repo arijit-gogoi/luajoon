@@ -25,7 +25,7 @@ export fn codeFor(url: string): string
   return code
 end
 
-fn create(req: Request): Response ! BadRequest | Taken uses Links
+fn create(req: Request): Response fails BadRequest | Taken requires Links
   local value = decode(req.body) catch JsonError e => fail BadRequest { message = e.message }
   local body = asMap(value) or fail BadRequest { message = "expected an object" }
   local url = asString(body.url) or fail BadRequest { message = "`url` must be a text" }
@@ -46,7 +46,7 @@ fn create(req: Request): Response ! BadRequest | Taken uses Links
   return json(201, link)
 end
 
-fn follow(code: string): Response ! NotFound uses Links
+fn follow(code: string): Response fails NotFound requires Links
   local link = Links.find(code) or fail NotFound { what = "link `" .. code .. "`" }
   Links.visit(code)
   return Response { status = 302, headers = { Location = link.url }, body = "" }
@@ -54,7 +54,7 @@ end
 
 -- Asks every address at the same time, and gives each one second. On a public
 -- server this would let strangers probe your network, so keep it private.
-fn check(): Response uses Links & Web
+fn check(): Response requires Links & Web
   local results = forEach(Links.all(), fn(link)
     local up = timeout(1000, fn() => Web.reachable(link.url)) catch Timeout => false
     return Status { code = link.code, status = up and "up" or "down" }
@@ -62,7 +62,7 @@ fn check(): Response uses Links & Web
   return json(200, results)
 end
 
-fn route(req: Request): Response ! BadRequest | NotFound | Taken uses Links & Web
+fn route(req: Request): Response fails BadRequest | NotFound | Taken requires Links & Web
   local at = req.method .. " " .. req.path
   if at == "GET /" then return text(200, "POST /links with a url, then GET /its-code\n") end
   if at == "GET /links" then return json(200, Links.all()) end
@@ -73,7 +73,7 @@ fn route(req: Request): Response ! BadRequest | NotFound | Taken uses Links & We
 end
 
 -- Every error has an answer. Leaving one out doesn't compile.
-export fn handle(req: Request): Response uses Links & Web
+export fn handle(req: Request): Response requires Links & Web
   return route(req) catch {
     BadRequest e => json(400, Problem { error = e.message }),
     NotFound e => json(404, Problem { error = "there is no " .. e.what }),

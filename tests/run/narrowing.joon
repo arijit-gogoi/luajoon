@@ -40,7 +40,7 @@ fn climb(u: User): string
   return top.name
 end
 
-fn required(u: User?): string ! Missing
+fn required(u: User?): string fails Missing
   local v = u or fail Missing {}
   return v.name .. u.name
 end

@@ -55,7 +55,7 @@ The spec leaves these open. Each can still change.
 
 ## Errors that aren't known by name
 
-- `catch _ err` also works where the errors include a parameter such as `!e`,
+- `catch _ err` also works where the errors include a parameter such as `fails e`,
   which the spec rejects (effect rule 7). `err` then has the type `e`, or
   `Busy | e` with other errors. It can be passed on or given to `fail`, but has
   no fields.
@@ -79,8 +79,8 @@ The spec leaves these open. Each can still change.
 A layer is a recipe for building services. The spec doesn't have them.
 
 ```
-local database = layer Db => openDb()          -- layer Db ! Refused uses Config
-local storage: layer Db ! Refused = layer { database, config }
+local database = layer Db => openDb()          -- layer Db fails Refused requires Config
+local storage: layer Db fails Refused = layer { database, config }
 
 provide database, config, Clock = fakeClock in
   ...

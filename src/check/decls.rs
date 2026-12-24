@@ -287,7 +287,7 @@ impl Checker<'_> {
                 let msg = if self.resolving.contains(&name.s) {
                     format!("the type `{}` refers to itself; use a `record` for that", name.s)
                 } else if name.s == "Fiber" {
-                    "`Fiber` can only follow `uses`".to_string()
+                    "`Fiber` can only follow `requires`".to_string()
                 } else {
                     format!("there is no type `{}`", name.s)
                 };
@@ -310,7 +310,10 @@ impl Checker<'_> {
                 if g.kind == GenericKind::Errors {
                     eff.err_vars.insert(g.id);
                 } else {
-                    self.error(name.span, format!("`{0}` isn't an error; declare the parameter as `!{0}`", name.s));
+                    self.error(
+                        name.span,
+                        format!("`{0}` isn't an error; declare the parameter as `fails {0}`", name.s),
+                    );
                 }
                 continue;
             }
@@ -335,7 +338,7 @@ impl Checker<'_> {
                 } else {
                     self.error(
                         name.span,
-                        format!("`{0}` isn't a service; declare the parameter as `uses {0}`", name.s),
+                        format!("`{0}` isn't a service; declare the parameter as `requires {0}`", name.s),
                     );
                 }
                 continue;

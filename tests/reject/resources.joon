@@ -2,23 +2,23 @@ import { all, forEach, scoped, start, acquireRelease, Scope } from "luajoon.std"
 error Bad {}
 service Db find: fn(id: string): string end
 
-fn open(): number uses Scope
+fn open(): number requires Scope
   return acquireRelease(fn() => 1, fn(n) end)
 end
 
-fn leaks(): number uses Fiber
+fn leaks(): number requires Fiber
   return open() --! `leaks` needs the service `Scope`
 end
 
-fn failingRelease(): number uses Scope
+fn failingRelease(): number requires Scope
   return acquireRelease(fn() => 1, fn(n) fail Bad {} end) --! this function can fail with `Bad`
 end
 
-fn needs(): string[] uses Fiber
+fn needs(): string[] requires Fiber
   return all({ fn() => Db.find("a"), fn() => fail Bad {} }) --! needs the service `Db` --! can fail with `Bad`
 end
 
-fn mixed() uses Fiber
+fn mixed() requires Fiber
   all({ fn() => 1, fn() => "x" }) --! expected `number`, found `string`
 end
 
@@ -28,20 +28,20 @@ fn fake()
   end
 end
 
-fn kept(): string uses Fiber
+fn kept(): string requires Fiber
   return scoped(fn() --! `kept` needs the service `Db`
     open()
     return Db.find("a")
   end)
 end
 
-fn unscoped() uses Fiber
+fn unscoped() requires Fiber
   local wait = start(fn() => 1) --! `unscoped` needs the service `Scope`
 end
 
-fn waits() uses Fiber
+fn waits() requires Fiber
   scoped(fn() --! `waits` can fail with `Bad`
-    local wait = start(fn(): number ! Bad fail Bad {} end)
+    local wait = start(fn(): number fails Bad fail Bad {} end)
     wait()
   end)
 end

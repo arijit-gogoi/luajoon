@@ -6,7 +6,7 @@ service Log
   write: fn(text: string)
 end
 service Db
-  find: fn(id: string): string ! NotFound uses Log
+  find: fn(id: string): string fails NotFound requires Log
 end
 
 local printer: Log = { write = fn(text) print("log: " .. text) end }
@@ -20,7 +20,7 @@ local db: Db = {
   end,
 }
 
-fn each<T, !e, uses r>(xs: T[], f: fn(T) ! e uses r) ! e uses r
+fn each<T, fails e, requires r>(xs: T[], f: fn(T) fails e requires r) fails e requires r
   for _, x in ipairs(xs) do f(x) end
 end
 
@@ -59,7 +59,7 @@ fn main()
 
 end
 
-fn tail(x: string): string uses Fiber
+fn tail(x: string): string requires Fiber
   provide Log = printer in
     if x == "x" then return "tail " .. x end
     return "other"

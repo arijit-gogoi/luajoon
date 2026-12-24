@@ -1,6 +1,7 @@
 # LuaJoon language spec, first version (draft)
 
 2026-12-24. Copied from the [LuaJoon spec doc](https://claude.ai/artifact/2jFVm1vQtm2sYZF9kGWquy).
+Since then, signatures changed from `!` and `uses` to `fails` and `requires`.
 Where the compiler had to decide something the spec leaves open, see [DECISIONS.md](DECISIONS.md).
 
 ## Scope and decisions
@@ -19,7 +20,7 @@ LuaJoon is a typed Lua dialect. Its compiler infers which errors a function can 
 
 - Functions, locals, `if`, loops, tables, modules and `import`
 - Records, arrays, maps, generics, optional types and tagged errors
-- `fail`, `catch`, `service`, `provide`, and effect signatures with `!` and `uses`
+- `fail`, `catch`, `service`, `provide`, and effect signatures with `fails` and `requires`
 - Callbacks that carry their effects through generic functions
 - Declarations for existing Lua code
 - A command-line compiler with `check` and `build`
@@ -42,11 +43,11 @@ error NotFound { id: string }
 record User { id: string, name: string }
 service Db find: fn(id: string): User? end
 
-export fn getUser(id: string): User ! NotFound uses Db
+export fn getUser(id: string): User fails NotFound requires Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
-export fn map<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r): U[] ! e uses r
+export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
   local out: U[] = {}
   for i, x in ipairs(xs) do out[i] = f(x) end
   return out
@@ -79,7 +80,7 @@ import { getUser, map, User, NotFound, Db } from "users"
 local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
-fn nameOf(id: string): string uses Db
+fn nameOf(id: string): string requires Db
   local user = getUser(id) catch NotFound => guest
   return user.name
 end
@@ -127,9 +128,9 @@ decl      = [ "export" ] ( function | record | error | service | alias | const )
 
 function  = "fn" Name [ generics ] "(" [ params ] ")" [ signature ] block "end"
 generics  = "<" generic { "," generic } ">"
-generic   = Name | "!" Name | "uses" Name
+generic   = Name | "fails" Name | "requires" Name
 params    = Name ":" type { "," Name ":" type }
-signature = [ ":" type ] [ "!" Name { "|" Name } ] [ "uses" Name { "&" Name } ]
+signature = [ ":" type ] [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
 
 record    = "record" Name [ generics ] "{" fields "}"
 error     = "error" Name "{" [ fields ] "}"
@@ -165,7 +166,7 @@ tparams   = [ Name ":" ] type { "," [ Name ":" ] type }
 **Rules the grammar can't show**
 
 - `catch` binds more loosely than every operator and groups to the left. A handler that itself needs `catch` must use parentheses.
-- Services are joined with `&`. A comma would be ambiguous inside a parameter list, as in `f: fn() uses A, B: string`.
+- Services are joined with `&`. A comma would be ambiguous inside a parameter list, as in `f: fn() requires A, B: string`.
 - The `(` of a call must be on the same line as the function, which removes Lua's old ambiguity between two statements.
 - `f{...}` only constructs records and errors, and `f"..."` isn't supported.
 - `error`, `record`, `service`, `type`, `import`, `from` and `as` are keywords only where a declaration, import or cast can start, so `error("x")` and `type(x)` still work.
@@ -185,7 +186,7 @@ Checking is local and predictable: parameters are annotated, expected types flow
 
 ## Effects
 
-Every function type carries two sets: the errors it can fail with (`!`) and the services it needs (`uses`).
+Every function type carries two sets: the errors it can fail with (`fails`) and the services it needs (`requires`).
 
 | Expression | Errors | Services |
 |---|---|---|
@@ -200,14 +201,14 @@ Every function type carries two sets: the errors it can fail with (`!`) and the 
 
 `Fiber` means “this function must run inside a LuaJoon fiber”. It exists because empty error and service sets don’t prove that a function is safe as a C callback. A `table.sort` comparator that catches all of its own errors still crashes on both targets, because `catch` itself suspends.
 
-- `Fiber` is implied by any other error or service, so people write it only when nothing else shows, as in `sleep: fn(ms: number) uses Fiber`.
+- `Fiber` is implied by any other error or service, so people write it only when nothing else shows, as in `sleep: fn(ms: number) requires Fiber`.
 - `catch` and `provide` never remove it. Only the program’s entry point does.
 - It can’t be provided by user code.
 
 ### Rules
 
 1. **Assigning functions:** a function with fewer errors and services fits where more are allowed, never the reverse. A function type with nothing written accepts only functions without effects.
-2. **Effect variables:** `!e` and `uses r` stand for a callback’s sets. At each call they take the smallest sets that fit the arguments. Several variables can appear in one signature, as in `! e1 | e2`.
+2. **Effect variables:** `fails e` and `requires r` stand for a callback’s sets. At each call they take the smallest sets that fit the arguments. Several variables can appear in one signature, as in `! e1 | e2`.
 3. **Where variables may appear:** each must appear in the signature of at least one callback parameter, otherwise nothing determines it.
 4. **Recursion:** functions that call each other are inferred together, starting from empty sets and repeating until nothing changes. This ends because a module names a finite number of errors and services.
 5. **Catching with an effect variable:** `catch E` removes `E` by name and leaves the variable alone. The result may list an error that can’t happen, but never misses one that can.
@@ -265,8 +266,8 @@ end
 
 extern module "luajoon.std"
   error Timeout {}
-  sleep: fn(ms: number) uses Fiber
-  timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
+  sleep: fn(ms: number) requires Fiber
+  timeout: fn<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
 end
 ```
 

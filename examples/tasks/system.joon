@@ -10,7 +10,7 @@ record Spawned { output: Output?, problem: string? }
 
 -- Runs a command and collects what it prints. If the caller gives up, for
 -- example because of a timeout, the process is stopped.
-fn run(command: string): Output ! SpawnFailed
+fn run(command: string): Output fails SpawnFailed
   local spawned = async(fn(resume: fn(Spawned)): (fn())?
     local out = new_pipe(false)
     local chunks: string[] = {}
@@ -67,7 +67,7 @@ export fn fileCache(path: string): layer Cache
   return layer Cache => openCache(path)
 end
 
-fn openCache(path: string): Cache uses Fiber
+fn openCache(path: string): Cache requires Fiber
   local known: {[string]: string} = {}
   for _, line in ipairs(lines(readFile(path) catch FsError => "")) do
     local task, print = line:match("^(%S+) (%S+)$")
@@ -86,7 +86,7 @@ end
 
 -- Keeps two runs from working in the same place. Making a directory either
 -- works or fails, so two processes can't both succeed.
-export fn lock(path: string): string ! LockHeld uses Scope
+export fn lock(path: string): string fails LockHeld requires Scope
   return acquireRelease(fn()
     if not fs_mkdir(path, 493) then fail LockHeld { path = path } end
     return path

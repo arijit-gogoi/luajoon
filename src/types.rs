@@ -26,7 +26,7 @@ pub enum Ty {
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
-    /// A union of one or more errors, then of error parameters such as `!e`.
+    /// A union of one or more errors, then of error parameters such as `fails e`.
     Errs(Set, Set),
     /// An implementation of a service.
     Svc(u32),
@@ -79,10 +79,10 @@ impl Ty {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Eff {
     pub errs: Set,
-    /// Error parameters such as `!e`.
+    /// Error parameters such as `fails e`.
     pub err_vars: Set,
     pub svcs: Set,
-    /// Service parameters such as `uses r`.
+    /// Service parameters such as `requires r`.
     pub svc_vars: Set,
     /// Must run inside a fiber. Implied by any error or service.
     pub fiber: bool,
@@ -183,13 +183,13 @@ impl World {
     pub fn show_eff(&self, e: &Eff) -> String {
         let mut out = String::new();
         if !e.errs.is_empty() || !e.err_vars.is_empty() {
-            let _ = write!(out, " ! {}", self.list(&e.errs, &self.errors, &e.err_vars, " | "));
+            let _ = write!(out, " fails {}", self.list(&e.errs, &self.errors, &e.err_vars, " | "));
         }
         if !e.svcs.is_empty() || !e.svc_vars.is_empty() {
-            let _ = write!(out, " uses {}", self.list(&e.svcs, &self.services, &e.svc_vars, " & "));
+            let _ = write!(out, " requires {}", self.list(&e.svcs, &self.services, &e.svc_vars, " & "));
         }
         if e.fiber && e.errs.is_empty() && e.svcs.is_empty() {
-            out.push_str(if e.svc_vars.is_empty() { " uses Fiber" } else { " & Fiber" });
+            out.push_str(if e.svc_vars.is_empty() { " requires Fiber" } else { " & Fiber" });
         }
         out
     }

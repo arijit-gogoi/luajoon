@@ -10,11 +10,11 @@ service Links
   find: fn(code: string): Link?
   all: fn(): Link[]
   -- Fails if another link has the code.
-  add: fn(link: Link) ! Taken
+  add: fn(link: Link) fails Taken
   visit: fn(code: string)
 end
 
 service Web
   -- Whether something answers at an address.
-  reachable: fn(url: string): boolean uses Fiber
+  reachable: fn(url: string): boolean requires Fiber
 end

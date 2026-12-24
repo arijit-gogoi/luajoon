@@ -40,7 +40,7 @@ fn describe(r: Result): string
 end
 
 -- Plans and runs a task file, and gives one line per task.
-fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string uses Fiber
+fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string requires Fiber
   provide
     Shell = fakeShell(calls),
     Files = { read = fn(path) => files[path] },
@@ -57,7 +57,7 @@ fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): 
   end
 end
 
-fn simple(text: string): string uses Fiber
+fn simple(text: string): string requires Fiber
   return try(text, {}, memoryCache(), {})
 end
 

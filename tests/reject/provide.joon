@@ -10,14 +10,14 @@ fn leave()
   end
 end
 
-fn early(): string uses Fiber
+fn early(): string requires Fiber
   provide Db = db in
     return Db.find("a") or "" --! `return` can't leave this `provide` block
   end
   return "after"
 end
 
-fn values() uses Db
+fn values() requires Db
   local d = Db --! a service isn't a value
   local x = Db.missing("a") --! the service `Db` has no `missing`
   Db:find("a") --! call a service's functions with a dot

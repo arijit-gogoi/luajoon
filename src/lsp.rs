@@ -20,8 +20,9 @@ use crate::project::{analyze, Analysis, STACK};
 use crate::types::{Decl, Generic, Ty, World};
 
 const KEYWORDS: &[&str] = &[
-    "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "false", "fn", "for", "if", "in",
-    "layer", "local", "nil", "not", "or", "provide", "repeat", "return", "then", "true", "until", "while",
+    "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for", "if",
+    "in", "layer", "local", "nil", "not", "or", "provide", "repeat", "requires", "return", "then", "true", "until",
+    "while",
 ];
 
 /// Serve an editor until it says to stop. Returns the exit status.
@@ -401,8 +402,8 @@ fn generics(all: &[Generic]) -> String {
     }
     let show = |g: &Generic| match g.kind {
         Type => g.name.clone(),
-        Errors => format!("!{}", g.name),
-        Services => format!("uses {}", g.name),
+        Errors => format!("fails {}", g.name),
+        Services => format!("requires {}", g.name),
     };
     format!("<{}>", all.iter().map(show).collect::<Vec<_>>().join(", "))
 }

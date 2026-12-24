@@ -4,13 +4,13 @@ service B get: fn(): string end
 service C get: fn(): string end
 record Thing { name: string }
 
-fn makeA(): A uses B
+fn makeA(): A requires B
   return { get = B.get }
 end
-fn makeB(): B uses A
+fn makeB(): B requires A
   return { get = A.get }
 end
-fn makeC(): C ! Bad uses A
+fn makeC(): C fails Bad requires A
   fail Bad {}
 end
 
@@ -19,24 +19,24 @@ local b = layer B => makeB()
 local c = layer C => makeC()
 local plainB = layer B => { get = fn() => "b" }
 
-fn cycle() uses Fiber
+fn cycle() requires Fiber
   provide a, b in end --! these layers need each other
 end
 
-fn twice() uses Fiber
+fn twice() requires Fiber
   provide plainB, B = { get = fn() => "b" } in end --! `B` is provided twice here
 end
 
-fn missing() uses Fiber
+fn missing() requires Fiber
   provide plainB in A.get() end --! `missing` needs the service `A`
   provide c, a, plainB in end --! `missing` can fail with `Bad`
 end
 
-fn bodyKeepsIt(): string uses Fiber
+fn bodyKeepsIt(): string requires Fiber
   provide a, plainB in return C.get() end --! needs the service `C`
 end
 
-fn values(thing: Thing) uses Fiber
+fn values(thing: Thing) requires Fiber
   provide thing in end --! expected a layer, found `Thing`
   provide a, layer { 1 } in end --! expected a layer, found `number`
   local x = layer Thing => thing --! there is no service `Thing`
@@ -45,8 +45,8 @@ end
 
 local wrong = layer A => 1 --! expected `A`, found `number`
 local needs: layer A = layer A => makeA() --! this layer needs `B`, which isn't allowed here
-local fails: layer C uses A = c --! this layer can fail with `Bad`, which isn't allowed here
-local more: layer A & B uses B = a --! expected `layer A & B uses B`, found `layer A uses B`
+local failing: layer C requires A = c --! this layer can fail with `Bad`, which isn't allowed here
+local more: layer A & B requires B = a --! expected `layer A & B requires B`, found `layer A requires B`
 
 export local group = layer { c, a, plainB }
-local shown: number = group --! expected `number`, found `layer A & B & C ! Bad`
+local shown: number = group --! expected `number`, found `layer A & B & C fails Bad`

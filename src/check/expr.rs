@@ -50,7 +50,7 @@ fn unwrap_parens(e: &Expr) -> &Expr {
     }
 }
 
-/// Whether a type mentions the errors of a parameter such as `!e` as values.
+/// Whether a type mentions the errors of a parameter such as `fails e` as values.
 fn takes_errors(t: &Ty) -> bool {
     let mut found = false;
     let mut leaf = |t: &Ty| {
@@ -165,11 +165,11 @@ impl Checker<'_> {
             } else if !e.errs.is_empty() || !e.err_vars.is_empty() {
                 let e = Eff { errs: e.errs.clone(), err_vars: e.err_vars.clone(), ..Eff::default() };
                 let list = self.world.show_eff(&e);
-                format!("this {what} can fail with `{}`, which isn't allowed here", list.trim_start_matches(" ! "))
+                format!("this {what} can fail with `{}`, which isn't allowed here", list.trim_start_matches(" fails "))
             } else {
                 let e = Eff { fiber: false, ..e.clone() };
                 let list = self.world.show_eff(&e);
-                format!("this {what} needs `{}`, which isn't allowed here", list.trim_start_matches(" uses "))
+                format!("this {what} needs `{}`, which isn't allowed here", list.trim_start_matches(" requires "))
             };
             return Diag::new(span, why).note(format!("expected `{w}`, found `{g}`"));
         }

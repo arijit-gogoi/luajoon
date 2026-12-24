@@ -3,7 +3,7 @@ error A { from: string }
 error B {}
 service S get: fn(): string end
 
-fn failA(): string ! A
+fn failA(): string fails A
   fail A { from = "failA" }
 end
 
@@ -34,7 +34,7 @@ fn main()
   print(pick(1) catch _ => "any") --> any
 end
 
-fn inner(): string ! A
+fn inner(): string fails A
   provide S = { get = fn() => "inner service" } in
     fail A { from = S.get() }
   end
@@ -45,7 +45,7 @@ fn throughPcall()
   return "swallowed"
 end
 
-fn nest(n: number): string ! A | B
+fn nest(n: number): string fails A | B
   if n == 0 then return failA() end
   return nest(n - 1) catch B => "never"
 end

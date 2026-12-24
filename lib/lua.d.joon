@@ -10,7 +10,7 @@ extern module "_G"
   error: fn(message: unknown, level: number?): never
   assert: fn<T>(value: T?, message: string?): T
   -- Catches defects only. A `fail` inside passes through it.
-  pcall: fn<T, !e, uses r>(f: fn(): T ! e uses r): (boolean, unknown) ! e uses r
+  pcall: fn<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
 end
 
 extern module "string"

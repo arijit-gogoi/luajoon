@@ -2,15 +2,15 @@
 error E1 { n: number }
 error E2 {}
 record Node<T> { value: T, next: Node<T>? }
-record Handler { run: fn(x: number): number ! E1 uses Fiber }
-fn compose<A, B, C, !e1, !e2, uses r1, uses r2>(f: fn(A): B ! e1 uses r1, g: fn(B): C ! e2 uses r2): fn(A): C ! e1 | e2 uses r1 & r2
+record Handler { run: fn(x: number): number fails E1 requires Fiber }
+fn compose<A, B, C, fails e1, fails e2, requires r1, requires r2>(f: fn(A): B fails e1 requires r1, g: fn(B): C fails e2 requires r2): fn(A): C fails e1 | e2 requires r1 & r2
   return fn(a) => g(f(a))
 end
-fn half(n: number): number ! E1
+fn half(n: number): number fails E1
   if n % 2 == 1 then fail E1 { n = n } end
   return n / 2
 end
-fn small(n: number): string ! E2
+fn small(n: number): string fails E2
   if n > 10 then fail E2 {} end
   return "small"
 end
@@ -25,7 +25,7 @@ fn len<T>(n: Node<T>?): number
 end
 local h: Handler = { run = half }
 local ops: {[string]: fn(number): number} = { double = fn(x) => x * 2 }
-fn thunk<T, !e, uses r>(f: fn(): T ! e uses r): fn(): T ! e uses r
+fn thunk<T, fails e, requires r>(f: fn(): T fails e requires r): fn(): T fails e requires r
   return fn() => f()
 end
 fn try(n: number)

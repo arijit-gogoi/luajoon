@@ -8,12 +8,12 @@ type LoadError = NotFound | BadAge
 export local kinds = { "cat", "dog" }
 
 -- Turns a Lua-style `nil, message` into a typed error.
-export fn age(text: string): number ! BadAge
+export fn age(text: string): number fails BadAge
   local n, reason = parse(text)
   return n or fail BadAge { reason = reason or "unknown" }
 end
 
-export fn load(name: string, years: string): Pet ! LoadError
+export fn load(name: string, years: string): Pet fails LoadError
   if name == "" then fail NotFound { name = name } end
   return { name = name, age = age(years) }
 end

@@ -6,18 +6,18 @@ service Db
 end
 local guest = User { id = "0", name = "guest" }
 
-fn getUser(id: string): User ! NotFound uses Db
+fn getUser(id: string): User fails NotFound requires Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
-fn map<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r): U[] ! e uses r
+fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
   local out: U[] = {}
   for i, x in ipairs(xs) do out[i] = f(x) end
   return out
 end
 
 -- A missing catch names the call that can fail.
-fn nameOf(id: string): string uses Db
+fn nameOf(id: string): string requires Db
   local user = getUser(id) --! `nameOf` can fail with `NotFound`, but its signature doesn't say so
   return user.name
 end
@@ -44,7 +44,7 @@ fn callsOdd(): nil
 end
 
 -- A comparator that catches everything still can't run inside table.sort.
-fn sorted(ids: string[]) uses Db
+fn sorted(ids: string[]) requires Db
   table.sort(ids, fn(a, b) --! this function needs `Db`, which isn't allowed here
     local x = Db.find(a) == nil
     return x
@@ -62,26 +62,26 @@ fn useless(): nil
   local x = 1 catch NotFound => 2 --! `NotFound` can't happen here --! must run inside a fiber
 end
 
-fn catchUnknown<!e>(f: fn() ! e): nil uses Fiber
+fn catchUnknown<fails e>(f: fn() fails e): nil requires Fiber
   f() catch _ err => fail err --! can fail with the errors in `e`
   f() catch _ err => print(err.id) --! which errors `e` stands for isn't known here
 end
 
 -- An error parameter as a type: `accept` must take everything `f` can fail with.
-fn unless<!e>(accept: fn(e): boolean, f: fn() ! e) ! e uses Fiber
+fn unless<fails e>(accept: fn(e): boolean, f: fn() fails e) fails e requires Fiber
   f() catch _ err => (accept(err) and nil or fail err)
 end
 fn onlyTimeout(e: Timeout): boolean return true end
-fn mismatched(): nil ! NotFound | Timeout
+fn mismatched(): nil fails NotFound | Timeout
   unless(onlyTimeout, fn() fail NotFound { id = "" } end) --! expected `fn(NotFound): boolean`, found `fn(Timeout): boolean`
 end
 
 -- Catching by name leaves the variable alone, so its errors are still listed.
-fn leaves<!e>(f: fn() ! e): nil uses Fiber
+fn leaves<fails e>(f: fn() fails e): nil requires Fiber
   f() catch NotFound => nil --! can fail with the errors in `e`
 end
 
-fn undetermined<!e>(x: number) end --! nothing determines `e`
+fn undetermined<fails e>(x: number) end --! nothing determines `e`
 
 export fn exported()
   getUser("a") --! `exported` can fail with `NotFound` --! `exported` needs the service `Db`

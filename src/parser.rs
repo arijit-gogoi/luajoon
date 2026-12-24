@@ -318,9 +318,10 @@ impl Parser {
             return Ok(out);
         }
         loop {
-            let kind = if self.eat_op("!") {
+            self.old_words()?;
+            let kind = if self.eat_kw("fails") {
                 GenericKind::Errors
-            } else if self.eat_kw("uses") {
+            } else if self.eat_kw("requires") {
                 GenericKind::Services
             } else {
                 GenericKind::Type
@@ -488,13 +489,26 @@ impl Parser {
     /// The part of a signature after the result type.
     fn effects(&mut self, ret: Option<Type>) -> Res<Sig> {
         let mut sig = Sig { ret, ..Sig::default() };
-        if self.eat_op("!") {
+        self.old_words()?;
+        if self.eat_kw("fails") {
             sig.errors = Some(self.names("|", "an error")?);
         }
-        if self.eat_kw("uses") {
+        self.old_words()?;
+        if self.eat_kw("requires") {
             sig.services = Some(self.names("&", "a service")?);
         }
         Ok(sig)
+    }
+
+    /// Point out what signatures looked like before.
+    fn old_words(&self) -> Res<()> {
+        if self.is_op("!") {
+            return Err(Diag::new(self.span(), "write `fails` instead of `!`"));
+        }
+        if self.is_word("uses") && matches!(self.ahead(1), Tok::Name(_)) {
+            return Err(Diag::new(self.span(), "write `requires` instead of `uses`"));
+        }
+        Ok(())
     }
 
     fn names(&mut self, sep: &str, what: &str) -> Res<Vec<Name>> {

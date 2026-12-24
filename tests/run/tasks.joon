@@ -4,7 +4,7 @@ error Busy { try: number }
 error Broken {}
 service Log line: fn(text: string) end
 
-fn failing(times: number): fn(): string ! Busy uses Log
+fn failing(times: number): fn(): string fails Busy requires Log
   local tries = 0
   return fn()
     tries = tries + 1
@@ -15,8 +15,8 @@ fn failing(times: number): fn(): string ! Busy uses Log
 end
 
 -- A retry written in LuaJoon: `e` stands for whatever `body` can fail with.
-fn retryIf<T, !e, uses r>(times: number, again: fn(e): boolean, body: fn(): T ! e uses r): T ! e uses r & Fiber
-  fn failed(err: e): T ! e uses r & Fiber
+fn retryIf<T, fails e, requires r>(times: number, again: fn(e): boolean, body: fn(): T fails e requires r): T fails e requires r & Fiber
+  fn failed(err: e): T fails e requires r & Fiber
     if times > 0 and again(err) then return retryIf(times - 1, again, body) end
     fail err
   end
@@ -24,19 +24,19 @@ fn retryIf<T, !e, uses r>(times: number, again: fn(e): boolean, body: fn(): T ! 
 end
 
 -- `catch` by name first, then the rest.
-fn quietly<!e>(body: fn() ! Busy | e): string uses Fiber
+fn quietly<fails e>(body: fn() fails Busy | e): string requires Fiber
   body() catch { Busy b => print("busy " .. b.try), _ => print("other") }
   return "ok"
 end
 
-fn job(name: string, ms: number): string uses Log
+fn job(name: string, ms: number): string requires Log
   Log.line("start " .. name)
   sleep(ms)
   Log.line("end " .. name)
   return name
 end
 
-fn together(): string uses Log
+fn together(): string requires Log
   return scoped(fn()
     local a = start(fn() => job("a", 8))
     local b = start(fn() => job("b", 2))
@@ -47,9 +47,9 @@ fn together(): string uses Log
   end)
 end
 
-fn failsLater(): string ! Broken uses Fiber
+fn failsLater(): string fails Broken requires Fiber
   return scoped(fn()
-    local wait = start(fn(): string ! Broken
+    local wait = start(fn(): string fails Broken
       sleep(1)
       fail Broken {}
     end)

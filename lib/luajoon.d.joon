@@ -4,46 +4,46 @@ extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   args: fn(): string[]
   error Timeout {}
-  sleep: fn(ms: number) uses Fiber
+  sleep: fn(ms: number) requires Fiber
   -- Waits for a callback. `start` begins the work and may return a function that
   -- cancels it. Only the first call of `resume` counts.
-  async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T uses Fiber
-  timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
+  async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T requires Fiber
+  timeout: fn<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
 
   -- Runs `body` again when it fails, at most `times` more, and then fails with
   -- its last error. `delay` gives the milliseconds to wait before each retry,
   -- counting from 1.
-  retry: fn<T, !e, uses r>(times: number, body: fn(): T ! e uses r, delay: (fn(attempt: number): number)?): T
-    ! e uses r & Fiber
+  retry: fn<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: number): number)?): T
+    fails e requires r & Fiber
 
   -- Runs `body` next to the caller, from when the caller first waits. The result
   -- is a function that waits for it and gives its value, or fails with its error.
   -- The end of the scope stops a task that is still running.
-  start: fn<T, !e, uses r>(body: fn(): T ! e uses r): (fn(): T ! e uses Fiber) uses r & Scope
+  start: fn<T, fails e, requires r>(body: fn(): T fails e requires r): (fn(): T fails e requires Fiber) requires r & Scope
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  all: fn<T, !e, uses r>(tasks: (fn(): T ! e uses r)[], limit: number?): T[] ! e uses r & Fiber
-  forEach: fn<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r, limit: number?): U[] ! e uses r & Fiber
+  all: fn<T, fails e, requires r>(tasks: (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+  forEach: fn<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.
   service Scope opaque: never end
   -- Releases what `body` acquired when it ends, last first, whatever happens.
-  scoped: fn<T, !e, uses r>(body: fn(): T ! e uses r & Scope): T ! e uses r & Fiber
+  scoped: fn<T, fails e, requires r>(body: fn(): T fails e requires r & Scope): T fails e requires r & Fiber
   -- `acquire` can't be interrupted, and `release` always runs once it succeeds.
-  acquireRelease: fn<T, !e, uses r, uses s>(
-    acquire: fn(): T ! e uses r,
-    release: fn(T) uses s
-  ): T ! e uses r & s & Scope
+  acquireRelease: fn<T, fails e, requires r, requires s>(
+    acquire: fn(): T fails e requires r,
+    release: fn(T) requires s
+  ): T fails e requires r & s & Scope
 end
 
 extern module "luajoon.fs"
   error FsError { path: string, message: string }
-  readFile: fn(path: string): string ! FsError
+  readFile: fn(path: string): string fails FsError
   -- Creates the file, or replaces what it holds.
-  writeFile: fn(path: string, text: string) ! FsError
-  appendFile: fn(path: string, text: string) ! FsError
+  writeFile: fn(path: string, text: string) fails FsError
+  appendFile: fn(path: string, text: string) fails FsError
 end
 
 extern module "luajoon.json"
@@ -52,7 +52,7 @@ extern module "luajoon.json"
   -- function, is a defect.
   encode: fn(value: unknown): string
   -- `null` in an object is the same as leaving the name out.
-  decode: fn(text: string): unknown ! JsonError
+  decode: fn(text: string): unknown fails JsonError
   -- These check what a decoded value is, and give nil if it is something else.
   asString: fn(value: unknown): string?
   asNumber: fn(value: unknown): number?
@@ -75,11 +75,11 @@ extern module "luajoon.openresty"
   }
   record Response { status: number, headers: {[string]: string}, body: string }
   -- Answers the current request with what `handler` gives.
-  serve: fn<!e, uses r>(handler: fn(Request): Response ! e uses r) ! e uses r & Fiber
+  serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   text: fn(status: number, body: string): Response
   -- `value` is written as JSON.
   json: fn(status: number, value: unknown): Response
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
   -- lets other tasks of the same request go on meanwhile.
-  blocking: fn<T>(body: fn(): T): T uses Fiber
+  blocking: fn<T>(body: fn(): T): T requires Fiber
 end

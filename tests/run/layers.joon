@@ -6,9 +6,9 @@ error Refused { url: string }
 service Log line: fn(text: string) end
 service Config get: fn(key: string): string? end
 service Db find: fn(id: string): string end
-service Mail send: fn(to: string) uses Log end
+service Mail send: fn(to: string) requires Log end
 
-fn openDb(): Db ! Refused uses Config & Log & Scope
+fn openDb(): Db fails Refused requires Config & Log & Scope
   local url = Config.get("db") or "none"
   return acquireRelease(fn()
     if url == "bad" then fail Refused { url = url } end
@@ -27,15 +27,15 @@ fn config(db: string): layer Config
   return layer Config => { get = fn(key) => key == "db" and db or nil }
 end
 
-local mail: layer Mail uses Db & Log = layer Mail => connect()
+local mail: layer Mail requires Db & Log = layer Mail => connect()
 
-fn connect(): Mail uses Db & Log
+fn connect(): Mail requires Db & Log
   Log.line("mail as " .. Db.find("robot"))
   return { send = fn(to) Log.line("mail to " .. to) end }
 end
 
 -- Listed in any order: each is built after what it needs.
-fn app(db: string): string ! Refused uses Fiber
+fn app(db: string): string fails Refused requires Fiber
   provide mail, database, config(db), console in
     Mail.send(Db.find("ari"))
     return "done"
@@ -43,7 +43,7 @@ fn app(db: string): string ! Refused uses Fiber
 end
 
 -- `storage` keeps its Config to itself.
-local storage: layer Db ! Refused uses Log = layer { database, config("hidden") }
+local storage: layer Db fails Refused requires Log = layer { database, config("hidden") }
 
 -- A layer that adds to the service it provides.
 local loud = layer Log => shout(Log.line)
@@ -52,16 +52,16 @@ fn shout(line: fn(string)): Log
   return { line = fn(text) line(text:upper()) end }
 end
 
-fn countingLayer(): layer Config uses Log
+fn countingLayer(): layer Config requires Log
   return layer Config => counted()
 end
 
-fn counted(): Config uses Log
+fn counted(): Config requires Log
   Log.line("built")
   return { get = fn(key) => key }
 end
 
-fn using<T, !e, uses r>(db: layer Db ! e uses r, body: fn(): T uses Db): T ! e uses r & Fiber
+fn using<T, fails e, requires r>(db: layer Db fails e requires r, body: fn(): T requires Db): T fails e requires r & Fiber
   provide db in return body() end
 end
 
@@ -85,8 +85,8 @@ fn main()
 
     -- Used in two places, built once.
     local shared = countingLayer()
-    local first: layer Mail uses Log = layer { layer Mail => viaConfig(), shared }
-    local second: layer Db uses Log = layer { layer Db => { find = fn(id) => id }, shared }
+    local first: layer Mail requires Log = layer { layer Mail => viaConfig(), shared }
+    local second: layer Db requires Log = layer { layer Db => { find = fn(id) => id }, shared }
     provide first, second in print(Db.find("two")) end
     --> built
     --> two
@@ -97,7 +97,7 @@ fn main()
     --> y@hidden
 
     -- Released on failure and on a timeout too.
-    fn slow() ! Refused uses Log
+    fn slow() fails Refused requires Log
       provide storage in sleep(500) end
     end
     timeout(5, slow) catch { Timeout => print("late"), Refused => nil }
@@ -111,13 +111,13 @@ fn main()
   print(#layer) --> 1
 end
 
-fn mixed() ! Refused uses Log
+fn mixed() fails Refused requires Log
   provide Config = { get = fn(key) => "outer" }, storage in
     print(Db.find("x"), Config.get("db"))
   end
 end
 
-fn viaConfig(): Mail uses Config
+fn viaConfig(): Mail requires Config
   local to = Config.get("to") or ""
   return { send = fn(x) Log.line(to) end }
 end

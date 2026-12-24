@@ -126,7 +126,7 @@ pub enum TypeKind {
     /// Several return values, or none for `()`.
     Tuple(Vec<Type>),
     Fn(Box<FnType>),
-    /// `layer Db & Log ! E uses S`. The signature has no result type.
+    /// `layer Db & Log fails E requires S`. The signature has no result type.
     Layer(Vec<Name>, Box<Sig>),
 }
 

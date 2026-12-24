@@ -564,7 +564,9 @@ impl<'a> Checker<'a> {
             let e = &self.world.errors[*id as usize].name;
             let mut d = Diag::new(o.span, format!("{name} can fail with `{e}`, {missing}"));
             if let Some(c) = &o.callee {
-                d = d.note(format!("the call to `{c}` can fail with `{e}`; catch it, or add `! {e}` to the signature"));
+                d = d.note(format!(
+                    "the call to `{c}` can fail with `{e}`; catch it, or add `fails {e}` to the signature"
+                ));
             }
             out.push(d);
         }
@@ -576,7 +578,8 @@ impl<'a> Checker<'a> {
             let s = &self.world.services[*id as usize].name;
             let mut d = Diag::new(o.span, format!("{name} needs the service `{s}`, {missing}"));
             if let Some(c) = &o.callee {
-                d = d.note(format!("the call to `{c}` needs `{s}`; provide it, or add `uses {s}` to the signature"));
+                d = d
+                    .note(format!("the call to `{c}` needs `{s}`; provide it, or add `requires {s}` to the signature"));
             }
             out.push(d);
         }
@@ -586,7 +589,7 @@ impl<'a> Checker<'a> {
         }
         if let (Some(o), false, true) = (&acc.fiber, declared.fiber, out.is_empty()) {
             let d = Diag::new(o.span, format!("{name} must run inside a fiber, {missing}"));
-            out.push(d.note("add `uses Fiber` to the signature"));
+            out.push(d.note("add `requires Fiber` to the signature"));
         }
         out.into_iter().for_each(|d| self.report(d));
     }

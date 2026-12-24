@@ -8,7 +8,7 @@ record Echo {
   method: string, path: string, query: {[string]: string}, header: string?, size: number,
 }
 
-fn handle(req: Request): Response uses Fiber
+fn handle(req: Request): Response requires Fiber
   if req.path == "/hello" then return text(200, "hello") end
   if req.path == "/echo/a b" then
     return json(200, Echo {

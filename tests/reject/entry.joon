@@ -1,7 +1,7 @@
 error Bad {}
 service Db find: fn(id: string): string? end
 
-fn load(): string ! Bad uses Db
+fn load(): string fails Bad requires Db
   return Db.find("x") or fail Bad {}
 end
 

@@ -211,6 +211,58 @@ They are written here because OpenResty has no HTTP client of its own.
 - **Limits:** no HTTP/2, no compression, and answers of any size are read into
   memory. Redis can't push messages, as with `SUBSCRIBE`.
 
+## Logs and traces
+
+`luajoon.log` takes `withSpan`, `annotateCurrentSpan` and the log functions from Effect.
+
+- **Text for agents first.** A trace is a tree of plain lines that is written when its
+  outermost step ends, with `FAILED`, `CRASHED` or `interrupted` on what went wrong. The
+  same lines without times come from `capture`, so a test can compare them.
+- **For dashboards**, `LUAJOON_TRACE=traces.jsonl` appends each trace in the JSON of
+  OpenTelemetry, which its collector reads from files. Nothing is sent over the network.
+  Then `fetch` also sends a `traceparent` header, and `serve` reads it.
+- **The environment decides** how much is written, so a program needn't change. Without a
+  trace, the runtime's own steps cost nothing; those of `serve` and `span` always exist,
+  because errors and log messages name them.
+- **Logging needs no `requires Fiber`.** The fiber is found by its coroutine, so it also
+  works in a callback of `table.sort`. Inside `blocking` there is no fiber, and a message
+  there belongs to no step.
+- An error that nothing catches says which step it was in: `inside: GET /notes/:id > load`.
+- A request is named after its route, and has its path as a field. The names of the
+  runtime's steps never hold values: SQL shows its `?`, Redis only the command, and an
+  address ends before its `?`.
+- Line breaks and control characters in messages and fields are escaped, so that nobody can
+  fake a line.
+- One trace keeps 1000 entries, so that a stream that stays open doesn't fill the memory. It
+  is written only when the stream ends. A program that is killed writes no trace.
+- In nginx, times are exact to 1 ms. Its log level hides messages below `notice`, and then a
+  warning says so once.
+- There are no counters or other metrics yet.
+
+## Settings and secrets
+
+- **`derives Config`** is an ordinary function that records derive, from the library. So
+  there is no new syntax, and a wrong default is an error while compiling.
+- `redisPassword` is `REDIS_PASSWORD` in the environment, and `as` gives another name. An
+  empty text counts as missing.
+- `ConfigError` names all problems at once. It shows a wrong value, but never of a secret.
+- In nginx, `main` reads the settings for each request, so a missing one shows at the first
+  request and not when nginx starts.
+- **`Secret`** can't be joined with text, shown on a page or derive `Json`. `print` and
+  `encode` show `<secret>`.
+- After `reveal`, the text is an ordinary string. Logs, traces and errors that stop the
+  program still replace it, also in the form it has in an address or in quotes. Texts under
+  4 letters aren't replaced, since they are in ordinary words. `print` and answers to
+  requests aren't changed.
+
+## Stability
+
+- A comment, `-- Stability: stable`, `unstable` or `deprecated`, above a module in `lib/`
+  counts for everything in it. One above a single name counts for that.
+- Everything is unstable for now. Ari thinks it is too early to call anything stable.
+- What becomes stable goes in `tests/stable.txt`. A test then fails if a declaration there
+  changes or goes, and says how to add one.
+
 ## Shared dictionaries
 
 - `luajoon.shared` wraps nginx's `lua_shared_dict`. An app can have several, so a
@@ -544,7 +596,8 @@ it returns become members, such as `Signup.fromForm`.
   `Origin`, so forms need no hidden tokens.
 - `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
   threads. A session is a random token, of which the app keeps only a digest.
-- Logging requests and limiting them is nginx's job: `access_log` and `limit_req`.
+- Limiting requests is nginx's job, with `limit_req`, and so is a list of them all, with
+  `access_log`.
 - `fetch` takes a `limit` for the size of an answer. It has none by itself.
 
 ## The command line

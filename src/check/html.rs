@@ -19,6 +19,12 @@ impl Checker<'_> {
         self.html_type() == Ty::Rec(record, Vec::new())
     }
 
+    /// Whether this is `Secret` from `luajoon.config`.
+    pub(super) fn is_secret(&self, record: u32) -> bool {
+        let secret = self.modules.get("luajoon.config").and_then(|m| m.types.get("Secret"));
+        matches!(secret, Some(TypeDef::Record(id)) if *id == record)
+    }
+
     pub(super) fn html(&mut self, parts: &[Part]) -> Ty {
         for part in parts {
             if let Part::Hole(kind, e) = part {
@@ -51,6 +57,7 @@ impl Checker<'_> {
             return;
         }
         let wanted = match kind {
+            _ if matches!(t, Ty::Rec(id, _) if self.is_secret(id)) => "a page can't show a secret",
             Hole::Text => "text, a number, `Html` or a list of these can go here",
             Hole::Switch(_) => "this attribute is there or not, so it needs a boolean",
             Hole::Number => "only a number can go in a style",

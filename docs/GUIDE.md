@@ -14,6 +14,7 @@ luajoon check app.joon          # every error at once; silent when there are non
 luajoon check --json app.joon   # the same as JSON
 luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
+luajoon run --trace app.joon    # also show every step, its time and how it failed
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
 luajoon doc                     # every module that comes with LuaJoon
@@ -28,6 +29,8 @@ luajoon doc fetch               # one name, and the import it needs
 - Don't guess what a module offers: ask `luajoon doc`.
 - Before you change something that other code uses, run `luajoon impact` on it; see
   [below](#changing-a-program).
+- `luajoon doc` says how stable each thing is. Everything is `unstable` for now, so a new
+  version may change it; check your program again after an update.
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 
@@ -399,6 +402,67 @@ end
   coroutine must not be left waiting for one.
 - `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
   to the other files in `build`.
+
+## Settings and secrets
+
+```joon
+import { Config, ConfigError, reveal, Secret } from "luajoon.config"
+
+record Settings derives Config {
+  port: number with { default = 8080 },  -- PORT
+  apiKey: Secret,                        -- API_KEY
+  region as "AWS_REGION": string?,
+}
+
+fn main()
+  -- In a real program, `Settings.fromEnv()`.
+  local settings = Settings.fromMap({ API_KEY = "abc123" }) catch ConfigError e => error(e.message)
+  print(settings.port, settings.apiKey) --> 8080	<secret>
+  print(#reveal(settings.apiKey)) --> 6
+  Settings.fromMap({ PORT = "x" }) catch ConfigError e => print(e.message)
+  --> `PORT` must be a number, but is "x"; `API_KEY` is missing
+end
+```
+
+Read settings at the start of `main`, so that a missing one shows at once. Use `reveal` only
+where the text is needed.
+
+## Logs and traces
+
+```joon
+import { annotate, capture, logInfo, span } from "luajoon.log"
+
+error NotFound { id: number }
+
+fn load(id: number): string fails NotFound requires Fiber
+  return span("load", fn()
+    if id > 1 then fail NotFound { id = id } end
+    annotate({ size = 4 })
+    return "milk"
+  end, { id = id })
+end
+
+fn main()
+  -- `capture` gives the steps as text, for tests.
+  print(capture(fn()
+    logInfo("start", { user = "Ann" })
+    load(1) catch NotFound => ""
+    load(2) catch NotFound => ""
+  end))
+  --> info: start  user=Ann
+  --> load  id=1 size=4
+  --> load  id=2  FAILED NotFound id=2
+end
+```
+
+- When something goes wrong and you don't see why, use `luajoon run --trace app.joon`. It
+  shows every step inside the one that started it, with its time and how it failed.
+- Give a name to each step worth seeing with `span`. Web requests, SQL, `fetch` and Redis
+  are steps already.
+- Any function can log, without a change to its signature. Values belong in the fields, not
+  in the message. `LUAJOON_LOG=debug` also shows `logDebug`.
+- In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
+  `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
 
 ## Tests
 

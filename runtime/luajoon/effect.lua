@@ -304,7 +304,25 @@ end
 -- gen -----------------------------------------------------------------------------
 
 local MARK = {}
-local genCoroutines = setmetatable({}, { __mode = "k" })
+
+---What `gen` runs on. nginx has replaced Lua's own coroutines with some that wait for
+---the network, but those can't run inside `require`, as a module's own code does. It
+---keeps Lua's under other names.
+local coroutines = coroutine
+local plainCoroutines = rawget(coroutine, "_create") and {
+  create = coroutine._create, resume = coroutine._resume, yield = coroutine._yield, status = coroutine._status,
+} or coroutine
+---The fiber that runs each coroutine. The fiber leads back to the coroutine, so both
+---must be weak.
+local genCoroutines = setmetatable({}, { __mode = "kv" })
+
+---The fiber that runs the calling code, or nil outside `Effect.gen`. Unlike
+---`withFiber`, it works where nothing can yield, such as in a callback of `table.sort`.
+---@return Fiber?
+function Effect.currentFiber()
+  local co = coroutine.running()
+  return co and genCoroutines[co] or nil
+end
 
 ---Run an effect inside `Effect.gen` and return its result. If the effect fails
 ---or the fiber is interrupted, this never returns.
@@ -313,7 +331,7 @@ function Effect.run(eff)
   if not (co and genCoroutines[co]) then
     error("run() called outside Effect.gen", 2)
   end
-  return coroutine.yield(MARK, eff)
+  return coroutines.yield(MARK, eff)
 end
 
 local GenFrame = {}
@@ -321,9 +339,9 @@ GenFrame.__index = GenFrame
 
 function GenFrame:onSuccess(value, fiber)
   local co = self.co
-  local ok, a, b = coroutine.resume(co, value)
+  local ok, a, b = coroutines.resume(co, value)
   if not ok then return Exit.die(a, debug.traceback(co, tostring(a))) end
-  if coroutine.status(co) == "dead" then return Exit.succeed(a) end
+  if coroutines.status(co) == "dead" then return Exit.succeed(a) end
   if a ~= MARK then
     return Exit.die("Effect.gen: the coroutine yielded without run(); "
       .. "don't call coroutine.yield directly inside gen", debug.traceback(co))
@@ -334,8 +352,8 @@ end
 
 local Gen = class("Gen")
 function Gen:evaluate(fiber)
-  local co = coroutine.create(self.body)
-  genCoroutines[co] = true
+  local co = coroutines.create(self.body)
+  genCoroutines[co] = fiber
   return GenFrame.onSuccess(setmetatable({ co = co }, GenFrame), Effect.run, fiber)
 end
 
@@ -578,7 +596,11 @@ function Effect.runSyncExit(eff)
   local scheduler = require("luajoon.scheduler.test").new()
   scheduler.maxFlushTasks = math.huge
   local fiber = Fiber.fork(scheduler, eff)
+  -- Nothing in it can wait, so no other fiber runs until it is done.
+  local before = coroutines
+  coroutines = plainCoroutines
   scheduler:flush()
+  coroutines = before
   return fiber.exit or Exit.die("runSync: the effect is waiting for something asynchronous")
 end
 

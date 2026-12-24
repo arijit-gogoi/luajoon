@@ -70,7 +70,7 @@ def main [
     | str replace --all "\r\n" "\n"
     # OpenResty has no threads on Windows.
     | str replace --regex 'thread_pool [^;]*;\n' ""
-    | str replace "error_log stderr;" "error_log logs/error.log;"
+    | str replace "error_log stderr notice;" "error_log logs/error.log notice;"
     | str replace "/etc/ssl/certs/ca-certificates.crt" $"\"($certificates | slashes)\""
     | str replace "127.0.0.1:8080" $"127.0.0.1:($port)"
     | str replace 'init.lua;;";' $"init.lua;($lib)/?.lua;($lib)/?/init.lua;;\";\n  lua_package_cpath \"($lib)/?.dll;;\";\n($temporary)"

@@ -282,7 +282,12 @@ impl Graph {
                 TypeDeclKind::Styles(_) => (Kind::Styles, &[][..]),
                 TypeDeclKind::Database(_) => (Kind::Database, &[][..]),
             };
-            let mut n = node(kind, &d.name.s, d.name.span, short(&shown(d.name.span, &d.name.s), 400));
+            let mut all = short(&shown(d.name.span, &d.name.s), 400);
+            if let (Kind::Record, Some(i)) = (kind, all.find(", fn ").or(all.find(" fn "))) {
+                // Its methods are nodes of their own.
+                all.replace_range(i.., " }");
+            }
+            let mut n = node(kind, &d.name.s, d.name.span, all);
             n.exported = true;
             if let TypeDeclKind::Database(db) = &d.kind {
                 n.shown = format!("database {} from \"{}\"", d.name.s, db.path);
@@ -427,10 +432,15 @@ impl Graph {
             let line = m.source.text.lines().nth(mark.span.line as usize - 1).unwrap_or("");
             self.note(&m.source, &m.facts, scopes, places, &key, mark.span, short(line, 110), false);
         }
-        for (at, (module, place)) in m.facts.rows.iter().chain(&m.facts.views) {
+        for (at, (module, place)) in &m.facts.rows {
             let Some(key) = places.get(&(module.clone(), place.start)) else { continue };
-            let code = m.source.text.get(at.start as usize..at.end as usize).unwrap_or("");
-            self.note(&m.source, &m.facts, scopes, places, key, *at, short(code, 110), false);
+            let sql = m.source.text.get(at.start as usize..at.end as usize).unwrap_or("");
+            self.note(&m.source, &m.facts, scopes, places, key, *at, short(sql, 110), false);
+        }
+        for (at, (module, place)) in &m.facts.views {
+            let Some(key) = places.get(&(module.clone(), place.start)) else { continue };
+            let line = m.source.text.lines().nth(at.line as usize - 1).unwrap_or("");
+            self.note(&m.source, &m.facts, scopes, places, key, *at, short(line, 110), false);
         }
         for q in &m.facts.queries {
             let Some(path) = schema_of(s, &q.database) else { continue };

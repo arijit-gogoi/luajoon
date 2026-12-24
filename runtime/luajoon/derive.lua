@@ -1,6 +1,6 @@
 -- What records get from `derives`. The compiler describes each field as
 -- `{ name, type, nameOutside }`, the last only if it differs. A type is "string",
--- "number", "boolean", "unknown", or a table with `optional`, `list`, `map` or
+-- "number", "boolean", "unknown", "secret", or a table with `optional`, `list`, `map` or
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
 -- the records that have such a text in that field.
@@ -8,6 +8,7 @@
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local json = require("luajoon.json")
+local secret = require("luajoon.secret")
 
 local derive = {}
 
@@ -202,6 +203,10 @@ function derive.union(union, kind) addJson(union, kind) end
 ---Check a value that a program made, without copying it.
 local function check(kind, value, path)
   if kind == "unknown" then return end
+  if kind == "secret" then
+    if not secret.is(value) then mismatch(value, path, "a secret") end
+    return
+  end
   if type(kind) == "string" then
     if type(value) ~= kind then mismatch(value, path, "a " .. kind) end
     return

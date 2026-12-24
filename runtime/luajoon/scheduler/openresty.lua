@@ -5,6 +5,7 @@
 local captureDefect = require("luajoon.base").captureDefect
 local Cause = require("luajoon.cause")
 local Fiber = require("luajoon.fiber")
+local secret = require("luajoon.secret")
 local TestScheduler = require("luajoon.scheduler.test")
 
 ---How long fibers can compute before nginx gets a turn, in milliseconds.
@@ -106,7 +107,7 @@ function OpenRestyScheduler:runMain(eff)
   if fiber.exit and fiber.exit._op == "Success" then return end
   if left and fiber.exit and Cause.hasInterruptsOnly(fiber.exit.cause) then return ngx.exit(499) end
   local problem = fiber.exit and Cause.pretty(fiber.exit.cause) or "main is waiting for something that never happens"
-  ngx.log(ngx.ERR, "luajoon: ", problem)
+  ngx.log(ngx.ERR, "luajoon: ", secret.hide(problem))
   if not ngx.headers_sent then return ngx.exit(500) end
   -- Closes the connection, so that the client can tell that something is missing.
   if self.streaming then return ngx.exit(ngx.ERROR) end

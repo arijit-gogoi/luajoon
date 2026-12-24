@@ -1,6 +1,7 @@
 -- The app's services: links are kept in Redis, and the web is the real one.
 
 import { Link, Links, Taken, Unavailable, Web } from "links"
+import { Config, ConfigError, reveal, Secret } from "luajoon.config"
 import { fetch, HttpError } from "luajoon.http"
 import { asList, asString } from "luajoon.json"
 import { connect, Redis, RedisError } from "luajoon.redis"
@@ -56,12 +57,25 @@ fn reachable(url: string): boolean requires Fiber
   return fetch(url, { method = "HEAD" }).status > 0 catch HttpError => false
 end
 
+-- From REDIS_HOST, REDIS_PORT and REDIS_PASSWORD.
+record Settings derives Config {
+  redisHost: string?,
+  redisPort: number?,
+  redisPassword: Secret?,
+}
+
+fn connectRedis(): Redis requires Fiber
+  local settings = Settings.fromEnv() catch ConfigError e => error(e.message)
+  local password = settings.redisPassword
+  return connect({
+    host = settings.redisHost,
+    port = settings.redisPort,
+    password = password and reveal(password),
+  })
+end
+
 export local services = layer {
-  layer Redis => connect({
-    host = os.getenv("REDIS_HOST"),
-    port = tonumber(os.getenv("REDIS_PORT") or ""),
-    password = os.getenv("REDIS_PASSWORD"),
-  }),
+  layer Redis => connectRedis(),
   layer Links => redisLinks(Redis.call),
   layer Web => { reachable = reachable },
 }

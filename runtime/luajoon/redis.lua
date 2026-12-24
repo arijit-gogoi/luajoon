@@ -2,6 +2,7 @@
 -- takes a connection from nginx's pool and puts it back afterwards.
 
 local NULL = require("luajoon.json").NULL
+local log = require("luajoon.log")
 local socket = require("luajoon.socket")
 
 local check = socket.check
@@ -93,19 +94,28 @@ local function validate(commands)
   end
 end
 
+---What a trace calls these: only the names, since keys and values can be private.
+local function title(commands)
+  local names = {}
+  for i = 1, math.min(#commands, 5) do names[i] = commands[i][1]:upper() end
+  return "Redis " .. table.concat(names, ", ") .. (#commands > 5 and " and " .. #commands - 5 .. " more" or "")
+end
+
 function redis.connect(options)
   options = options or {}
 
   local function pipeline(commands)
     validate(commands)
     if #commands == 0 then return {} end
-    return socket.run(toError, function()
-      local tcp = connect(options)
-      local replies, problem = exchange(tcp, commands)
-      if reusable(commands) then tcp:setkeepalive() else tcp:close() end
-      if problem then socket.stop(problem) end
-      return replies
-    end)
+    return log.step(function() return title(commands) end, function()
+      return socket.run(toError, function()
+        local tcp = connect(options)
+        local replies, problem = exchange(tcp, commands)
+        if reusable(commands) then tcp:setkeepalive() else tcp:close() end
+        if problem then socket.stop(problem) end
+        return replies
+      end)
+    end, "client")
   end
 
   local function call(command)

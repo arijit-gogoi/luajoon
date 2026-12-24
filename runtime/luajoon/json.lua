@@ -2,6 +2,7 @@
 -- that it gives the same results wherever a program runs.
 
 local Effect = require("luajoon.effect")
+local secret = require("luajoon.secret")
 
 local MAX_DEPTH = 200
 
@@ -30,6 +31,7 @@ local encode
 
 local function encodeTable(t, depth)
   if t == NULL then return "null" end
+  if secret.is(t) then return quote(secret.SHOWN) end
   if depth > MAX_DEPTH then error("this is nested too deeply for JSON, or contains itself", 0) end
   local out = {}
   if #t > 0 or next(t) == nil then

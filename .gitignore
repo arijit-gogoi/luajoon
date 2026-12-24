@@ -6,3 +6,9 @@
 /examples/links/logs/
 /examples/links/*_temp/
 *.rock
+/examples/bookmarks/build/
+/examples/bookmarks/data/
+/examples/bookmarks/nginx.pid
+/examples/bookmarks/*.log
+/examples/bookmarks/logs/
+/examples/bookmarks/*_temp/

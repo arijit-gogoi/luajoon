@@ -1,0 +1,17 @@
+-- Passwords and tokens.
+
+import { checkPassword, digest, hashPassword, randomToken } from "luajoon.auth"
+
+fn main()
+  print(digest("abc")) --> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+  local a, b = randomToken(), randomToken()
+  print(#a, a:match("^%x+$") == a, a == b) --> 64	true	false
+
+  local hash = hashPassword("correct horse")
+  print((hash:gsub("%x+$", "KEY"):gsub("%$%x+%$KEY$", "$SALT$KEY"))) --> scrypt$32768$8$3$SALT$KEY
+  print(checkPassword("correct horse", hash), checkPassword("correct horsf", hash)) --> true	false
+  print(hash == hashPassword("correct horse"), checkPassword("x", nil)) --> false	false
+  -- From RFC 7914.
+  local known = "scrypt$1024$8$16$4e61436c$fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
+  print(checkPassword("password", known), checkPassword("Password", known)) --> true	false
+end

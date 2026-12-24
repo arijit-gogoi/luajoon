@@ -403,6 +403,19 @@ it returns become members, such as `Signup.fromForm`.
   the address that changes with the CSS, so browsers can keep the file.
 - `@import` is refused. `style="..."` in HTML isn't checked.
 
+## Web pages and logins
+
+- There is nothing special for middleware. It is a function that takes what comes
+  next, as `loggedIn` in `examples/bookmarks/app.joon` does:
+  `fn loggedIn<fails e, requires r>(req: Request, next: fn(user: User): Response fails e requires r)`.
+- `luajoon.web` has forms, cookies, redirects and `sameSite`. Cookies always get
+  `HttpOnly` and `SameSite=Lax`. `sameSite` goes by `Sec-Fetch-Site`, or else
+  `Origin`, so forms need no hidden tokens.
+- `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
+  threads. A session is a random token, of which the app keeps only a digest.
+- Logging requests and limiting them is nginx's job: `access_log` and `limit_req`.
+- `fetch` takes a `limit` for the size of an answer. It has none by itself.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

@@ -1,5 +1,6 @@
 -- Clients for other servers, databases and nginx's shared memory, which come with the LuaJoon runtime.
 
+import { Request, Response } from "luajoon.openresty"
 import { Scope } from "luajoon.std"
 
 -- Asking other servers, from inside OpenResty.
@@ -7,7 +8,8 @@ extern module "luajoon.http"
   -- There was no answer, or not a complete one. An answer such as 404 or 500 is
   -- not an error.
   error HttpError { url: string, message: string }
-  record Options { method: string?, headers: {[string]: string}?, body: string? }
+  -- `limit` is the most bytes of the body to read; the rest is dropped.
+  record Options { method: string?, headers: {[string]: string}?, body: string?, limit: number? }
   -- The names of the headers are in lower case.
   record Answer { status: number, headers: {[string]: string}, body: string }
   -- Sends a request, `GET` unless `options` says otherwise. Redirects are
@@ -104,4 +106,40 @@ extern module "luajoon.shared"
   }
   -- `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`.
   dictionary: fn(name: string): Dictionary
+end
+
+-- What web pages need besides HTML.
+extern module "luajoon.web"
+  -- The fields that a page's form sent. For one sent more than once, the first.
+  form: fn(request: Request): {[string]: string}
+  cookie: fn(request: Request, name: string): string?
+  record CookieOptions {
+    -- How long the browser keeps it. Otherwise until the browser is closed.
+    seconds: number?,
+    -- Only over https, which is right wherever the app has it.
+    secure: boolean?,
+  }
+  -- Scripts can't read the cookie, and other sites can't send it with a form.
+  setCookie: fn(response: Response, name: string, value: string, options: CookieOptions?): Response
+  clearCookie: fn(response: Response, name: string): Response
+  -- Sends the browser to another page, also after a form.
+  redirect: fn(path: string): Response
+  -- False if another site made the browser send this, for anything that can
+  -- change something. An app with cookies should refuse those.
+  sameSite: fn(request: Request): boolean
+end
+
+-- Passwords and tokens, on LuaJIT and in OpenResty. It needs OpenSSL, which nginx
+-- has. In nginx, passwords are worked out on threads if nginx.conf has
+-- `thread_pool luajoon threads=8;` at the top.
+extern module "luajoon.auth"
+  -- What to keep instead of the password. Slow on purpose, about 0.1 seconds.
+  hashPassword: fn(password: string): string requires Fiber
+  -- Without a hash it takes as long and gives false, so that the time doesn't
+  -- tell who has an account.
+  checkPassword: fn(password: string, hash: string?): boolean requires Fiber
+  -- 64 letters and digits that nobody can guess.
+  randomToken: fn(): string
+  -- SHA-256, as 64 letters and digits. For tokens, never for passwords.
+  digest: fn(text: string): string
 end

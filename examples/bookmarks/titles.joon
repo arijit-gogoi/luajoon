@@ -1,0 +1,60 @@
+-- Finding the title of a page that is saved without one.
+
+import { fetch, HttpError } from "luajoon.http"
+import { timeout, Timeout } from "luajoon.std"
+
+export service Titles
+  -- nil if the page doesn't answer or has none.
+  find: fn(url: string): string? requires Fiber
+end
+
+local entities: {[string]: string} = { amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'", nbsp = " " }
+
+export fn titleIn(html: string): string?
+  local text = html:match("<[Tt][Ii][Tt][Ll][Ee][^>]*>([^<]*)<")
+  if not text then return nil end
+  local out = ""
+  local at = 1
+  while at <= #text do
+    local name = text:match("^&(#?%w+);", at)
+    local known: string? = nil
+    if name then
+      local code = tonumber(name:match("^#(%d+)$") or "")
+      known = entities[name]
+      if code and code >= 32 and code < 127 then known = string.char(code) end
+    end
+    if name and known then
+      out = out .. known
+      at = at + #name + 2
+    else
+      out = out .. text:sub(at, at)
+      at = at + 1
+    end
+  end
+  out = out:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+  if out == "" then return nil end
+  return out:sub(1, 300)
+end
+
+-- Where a redirect leads. A path without a `/` in front is rare, so it is skipped.
+export fn follow(from: string, to: string): string?
+  if to:match("^https?://") then return to end
+  if to:match("^//") then return (from:match("^%a+:") or "https:") .. to end
+  if to:match("^/") then return (from:match("^%a+://[^/?#]+") or "") .. to end
+  return nil
+end
+
+fn read(url: string): string? fails HttpError requires Fiber
+  local at: string? = url
+  for _ = 1, 5 do
+    if not at then return nil end
+    local answer = fetch(at, { limit = 200000, headers = { accept = "text/html" } })
+    if answer.status < 300 or answer.status > 399 then return titleIn(answer.body) end
+    at = follow(at, answer.headers.location or "")
+  end
+  return nil
+end
+
+export local titles = layer Titles => {
+  find = fn(url) => timeout(5000, fn() => read(url)) catch { HttpError => nil, Timeout => nil },
+}

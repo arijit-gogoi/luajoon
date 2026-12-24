@@ -1,0 +1,24 @@
+.form {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.narrow { max-width: 24rem; margin: 10vh auto 0; }
+
+.field { display: grid; gap: 0.3rem; font-weight: 600; }
+
+.field input, .field textarea { width: 100%; font-weight: 400; }
+
+.hint { color: var(--soft); font-size: 0.875rem; font-weight: 400; }
+
+.problem { color: var(--bad); }
+
+.notice { margin-bottom: 1rem; color: var(--soft); }
+
+.danger { margin-top: 1.5rem; color: var(--soft); }
+
+.danger button { margin-top: 0.75rem; border-color: var(--bad); color: var(--bad); cursor: pointer; }

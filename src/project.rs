@@ -24,6 +24,9 @@ const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
+    ("luajoon/auth.lua", include_str!("../runtime/luajoon/auth.lua")),
+    ("luajoon/auth_native.lua", include_str!("../runtime/luajoon/auth_native.lua")),
+    ("luajoon/web.lua", include_str!("../runtime/luajoon/web.lua")),
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),

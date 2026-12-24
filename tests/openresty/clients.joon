@@ -12,7 +12,7 @@ database Counts from "counts.sql"
 
 fn get(req: Request): Response fails HttpError requires Fiber
   local headers = { ["X-Test"] = req.query.header or "yes", ["Connection"] = "ignored" }
-  local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body })
+  local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body, limit = tonumber(req.query.limit or "") })
   return Response { status = answer.status, headers = answer.headers, body = answer.body }
 end
 

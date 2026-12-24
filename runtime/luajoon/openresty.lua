@@ -45,7 +45,15 @@ end
 
 local function writeResponse(ngx, response)
   ngx.status = response.status
-  for name, value in pairs(response.headers) do ngx.header[name] = value end
+  for name, value in pairs(response.headers) do
+    if name == "Set-Cookie" then
+      -- Several cookies are several headers.
+      local all = {}
+      for line in value:gmatch("[^\n]+") do all[#all + 1] = line end
+      value = all
+    end
+    ngx.header[name] = value
+  end
   if response.status == 204 or response.status == 304 then return end
   ngx.header["Content-Length"] = #response.body
   ngx.print(response.body)

@@ -1,0 +1,177 @@
+-- What the app keeps: accounts, sessions and bookmarks.
+
+import { checkPassword, digest, hashPassword, randomToken } from "luajoon.auth"
+import { SqliteError } from "luajoon.sqlite"
+
+export database Db from "schema.sql"
+
+export record User { id: number, name: string }
+export record Bookmark { id: number, url: string, title: string, note: string, added: number, tags: string? }
+export record Tag { name: string, uses: number }
+-- What a form gives for a bookmark.
+export record Draft { url: string, title: string, note: string, tags: string[] }
+
+-- A session ends this many seconds after logging in.
+export local sessionLength = 60 * 60 * 24 * 90
+
+-- Accounts --------------------------------------------------------------------
+
+export fn hasUsers(): boolean fails SqliteError requires Db
+  return Db.first("SELECT id FROM users LIMIT 1") ~= nil
+end
+
+-- Makes the only account. Gives nil if there is one already.
+export fn createOwner(name: string, password: string): User? fails SqliteError requires Db & Fiber
+  local hash = hashPassword(password)
+  return Db.transaction(fn(): User? fails SqliteError requires Db
+    if hasUsers() then return nil end
+    return Db.first("INSERT INTO users (name, password) VALUES (?, ?) RETURNING id, name", name, hash)
+  end)
+end
+
+export fn checkLogin(name: string, password: string): User? fails SqliteError requires Db & Fiber
+  local found = Db.first("SELECT id, name, password FROM users WHERE name = ?", name)
+  if not found then
+    checkPassword(password, nil)
+    return nil
+  end
+  if not checkPassword(password, found.password) then return nil end
+  return User { id = found.id, name = found.name }
+end
+
+-- Gives the token for the cookie.
+export fn startSession(user: User, now: number): string fails SqliteError requires Db
+  local token = randomToken()
+  Db.execute("DELETE FROM sessions WHERE expires <= ?", now)
+  Db.execute("INSERT INTO sessions (token, owner, expires) VALUES (?, ?, ?)", digest(token), user.id, now + sessionLength)
+  return token
+end
+
+export fn sessionUser(token: string, now: number): User? fails SqliteError requires Db
+  return Db.first(
+    "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token = ? AND s.expires > ?",
+    digest(token),
+    now
+  )
+end
+
+export fn endSession(token: string) fails SqliteError requires Db
+  Db.execute("DELETE FROM sessions WHERE token = ?", digest(token))
+end
+
+-- Bookmarks ---------------------------------------------------------------------
+
+-- "Lua, #web  lua" is the tags "lua" and "web".
+export fn readTags(text: string): string[]
+  local out: string[] = {}
+  local seen: {[string]: boolean} = {}
+  for word in text:lower():gmatch("[^%s,#]+") do
+    if word and not seen[word] then
+      seen[word] = true
+      table.insert(out, word)
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- Tags have a space on both sides, so that searching for `#web` finds only that.
+fn wordsOf(draft: Draft): string
+  local words = draft.title .. "\n" .. draft.url .. "\n" .. draft.note .. "\n "
+  for _, tag in ipairs(draft.tags) do
+    words = words .. "#" .. tag .. " "
+  end
+  return words:lower()
+end
+
+fn saveTags(bookmark: number, tags: string[]) fails SqliteError requires Db
+  Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)
+  for _, tag in ipairs(tags) do
+    Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)
+  end
+end
+
+-- Gives the new bookmark's id, or nil if the address is saved already.
+export fn add(user: User, draft: Draft, now: number): number? fails SqliteError requires Db & Fiber
+  return Db.transaction(fn(): number? fails SqliteError requires Db
+    local new = Db.first(
+      "INSERT INTO bookmarks (owner, url, title, note, words, added) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
+      user.id,
+      draft.url,
+      draft.title,
+      draft.note,
+      wordsOf(draft),
+      now
+    )
+    if not new then return nil end
+    saveTags(new.id, draft.tags)
+    return new.id
+  end)
+end
+
+-- False if there is no such bookmark.
+export fn change(user: User, id: number, draft: Draft): boolean fails SqliteError requires Db & Fiber
+  return Db.transaction(fn(): boolean fails SqliteError requires Db
+    local changed = Db.execute(
+      "UPDATE bookmarks SET url = ?, title = ?, note = ?, words = ? WHERE id = ? AND owner = ?",
+      draft.url,
+      draft.title,
+      draft.note,
+      wordsOf(draft),
+      id,
+      user.id
+    )
+    if changed == 0 then return false end
+    saveTags(id, draft.tags)
+    return true
+  end)
+end
+
+export fn remove(user: User, id: number) fails SqliteError requires Db
+  Db.execute("DELETE FROM bookmarks WHERE id = ? AND owner = ?", id, user.id)
+end
+
+export fn find(user: User, id: number): Bookmark? fails SqliteError requires Db
+  return Db.first([[
+    SELECT id, url, title, note, added,
+      (SELECT group_concat(name, ' ') FROM tags WHERE bookmark = b.id) AS tags
+    FROM bookmarks b
+    WHERE id = ? AND owner = ?
+  ]], id, user.id)
+end
+
+export fn idOf(user: User, url: string): number? fails SqliteError requires Db
+  local row = Db.first("SELECT id FROM bookmarks WHERE owner = ? AND url = ?", user.id, url)
+  return row and row.id
+end
+
+-- The newest first. Each word of `text` must be somewhere in the bookmark, or be
+-- one of its tags if it starts with `#`. Only the first five words count.
+export fn search(user: User, text: string, limit: number, skip: number): Bookmark[] fails SqliteError requires Db
+  local words: string[] = {}
+  for word in text:lower():gmatch("%S+") do
+    if word then table.insert(words, word:sub(1, 1) == "#" and " " .. word .. " " or word) end
+  end
+  return Db.query([[
+    SELECT id, url, title, note, added,
+      (SELECT group_concat(name, ' ') FROM tags WHERE bookmark = b.id) AS tags
+    FROM bookmarks b
+    WHERE owner = ?
+      AND instr(words, ?) > 0 AND instr(words, ?) > 0 AND instr(words, ?) > 0
+      AND instr(words, ?) > 0 AND instr(words, ?) > 0
+    ORDER BY added DESC, id DESC
+    LIMIT ? OFFSET ?
+  ]], user.id, words[1] or "", words[2] or "", words[3] or "", words[4] or "", words[5] or "", limit, skip)
+end
+
+-- The tags in use, the most used first.
+export fn tags(user: User): Tag[] fails SqliteError requires Db
+  return Db.query([[
+    SELECT t.name, count(*) AS uses
+    FROM tags t JOIN bookmarks b ON b.id = t.bookmark
+    WHERE b.owner = ?
+    GROUP BY t.name
+    ORDER BY uses DESC, t.name
+    LIMIT 40
+  ]], user.id)
+end

@@ -1,0 +1,187 @@
+-- What the app answers. Nothing here knows about nginx, so the tests call it
+-- directly.
+
+import { Html } from "luajoon.html"
+import { html, Request, Response, stylesheet } from "luajoon.openresty"
+import { SqliteError } from "luajoon.sqlite"
+import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
+import { editor, layout, list, Listing, login, message } from "pages"
+import {
+  add, change, checkLogin, createOwner, Db, Draft, endSession, find, hasUsers, idOf, readTags, remove, search,
+  sessionLength, sessionUser, startSession, tags, User
+} from "store"
+import { Titles } from "titles"
+
+error Missing {}
+
+local pageSize = 50
+
+-- What a page may load and who may show it. There are no scripts at all.
+local policy = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+fn page(status: number, title: string, user: User?, body: Html): Response
+  local answer = html(status, layout(title, user, body))
+  answer.headers["Content-Security-Policy"] = policy
+  answer.headers["Referrer-Policy"] = "same-origin"
+  answer.headers["X-Content-Type-Options"] = "nosniff"
+  answer.headers["Cache-Control"] = "no-store"
+  return answer
+end
+
+fn trim(text: string?): string
+  return (text or ""):match("^%s*(.-)%s*$") or ""
+end
+
+-- Accounts -----------------------------------------------------------------------
+
+fn enter(req: Request, user: User): Response fails SqliteError requires Db
+  local token = startSession(user, os.time())
+  local secure = req.headers["x-forwarded-proto"] == "https"
+  return setCookie(redirect("/"), "session", token, { seconds = sessionLength, secure = secure })
+end
+
+fn logIn(req: Request): Response fails SqliteError requires Db & Fiber
+  local sent = form(req)
+  local name = trim(sent.name)
+  local user = checkLogin(name, sent.password or "")
+  if not user then return page(401, "Log in", nil, login(false, name, "The name or password is wrong.")) end
+  return enter(req, user)
+end
+
+fn setUp(req: Request): Response fails SqliteError requires Db & Fiber
+  local sent = form(req)
+  local name, password = trim(sent.name), sent.password or ""
+  if hasUsers() then return redirect("/login") end
+  if name == "" or #password < 10 then
+    local problem = "Choose a name, and a password of at least 10 characters."
+    return page(422, "Create your account", nil, login(true, name, problem))
+  end
+  local user = createOwner(name, password)
+  if not user then return redirect("/login") end
+  return enter(req, user)
+end
+
+fn logOut(req: Request): Response fails SqliteError requires Db
+  local token = cookie(req, "session")
+  if token then endSession(token) end
+  return clearCookie(redirect("/login"), "session")
+end
+
+-- Runs `next` for whoever is logged in, and sends anyone else to log in.
+fn loggedIn<fails e, requires r>(req: Request, next: fn(user: User): Response fails e requires r): Response
+  fails e | SqliteError requires r & Db
+  local token = cookie(req, "session")
+  local user = token and sessionUser(token, os.time())
+  if user then return next(user) end
+  return redirect(hasUsers() and "/login" or "/setup")
+end
+
+-- Bookmarks ------------------------------------------------------------------------
+
+fn index(req: Request, user: User): Response fails SqliteError requires Db
+  local text = trim(req.query.q)
+  local at = math.max(1, math.floor(tonumber(req.query.page or "") or 1))
+  if at > 100000 then at = 1 end
+  -- One more than fits tells whether there is another page.
+  local found = search(user, text, pageSize + 1, (at - 1) * pageSize)
+  local more = #found > pageSize
+  if more then table.remove(found) end
+  local all = Listing { text = text, page = at, more = more, bookmarks = found, tags = tags(user) }
+  return page(200, "Bookmarks", user, list(all))
+end
+
+fn readDraft(values: {[string]: string}): Draft
+  return Draft {
+    url = trim(values.url),
+    title = trim(values.title):gsub("%s+", " "):sub(1, 300),
+    note = trim(values.note):gsub("\r\n", "\n"),
+    tags = readTags(values.tags or ""),
+  }
+end
+
+fn problemWith(draft: Draft): string?
+  if not draft.url:match("^https?://[^%s/?#]+[^%s%c]*$") then
+    return "The address must start with http:// or https://."
+  end
+  if #draft.url > 2000 or #draft.note > 40000 or #draft.tags > 50 then return "That is too long." end
+  return nil
+end
+
+fn withTitle(draft: Draft): Draft requires Titles & Fiber
+  if draft.title ~= "" then return draft end
+  local title = Titles.find(draft.url) or draft.url
+  return Draft { url = draft.url, title = title, note = draft.note, tags = draft.tags }
+end
+
+fn save(req: Request, user: User): Response fails SqliteError requires Db & Titles
+  local draft = readDraft(form(req))
+  local problem = problemWith(draft)
+  if problem then return page(422, "Add bookmark", user, editor(nil, draft, nil, problem)) end
+  -- Asking first saves looking up a title for nothing.
+  local old = idOf(user, draft.url)
+  if not old then
+    local new = add(user, withTitle(draft), os.time())
+    if new then return redirect("/") end
+    old = idOf(user, draft.url)
+  end
+  return redirect("/bookmarks/" .. string.format("%d", old or 0) .. "?old=1")
+end
+
+fn edit(req: Request, user: User, id: number): Response fails Missing | SqliteError requires Db
+  local b = find(user, id) or fail Missing {}
+  local draft = Draft { url = b.url, title = b.title, note = b.note, tags = readTags(b.tags or "") }
+  local notice: string? = nil
+  if req.query.old then notice = "You saved this address before. Here it is." end
+  return page(200, "Edit bookmark", user, editor(id, draft, notice, nil))
+end
+
+fn update(req: Request, user: User, id: number): Response fails Missing | SqliteError requires Db & Titles
+  local draft = readDraft(form(req))
+  local problem = problemWith(draft)
+  local other = idOf(user, draft.url)
+  if other and other ~= id then problem = "Another bookmark has this address." end
+  if problem then return page(422, "Edit bookmark", user, editor(id, draft, nil, problem)) end
+  if not find(user, id) then fail Missing {} end
+  change(user, id, withTitle(draft))
+  return redirect("/")
+end
+
+fn delete(user: User, id: number): Response fails SqliteError requires Db
+  remove(user, id)
+  return redirect("/")
+end
+
+fn new(req: Request, user: User): Response
+  return page(200, "Add bookmark", user, editor(nil, readDraft(req.query), nil, nil))
+end
+
+-- Everything -----------------------------------------------------------------------------
+
+fn inside(req: Request, user: User): Response fails Missing | SqliteError requires Db & Titles
+  return route req {
+    GET "/" => index(req, user),
+    GET "/new" => new(req, user),
+    POST "/bookmarks" => save(req, user),
+    GET "/bookmarks/:id(number)" => edit(req, user, id),
+    POST "/bookmarks/:id(number)" => update(req, user, id),
+    POST "/bookmarks/:id(number)/delete" => delete(user, id),
+    _ => fail Missing {},
+  }
+end
+
+fn answer(req: Request): Response fails Missing | SqliteError requires Db & Titles
+  if not sameSite(req) then return page(403, "Refused", nil, message("This came from another site.")) end
+  return route req {
+    GET "/app.css" => stylesheet(),
+    GET "/login" => page(200, "Log in", nil, login(false, "", nil)),
+    POST "/login" => logIn(req),
+    GET "/setup" => hasUsers() and redirect("/login") or page(200, "Create your account", nil, login(true, "", nil)),
+    POST "/setup" => setUp(req),
+    POST "/logout" => logOut(req),
+    _ => loggedIn(req, fn(user) => inside(req, user)),
+  }
+end
+
+export fn handle(req: Request): Response fails SqliteError requires Db & Titles
+  return answer(req) catch Missing => page(404, "Not found", nil, message("There is nothing here."))
+end

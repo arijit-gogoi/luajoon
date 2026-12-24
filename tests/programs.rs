@@ -152,6 +152,12 @@ fn links_example() {
     run_program(&root().join("examples/links/test.joon"), "example-links");
 }
 
+/// The bookmark manager's tests keep everything in memory.
+#[test]
+fn bookmarks_example() {
+    run_program_on(&["luajit"], &root().join("examples/bookmarks/test.joon"), "example-bookmarks");
+}
+
 #[test]
 fn runs_programs_with_several_modules() {
     for dir in fs::read_dir(root().join("tests/modules")).expect("modules") {

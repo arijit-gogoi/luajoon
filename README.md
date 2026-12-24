@@ -154,6 +154,11 @@ end
 Here `id` is a number, and an address where it isn't one gives 404. The compiler
 refuses two routes that match the same address.
 
+## A larger example
+
+`examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
+checked SQL, HTML, CSS and routes. The top of its `nginx.conf` says how to run it.
+
 ## Clients for other APIs
 
 Many services describe their API in an OpenAPI file. Put it next to your program as

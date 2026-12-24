@@ -1,0 +1,19 @@
+-- A bookmark manager. nginx runs `main` for every request; see nginx.conf.
+
+import { handle } from "app"
+import { serve } from "luajoon.openresty"
+import { SqliteError } from "luajoon.sqlite"
+import { Db } from "store"
+import { titles } from "titles"
+
+local path = os.getenv("BOOKMARKS_DB") or "data/bookmarks.db"
+
+fn main()
+  run() catch SqliteError e => error("the database: " .. e.message)
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Db => Db.open(path), titles in
+    serve(handle)
+  end
+end

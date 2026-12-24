@@ -1,0 +1,131 @@
+-- What the pages look like.
+
+import { classes, each, Html } from "luajoon.html"
+import { stylesheetUrl } from "luajoon.openresty"
+import { Bookmark, Draft, readTags, Tag, User } from "store"
+
+styles Base from "base.css"
+styles Page from "page.css"
+styles Card from "bookmark.css"
+styles Form from "form.css"
+
+export fn layout(title: string, user: User?, body: Html): Html
+  return <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>{title}</title>
+      <link rel="stylesheet" href={stylesheetUrl("/app.css")}>
+    </head>
+    <body>
+      <div class={Page.page}>
+        {user and <header class={Page.top}>
+          <a class={Page.brand} href="/">Bookmarks</a>
+          <form method="post" action="/logout"><button class={Page.link}>Log out</button></form>
+          <a class={classes(Page.tag, Page.chosen)} href="/new">Add</a>
+        </header>}
+        <main>{body}</main>
+      </div>
+    </body>
+  </html>
+end
+
+fn tag(name: string, chosen: boolean): Html
+  local extra: string? = nil
+  if chosen then extra = Page.chosen end
+  return <a class={classes(Page.tag, extra)} href="/?q=%23{name}">#{name}</a>
+end
+
+fn site(url: string): string
+  return url:match("^%a+://([^/?#]+)") or url
+end
+
+fn bookmark(b: Bookmark): Html
+  return <article class={Card.bookmark}>
+    <h2 class={Card.title}><a href={b.url} rel="noreferrer">{b.title}</a></h2>
+    {b.note ~= "" and <p class={Card.note}>{b.note}</p>}
+    {b.tags and <div class={Page.tags}>{each(readTags(b.tags or ""), fn(t) => tag(t, false))}</div>}
+    <p class={Card.about}>
+      <span class={Card.site}>{site(b.url)}</span>
+      <span class={Card.added}>{os.date("%Y-%m-%d", b.added)}</span>
+      <a class={Card.edit} href="/bookmarks/{b.id}">Edit</a>
+    </p>
+  </article>
+end
+
+export record Listing { text: string, page: number, more: boolean, bookmarks: Bookmark[], tags: Tag[] }
+
+export fn list(l: Listing): Html
+  return <>
+    <form class={Page.search} action="/">
+      <input type="search" name="q" value={l.text} placeholder="Search, or #tag" aria-label="Search">
+      <button>Search</button>
+    </form>
+    {#l.tags > 0 and <nav class={classes(Page.tags, Page.cloud)} aria-label="Tags">
+      {each(l.tags, fn(t) => tag(t.name, l.text == "#" .. t.name))}
+    </nav>}
+    {#l.bookmarks > 0 and <div class={Card.list}>{each(l.bookmarks, fn(b) => bookmark(b))}</div>}
+    {#l.bookmarks == 0 and <p class={Page.empty}>{l.text == "" and "Nothing saved yet." or "Nothing found."}</p>}
+    <nav class={Page.pages} aria-label="Pages">
+      <span>{l.page > 1 and <a href="/?q={l.text}&page={l.page - 1}">Newer</a>}</span>
+      <span>{l.more and <a href="/?q={l.text}&page={l.page + 1}">Older</a>}</span>
+    </nav>
+  </>
+end
+
+-- For a new bookmark, or for changing the one with this `id`.
+export fn editor(id: number?, draft: Draft, notice: string?, problem: string?): Html
+  local action = "/bookmarks"
+  if id then action = "/bookmarks/" .. string.format("%d", id) end
+  return <>
+    {notice and <p class={Form.notice}>{notice}</p>}
+    <form class={Form.form} method="post" action={action}>
+      <h1>{id and "Edit bookmark" or "Add bookmark"}</h1>
+      {problem and <p class={Form.problem} role="alert">{problem}</p>}
+      <label class={Form.field}>Address
+        <input type="url" name="url" value={draft.url} required maxlength="2000" placeholder="https://">
+      </label>
+      <label class={Form.field}>Title
+        <input name="title" value={draft.title} maxlength="300">
+        <span class={Form.hint}>Leave it empty to use the page's own.</span>
+      </label>
+      <label class={Form.field}>Tags
+        <input name="tags" value={table.concat(draft.tags, " ")} autocapitalize="none" maxlength="300">
+        <span class={Form.hint}>With spaces between them.</span>
+      </label>
+      <label class={Form.field}>Note
+        <textarea name="note" rows="4" maxlength="10000">{draft.note}</textarea>
+      </label>
+      <button class={Page.button}>Save</button>
+    </form>
+    {id and <details class={Form.danger}>
+      <summary>Delete</summary>
+      <form method="post" action="/bookmarks/{id or 0}/delete"><button>Delete this bookmark</button></form>
+    </details>}
+  </>
+end
+
+-- Logging in, or making the first account.
+export fn login(first: boolean, name: string, problem: string?): Html
+  local action, autocomplete = "/login", "current-password"
+  if first then
+    action = "/setup"
+    autocomplete = "new-password"
+  end
+  return <form class={classes(Form.form, Form.narrow)} method="post" action={action}>
+    <h1>{first and "Create your account" or "Log in"}</h1>
+    {problem and <p class={Form.problem} role="alert">{problem}</p>}
+    <label class={Form.field}>Name
+      <input name="name" value={name} required maxlength="100" autocapitalize="none" autocomplete="username">
+    </label>
+    <label class={Form.field}>Password
+      <input type="password" name="password" required maxlength="200" autocomplete={autocomplete}>
+      {first and <span class={Form.hint}>At least 10 characters.</span>}
+    </label>
+    <button class={Page.button}>{first and "Create account" or "Log in"}</button>
+  </form>
+end
+
+export fn message(text: string): Html
+  return <p class={Page.empty}>{text} <a href="/">Go to the start</a></p>
+end

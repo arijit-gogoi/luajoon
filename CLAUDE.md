@@ -23,6 +23,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
+| Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -48,7 +49,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages
 ```
 
 ## Commands
@@ -63,7 +64,7 @@ lua5.4 /usr/bin/busted
 
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
-`tests/luajit/` needs `libsqlite3-0`. `tests/openresty.rs` is skipped without
+`tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without
 nginx, and its Redis tests without `redis-server`. To run it all, install
 `luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.

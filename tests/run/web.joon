@@ -1,0 +1,39 @@
+-- Cookies, forms and requests from other sites.
+
+import { Request, text } from "luajoon.openresty"
+import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
+
+fn request(method: string, headers: {[string]: string}, body: string): Request
+  return Request { method = method, path = "/", query = {}, headers = headers, body = body }
+end
+
+fn main()
+  local sent = form(request("POST", {}, "a=1&b=x+y%26z&a=2&empty=&bare&%C3%A9=%3D"))
+  print(sent.a, sent.b, sent.empty == "", sent.bare == "", sent["é"], sent.c) --> 1	x y&z	true	true	=	nil
+
+  local r = request("GET", { cookie = "a=1; session=ab=c; xsession=2" }, "")
+  print(cookie(r, "session"), cookie(r, "a"), cookie(r, "b")) --> ab=c	1	nil
+
+  local page = text(200, "hi")
+  local one = setCookie(page, "session", "abc", { seconds = 60, secure = true })
+  print(one.headers["Set-Cookie"]) --> session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure
+  print(page.headers["Set-Cookie"], one.body, one.status) --> nil	hi	200
+  print(clearCookie(one, "old").headers["Set-Cookie"])
+  --> session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure
+  --> old=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+  print(pcall(fn() => setCookie(page, "a", "b; Secure"))) --> false	a cookie can't hold spaces, quotes, commas or semicolons
+  print(pcall(fn() => redirect("/a\r\nX: y"))) --> false	an address can't have a line break
+  print(redirect("/login").status, redirect("/login").headers.Location) --> 303	/login
+
+  fn allowed(method: string, headers: {[string]: string})
+    print(sameSite(request(method, headers, "")))
+  end
+  allowed("GET", { ["sec-fetch-site"] = "cross-site" }) --> true
+  allowed("POST", { ["sec-fetch-site"] = "cross-site" }) --> false
+  allowed("POST", { ["sec-fetch-site"] = "same-site" }) --> false
+  allowed("POST", { ["sec-fetch-site"] = "same-origin" }) --> true
+  allowed("POST", { origin = "http://app.example:8080", host = "app.example:8080" }) --> true
+  allowed("POST", { origin = "http://evil.example", host = "app.example" }) --> false
+  allowed("POST", { origin = "null", host = "app.example" }) --> false
+  allowed("DELETE", {}) --> true
+end

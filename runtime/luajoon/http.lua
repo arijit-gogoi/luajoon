@@ -63,35 +63,49 @@ local function readHeaders(tcp)
   end
 end
 
-local function readChunks(tcp)
-  local out = {}
+---Returns the body, and whether that is all of it.
+local function readChunks(tcp, limit)
+  local out, room = {}, limit
   while true do
     local size = tonumber(check(tcp:receive("*l")):match("^%x+") or "", 16)
     if not size then stop("the answer has a broken chunk") end
     if size == 0 then break end
+    if size > room then
+      if room > 0 then out[#out + 1] = check(tcp:receive(room)) end
+      return table.concat(out), false
+    end
+    room = room - size
     out[#out + 1] = check(tcp:receive(size))
     if check(tcp:receive(2)) ~= "\r\n" then stop("the answer has a broken chunk") end
   end
   readHeaders(tcp) -- trailers
-  return table.concat(out)
+  return table.concat(out), true
 end
 
 ---Returns the body, and whether its end shows where the next answer starts.
-local function readBody(tcp, method, status, headers)
+local function readBody(tcp, method, status, headers, limit)
   if method == "HEAD" or status == 204 or status == 304 then return "", true end
   local encoding = headers["transfer-encoding"]
   if encoding then
     if encoding:lower() ~= "chunked" then stop("the answer is encoded as `" .. encoding .. "`") end
-    return readChunks(tcp), not headers["content-length"]
+    local body, whole = readChunks(tcp, limit)
+    return body, whole and not headers["content-length"]
   end
   local length = headers["content-length"]
-  if not length then return check(tcp:receive("*a")), false end
+  if not length then
+    if limit == math.huge then return check(tcp:receive("*a")), false end
+    -- Fewer bytes than asked for come with the problem "closed".
+    local body, problem, part = tcp:receive(limit)
+    if not body and problem ~= "closed" then stop(problem) end
+    return body or part, false
+  end
   if not length:match("^%d+$") then stop("the answer has a broken length") end
   length = tonumber(length)
+  if length > limit then return limit == 0 and "" or check(tcp:receive(limit)), false end
   return length == 0 and "" or check(tcp:receive(length)), true
 end
 
-local function readResponse(tcp, method, line)
+local function readResponse(tcp, method, line, limit)
   local version, status, headers
   repeat -- answers from 100 to 199 only announce the real one
     version, status = line:match("^HTTP/1%.(%d) (%d%d%d)")
@@ -101,7 +115,7 @@ local function readResponse(tcp, method, line)
     if status == 101 then stop("the server switched to another protocol") end
     if status < 200 then line = check(tcp:receive("*l")) end
   until status >= 200
-  local body, clean = readBody(tcp, method, status, headers)
+  local body, clean = readBody(tcp, method, status, headers, limit)
   local connection = (headers["connection"] or ""):lower()
   if clean and version == "1" and not connection:find("close", 1, true) then
     tcp:setkeepalive()
@@ -128,7 +142,7 @@ function http.fetch(url, options)
       local sent, problem = tcp:send(request)
       local line
       if sent then line, problem = tcp:receive("*l") end
-      if line then return readResponse(tcp, method, line) end
+      if line then return readResponse(tcp, method, line, options.limit or math.huge) end
       tcp:close()
       -- The server may have closed an idle connection just now. Each round uses
       -- one up, so this ends with a new one at the latest.

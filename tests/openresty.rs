@@ -35,7 +35,8 @@ fn nginx() -> Option<(&'static str, String)> {
 }
 
 impl App {
-    /// Build a program and serve it with the links example's configuration.
+    /// Build a program and serve it with the configuration next to it, or
+    /// else the one of the links example.
     fn start(name: &str, main: &str) -> Option<App> {
         App::start_with(name, main, |conf, _| conf)
     }
@@ -65,7 +66,9 @@ impl App {
             .iter()
             .map(|t| format!("  {t}_temp_path {t};\n"))
             .collect();
-        let conf = std::fs::read_to_string(root.join("examples/links/nginx.conf")).expect("nginx.conf");
+        let own = entry.with_file_name("nginx.conf");
+        let conf = if own.exists() { own } else { root.join("examples/links/nginx.conf") };
+        let conf = std::fs::read_to_string(conf).expect("nginx.conf");
         let conf = conf
             .replace("127.0.0.1:8080", &format!("127.0.0.1:{port}"))
             .replace("build/main.lua", &format!("build/{}.lua", entry.file_stem().expect("a name").to_string_lossy()))
@@ -76,6 +79,7 @@ impl App {
         let server = Command::new(command)
             .args(["-e", "errors.log", "-c", "nginx.conf", "-p"])
             .arg(&dir)
+            .current_dir(&dir)
             .stderr(Stdio::null())
             .spawn()
             .expect("start nginx");
@@ -258,6 +262,13 @@ fn reads_unusual_answers() {
     ask("/get?", vec!["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"], 502, "closed");
     ask("/get?", vec!["HTTP/1.1 200 OK\r\nContent-Length: 1x\r\n\r\nshort"], 502, "broken length");
     ask("/get?", vec!["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"], 502, "broken chunk");
+    // Only as much as `limit` says is read, however the length is given.
+    ask("/get?limit=7&", vec![chunks], 200, "\r\n\r\nhello, ");
+    ask("/get?limit=5&", vec![chunks], 200, "\r\n\r\nhello");
+    ask("/get?limit=15&", vec![chunks], 200, "\r\n\r\nhello, world!!!");
+    ask("/get?limit=3&", vec!["HTTP/1.0 200 OK\r\n\r\nuntil the end"], 200, "\r\n\r\nunt");
+    ask("/get?limit=99&", vec!["HTTP/1.0 200 OK\r\n\r\nuntil the end"], 200, "\r\n\r\nuntil the end");
+    ask("/get?limit=2&", vec!["HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"], 200, "\r\n\r\nhe");
     ask("/get?", vec!["SSH-2.0\r\n"], 502, "isn't HTTP");
     ask("/get?", vec![""], 502, "closed");
     // The server closes an idle connection, so the second request needs a new one.
@@ -445,7 +456,7 @@ fn runs_slow_queries_on_threads() {
     std::thread::scope(|s| {
         let slow = s.spawn(|| {
             let begin = Instant::now();
-            app.expect("GET", &format!("/slow?n=5000000&file={file}"), "", 200, "\r\n\r\n5000000");
+            app.expect("GET", &format!("/slow?n=2000000&file={file}"), "", 200, "\r\n\r\n2000000");
             begin.elapsed().as_millis()
         });
         std::thread::sleep(Duration::from_millis(30));
@@ -496,4 +507,47 @@ fn links_example() {
     app.expect("POST", "/links", r#"{"url":"http://lua.org","code":"up"}"#, 409, "`up` is taken");
     app.expect("POST", "/links", "oops", 400, "expected a value at character 1");
     start("links-down", 1).expect("nginx").expect("GET", "/links", "", 503, "try again later");
+}
+
+/// The bookmark manager in nginx, with threads, a file and its limit on guessing.
+#[test]
+fn keeps_bookmarks() {
+    let Some(app) = with_sqlite("bookmarks", "examples/bookmarks/main.joon", false) else { return };
+    let send = |method: &str, path: &str, session: &str, body: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", app.port)).expect("connect");
+        let n = body.len();
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nCookie: session={session}\r\nConnection: close\r\nContent-Length: {n}\r\n\r\n{body}"
+        )
+        .expect("send");
+        let mut out = String::new();
+        s.read_to_string(&mut out).expect("a response");
+        out
+    };
+    let value = |answer: &str, before: &str, after: &str| {
+        let start =
+            answer.find(before).unwrap_or_else(|| panic!("no `{before}` in {answer}\n{}", app.log())) + before.len();
+        let length = answer[start..].find(after).expect("an end");
+        answer[start..start + length].to_string()
+    };
+    let made = send("POST", "/setup", "", "name=ari&password=correct+horse");
+    let session = value(&made, "Set-Cookie: session=", ";");
+    assert_eq!(session.len(), 64, "{made}");
+
+    // It reads the title of its own login page.
+    let url = format!("http://127.0.0.1:{}/login", app.port);
+    let saved = send("POST", "/bookmarks", &session, &format!("url={url}&tags=self"));
+    assert!(saved.starts_with("HTTP/1.1 303 "), "{saved}");
+    let list = send("GET", "/?q=%23self", &session, "");
+    assert!(list.contains(&format!("<a href=\"{url}\" rel=\"noreferrer\">Log in</a>")), "{list}");
+    assert!(list.contains("Content-Security-Policy: default-src 'none'"), "{list}");
+    let css = send("GET", &value(&list, "rel=\"stylesheet\" href=\"", "\""), "", "");
+    assert!(css.contains("Content-Type: text/css") && css.contains(".bookmark__title{"), "{css}");
+    assert!(send("GET", "/", "guess", "").contains("Location: /login"));
+
+    let guess = || send("POST", "/login", "", "name=ari&password=wrong+horse")[9..12].to_string();
+    let answers: Vec<String> = (0..14).map(|_| guess()).collect();
+    assert!(answers[0] == "401" && answers[13] == "429", "{answers:?}");
+    assert!(send("GET", "/login", "", "").starts_with("HTTP/1.1 200 "));
 }

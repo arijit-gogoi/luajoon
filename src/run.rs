@@ -7,10 +7,10 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::project::{compile_messages, Output, RUNTIME};
+use crate::project::{compile_messages, join, Output, RUNTIME};
 
 /// Interpreters to look for, best first.
-const LUAS: &[&str] = &["luajit", "lua5.4", "lua"];
+const LUAS: &[&str] = &["luajit", "lua5.4", "lua54", "lua"];
 
 /// A test that takes longer has probably hung.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -47,7 +47,7 @@ fn bundle(entry: &Path, modules: &[Output]) -> String {
     }
     let mut main = String::new();
     for m in modules {
-        let file = dir.join(&m.path).with_extension("joon");
+        let file = join(dir, &m.path).with_extension("joon");
         out += &format!(
             "add(\"{}\", ({}):sub(1, -2), {})\n",
             named(&m.path),
@@ -59,6 +59,13 @@ fn bundle(entry: &Path, modules: &[Output]) -> String {
         }
     }
     out + &format!("require(\"{main}\")\n")
+}
+
+/// The command for an interpreter. In `lua5.4`, Windows would take `.4` for the end of
+/// a file's name, and not look for `lua5.4.exe`.
+fn interpreter(name: &str) -> Command {
+    let numbered = name.rsplit('.').next().is_some_and(|end| end.parse::<u32>().is_ok());
+    Command::new(if cfg!(windows) && numbered { format!("{name}.exe") } else { name.to_string() })
 }
 
 /// Compile a program to one Lua file, which removes itself when it starts.
@@ -103,7 +110,7 @@ pub fn run(entry: &Path, lua: Option<&str>, args: &[&str]) -> ExitCode {
     };
     let luas = lua.map_or(LUAS.to_vec(), |l| vec![l]);
     for command in luas {
-        let mut command = Command::new(command);
+        let mut command = interpreter(command);
         command.arg(&path).args(args);
         // Ctrl+C must reach the program, and its cleanup must finish first.
         #[cfg(unix)]
@@ -165,7 +172,7 @@ fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
     let luas = lua.map_or(LUAS.to_vec(), |l| vec![l]);
     let mut child = None;
     for command in luas {
-        let mut command = Command::new(command);
+        let mut command = interpreter(command);
         command.arg(&path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Ok(c) = command.spawn() {
             child = Some(c);

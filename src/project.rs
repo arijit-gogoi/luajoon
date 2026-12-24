@@ -103,6 +103,23 @@ pub fn json_report(ok: bool, messages: &[Message]) -> String {
     object! { "ok" => ok, "problems" => all }.to_string()
 }
 
+/// A path with `/`, inside a directory. On Windows, all of it gets the kind of slash
+/// that the directory is written with.
+pub(crate) fn join(dir: &Path, path: &str) -> PathBuf {
+    let full = dir.join(path);
+    if !cfg!(windows) {
+        return full;
+    }
+    let full = full.display().to_string();
+    let native = dir.to_string_lossy().contains('\\');
+    PathBuf::from(if native { full.replace('/', "\\") } else { full.replace('\\', "/") })
+}
+
+/// The file that `path` means in the source file `source`.
+fn beside(source: &str, path: &str) -> PathBuf {
+    join(Path::new(source).parent().unwrap_or(Path::new("")), path)
+}
+
 /// A place in a file that isn't LuaJoon.
 fn span_in(text: &str, at: Range<usize>) -> Span {
     let line = text[..at.start].matches('\n').count() as u32 + 1;
@@ -419,7 +436,7 @@ impl<'a> Loader<'a> {
     fn schemas(&mut self, source: &Rc<Source>, ast: &mut Module) {
         for d in &mut ast.types {
             let TypeDeclKind::Database(db) = &mut d.kind else { continue };
-            let path = Path::new(&source.path).with_file_name(&db.path);
+            let path = beside(&source.path, &db.path);
             let Some(text) = (self.read)(&path) else {
                 let msg = format!("can't read `{}`", path.display());
                 self.report(
@@ -443,7 +460,7 @@ impl<'a> Loader<'a> {
     fn stylesheets(&mut self, source: &Rc<Source>, ast: &mut Module) {
         for d in &mut ast.types {
             let TypeDeclKind::Styles(styles) = &mut d.kind else { continue };
-            let path = Path::new(&source.path).with_file_name(&styles.path);
+            let path = beside(&source.path, &styles.path);
             if let Some((_, _, sheet)) = self.sheets.iter().find(|(p, ..)| *p == path) {
                 styles.sheet = sheet.clone();
                 continue;
@@ -564,7 +581,7 @@ impl<'a> Loader<'a> {
             let d = Diag::new(span, format!("the runtime has no module `{name}` for LuaJoon programs"));
             return Err(Some(d.note("`luajoon doc` lists the modules there are")));
         }
-        let base = self.root.join(name.replace('.', "/"));
+        let base = join(&self.root, &name.replace('.', "/"));
         let file = |ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
         let (joon, decl) = (file(".joon"), file(".d.joon"));
         if let Some(text) = (self.read)(&joon) {

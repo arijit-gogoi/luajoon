@@ -19,8 +19,14 @@ fn luajoon(dir: &PathBuf, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_luajoon")).args(args).current_dir(dir).output().expect("run luajoon")
 }
 
+/// What was printed, with the line endings and slashes that Linux has.
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).to_string()
+    let text = String::from_utf8_lossy(bytes).to_string();
+    if cfg!(windows) {
+        text.replace("\r\n", "\n").replace("a\\", "a/")
+    } else {
+        text
+    }
 }
 
 const MAIN: &str = "import { args } from \"luajoon.std\"

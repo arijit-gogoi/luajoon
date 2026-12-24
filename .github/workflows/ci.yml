@@ -32,3 +32,25 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server libsqlite3-0 openssl
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --test openresty
+
+  # The libraries come from MSYS2, which the machine already has.
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-{luajit,lua54,sqlite3,openssl}
+          ls /c/msys64/ucrt64/bin | grep -iE "lua|sqlite|crypto"
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+      - run: cargo test --no-fail-fast
+        timeout-minutes: 8
+      - if: always()
+        run: |
+          curl -sSfL -o o.zip https://openresty.org/download/openresty-1.29.2.1-win64.zip
+          /c/Windows/System32/tar.exe -xf o.zip
+          npm install --global --no-audit --no-fund nushell@0.118.0
+          mv openresty-*/ openresty
+          PATH="$PWD/target/debug:$PATH" bash tests/windows.sh

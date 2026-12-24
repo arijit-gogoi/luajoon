@@ -13,7 +13,8 @@ use std::process::Command;
 
 use luajoon::project::{compile, compile_warning, RUNTIME};
 
-const TARGETS: [&str; 2] = ["luajit", "lua5.4"];
+// Windows looks for `lua5.4.exe` only if it is asked to.
+const TARGETS: [&str; 2] = ["luajit", if cfg!(windows) { "lua5.4.exe" } else { "lua5.4" }];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -407,6 +408,7 @@ fn reports_mistakes_in_routes() {
 }
 
 /// Ctrl+C interrupts `main`, which still cleans up.
+#[cfg(unix)]
 #[test]
 fn stops_cleanly_on_a_signal() {
     let source = "import { scoped, acquireRelease, sleep } from \"luajoon.std\"

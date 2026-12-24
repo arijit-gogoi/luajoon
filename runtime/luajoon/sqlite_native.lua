@@ -45,8 +45,9 @@ local function load()
     const char *sqlite3_column_blob(sqlite3_stmt *s, int at);
     int sqlite3_column_bytes(sqlite3_stmt *s, int at);
   ]])
-  -- The first name exists only where the development files are installed.
-  for _, name in ipairs({ "sqlite3", "libsqlite3.so.0", "libsqlite3.0.dylib" }) do
+  -- MinGW's name comes first, since a `sqlite3.dll` may belong to another program.
+  -- On Linux, `sqlite3` exists only where the development files are installed.
+  for _, name in ipairs({ "libsqlite3-0", "sqlite3", "libsqlite3.so.0", "libsqlite3.0.dylib" }) do
     local ok, lib = pcall(ffi.load, name)
     if ok then
       TRANSIENT = ffi.cast("void (*)(void *)", -1) -- SQLite makes its own copy

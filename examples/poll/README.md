@@ -15,6 +15,9 @@ openresty -p . -c nginx.conf
 Open http://127.0.0.1:8080 in two windows and vote in one of them. For a second voter,
 make one of them a private window. Ctrl+C stops the app, and the votes are gone then.
 
+On Windows, run `nu ../start.nu poll` instead of these commands. The
+[bookmark manager's README](../bookmarks/README.md#on-windows) says what it needs.
+
 `luajoon test` runs `test.joon`, which needs no nginx.
 
 - `poll.joon` keeps the options and votes in memory that nginx's workers share.

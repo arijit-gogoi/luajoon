@@ -61,10 +61,15 @@ fn run_program(entry: &Path, name: &str) {
         write(&dir, path, text);
     }
     let main = format!("{}.lua", entry.file_stem().and_then(|s| s.to_str()).expect("a name"));
-    for lua in TARGETS {
+    // Without luv, programs fall back to a scheduler in plain Lua.
+    for (lua, luv) in TARGETS.iter().flat_map(|t| [(t, true), (t, false)]) {
         // Tests may add Lua modules of their own next to the program.
         let path = format!("./?.lua;./?/init.lua;{}/?.lua", entry.parent().expect("a parent").display());
-        let out = Command::new(lua)
+        let mut command = Command::new(lua);
+        if !luv {
+            command.env("LUA_CPATH", "./none/?.so");
+        }
+        let out = command
             .arg(&main)
             .env("LUA_PATH", path)
             .current_dir(&dir)
@@ -72,7 +77,7 @@ fn run_program(entry: &Path, name: &str) {
             .unwrap_or_else(|e| panic!("can't run {lua}: {e}"));
         let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines, expected, "{name} on {lua}");
+        assert_eq!(lines, expected, "{name} on {lua}, luv: {luv}");
     }
 }
 
@@ -197,4 +202,38 @@ fn reports_import_problems() {
     assert!(private.contains("`x` isn't exported from `a`"), "{private}");
     let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
+}
+
+/// Ctrl+C interrupts `main`, which still cleans up.
+#[test]
+fn stops_cleanly_on_a_signal() {
+    let source = "import { scoped, acquireRelease, sleep } from \"luajoon.std\"
+fn main()
+  scoped(fn()
+    acquireRelease(fn() => 1, fn(n) print(\"released\") end)
+    print(\"ready\")
+    sleep(20000)
+  end)
+end
+";
+    let modules = compile(Path::new("main.joon"), &|_| Some(source.to_string())).expect("compiles");
+    let dir = out_dir("signal");
+    write(&dir, "main.lua", &format!("io.stdout:setvbuf('no') {}", modules[0].lua));
+    for (path, text) in RUNTIME {
+        write(&dir, path, text);
+    }
+    for lua in TARGETS {
+        let mut child = Command::new(lua)
+            .arg("main.lua")
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("run");
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().expect("stdout")));
+        assert_eq!(lines.next().expect("a line").expect("text"), "ready", "{lua}");
+        let killed = Command::new("kill").args(["-INT", &child.id().to_string()]).status().expect("kill");
+        assert!(killed.success());
+        assert_eq!(lines.next().expect("a line").expect("text"), "released", "{lua}");
+        assert_eq!(child.wait().expect("exit").code(), Some(130), "{lua}");
+    }
 }

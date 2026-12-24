@@ -30,6 +30,10 @@ luajoon build examples/users/main.joon   # write Lua and the runtime to build/
 cd build && luajit main.lua
 ```
 
+Install the [luv](https://github.com/luvit/luv) module for real timers, files and
+clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
+run without it too, but then `sleep` keeps the CPU busy.
+
 ## Read more
 
 - [docs/SPEC.md](docs/SPEC.md): the language and the build order

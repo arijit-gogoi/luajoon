@@ -1,4 +1,4 @@
--- Functions for .joon programs, declared in lib/luajoon.std.d.joon.
+-- Functions for .joon programs, declared in lib/luajoon.d.joon.
 
 local Effect = require("luajoon.effect")
 require("luajoon.scope") -- adds scoped and acquireRelease
@@ -8,6 +8,12 @@ local gen, run = Effect.gen, Effect.run
 local std = {}
 
 function std.sleep(ms) run(Effect.sleep(ms)) end
+
+function std.async(start)
+  return run(Effect.async(function(resume)
+    return start(function(value) resume(Effect.succeed(value)) end)
+  end))
+end
 
 function std.timeout(ms, body)
   return run(gen(body):timeoutFail(ms, function() return { _tag = "luajoon.std/Timeout" } end))

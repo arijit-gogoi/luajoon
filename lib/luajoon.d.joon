@@ -1,8 +1,11 @@
--- Effects that come with the LuaJoon runtime.
+-- What comes with the LuaJoon runtime.
 
 extern module "luajoon.std"
   error Timeout {}
   sleep: fn(ms: number) uses Fiber
+  -- Waits for a callback. `start` begins the work and may return a function that
+  -- cancels it. Only the first call of `resume` counts.
+  async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T uses Fiber
   timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
@@ -20,4 +23,12 @@ extern module "luajoon.std"
     acquire: fn(): T ! e uses r,
     release: fn(T) uses s
   ): T ! e uses r & s & Scope
+end
+
+extern module "luajoon.fs"
+  error FsError { path: string, message: string }
+  readFile: fn(path: string): string ! FsError
+  -- Creates the file, or replaces what it holds.
+  writeFile: fn(path: string, text: string) ! FsError
+  appendFile: fn(path: string, text: string) ! FsError
 end

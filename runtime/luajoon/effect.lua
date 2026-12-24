@@ -560,6 +560,18 @@ function Effect.all(effs, opts) return Effect.forEach(effs, identity, opts) end
 ---Start `eff` on a new root fiber.
 function Effect.runFork(eff, scheduler) return Fiber.fork(scheduler, eff) end
 
+---Run `eff` on the luv scheduler, or `opts.scheduler`, and call `opts.onExit`
+---with its exit. Returns a function that interrupts it. The caller runs the
+---loop, or already does, as in Neovim.
+---@param opts { onExit: fun(exit: table)?, scheduler: table? }?
+function Effect.runCallback(eff, opts)
+  opts = opts or {}
+  local scheduler = opts.scheduler or require("luajoon.scheduler.luv").default()
+  local fiber = Fiber.fork(scheduler, eff)
+  if opts.onExit then fiber:addObserver(opts.onExit) end
+  return function() fiber:interruptUnsafe() end
+end
+
 ---Run `eff` without waiting for time to pass, and return its Exit. It is a
 ---defect if the effect is still waiting at the end.
 function Effect.runSyncExit(eff)

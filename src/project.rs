@@ -11,7 +11,7 @@ use crate::parser::parse;
 use crate::types::World;
 
 const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
-const STD_LIB: &str = include_str!("../lib/luajoon.std.d.joon");
+const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
@@ -20,6 +20,10 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
     ("luajoon/exit.lua", include_str!("../runtime/luajoon/exit.lua")),
     ("luajoon/fiber.lua", include_str!("../runtime/luajoon/fiber.lua")),
+    ("luajoon/fiber_ref.lua", include_str!("../runtime/luajoon/fiber_ref.lua")),
+    ("luajoon/fs.lua", include_str!("../runtime/luajoon/fs.lua")),
+    ("luajoon/layer.lua", include_str!("../runtime/luajoon/layer.lua")),
+    ("luajoon/scheduler/luv.lua", include_str!("../runtime/luajoon/scheduler/luv.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
     ("luajoon/scope.lua", include_str!("../runtime/luajoon/scope.lua")),
@@ -91,7 +95,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
         failed: HashMap::new(),
         errors: Vec::new(),
     };
-    for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.std.d.joon", STD_LIB)] {
+    for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB)] {
         l.externs(Source { path: file.into(), text: text.into() });
     }
     let Some(text) = (l.read)(entry) else {

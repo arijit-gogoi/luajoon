@@ -1,28 +1,21 @@
--- The scheduler behind `rt.main` until the luv adapter exists (milestone M4).
--- Plain Lua can't sleep, so waiting for a timer keeps the CPU busy.
+-- The scheduler for programs run without luv. Plain Lua can't sleep, so waiting
+-- for a timer keeps the CPU busy.
 
 local TestScheduler = require("luajoon.scheduler.test")
 
 local BlockingScheduler = setmetatable({}, { __index = TestScheduler })
 BlockingScheduler.__index = BlockingScheduler
 
-function BlockingScheduler.new()
-  local self = TestScheduler.new()
-  self.maxFlushTasks = math.huge
-  return setmetatable(self, BlockingScheduler)
-end
+function BlockingScheduler.new() return setmetatable(TestScheduler.new(), BlockingScheduler) end
 
 function BlockingScheduler:now() return os.clock() * 1000 end
 
 ---Run until `done()` is true or nothing is left to run.
 function BlockingScheduler:runUntil(done)
-  self:flush()
-  while not done() and self.timers[1] do
-    local timer = self.timers[1]
-    while self:now() < timer.due do end
-    table.remove(self.timers, 1)
-    timer.task()
-    self:flush()
+  while not done() and (self.head <= self.tail or self.timers[1]) do
+    -- Only what is queued now, so that a busy fiber can't hold up timers.
+    for _ = self.head, self.tail do self:runTask() end
+    while self.timers[1] and self:now() >= self.timers[1].due do table.remove(self.timers, 1).task() end
   end
 end
 

@@ -39,16 +39,21 @@ end
 
 function TestScheduler:now() return self.time end
 
+---Run the oldest task.
+function TestScheduler:runTask()
+  local task = self.tasks[self.head]
+  self.tasks[self.head] = nil
+  self.head = self.head + 1
+  task()
+end
+
 ---Run queued tasks until none are left. Never moves the clock.
 function TestScheduler:flush()
   local count = 0
   while self.head <= self.tail do
-    local task = self.tasks[self.head]
-    self.tasks[self.head] = nil
-    self.head = self.head + 1
     count = count + 1
     if count > self.maxFlushTasks then error("flush: tasks keep scheduling more tasks") end
-    task()
+    self:runTask()
   end
 end
 

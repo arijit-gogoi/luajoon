@@ -44,6 +44,18 @@ The spec leaves these open. Each can still change.
 - **`release` can't fail.** It can use services, and gets the ones that were
   provided when the resource was acquired.
 
+## Real I/O
+
+- Programs run on libuv when the `luv` module is installed, and in plain Lua
+  otherwise.
+- With luv, Ctrl+C interrupts `main` and waits for its cleanup, then exits with
+  status 130. A second Ctrl+C stops at once.
+- `luajoon.fs` has `readFile`, `writeFile` and `appendFile`. For anything else,
+  `async` in `luajoon.std` turns a callback into an ordinary call.
+- **Layers and fiber references are for plain Lua code.** LuaJoon programs use
+  `provide`; the type system has no way to describe a layer yet.
+- Merged layers are built in order, where Effect builds them at the same time.
+
 ## Lua output
 
 - A `catch _` handler is passed to `rt.catch` under the key `_`.
@@ -57,6 +69,6 @@ The spec leaves these open. Each can still change.
   defined further down, which is still nil then. The compiler doesn't notice.
 - On Lua 5.4, `4 / 2` prints as `2.0`, and on LuaJIT as `2`. There is one
   `number` type, so the compiler can't tell them apart.
-- `sleep` and `timeout` keep the CPU busy while they wait, because plain Lua
-  can't sleep. The luv adapter (M4) will fix that.
+- Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
+  plain Lua can't sleep, and reading a file holds up other fibers.
 - The parser stops at the first syntax error in each file.

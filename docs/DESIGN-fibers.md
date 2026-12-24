@@ -685,7 +685,11 @@ Build this first.
   Plus `T.fork(eff)` for tests that interleave `advance` calls and
   assertions.
 
-### 10.3 luv adapter (M4, sketched so the interface is validated)
+### 10.3 luv adapter
+
+**Changed:** each turn of the loop runs only the tasks that were queued when it
+began. Draining tasks added meanwhile, as sketched below, would let a busy fiber
+keep every timer from firing, so a `timeout` around it would never end it.
 
 - `schedule`: push onto a queue. If no drain is pending, start a
   `uv.new_idle()` (or a 0 ms timer) that drains the whole queue, including

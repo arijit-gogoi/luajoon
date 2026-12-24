@@ -3,7 +3,6 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
-local BlockingScheduler = require("luajoon.scheduler.blocking")
 
 local gen, run = Effect.gen, Effect.run
 
@@ -32,11 +31,27 @@ function rt.provide(id, impl, body)
   return run(gen(body):provideService(id, impl))
 end
 
----Run a program's `main` and exit with status 1 if it fails.
+local function newScheduler()
+  if pcall(require, "luv") then return require("luajoon.scheduler.luv").default() end
+  return require("luajoon.scheduler.blocking").new()
+end
+
+---Run a program's `main` and exit with status 1 if it fails. With luv, Ctrl+C
+---interrupts `main` and waits for its cleanup; a second one stops at once.
 function rt.main(main)
-  local scheduler = BlockingScheduler.new()
+  local scheduler = newScheduler()
   local fiber = Effect.runFork(gen(main), scheduler)
+  local status
+  local stopListening = scheduler.onSignal and scheduler:onSignal(function(name)
+    if status then os.exit(status) end
+    status = name == "sigint" and 130 or 143
+    fiber:interruptUnsafe()
+  end)
   scheduler:runUntil(function() return fiber.exit ~= nil end)
+  if stopListening then stopListening() end
+  if status and fiber.exit and fiber.exit._op == "Failure" and Cause.hasInterruptsOnly(fiber.exit.cause) then
+    os.exit(status)
+  end
   local problem
   if not fiber.exit then
     problem = "main is waiting for something that never happens"

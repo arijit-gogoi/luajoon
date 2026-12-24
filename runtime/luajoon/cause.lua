@@ -92,7 +92,7 @@ function Cause.pretty(cause)
       end
       lines[#lines + 1] = text
     else
-      lines[#lines + 1] = "interrupted by fiber " .. tostring(r.fiberId)
+      lines[#lines + 1] = r.fiberId and "interrupted by fiber " .. r.fiberId or "interrupted"
     end
   end
   return table.concat(lines, "\n")

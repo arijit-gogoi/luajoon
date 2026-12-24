@@ -12,8 +12,9 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Part | State |
 |---|---|
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
-| Runtime M0 to M3 (effects, `gen`, services, fibers, scopes, `all`, `forEach`) | Done |
-| Runtime M4 (luv adapter, `runCallback`, Layer, FiberRef) | Next |
+| Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
+
+That completes the build order in the spec. What comes next is undecided.
 
 Not planned for the first version: language server, formatter, classes and
 metatables, varargs, `catch` around a block, concurrency syntax.
@@ -27,7 +28,7 @@ src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/project.rs                    finds, checks and compiles modules
 lib/*.d.joon                      declarations for Lua and luajoon.std
 runtime/luajoon/                  the runtime; lang.lua is what output calls
-spec/                             runtime tests (busted)
+spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them
 ```
 
@@ -41,7 +42,7 @@ luajit /usr/bin/busted          # runtime tests; run with both Luas
 lua5.4 /usr/bin/busted
 ```
 
-On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted`.
+On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 ## Compiler rules
 

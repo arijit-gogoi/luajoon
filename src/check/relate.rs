@@ -195,8 +195,8 @@ impl Checker<'_> {
         for (i, want) in f.params.iter().enumerate() {
             match g.params.get(i).or(g.variadic.as_ref()) {
                 Some(given) => self.sub(given, want).map_err(|_| Mismatch::Type)?,
-                None if self.apply(want).accepts_nil() => {}
-                None => return Err(Mismatch::Type),
+                // Lua passes nil for what a caller leaves out.
+                None => self.sub(&Ty::Nil, want).map_err(|_| Mismatch::Type)?,
             }
         }
         if let Some(rest) = &f.variadic {

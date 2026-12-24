@@ -213,7 +213,8 @@ impl Checker<'_> {
                             return bad;
                         }
                         None => {
-                            self.error(name.span, format!("there is no record or error `{}`", name.s));
+                            let hint = self.hint_type(&name.s);
+                            self.error_hint(name.span, format!("there is no record or error `{}`", name.s), hint);
                             return bad;
                         }
                     };

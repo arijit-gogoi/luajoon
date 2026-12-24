@@ -43,7 +43,30 @@ local function readRequest(ngx)
   }
 end
 
-local function writeResponse(ngx, response)
+local warned = false
+
+---Send what a response's `stream` gives, as it comes.
+local function writeStream(ngx, response, scheduler)
+  if not scheduler.watching and not warned then
+    warned = true
+    ngx.log(ngx.WARN, "luajoon: without `lua_check_client_abort on` in nginx.conf, a stream notices only ",
+      "when it sends something that its client has left")
+  end
+  -- On a thread of its own, so that a slow client holds up only the fiber that sends.
+  local function flushed(text)
+    openresty.blocking(function()
+      local ok = ngx.print(text) and ngx.flush(true)
+      if not ok then scheduler:leave() end
+    end)
+  end
+  scheduler.streaming = true
+  ngx.send_headers()
+  flushed("")
+  response.stream(flushed)
+  scheduler.streaming = false
+end
+
+local function writeResponse(ngx, response, method, scheduler)
   ngx.status = response.status
   for name, value in pairs(response.headers) do
     if name == "Set-Cookie" then
@@ -55,6 +78,10 @@ local function writeResponse(ngx, response)
     ngx.header[name] = value
   end
   if response.status == 204 or response.status == 304 then return end
+  if response.stream then
+    if method ~= "HEAD" then writeStream(ngx, response, scheduler) end
+    return
+  end
   ngx.header["Content-Length"] = #response.body
   ngx.print(response.body)
 end
@@ -62,7 +89,11 @@ end
 function openresty.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not ngx then error("`serve` works only inside OpenResty", 2) end
-  writeResponse(ngx, handler(readRequest(ngx)))
+  local request = readRequest(ngx)
+  local response = handler(request)
+  writeResponse(ngx, response, request.method, Effect.run(Effect.withFiber(function(fiber)
+    return Effect.succeed(fiber.scheduler)
+  end)))
 end
 
 function openresty.blocking(body)
@@ -74,6 +105,23 @@ function openresty.blocking(body)
         resume(ok and Effect.succeed(result) or Exit.die(result.defect, result.trace))
       end)
     end)
+  end))
+end
+
+---The body runs later, when `serve` has the response, but with the services that
+---were there when `stream` was called.
+function openresty.stream(status, contentType, body)
+  return Effect.run(Effect.withFiber(function(fiber)
+    local context = fiber.context
+    return Effect.succeed({
+      status = status,
+      -- The last one asks an nginx in front of this one not to hold anything back.
+      headers = { ["Content-Type"] = contentType, ["Cache-Control"] = "no-cache", ["X-Accel-Buffering"] = "no" },
+      body = "",
+      stream = function(send)
+        Effect.run(Effect.gen(function() body(send) end):provideContext(context))
+      end,
+    })
   end))
 end
 

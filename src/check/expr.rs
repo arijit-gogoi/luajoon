@@ -77,7 +77,7 @@ impl Checker<'_> {
             ExprKind::Name(n) => self.name(e, n),
             ExprKind::Paren(inner) => self.check(inner, want),
             ExprKind::Field(base, name) => self.field(e, base, name),
-            ExprKind::Index(base, index) => self.index(base, index),
+            ExprKind::Index(base, index) => self.index(e, base, index),
             ExprKind::Table(items) => self.table(e, items, want),
             ExprKind::Construct(name, items) => self.construct(e, name, items, want),
             ExprKind::Unary("not", _) | ExprKind::Binary("and" | "or", ..) => {
@@ -188,7 +188,11 @@ impl Checker<'_> {
             return Diag::new(span, why).note(format!("expected `{w}`, found `{g}`"));
         }
         let d = Diag::new(span, format!("expected `{w}`, found `{g}`"));
-        let nil_only = matches!(got, Ty::Opt(t) if self.join(t, want).as_ref() == Some(want));
+        let nil_only = match got {
+            Ty::Opt(t) if matches!((&**t, want), (Ty::Array(_), Ty::Array(_)) | (Ty::Map(..), Ty::Map(..))) => true,
+            Ty::Opt(t) => self.join(t, want).as_ref() == Some(want),
+            _ => false,
+        };
         match (got, want) {
             _ if nil_only => d.note("this may be nil; check it first"),
             _ if g.starts_with("{ ") => d.note(format!("write `{w}` as the type of the variable that the query sets")),
@@ -203,9 +207,26 @@ impl Checker<'_> {
         }
     }
 
+    fn mix(&mut self, a: &Ty, b: &Ty, want: Option<&Ty>) -> Option<Ty> {
+        let both = self.join_for(a, b, want);
+        if both.is_none() {
+            self.unmixed = Some((self.apply(a), self.apply(b)));
+        }
+        both
+    }
+
     fn mixed_logic(&mut self, e: &Expr) {
-        let d = Diag::new(e.span, "the two sides have types that can't be combined")
-            .note("a value can be one type or `nil`; for one of two records, write a union where the value goes");
+        let mut d = Diag::new(e.span, "the two sides have types that can't be combined");
+        let mut records = true;
+        if let Some((a, b)) = self.unmixed.take() {
+            records = matches!((a.non_nil(), b.non_nil()), (Ty::Rec(..) | Ty::Union(_), Ty::Rec(..) | Ty::Union(_)));
+            d = d.note(format!("this can be `{}` or `{}`", self.world.show(&a), self.world.show(&b)));
+        }
+        let d = d.note(if records {
+            "a value can be one type or `nil`; for one of two records, write a union where the value goes"
+        } else {
+            "a value can be one type or `nil`; turn one side into the type of the other, or write an `if`"
+        });
         self.report(d);
     }
 
@@ -256,7 +277,13 @@ impl Checker<'_> {
                     None if matches!(name, "ipairs" | "pairs") => {
                         Diag::new(e.span, format!("`{name}` can only be used in a `for` loop"))
                     }
-                    None => Diag::new(e.span, format!("`{name}` isn't defined")),
+                    None => {
+                        let d = Diag::new(e.span, format!("`{name}` isn't defined"));
+                        match self.hint_name(name) {
+                            Some(h) => d.note(h),
+                            None => d,
+                        }
+                    }
                 };
                 self.report(d);
                 Ty::Bad
@@ -298,7 +325,9 @@ impl Checker<'_> {
                 let t = self.modules.get(&module).and_then(|m| m.values.get(&name.s)).cloned();
                 if t.is_none() {
                     self.complete_module(name, &module);
-                    self.error(name.span, format!("`{module}` has no `{}` that LuaJoon knows about", name.s));
+                    let hint = self.hint_in_module(&name.s, &module);
+                    let msg = format!("`{module}` has no `{}` that LuaJoon knows about", name.s);
+                    self.error_hint(name.span, msg, hint);
                 }
                 self.mark_member(name, &module, t.as_ref().unwrap_or(&Ty::Bad));
                 Some(t.unwrap_or(Ty::Bad))
@@ -321,7 +350,8 @@ impl Checker<'_> {
                 let t = decl.field(&name.s).cloned();
                 self.see_field(name, &Ty::Svc(id));
                 if t.is_none() {
-                    self.error(name.span, format!("the service `{n}` has no `{}`", name.s));
+                    let hint = self.hint_field(&name.s, &Ty::Svc(id));
+                    self.error_hint(name.span, format!("the service `{n}` has no `{}`", name.s), hint);
                 }
                 let eff = Eff { svcs: Set::from([id]), ..Eff::default() }.normal();
                 self.acc.add(&eff, &Origin { span: base.span, callee: None });
@@ -348,7 +378,7 @@ impl Checker<'_> {
         self.see_field(name, &t);
         let no_field = |c: &mut Self| {
             let msg = format!("`{}` has no field `{}`", c.world.show(&t), name.s);
-            c.error(name.span, msg);
+            c.error_hint(name.span, msg, c.hint_field(&name.s, &t));
             Ty::Bad
         };
         match &t {
@@ -423,10 +453,11 @@ impl Checker<'_> {
         }
     }
 
-    fn index(&mut self, base: &Expr, index: &Expr) -> Ty {
+    fn index(&mut self, e: &Expr, base: &Expr, index: &Expr) -> Ty {
         let t = self.check(base, None);
+        let in_map = matches!(self.shallow(&t), Ty::Map(..));
         match self.element(&t, base, index) {
-            Some(v) => v.opt(),
+            Some(v) => self.field_ty(e, in_map, v.opt()),
             None => Ty::Bad,
         }
     }
@@ -436,6 +467,9 @@ impl Checker<'_> {
         match self.shallow(base_ty) {
             Ty::Array(t) => {
                 self.expect(index, &Ty::Num);
+                if matches!(&unwrap_parens(index).kind, ExprKind::Num(n) if n == "0") {
+                    self.error(index.span, "a list starts at 1, so it has nothing at 0");
+                }
                 Some((*t).clone())
             }
             Ty::Map(k, v) => {
@@ -640,7 +674,8 @@ impl Checker<'_> {
                         None => {
                             self.complete_fields(&name.s, fields);
                             self.check(v, None);
-                            self.error(name.span, format!("`{owner}` has no field `{}`", name.s));
+                            let hint = self.hint_member(&name.s, fields.iter().map(|(n, _)| n));
+                            self.error_hint(name.span, format!("`{owner}` has no field `{}`", name.s), hint);
                         }
                     }
                 }
@@ -691,6 +726,8 @@ impl Checker<'_> {
                     let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
                     self.check(v, None);
                 }
+                let missing = other.is_none() && self.lookup(&name.s).is_none();
+                let hint = if missing { self.hint_type(&name.s) } else { None };
                 let msg = match other {
                     Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
                     Some(TypeDef::Alias(_, Ty::Union(_))) => {
@@ -700,7 +737,7 @@ impl Checker<'_> {
                     None if self.lookup(&name.s).is_some() => "a call needs parentheses, as in `f(x)`".to_string(),
                     None => format!("there is no record or error `{}`", name.s),
                 };
-                self.error(name.span, msg);
+                self.error_hint(name.span, msg, hint);
                 return Ty::Bad;
             }
         };
@@ -811,7 +848,7 @@ impl Checker<'_> {
                 self.state = l.on_true;
                 let r = self.logic(b, want);
                 let full = match (&l.full, &r.full) {
-                    (Some(x), Some(y)) => self.join_for(&x.falsy(), y, want),
+                    (Some(x), Some(y)) => self.mix(&x.falsy(), y, want),
                     _ => None,
                 };
                 let on_false = self.merge_states(l.on_false, r.on_false);
@@ -823,7 +860,7 @@ impl Checker<'_> {
                 // Without other guidance, a default takes after what it replaces.
                 let r = self.logic(b, want.or(l.truthy.as_ref()));
                 let mut either = |x: &Option<Ty>, y: &Option<Ty>| match (x, y) {
-                    (Some(x), Some(y)) => self.join_for(x, y, want),
+                    (Some(x), Some(y)) => self.mix(x, y, want),
                     _ => None,
                 };
                 let (full, truthy) = (either(&l.truthy, &r.full), either(&l.truthy, &r.truthy));
@@ -937,7 +974,8 @@ impl Checker<'_> {
             Ty::Errs(errs, err_vars) => {
                 self.acc.add(&Eff { errs, err_vars, fiber: true, ..Eff::default() }, &origin);
             }
-            Ty::Bad | Ty::Never => self.acc.fiber = self.acc.fiber.take().or(Some(origin)),
+            Ty::Bad => {}
+            Ty::Never => self.acc.fiber = self.acc.fiber.take().or(Some(origin)),
             other => {
                 let d = Diag::new(value.span, format!("`fail` needs an error, found `{}`", self.world.show(&other)));
                 self.report(d.note("declare one, as in `error NotFound { id: string }`"));
@@ -1030,7 +1068,10 @@ impl Checker<'_> {
                 return Ty::Bad;
             }
             None => {
-                self.error(name.span, format!("there is no error `{}`", name.s));
+                let small = name.s.starts_with(|c: char| c.is_ascii_lowercase());
+                let any = || Some(format!("to catch every error, write `catch _ {} => ...`", name.s));
+                let hint = if small { any() } else { self.hint_type(&name.s) };
+                self.error_hint(name.span, format!("there is no error `{}`", name.s), hint);
                 return Ty::Bad;
             }
         };
@@ -1117,10 +1158,8 @@ impl Checker<'_> {
         let outer_discard = std::mem::replace(&mut self.discard, false);
 
         // The function may run later, when assigned variables have changed.
-        let assigned = std::mem::take(&mut self.assigned);
-        self.forget_vars(&assigned);
+        self.forget_assigned();
         self.forget_fields(Lost::Later(def.span));
-        self.assigned = assigned;
         self.state.reachable = true;
         self.fn_depth += 1;
         self.generics.push(sig.generics.clone());
@@ -1230,15 +1269,29 @@ impl Checker<'_> {
 
     // Calls -------------------------------------------------------------------------------------
 
+    /// Whether this is Lua's own `table.insert`.
+    fn is_insert(&self, f: &Expr) -> bool {
+        let ExprKind::Field(base, name) = &f.kind else { return false };
+        matches!(&base.kind, ExprKind::Name(n) if n == "table" && self.is_builtin(n)) && name.s == "insert"
+    }
+
     fn call_expr(&mut self, e: &Expr, f: &Expr, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
         let rets = match self.database_call(e, f, args, want) {
             Some(rets) => rets,
             None => {
-                let t = self.check(f, None);
+                let mut t = self.check(f, None);
+                if let (Ty::Fn(insert), 3, true) = (&t, args.len(), self.is_insert(f)) {
+                    // Lua puts the position in the middle, which no declaration can say.
+                    let mut at = (**insert).clone();
+                    at.params.insert(1, Ty::Num);
+                    t = Ty::Fn(Rc::new(at));
+                }
+                self.sends = self.sets_signals(f, &t);
                 self.call(&t, &describe(f), f.span, e.span, None, args, want)
             }
         };
         self.called(f, None, e.span);
+        self.signals_read(f, args, &rets);
         rets
     }
 
@@ -1262,7 +1315,8 @@ impl Checker<'_> {
                 Some(t) => t.clone(),
                 None => {
                     self.complete_module(name, "string");
-                    self.error(name.span, format!("strings have no method `{}` that LuaJoon knows about", name.s));
+                    let msg = format!("strings have no method `{}` that LuaJoon knows about", name.s);
+                    self.error_hint(name.span, msg, self.hint_in_module(&name.s, "string"));
                     Ty::Bad
                 }
             }
@@ -1286,6 +1340,7 @@ impl Checker<'_> {
         args: &[Expr],
         want: Option<&Ty>,
     ) -> Vec<Ty> {
+        let sends = std::mem::take(&mut self.sends);
         let callee = self.shallow(callee);
         let f = match &callee {
             Ty::Fn(f) => self.instantiate(f),
@@ -1327,9 +1382,23 @@ impl Checker<'_> {
             (ExprKind::Fn(_), _) => 1,
             _ => 0,
         };
+        // The parameters of a short function that none of the other arguments settle.
+        let unsettled =
+            |c: &Self, i: usize, a: &Expr| match (&unwrap_parens(a).kind, param(i).map(|p| c.apply(p).non_nil())) {
+                (ExprKind::Fn(def), Some(Ty::Fn(f))) => {
+                    def.params.iter().zip(&f.params).any(|((_, written), p)| written.is_none() && c.is_open(p))
+                }
+                _ => false,
+            };
         let mut fitted: Vec<(&Expr, Ty, Ty)> = Vec::new();
         let mut given = args.len();
         for now in 0..3 {
+            // Then what the call is for can, as in `local h: Heap<Step> = new(fn(a, b) => ...)`.
+            if let (1, Some(w), [r]) = (now, want, f.rets.as_slice()) {
+                if args.iter().enumerate().any(|(i, a)| unsettled(self, i, a)) {
+                    let _ = self.sub(r, w); // the caller reports a mismatch
+                }
+            }
             for (i, arg) in args.iter().enumerate().filter(|(i, a)| phase(*i, a) == now) {
                 let Some(p) = param(i) else {
                     self.check_multi(arg, None);
@@ -1338,12 +1407,18 @@ impl Checker<'_> {
                 let spreads = i + 1 == args.len() && matches!(arg.kind, ExprKind::Call(..) | ExprKind::Method(..));
                 if !spreads {
                     let got = self.check(arg, Some(p));
+                    if sends {
+                        self.signals_made(&got);
+                    }
                     if self.fit(arg, &got, p) {
                         fitted.push((arg, got, p.clone()));
                     }
                     continue;
                 }
                 let got = self.check_multi(arg, Some(p));
+                if let (true, Some(t)) = (sends, got.first()) {
+                    self.signals_made(t);
+                }
                 if got.is_empty() {
                     self.error(arg.span, "this returns nothing, so it can't be used as a value");
                 }
@@ -1366,15 +1441,19 @@ impl Checker<'_> {
             self.fit(arg, got, p);
         }
 
+        // The declared type, since the parameters of this call are worked out by now.
+        let mut shown = format!("its type is `{}`", self.world.show(&callee).trim_end_matches(": never"));
+        if skip == 1 {
+            shown += ", where the first is what stands before the `:`";
+        }
         if args.len() > params.len() && f.variadic.is_none() {
             let extra = args[params.len()].span;
-            self.error(
-                extra,
-                format!("`{name}` takes {} argument{}, found {}", params.len(), plural(params.len()), args.len()),
-            );
+            let msg = format!("`{name}` takes {} argument{}, found {}", params.len(), plural(params.len()), args.len());
+            self.report(Diag::new(extra, msg).note(shown));
         } else if let Some(missing) = params.iter().skip(given).position(|p| !self.apply(p).accepts_nil()) {
             let needed = params.iter().rposition(|p| !self.apply(p).accepts_nil()).unwrap_or(missing) + 1;
-            self.error(span, format!("`{name}` needs {needed} argument{}, found {}", plural(needed), args.len()));
+            let msg = format!("`{name}` needs {needed} argument{}, found {}", plural(needed), args.len());
+            self.report(Diag::new(span, msg).note(shown));
         }
 
         if let (Some(w), [r]) = (want, f.rets.as_slice()) {

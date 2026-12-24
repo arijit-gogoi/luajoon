@@ -1,67 +1,143 @@
 //! The `luajoon` command.
 
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
-use luajoon::project::{compile_warning, describe, RUNTIME};
+use luajoon::project::{compile_messages, describe, json_report, Message, RUNTIME};
+use luajoon::run::count;
+use luajoon::{doc, run};
 
 const USAGE: &str = "\
 Usage:
-  luajoon check <file.joon>             Report errors
-  luajoon build <file.joon> [-o <dir>]  Write Lua to <dir> (default: build)
-  luajoon client <file.openapi.json>    Show what importing an API's description gives
-  luajoon lsp                           Serve an editor over stdin and stdout
+  luajoon guide                          How to write LuaJoon; start here
+  luajoon doc [<module> or <name>]       What the modules that come with it offer
+  luajoon check [--json] <file.joon>...  Report errors
+  luajoon run <file.joon> [<args>...]    Compile and run a program
+  luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
+  luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
+  luajoon client <file.openapi.json>     Show what importing an API's description gives
+  luajoon lsp                            Serve an editor over stdin and stdout
 
 The file is the program's entry point; the modules it imports are found next to
-it. The output includes the runtime, so `cd build && luajit main.lua` runs it.
+it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
+Lua 5.4; `--lua <command>` right after them names another.
+
+`build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
+`build` and `check` take `--json`, which prints one object on stdout:
+{\"ok\": false, \"problems\": [{\"severity\", \"message\", \"notes\", \"file\", \"line\", \"column\", ...}]}
 ";
+
+/// More errors than this rarely help, and one mistake can cause many.
+const SHOWN: usize = 50;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (file, out) = match args.as_slice() {
-        ["check", file] => (*file, None),
-        ["build", file] => (*file, Some(PathBuf::from("build"))),
-        ["build", file, "-o", dir] | ["build", "-o", dir, file] => (*file, Some(PathBuf::from(dir))),
-        ["lsp"] | ["lsp", "--stdio"] => return ExitCode::from(luajoon::lsp::run()),
-        ["client", file] => {
-            return match describe(Path::new(file), &|p| std::fs::read_to_string(p).ok()) {
-                Ok(text) => {
-                    print!("{text}");
-                    ExitCode::SUCCESS
-                }
-                Err(msg) => {
-                    eprintln!("error: {msg}");
-                    ExitCode::FAILURE
-                }
-            };
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // What follows the file of `run` belongs to the program.
+    let own = if args.first() == Some(&"run") { 1 } else { args.len() };
+    let json = args[..own].contains(&"--json") && matches!(args[0], "check" | "build");
+    if json {
+        args.retain(|a| *a != "--json");
+    }
+    let mut lua = None;
+    if let (Some("run" | "test"), Some(at)) = (args.first().copied(), args.iter().position(|a| *a == "--lua")) {
+        if at + 1 < args.len() && (at == 1 || args[0] == "test") {
+            lua = Some(args[at + 1]);
+            args.drain(at..at + 2);
         }
-        ["--version" | "-V"] => {
-            println!("luajoon {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        ["--help" | "-h" | "help"] => {
-            print!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
+    }
+    match args.as_slice() {
+        ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, json),
+        ["build", file] => build(file, Path::new("build"), json),
+        ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), json),
+        ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
+        ["test"] => run::test(&["."], lua),
+        ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
+        ["guide"] => show(doc::GUIDE),
+        ["doc"] => show(&doc::list()),
+        ["doc", name] => match doc::find(name) {
+            Some(text) => show(&text),
+            None => {
+                eprintln!("error: nothing is called `{name}`; `luajoon doc` lists every name");
+                ExitCode::FAILURE
+            }
+        },
+        ["lsp"] | ["lsp", "--stdio"] => ExitCode::from(luajoon::lsp::run()),
+        ["client", file] => match describe(Path::new(file), &read) {
+            Ok(text) => show(&text),
+            Err(msg) => {
+                eprintln!("error: {msg}");
+                ExitCode::FAILURE
+            }
+        },
+        ["--version" | "-V"] => show(&format!("luajoon {}\n", env!("CARGO_PKG_VERSION"))),
+        ["--help" | "-h" | "help"] => show(USAGE),
         _ => {
             eprint!("{USAGE}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
+    }
+}
+
+fn read(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+fn show(text: &str) -> ExitCode {
+    // A pipe that is closed early, as by `head`, is no reason to panic.
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    ExitCode::SUCCESS
+}
+
+/// Print what the compiler said, and turn it into an exit code.
+fn report(ok: bool, messages: &[Message], json: bool) -> ExitCode {
+    if json {
+        println!("{}", json_report(ok, messages));
+    } else {
+        let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+        if !ok {
+            let total = count(texts.len(), "error");
+            let more =
+                if texts.len() > SHOWN { format!(", of which the first {SHOWN} are shown") } else { String::new() };
+            eprintln!("{}\n{total}{more}", texts[..texts.len().min(SHOWN)].join("\n"));
+        } else if !texts.is_empty() {
+            eprintln!("{}", texts.join("\n"));
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn check(files: &[&str], json: bool) -> ExitCode {
+    let (mut errors, mut warnings): (Vec<Message>, Vec<Message>) = (Vec::new(), Vec::new());
+    for file in files {
+        let (all, new) = match compile_messages(Path::new(file), &read) {
+            Ok((_, new)) => (&mut warnings, new),
+            Err(new) => (&mut errors, new),
+        };
+        // Files can share a module, whose messages then come twice.
+        for m in new {
+            if !all.iter().any(|old| old.text == m.text) {
+                all.push(m);
+            }
+        }
+    }
+    if errors.is_empty() {
+        report(true, &warnings, json)
+    } else {
+        report(false, &errors, json)
+    }
+}
+
+fn build(file: &str, dir: &Path, json: bool) -> ExitCode {
+    let (modules, warnings) = match compile_messages(Path::new(file), &read) {
+        Ok(done) => done,
+        Err(errors) => return report(false, &errors, json),
     };
-    let modules = match compile_warning(Path::new(file), &|p| std::fs::read_to_string(p).ok()) {
-        Ok((modules, warnings)) => {
-            warnings.iter().for_each(|w| eprintln!("{w}"));
-            modules
-        }
-        Err(errors) => {
-            eprintln!("{}", errors.join("\n"));
-            let n = errors.len();
-            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
-            return ExitCode::FAILURE;
-        }
-    };
-    let Some(dir) = out else { return ExitCode::SUCCESS };
     let files = modules.iter().map(|m| (m.path.as_str(), m.lua.as_str())).chain(RUNTIME.iter().copied());
     for (path, text) in files {
         let path = dir.join(path);
@@ -71,5 +147,5 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    ExitCode::SUCCESS
+    report(true, &warnings, json)
 }

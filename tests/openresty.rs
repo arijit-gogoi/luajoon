@@ -197,6 +197,75 @@ fn survives_bugs_and_clients_that_leave() {
     app.expect("GET", "/hello", "", 200, "hello");
 }
 
+/// Wait until the log has a text.
+#[track_caller]
+fn wait_for(app: &App, text: &str) {
+    let begin = Instant::now();
+    while !app.log().contains(text) {
+        assert!(begin.elapsed() < Duration::from_secs(5), "no `{text}` in: {}", app.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn streams_responses() {
+    let Some(app) = App::start("stream", "tests/openresty/main.joon") else { return };
+    let mut client = app.connect("GET", "/numbers", "");
+    let begin = Instant::now();
+    let (mut text, mut buffer) = (String::new(), [0; 4096]);
+    while !text.contains("1\n") {
+        let n = client.read(&mut buffer).expect("a part");
+        assert!(n > 0, "{text}");
+        text.push_str(&String::from_utf8_lossy(&buffer[..n]));
+    }
+    assert!(begin.elapsed().as_millis() < 200 && !text.contains("2\n"), "{text}");
+    client.read_to_string(&mut text).expect("the rest");
+    assert!(text.contains("Transfer-Encoding: chunked\r\n") && text.contains("\r\n3\n"), "{text}");
+    assert!(text.ends_with("\r\n0\r\n\r\n"), "{text}");
+    let head = app.expect("HEAD", "/numbers", "", 200, "X-Accel-Buffering: no\r\n");
+    assert!(head.ends_with("\r\n\r\n"), "{head}");
+    app.expect("GET", "/datastar.js", "", 200, "// Datastar v1.0.5\n");
+
+    // A client that reads slowly holds up what sends, and nothing else.
+    let mut slow = app.connect("GET", "/large", "");
+    wait_for(&app, "counted to the end");
+    app.expect("GET", "/hello", "", 200, "hello");
+    assert!(!app.log().contains("sent everything"));
+    let mut all = Vec::new();
+    slow.read_to_end(&mut all).expect("everything");
+    assert_eq!(all.iter().filter(|b| **b == b'~').count(), 20_000_000);
+    wait_for(&app, "sent everything");
+
+    // The connection closes without the last chunk, so nobody takes it for the whole.
+    let broken = app.send("GET", "/breaks", "");
+    assert!(broken.contains("some") && !broken.contains("0\r\n\r\n"), "{broken}");
+    assert!(app.log().contains("a bug in a stream"), "{}", app.log());
+    app.expect("GET", "/hello", "", 200, "hello");
+}
+
+#[test]
+fn stops_streams_when_clients_leave() {
+    let leave = |app: &App, path: &str| {
+        let mut client = app.connect("GET", path, "");
+        assert!(client.read(&mut [0; 4096]).expect("a part") > 0);
+    };
+    let Some(app) = App::start("leave", "tests/openresty/main.joon") else { return };
+    leave(&app, "/live");
+    wait_for(&app, "live ended");
+    leave(&app, "/chatty");
+    wait_for(&app, "chatty ended");
+    let log = app.log();
+    assert!(!log.contains("[error]") && !log.contains("lua_check_client_abort"), "{log}");
+
+    // Without nginx's help, sending is what tells.
+    let conf = |conf: String, _: &Path| conf.replace("lua_check_client_abort on;", "");
+    let app = App::start_with("leave-unseen", "tests/openresty/main.joon", conf).expect("nginx");
+    leave(&app, "/chatty");
+    wait_for(&app, "chatty ended");
+    let log = app.log();
+    assert!(!log.contains("[error]") && log.contains("without `lua_check_client_abort on`"), "{log}");
+}
+
 /// A server that gives each connection the next of `answers`, whatever it is
 /// asked, and then the requests it got.
 fn canned(answers: Vec<&'static str>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
@@ -507,6 +576,35 @@ fn links_example() {
     app.expect("POST", "/links", r#"{"url":"http://lua.org","code":"up"}"#, 409, "`up` is taken");
     app.expect("POST", "/links", "oops", 400, "expected a value at character 1");
     start("links-down", 1).expect("nginx").expect("GET", "/links", "", 503, "try again later");
+}
+
+/// The poll in nginx, with one worker for each visitor.
+#[test]
+fn poll_example() {
+    let app = App::start_with("poll", "examples/poll/main.joon", |conf, _| {
+        conf.replace("events {}", "worker_processes 2;\nevents {}")
+    });
+    let Some(app) = app else { return };
+    let mut open = app.connect("GET", "/live", "");
+    let mut text = String::new();
+    let mut until = |wanted: &str| {
+        let mut buffer = [0; 4096];
+        while !text.contains(wanted) {
+            let n = open.read(&mut buffer).expect("an event");
+            assert!(n > 0, "no `{wanted}` in: {text}");
+            text.push_str(&String::from_utf8_lossy(&buffer[..n]));
+        }
+    };
+    until("0 votes, 1 person looking now");
+    let second = app.connect("GET", "/live", "");
+    until("0 votes, 2 people looking now");
+    drop(second);
+    app.expect("POST", "/options", r#"{"suggestion":"<i>","problem":""}"#, 200, "\"suggestion\":\"\"");
+    until("&lt;i&gt;");
+    app.expect("POST", "/votes/1", "", 400, "Voting needs cookies");
+    app.expect("GET", "/", "", 200, "1 person looking now");
+    let log = app.log();
+    assert!(!log.contains("[error]") && !log.contains("[warn]"), "{log}");
 }
 
 /// The bookmark manager in nginx, with threads, a file and its limit on guessing.

@@ -1,4 +1,4 @@
-//! Just enough JSON for the language server.
+//! Just enough JSON for the language server and for errors as JSON.
 
 use std::fmt;
 

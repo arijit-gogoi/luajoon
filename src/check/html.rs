@@ -43,6 +43,8 @@ impl Checker<'_> {
             Hole::Text => self.can_show(&t),
             Hole::Switch(_) => matches!(t, Ty::Bool),
             Hole::Number => matches!(t, Ty::Num),
+            Hole::Json(_) => return self.data_hole(e, &t),
+            Hole::Signals(_) => return self.signals_hole(e, &t),
             _ => matches!(t, Ty::Str | Ty::Texts(_) | Ty::Num),
         };
         if fits || matches!(t, Ty::Bad | Ty::Never | Ty::Nil) && (whole || t != Ty::Nil) {

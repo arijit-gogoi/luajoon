@@ -4,7 +4,9 @@
 mod ast;
 mod check;
 mod css;
+mod datastar;
 mod diag;
+pub mod doc;
 mod emit;
 mod html;
 mod json;
@@ -13,6 +15,7 @@ pub mod lsp;
 mod openapi;
 mod parser;
 pub mod project;
+pub mod run;
 mod sandbox;
 mod scan;
 mod sql;

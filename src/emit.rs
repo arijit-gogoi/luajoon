@@ -784,6 +784,11 @@ impl Emitter<'_> {
                 Hole::Text | Hole::Part | Hole::Number => self.runtime("text"),
                 Hole::AddressStart => self.runtime("text"),
                 Hole::AddressPart => self.runtime("addressPart"),
+                Hole::ScriptText => self.runtime("scriptText"),
+                Hole::Json(name) | Hole::Signals(name) => {
+                    self.runtime("jsonAttribute");
+                    self.put(&format!("\"{name}\", "));
+                }
                 Hole::Attribute(name) | Hole::Switch(name) | Hole::Address(name) => {
                     self.runtime("attribute");
                     self.put(&format!("\"{name}\", "));

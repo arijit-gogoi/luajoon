@@ -8,20 +8,23 @@ use std::rc::Rc;
 use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::css::{prefix, read_css, Sheet};
+use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, runtime_name, Want};
+use crate::json::{object, Json};
 use crate::lexer::{lex, Tok};
 use crate::openapi::generate;
-use crate::parser::parse;
+use crate::parser::{parse, parse_all};
 use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
 use crate::sql::read_schema;
 use crate::types::World;
 
-const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
-const HTML_LIB: &str = include_str!("../lib/html.d.joon");
-const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
-const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
+pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
+pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
+pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
+pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
+pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
@@ -32,6 +35,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
+    ("luajoon/datastar.lua", include_str!("../runtime/luajoon/datastar.lua")),
+    ("luajoon/datastar_js.lua", include_str!("../runtime/luajoon/datastar_js.lua")),
     ("luajoon/derive.lua", include_str!("../runtime/luajoon/derive.lua")),
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
     ("luajoon/exit.lua", include_str!("../runtime/luajoon/exit.lua")),
@@ -64,10 +69,39 @@ pub const RUNTIME: &[(&str, &str)] = &[
 pub struct Output {
     pub path: String,
     pub lua: String,
+    /// Whether running it does something, because it is the program's first file
+    /// and has a `main`.
+    pub runs: bool,
 }
 
 /// Rendered messages, one per error.
 pub type Errors = Vec<String>;
+
+/// An error or a warning, both as people read it and as programs do.
+pub struct Message {
+    pub text: String,
+    json: Json,
+}
+
+impl Message {
+    /// `kind` is "error" or "warning".
+    fn at(kind: &str, source: &Source, d: &Diag) -> Message {
+        Message { text: source.render_as(kind, d), json: source.json(kind, d) }
+    }
+
+    /// An error that isn't about a place in a file.
+    fn plain(msg: String) -> Message {
+        let notes = Json::Arr(Vec::new());
+        let json = object! { "severity" => "error", "message" => msg.as_str(), "notes" => notes };
+        Message { text: format!("error: {msg}\n"), json }
+    }
+}
+
+/// What `--json` prints: whether the program compiles, and every message.
+pub fn json_report(ok: bool, messages: &[Message]) -> String {
+    let all: Vec<Json> = messages.iter().map(|m| m.json.clone()).collect();
+    object! { "ok" => ok, "problems" => all }.to_string()
+}
 
 /// A place in a file that isn't LuaJoon.
 fn span_in(text: &str, at: Range<usize>) -> Span {
@@ -157,26 +191,36 @@ pub fn compile(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
 
 /// Like [`compile`], and also gives warnings.
 pub fn compile_warning(entry: &Path, read: Reader) -> Result<(Vec<Output>, Errors), Errors> {
+    let texts = |all: Vec<Message>| all.into_iter().map(|m| m.text).collect::<Errors>();
+    compile_messages(entry, read).map(|(out, warnings)| (out, texts(warnings))).map_err(texts)
+}
+
+/// Like [`compile_warning`], with messages that can also be written as JSON.
+pub fn compile_messages(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>), Vec<Message>> {
     std::thread::scope(|s| {
         let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, || compile_here(entry, read));
         match worker.map(|w| w.join()) {
             Ok(Ok(result)) => result,
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
-            Err(e) => Err(vec![format!("error: can't start a thread: {e}\n")]),
+            Err(e) => Err(vec![Message::plain(format!("can't start a thread: {e}"))]),
         }
     })
 }
 
-fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Errors), Errors> {
+fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>), Vec<Message>> {
     let name = entry.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".joon"));
     let Some(name) = name.filter(|n| !n.contains('.')) else {
-        return Err(vec![format!("error: `{}` isn't a .joon source file\n", entry.display())]);
+        return Err(vec![Message::plain(format!("`{}` isn't a .joon source file", entry.display()))]);
     };
     let mut l = Loader::new(entry.parent().map(Path::to_path_buf).unwrap_or_default(), read);
     let Some(text) = (l.read)(entry) else {
-        return Err(vec![format!("error: can't read `{}`\n", entry.display())]);
+        return Err(vec![Message::plain(format!("can't read `{}`", entry.display()))]);
     };
     l.source_module(name, Rc::new(Source { path: entry.display().to_string(), text }), true);
+    if !l.problems.is_empty() {
+        return Err(l.rendered());
+    }
+    l.check_pages();
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
@@ -185,10 +229,11 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Errors), Err
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
+        let runs = u.name == name && u.notes.has_main;
         match run_early(&mut sandbox, u).and_then(|()| emit(&u.ast, &u.notes, &u.source.text, want)) {
             Ok(lua) => {
                 sandbox.add(&u.name, &lua);
-                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua });
+                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs });
             }
             // What imports this module may need it to run.
             Err(diags) => {
@@ -323,14 +368,15 @@ impl<'a> Loader<'a> {
             ("html.d.joon", HTML_LIB),
             ("luajoon.d.joon", STD_LIB),
             ("clients.d.joon", CLIENTS_LIB),
+            ("datastar.d.joon", DATASTAR_LIB),
         ] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
         }
         l
     }
 
-    fn rendered(&self) -> Errors {
-        self.problems.iter().map(|(source, d)| source.render(d)).collect()
+    fn rendered(&self) -> Vec<Message> {
+        self.problems.iter().map(|(source, d)| Message::at("error", source, d)).collect()
     }
 
     fn report(&mut self, source: &Rc<Source>, mut diags: Vec<Diag>) {
@@ -339,13 +385,13 @@ impl<'a> Loader<'a> {
     }
 
     fn source_module(&mut self, name: &str, source: Rc<Source>, entry: bool) {
-        let mut ast = match parse(&source.text, false) {
-            Ok(ast) => ast,
-            Err(d) => {
-                self.failed.insert(name.to_string(), ());
-                return self.report(&source, vec![d]);
-            }
-        };
+        let parsed = parse_all(&source.text, false);
+        self.report(&source, parsed.problems);
+        if !parsed.complete {
+            self.failed.insert(name.to_string(), ());
+            return;
+        }
+        let mut ast = parsed.module;
         self.loading.push(name.to_string());
         let ok = self.imports(&source, &ast);
         self.loading.pop();
@@ -430,8 +476,22 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// Compare what the pages ask for with the routes and signals of the program.
+    fn check_pages(&mut self) {
+        let mut all = Program::default();
+        for u in &self.units {
+            all.routes(u.notes.routes.values());
+            all.signals(&u.ast.datastar, &u.notes.datastar);
+        }
+        let check = |u: &Unit| (u.source.clone(), all.check(&u.ast.datastar, &u.notes.datastar));
+        let found: Vec<_> = self.units.iter().map(check).collect();
+        for (source, diags) in found {
+            self.report(&source, diags);
+        }
+    }
+
     /// Classes that no code names.
-    fn unused_classes(&self) -> Errors {
+    fn unused_classes(&self) -> Vec<Message> {
         let used: HashSet<&String> = self.units.iter().flat_map(|u| u.notes.classes.values()).collect();
         let mut out = Vec::new();
         for (_, source, sheet) in &self.sheets {
@@ -440,7 +500,7 @@ impl<'a> Loader<'a> {
             unused.sort_by_key(|c| c.at.start);
             for c in unused {
                 let msg = format!("nothing uses the class `{}`", c.written);
-                out.push(source.render_as("warning", &Diag::new(span_in(&source.text, c.at.clone()), msg)));
+                out.push(Message::at("warning", source, &Diag::new(span_in(&source.text, c.at.clone()), msg)));
             }
         }
         out
@@ -448,13 +508,13 @@ impl<'a> Loader<'a> {
 
     /// Read a declaration file and add the modules it describes.
     fn externs(&mut self, source: Rc<Source>) -> bool {
-        let ast = match parse(&source.text, true) {
-            Ok(ast) => ast,
-            Err(d) => {
-                self.report(&source, vec![d]);
-                return false;
-            }
-        };
+        let parsed = parse_all(&source.text, true);
+        let good = parsed.problems.is_empty();
+        self.report(&source, parsed.problems);
+        if !good {
+            return false;
+        }
+        let ast = parsed.module;
         if !self.imports(&source, &ast) {
             return false;
         }
@@ -501,7 +561,8 @@ impl<'a> Loader<'a> {
             return Err(Some(d));
         }
         if name.starts_with("luajoon.") || name == "luajoon" {
-            return Err(Some(Diag::new(span, format!("the runtime has no module `{name}` for LuaJoon programs"))));
+            let d = Diag::new(span, format!("the runtime has no module `{name}` for LuaJoon programs"));
+            return Err(Some(d.note("`luajoon doc` lists the modules there are")));
         }
         let base = self.root.join(name.replace('.', "/"));
         let file = |ext: &str| PathBuf::from(format!("{}{ext}", base.display()));

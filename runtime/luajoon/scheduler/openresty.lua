@@ -14,6 +14,8 @@ local MAX_WAIT = 60000
 
 ---@class OpenRestyScheduler: TestScheduler
 ---@field pending integer how many calls of `spawn` are still running
+---@field watching boolean whether nginx tells when the client leaves
+---@field streaming boolean whether part of the response has been sent, but not all
 local OpenRestyScheduler = setmetatable({}, { __index = TestScheduler })
 OpenRestyScheduler.__index = OpenRestyScheduler
 
@@ -23,6 +25,8 @@ function OpenRestyScheduler.new(ngx)
   self.wakeup = require("ngx.semaphore").new(0)
   self.waiting = false
   self.pending = 0
+  self.watching = false
+  self.streaming = false
   return self
 end
 
@@ -91,16 +95,21 @@ function OpenRestyScheduler:runMain(eff)
   local ngx = self.ngx
   local fiber = Fiber.fork(self, eff)
   local left = false
-  ngx.on_abort(function()
+  ---Stop, because nobody is there to answer.
+  function self.leave()
+    if left then return end
     left = true
     fiber:interruptUnsafe()
-  end)
+  end
+  self.watching = ngx.on_abort(self.leave) ~= nil
   self:runUntil(function() return fiber.exit ~= nil end)
   if fiber.exit and fiber.exit._op == "Success" then return end
   if left and fiber.exit and Cause.hasInterruptsOnly(fiber.exit.cause) then return ngx.exit(499) end
   local problem = fiber.exit and Cause.pretty(fiber.exit.cause) or "main is waiting for something that never happens"
   ngx.log(ngx.ERR, "luajoon: ", problem)
   if not ngx.headers_sent then return ngx.exit(500) end
+  -- Closes the connection, so that the client can tell that something is missing.
+  if self.streaming then return ngx.exit(ngx.ERROR) end
 end
 
 return OpenRestyScheduler

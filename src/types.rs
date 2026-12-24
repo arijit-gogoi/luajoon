@@ -191,6 +191,8 @@ pub struct Decl {
     pub fields: Vec<(String, Ty)>,
     /// What the compiler writes for it, such as `Json`.
     pub derives: Vec<String>,
+    /// What JSON calls fields that are written with `as`.
+    pub renamed: Vec<(String, String)>,
     /// Members of the name itself, such as `Note.fromJson`. If there are any, the
     /// name is also a value when the program runs.
     pub statics: Vec<(String, Ty)>,

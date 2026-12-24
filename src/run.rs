@@ -1,0 +1,290 @@
+//! `luajoon run` and `luajoon test`: compile a program and run it at once,
+//! without leaving files behind.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::project::{compile_messages, Output, RUNTIME};
+
+/// Interpreters to look for, best first.
+const LUAS: &[&str] = &["luajit", "lua5.4", "lua"];
+
+/// A test that takes longer has probably hung.
+const LIMIT: Duration = Duration::from_secs(60);
+
+fn read(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// Text as a Lua string that keeps its lines.
+fn quoted(text: &str) -> String {
+    let mut level = 0;
+    while text.contains(&format!("]{}]", "=".repeat(level))) {
+        level += 1;
+    }
+    let fence = "=".repeat(level);
+    // The first line break is dropped by Lua, and the last keeps a `]` away.
+    format!("[{fence}[\n{text}\n]{fence}]")
+}
+
+/// The whole program as one Lua file. Each module is loaded under the name of its
+/// source file, so that messages about bugs point there.
+fn bundle(entry: &Path, modules: &[Output]) -> String {
+    let dir = entry.parent().unwrap_or(Path::new(""));
+    let mut out = String::from("os.remove(arg[0])\nlocal load = loadstring or load\n");
+    out += "local function add(name, file, text)\n  package.preload[name] = function(...) ";
+    out += "return assert(load(text, \"@\" .. file))(...) end\nend\n";
+    // Lua modules of the program itself.
+    let near = if dir.as_os_str().is_empty() { ".".to_string() } else { dir.display().to_string() };
+    out += &format!("local near = {}:sub(1, -2)\n", format_args!("({})", quoted(&near)));
+    out += "package.path = near .. \"/?.lua;\" .. near .. \"/?/init.lua;\" .. package.path\n";
+    let named = |path: &str| path.trim_end_matches(".lua").trim_end_matches("/init").replace('/', ".");
+    for (path, text) in RUNTIME {
+        out += &format!("add(\"{}\", \"{path}\", {})\n", named(path), quoted(text));
+    }
+    let mut main = String::new();
+    for m in modules {
+        let file = dir.join(&m.path).with_extension("joon");
+        out += &format!(
+            "add(\"{}\", ({}):sub(1, -2), {})\n",
+            named(&m.path),
+            quoted(&file.display().to_string()),
+            quoted(&m.lua)
+        );
+        if m.runs {
+            main = named(&m.path);
+        }
+    }
+    out + &format!("require(\"{main}\")\n")
+}
+
+/// Compile a program to one Lua file, which removes itself when it starts.
+fn prepare(entry: &Path) -> Result<PathBuf, String> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let modules = compile_messages(entry, &read).map_err(|all| {
+        let texts: Vec<String> = all.iter().map(|m| m.text.clone()).collect();
+        texts.join("\n") + &count(all.len(), "error") + "\n"
+    })?;
+    let modules = modules.0;
+    if !modules.iter().any(|m| m.runs) {
+        return Err(format!("error: `{}` has no `fn main()` to run\n", entry.display()));
+    }
+    let name = format!("luajoon-{}-{}.lua", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    let path = std::env::temp_dir().join(name);
+    let mut file = std::fs::OpenOptions::new();
+    let file = file.write(true).create_new(true).open(&path);
+    let written = file.and_then(|mut f| std::io::Write::write_all(&mut f, bundle(entry, &modules).as_bytes()));
+    written.map_err(|e| format!("error: can't write `{}`: {e}\n", path.display()))?;
+    Ok(path)
+}
+
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn no_lua(lua: Option<&str>) -> String {
+    match lua {
+        Some(lua) => format!("error: can't run `{lua}`"),
+        None => "error: this needs LuaJIT or Lua 5.4; install one, or name it with `--lua <command>`".to_string(),
+    }
+}
+
+/// Run a program in place of this one, with the same input and output.
+pub fn run(entry: &Path, lua: Option<&str>, args: &[&str]) -> ExitCode {
+    let path = match prepare(entry) {
+        Ok(path) => path,
+        Err(text) => {
+            eprint!("{text}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let luas = lua.map_or(LUAS.to_vec(), |l| vec![l]);
+    for command in luas {
+        let mut command = Command::new(command);
+        command.arg(&path).args(args);
+        // Ctrl+C must reach the program, and its cleanup must finish first.
+        #[cfg(unix)]
+        let _ = std::os::unix::process::CommandExt::exec(&mut command);
+        #[cfg(not(unix))]
+        if let Ok(status) = command.status() {
+            return ExitCode::from(status.code().unwrap_or(1) as u8);
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    eprintln!("{}", no_lua(lua));
+    ExitCode::FAILURE
+}
+
+// Tests -------------------------------------------------------------------------------
+
+/// Programs named `test.joon` or `..._test.joon` in a directory, in order.
+fn find(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut all: Vec<_> = entries.flatten().collect();
+    all.sort_by_key(|e| e.file_name());
+    for e in all {
+        let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+        // Links could lead back here.
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            if !name.starts_with('.') && !matches!(name.as_str(), "build" | "target" | "node_modules") {
+                find(&path, out);
+            }
+        } else if name == "test.joon" || name.ends_with("_test.joon") {
+            out.push(path);
+        }
+    }
+}
+
+/// The lines that a program should print, from its comments like `--> 42`, with
+/// where they are.
+fn expected(source: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        let mut from = 0;
+        while let Some(at) = line[from..].find("-->").map(|at| from + at) {
+            // In HTML, it ends a comment.
+            let html = line[from..at].contains("<!--");
+            from = at + 3;
+            let text = &line[from..];
+            if !html && (text.is_empty() || text.starts_with(' ')) {
+                out.push((i + 1, text.strip_prefix(' ').unwrap_or(text).trim_end()));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// What went wrong in one test, if anything.
+fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
+    let path = prepare(entry)?;
+    let luas = lua.map_or(LUAS.to_vec(), |l| vec![l]);
+    let mut child = None;
+    for command in luas {
+        let mut command = Command::new(command);
+        command.arg(&path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Ok(c) = command.spawn() {
+            child = Some(c);
+            break;
+        }
+    }
+    let Some(mut child) = child else {
+        let _ = std::fs::remove_file(&path);
+        return Err(no_lua(lua) + "\n");
+    };
+    fn collect(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = from.map(|mut f| f.read_to_end(&mut bytes));
+            String::from_utf8_lossy(&bytes).to_string()
+        })
+    }
+    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < LIMIT => std::thread::sleep(Duration::from_millis(2)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("it was stopped after {} seconds\n", LIMIT.as_secs()));
+            }
+        }
+    };
+    let out = out.join().unwrap_or_default();
+    let err = err.join().unwrap_or_default();
+    let printed: Vec<&str> = out.lines().map(str::trim_end).collect();
+    let source = read(entry).unwrap_or_default();
+    let expected = expected(&source);
+    let mut problem = String::new();
+    if !expected.is_empty() {
+        for i in 0..expected.len().max(printed.len()) {
+            let name = entry.display();
+            problem = match (expected.get(i), printed.get(i)) {
+                (Some((_, e)), Some(p)) if e == p => continue,
+                (Some((line, e)), Some(p)) => format!("{name}:{line}: expected: {e}\n{name}:{line}:  printed: {p}\n"),
+                (Some((line, e)), None) => {
+                    format!("{name}:{line}: expected: {e}\n{name}:{line}: nothing more was printed\n")
+                }
+                (None, Some(p)) => format!("{name}: printed more than expected: {p}\n"),
+                (None, None) => break,
+            };
+            break;
+        }
+    }
+    if !status.success() {
+        if problem.is_empty() {
+            // Without the comments, the output may say what went wrong.
+            problem = out.lines().map(|l| format!("{l}\n")).collect();
+        }
+        problem += &err;
+        problem += &match status.code() {
+            Some(code) => format!("it ended with status {code}\n"),
+            None => "it was killed\n".to_string(),
+        };
+    }
+    if problem.is_empty() {
+        Ok(())
+    } else {
+        Err(problem)
+    }
+}
+
+/// Run the tests in some files and directories.
+pub fn test(paths: &[&str], lua: Option<&str>) -> ExitCode {
+    let mut files = Vec::new();
+    for path in paths {
+        let path = Path::new(path);
+        if path.is_dir() {
+            find(path, &mut files);
+        } else {
+            files.push(path.to_path_buf());
+        }
+    }
+    if files.is_empty() {
+        eprintln!("error: there are no files called `test.joon` or `..._test.joon` here");
+        return ExitCode::from(2);
+    }
+    let mut failed = 0;
+    for file in &files {
+        // Shorter, and the way that the errors name it.
+        let file = file.strip_prefix(".").unwrap_or(file);
+        match test_one(file, lua) {
+            Ok(()) => println!("ok      {}", file.display()),
+            Err(problem) => {
+                failed += 1;
+                println!("FAILED  {}", file.display());
+                problem.lines().for_each(|l| println!("{}", format!("  {l}").trim_end()));
+            }
+        }
+    }
+    println!("{} passed, {failed} failed", files.len() - failed);
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_a_test_should_print() {
+        let source =
+            "print(1) --> 1\nprint(\"\") -->\nlocal a = \"<!-- x -->\"\nf() --> a  \n-- a-->b\n<!-- x --> --> c\n";
+        assert_eq!(expected(source), [(1, "1"), (2, ""), (4, "a"), (6, "c")]);
+    }
+
+    #[test]
+    fn quotes_any_text() {
+        assert_eq!(quoted("a"), "[[\na\n]]");
+        assert_eq!(quoted("t[x[1]] ]=]"), "[==[\nt[x[1]] ]=]\n]==]");
+    }
+}

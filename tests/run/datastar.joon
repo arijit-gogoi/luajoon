@@ -1,0 +1,76 @@
+-- Streams, and the events that change an open page, without a browser or nginx.
+
+import { isDatastar, live, scriptTag, signals } from "luajoon.datastar"
+import { render } from "luajoon.html"
+import { Request, Response, stream } from "luajoon.openresty"
+import { acquireRelease, scoped, sleep, timeout, Timeout } from "luajoon.std"
+import { setCookie } from "luajoon.web"
+
+record Vote derives Json { choice: string, count: number }
+record Menu { open: boolean }
+service Name get: fn(): string end
+
+-- Prints what a response sends, with `|` for each line break.
+fn show(res: Response) requires Fiber
+  local run = res.stream
+  if run then run(fn(text) print((text:gsub("\n", "|"))) end) end
+end
+
+fn request(method: string, query: {[string]: string}, body: string): Request
+  return Request { method = method, path = "/", query = query, headers = {}, body = body }
+end
+
+fn main()
+  local res = stream(200, "text/plain", fn(send)
+    send("one\n")
+    sleep(1)
+    send("two\n")
+  end)
+  print(res.status, res.headers["Content-Type"], res.body == "") --> 200	text/plain	true
+  show(setCookie(res, "a", "b"))
+  --> one|
+  --> two|
+
+  -- The body gets the services that were there when the response was made.
+  provide Name = { get = fn() => "outer" } in
+    local named = stream(200, "text/plain", fn(send) send(Name.get()) end)
+    provide Name = { get = fn() => "inner" } in show(named) end --> outer
+  end
+
+  local page = live(fn(page)
+    page.patch(<p id="a">Hi {"<b>"}</p>)
+    page.patch(<svg id="c"><circle r="1"/></svg>, { viewTransition = true })
+    page.place("append", "#log", <><li>1</li></>)
+    page.remove("#a\nmode inner")
+    page.patch(<pre id="b">one
+two</pre>)
+    page.signals(Vote { choice = "a\nb", count = 2 })
+    page.defaults(Menu { open = true })
+  end)
+  print(page.headers["Content-Type"], page.headers["Cache-Control"]) --> text/event-stream	no-cache
+  show(page)
+  --> event: datastar-patch-elements|data: elements <p id="a">Hi &lt;b&gt;</p>||
+  --> event: datastar-patch-elements|data: useViewTransition true|data: elements <svg id="c"><circle r="1"></circle></svg>||
+  --> event: datastar-patch-elements|data: selector #log|data: mode append|data: elements <li>1</li>||
+  --> event: datastar-patch-elements|data: selector #a|data: selector mode inner|data: mode remove||
+  --> event: datastar-patch-elements|data: elements <pre id="b">one|data: elements two</pre>||
+  --> event: datastar-patch-signals|data: signals {"choice":"a\nb","count":2}||
+  --> event: datastar-patch-signals|data: onlyIfMissing true|data: signals {"open":true}||
+
+  -- Whoever stops a page that is live also runs its cleanup.
+  local endless = live(fn(page)
+    scoped(fn()
+      acquireRelease(fn() => 1, fn(_) print("cleaned up") end)
+      sleep(60000)
+    end)
+  end)
+  timeout(10, fn() show(endless) end) catch Timeout => print("stopped")
+  --> cleaned up
+  --> stopped
+
+  local sent = '{"choice":"a","count":3}'
+  print(signals(request("GET", { datastar = sent }, "")) == sent, signals(request("POST", {}, sent)) == sent) --> true	true
+  print(signals(request("DELETE", { datastar = sent }, "")) == sent, signals(request("GET", {}, ""))) --> true	{}
+  print(isDatastar(request("GET", {}, ""))) --> false
+  print(render(scriptTag("/a&b.js"))) --> <script type="module" src="/a&amp;b.js?v=1.0.5"></script>
+end

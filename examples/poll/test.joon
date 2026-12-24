@@ -1,0 +1,102 @@
+-- Tests the app without nginx, with the poll in a table.
+
+import { handle } from "app"
+import { Request, Response } from "luajoon.openresty"
+import { Dictionary } from "luajoon.shared"
+import { forEach, sleep, timeout, Timeout } from "luajoon.std"
+import { Poll, pollIn } from "poll"
+
+fn inTable(): Dictionary
+  local all: {[string]: string} = {}
+  return {
+    get = fn(key) => all[key],
+    set = fn(key, value, _) all[key] = value end,
+    add = fn(key, value, _)
+      if all[key] then return false end
+      all[key] = value
+      return true
+    end,
+    delete = fn(key) all[key] = nil end,
+    increment = fn(key, by, _)
+      local now = (tonumber(all[key] or "") or 0) + (by or 1)
+      all[key] = string.format("%d", now)
+      return now
+    end,
+    keys = fn(_) => {},
+    push = fn(_, _) => error("the poll has no queues"),
+    pop = fn(_) => nil,
+    receive = fn(_) => error("the poll has no queues"),
+  }
+end
+
+fn send(method: string, path: string, voter: string?, body: string): Response requires Poll & Fiber
+  local headers: {[string]: string} = {}
+  if voter then headers.cookie = "voter=" .. voter end
+  return handle(Request { method = method, path = path, query = {}, headers = headers, body = body })
+end
+
+fn show(res: Response) print(res.status .. " " .. (res.body:gsub("\n$", ""))) end
+
+-- What a page shows: each option with its votes, `*` for the visitor's own, and the
+-- line below them.
+fn summary(html: string): string
+  local out: string[] = {}
+  for button in html:gmatch("<button class=\"poll__option\".-</button>") do
+    local mine = (button or ""):find('aria-pressed="true"', 1, true) and "*" or ""
+    local name, votes = (button or ""):match('poll__name">(.-)</span>.-poll__votes">(.-)</span>')
+    table.insert(out, (name or "?") .. " " .. (votes or "?") .. mine)
+  end
+  return table.concat(out, ", ") .. " | " .. (html:match('poll__about">(.-)</p>') or "")
+end
+
+fn main()
+  provide Poll = pollIn(inTable(), { "Tea", "Coffee" }) in
+    local first = send("GET", "/", nil, "")
+    print(summary(first.body)) --> Tea 0, Coffee 0 | 0 votes, 0 people looking now
+    print((first.headers["Set-Cookie"] or ""):match("^voter=%w+; Path=/; HttpOnly") ~= nil) --> true
+    print(send("GET", "/", "ann", "").headers["Set-Cookie"]) --> nil
+    print(send("POST", "/votes/1", nil, "").status) --> 400
+
+    -- One open page, while others vote.
+    local live = send("GET", "/live", "ann", "").stream
+    local acts = {
+      fn() print(send("POST", "/votes/1", "ann", "").status) end,
+      fn() print(send("POST", "/votes/2", "ann", "").status) end,
+      fn() print(send("POST", "/votes/2", "bob", "").status) end,
+      -- Neither of these changes anything, so nothing is sent.
+      fn() print(send("POST", "/votes/2", "bob", "").status) end,
+      fn() print(send("POST", "/votes/9", "bob", "").status) end,
+      fn() print(send("POST", "/options", "bob", '{"suggestion":" Hot  <milk> ","problem":""}').body) end,
+    }
+    timeout(3000, fn()
+      if live == nil then return end
+      forEach({ 1, 2 }, fn(which)
+        if which == 1 then live(fn(event) print(summary(event)) end) end
+        for _, act in ipairs(acts) do
+          sleep(300)
+          act()
+        end
+        sleep(60000)
+      end)
+    end) catch Timeout => print("left")
+    --> Tea 0, Coffee 0 | 0 votes, 1 person looking now
+    --> 204
+    --> Tea 1*, Coffee 0 | 1 vote, 1 person looking now
+    --> 204
+    --> Tea 0, Coffee 1* | 1 vote, 1 person looking now
+    --> 204
+    --> Tea 0, Coffee 2* | 2 votes, 1 person looking now
+    --> 204
+    --> 204
+    --> {"problem":"","suggestion":""}
+    --> Tea 0, Coffee 2*, Hot &lt;milk&gt; 0 | 2 votes, 1 person looking now
+    --> left
+    print(Poll.watching()) --> 0
+
+    fn suggest(body: string) show(send("POST", "/options", "bob", body)) end
+    suggest('{"suggestion":"TEA","problem":""}') --> 200 {"problem":"That one is there already.","suggestion":"TEA"}
+    suggest('{"suggestion":"  ","problem":""}') --> 200 {"problem":"Write something first.","suggestion":"  "}
+    suggest('{}') --> 400 `suggestion` is missing
+    print(send("GET", "/nothing", nil, "").status) --> 404
+  end
+end

@@ -58,6 +58,19 @@ function html.addressPart(value)
   return (value:gsub("[^%w._~-]", function(c) return ("%%%02X"):format(c:byte()) end))
 end
 
+---A part of a text in JavaScript, inside an attribute. Nothing in it can end the text
+---or become code.
+function html.scriptText(value)
+  if type(value) == "number" then return number(value) end
+  return (value:gsub("[%c\\'\"`$&<>{}]", function(c) return ("\\x%02x"):format(c:byte()) end))
+end
+
+---An attribute whose value is JavaScript, or nothing without a value.
+function html.jsonAttribute(name, value)
+  if value == nil then return "" end
+  return " " .. name .. '="' .. escape(require("luajoon.json").encode(value)) .. '"'
+end
+
 function html.each(list, body)
   local out = {}
   for i, item in ipairs(list) do out[i] = body(item)[1] end

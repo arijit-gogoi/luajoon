@@ -114,7 +114,14 @@ extern module "luajoon.openresty"
     headers: {[string]: string},
     body: string,
   }
-  record Response { status: number, headers: {[string]: string}, body: string }
+  record Response {
+    status: number,
+    headers: {[string]: string},
+    body: string,
+    -- Sends the body bit by bit, instead of `body`. `stream` below makes these, and
+    -- a test can call it with a function that collects what is sent.
+    stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
+  }
   -- Answers the current request with what `handler` gives.
   serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   text: fn(status: number, body: string): Response
@@ -125,6 +132,13 @@ extern module "luajoon.openresty"
   stylesheetUrl: fn(path: string): string
   -- `value` is written as JSON.
   json: fn(status: number, value: unknown): Response
+  -- Answers bit by bit: the visitor gets each text as soon as `send` has it, and
+  -- the answer ends when `body` does. `send` waits while the visitor's connection
+  -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`
+  -- can't fail, because by then the status is sent. Resources belong in a `scoped`
+  -- inside it.
+  stream: fn<requires r>(status: number, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
+    requires r & Fiber
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
   -- lets other tasks of the same request go on meanwhile.
   blocking: fn<T>(body: fn(): T): T requires Fiber

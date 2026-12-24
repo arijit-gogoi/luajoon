@@ -146,3 +146,67 @@ fn sorted(a: Box, xs: User[])
   table.sort(xs, fn(x, y) a.name = nil return x.name < y.name end)
   print(#a.name) --! found `string?`
 end
+
+-- Entries -----------------------------------------------------------------------
+
+type Names = {[string]: string}
+
+fn otherKey(m: Names, a: string, b: string)
+  if m[a] == nil then return end
+  print(#m[a])
+  print(#m[b]) --! found `string?`
+  m[b] = nil
+  print(#m[a]) --! this may have changed it since it was checked
+end
+
+fn sameName(m: Names, a: string)
+  if m[a] == nil then return end
+  m.color = nil
+  print(#m[a]) --! found `string?`
+  if m.color == nil then return end
+  m[a] = nil
+  print(#m.color) --! found `string?`
+end
+
+fn newKey(m: Names, first: string)
+  local a = first
+  if m[a] == nil then return end
+  a = "other"
+  print(#m[a]) --! found `string?`
+end
+
+fn keyField(m: Names, u: User, v: User)
+  if m[u.name] == nil then return end
+  print(#m[u.name])
+  v.name = "other"
+  print(#m[u.name]) --! found `string?`
+end
+
+fn capturedKey(m: Names, first: string)
+  local a = first
+  local turn = fn() a = "other" end
+  if m[a] == nil then return end
+  turn()
+  print(#m[a]) --! found `string?`
+end
+
+fn moved(xs: string[], i: number)
+  if xs[i] == nil then return end
+  print(#xs[i])
+  table.remove(xs, 1)
+  print(#xs[i]) --! found `string?`
+end
+
+fn emptied(xs: string[], ys: string[])
+  if xs[1] == nil then return end
+  while #ys > 0 do
+    print(#xs[1]) --! found `string?`
+    table.remove(ys)
+  end
+end
+
+fn entryAfterCall(m: Names, a: string, f: fn(Names))
+  if m[a] == nil then return end
+  f(m)
+  print(#m[a]) --! found `string?`
+end

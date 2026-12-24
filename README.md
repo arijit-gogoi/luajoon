@@ -56,7 +56,11 @@ fills in. Texts work too, as in `type Status = "unread" | "done"`.
 
 ```sh
 cargo install --path .
+luajoon guide                            # how to write LuaJoon
 luajoon check examples/users/main.joon   # report errors
+luajoon run examples/users/main.joon     # compile and run
+luajoon test examples                    # run every test.joon and ..._test.joon
+luajoon doc luajoon.std                  # what a module offers
 luajoon build examples/users/main.joon   # write Lua and the runtime to build/
 cd build && luajit main.lua
 ```
@@ -177,6 +181,29 @@ refuses two routes that match the same address.
 `examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
 checked SQL, HTML, CSS and routes, and runs on your own computer. Its
 [README](examples/bookmarks/README.md) says how.
+
+## Pages that change while they are open
+
+`stream` answers bit by bit, and whoever closes the page stops it, cleanup included.
+On top of it, `luajoon.datastar` works with [Datastar](https://data-star.dev), a small
+script in the browser that puts in what the server sends:
+
+```
+import { live, scriptTag } from "luajoon.datastar"
+
+return <button data-on:click="@post('/votes/{option.id}')">Vote</button>
+
+GET "/live" => live(fn(page)
+  while true do
+    page.patch(<p id="count">{Poll.count()} votes</p>)
+    sleep(1000)
+  end
+end),
+```
+
+An `@post` that no route takes doesn't compile, and neither does a misspelled signal,
+which is what Datastar calls a variable of the page. [examples/poll](examples/poll) is
+a poll that everyone sees change.
 
 ## Clients for other APIs
 
@@ -306,6 +333,7 @@ fakes for the shell, the files and the clock.
 
 ## Read more
 
+- [docs/GUIDE.md](docs/GUIDE.md): how to write programs, for people and coding agents
 - [docs/SPEC.md](docs/SPEC.md): the language and the build order
 - [docs/DECISIONS.md](docs/DECISIONS.md): choices the spec leaves open
 - [docs/DESIGN-fibers.md](docs/DESIGN-fibers.md): how the runtime works

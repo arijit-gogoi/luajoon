@@ -31,6 +31,7 @@ end
 
 extern module "table"
   concat: fn(xs: string[], sep: string?, i: number?, j: number?): string
+  -- `table.insert(xs, position, value)` works too, and moves the rest up.
   insert: fn<T>(xs: T[], value: T)
   remove: fn<T>(xs: T[], pos: number?): T?
   -- The comparator is called from C, so it can't suspend.

@@ -4,6 +4,9 @@ A typed Lua dialect with effects (`.joon` files): a compiler in Rust that emits
 plain Lua, and the Lua runtime library its output calls. The runtime was
 previously planned as "Leffect".
 
+New to the language? Read `docs/GUIDE.md` first. It is what `luajoon guide` prints, for
+agents that write programs in LuaJoon, so keep it short and up to date.
+
 `docs/SPEC.md` is the reference for the language. Where it leaves something
 open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 
@@ -22,9 +25,11 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Unions of records and texts, and `match`, beyond the spec | Done |
+| For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
+| Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -41,16 +46,19 @@ src/html.rs                       the part of the lexer that reads HTML in code,
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
+src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
+src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
+src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages
+tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs runs the command
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
 ```
 
 ## Commands
@@ -73,6 +81,8 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
 ## Compiler rules
 
 - Every statement is emitted on its source line. Lua's error messages rely on it.
+- An error says what to write instead, wherever the compiler can know. When you write
+  LuaJoon and an error doesn't help, improve the error too.
 - Report an error once. Give anything already wrong the type `Bad`, which fits
   everywhere.
 - A new check needs a line in `tests/reject/`; new behaviour needs a program in

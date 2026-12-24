@@ -1,15 +1,22 @@
-//! A recursive descent parser. It stops at the first syntax error in a file.
+//! A recursive descent parser.
+//!
+//! Many mistakes are habits from other languages, such as `x += 1`. Where only one
+//! thing can be meant, the parser notes the mistake and goes on as if that had been
+//! written, so that the types are checked too. After any other mistake it goes on at
+//! the next declaration that starts a line.
 
 use crate::ast::*;
+use crate::datastar::Claims;
 use crate::diag::{Diag, Span};
-use crate::lexer::{lex, unquote, Tok, Token, JOON_ONLY};
+use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
 
 type Res<T> = Result<T, Diag>;
 
 /// Expressions nested deeper than this are rejected, as Lua does.
 const MAX_DEPTH: u32 = 190;
 
-struct Parser {
+struct Parser<'a> {
+    text: &'a str,
     toks: Vec<Token>,
     pos: usize,
     next_id: ExprId,
@@ -20,13 +27,64 @@ struct Parser {
     /// The next `match` is a statement, so its cases can be blocks.
     match_stat: bool,
     depth: u32,
+    problems: Vec<Diag>,
+    datastar: Vec<Claims>,
+    /// The first block whose `end` stands further left than its start: the block,
+    /// what it is, and the `end`. If the file ends too early, that is where to look.
+    crooked: Option<(Span, String, Span)>,
+    /// The last `else if`, which opens a block of its own.
+    else_if: Option<Span>,
 }
 
-/// Parse a module. `declarations` is true for `.d.joon` files.
+/// A module, as far as it can be read.
+pub struct Parsed {
+    pub module: Module,
+    /// The mistakes, in the order of the text.
+    pub problems: Vec<Diag>,
+    /// Whether every mistake has only one possible meaning, which `module` has.
+    pub complete: bool,
+}
+
+pub fn parse_all(text: &str, declarations: bool) -> Parsed {
+    let lexed = lex_all(text);
+    let (mut problems, mut complete) = (lexed.problems, !lexed.guessed);
+    let Some(toks) = lexed.toks else {
+        return Parsed { module: Module::default(), problems, complete: false };
+    };
+    let mut p = Parser {
+        text,
+        toks,
+        pos: 0,
+        next_id: 0,
+        no_catch: false,
+        no_record: false,
+        match_stat: false,
+        depth: 0,
+        problems: Vec::new(),
+        datastar: Vec::new(),
+        crooked: None,
+        else_if: None,
+    };
+    let module = p.module(declarations, &mut complete);
+    // A quote that is missing can confuse what follows it.
+    if lexed.guessed {
+        let near = |d: &Diag| problems.iter().any(|p| (p.span.line..=p.span.line + 1).contains(&d.span.line));
+        p.problems.retain(|d| !near(d));
+    }
+    problems.append(&mut p.problems);
+    problems.sort_by_key(|d| d.span);
+    problems.dedup_by_key(|d| d.span.start);
+    Parsed { module, problems, complete }
+}
+
+/// Parse a module without mistakes. `declarations` is true for `.d.joon` files.
 pub fn parse(text: &str, declarations: bool) -> Res<Module> {
-    let mut p =
-        Parser { toks: lex(text)?, pos: 0, next_id: 0, no_catch: false, no_record: false, match_stat: false, depth: 0 };
-    p.module(declarations)
+    let mut all = parse_all(text, declarations);
+    if all.problems.is_empty() {
+        Ok(all.module)
+    } else {
+        Err(all.problems.remove(0))
+    }
 }
 
 fn show(tok: &Tok) -> String {
@@ -34,10 +92,26 @@ fn show(tok: &Tok) -> String {
         Tok::Name(s) | Tok::Num(s) => format!("`{s}`"),
         Tok::Kw(s) | Tok::Op(s) => format!("`{s}`"),
         Tok::Str(_) => "a string".into(),
-        Tok::HtmlStart | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
+        Tok::HtmlStart | Tok::Datastar(_) | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
         Tok::Eof => "the end of the file".into(),
     }
 }
+
+/// Words that start a statement in other languages, and what to write here.
+const FOREIGN: &[(&str, &str)] = &[
+    ("try", "LuaJoon has no `try`; handle the errors of a call right there, as in `load(x) catch NotFound => nil`"),
+    ("switch", "LuaJoon has no `switch`; write `match x { \"a\" => ..., _ => ... }`"),
+    ("class", "LuaJoon has no classes; write `record Name { field: string }`, and functions that take one"),
+    ("struct", "write `record Name { field: string }`"),
+    ("interface", "write `record Name { field: string }`, or a `service` for something tests can replace"),
+    ("trait", "write a `service`, or a record with functions as fields"),
+    ("impl", "LuaJoon has no methods; write functions that take the record"),
+    ("enum", "write the choices as a type, as in `type Status = \"open\" | \"done\"`"),
+    ("elif", "write `elseif`"),
+    ("async", "leave `async` out; any function can wait, and calling it waits for its result"),
+    ("def", "write `fn name(x: string): string ... end`"),
+    ("func", "write `fn name(x: string): string ... end`"),
+];
 
 /// What a `route` can match. `GET` also answers `HEAD`.
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
@@ -90,7 +164,7 @@ fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
     Ok(out)
 }
 
-impl Parser {
+impl Parser<'_> {
     // Tokens ------------------------------------------------------------------
 
     fn tok(&self) -> &Tok {
@@ -146,6 +220,52 @@ impl Parser {
         yes
     }
 
+    fn after(&self, n: usize) -> &Token {
+        &self.toks[(self.pos + n).min(self.toks.len() - 1)]
+    }
+
+    /// Whether the operator `op` follows this token without a space.
+    fn joined(&self, op: &str) -> bool {
+        matches!(self.ahead(1), Tok::Op(o) if *o == op) && self.span().end == self.after(1).span.start
+    }
+
+    /// Note a mistake that has only one possible meaning, and go on.
+    fn note(&mut self, span: Span, msg: impl Into<String>) {
+        self.problems.push(Diag::new(span, msg));
+    }
+
+    fn source(&self, span: Span) -> &str {
+        &self.text[span.start as usize..span.end as usize]
+    }
+
+    /// How far the line that holds `at` is indented, and whether `at` comes first.
+    fn indent(&self, at: Span) -> (usize, bool) {
+        let begin = self.text[..at.start as usize].rfind('\n').map_or(0, |i| i + 1);
+        let blank = self.text[begin..].bytes().take_while(|c| matches!(c, b' ' | b'\t')).count();
+        (blank, begin + blank == at.start as usize)
+    }
+
+    /// Say which block probably lacks its `end`.
+    fn blame(&self, d: Diag) -> Diag {
+        let Some((open, what, end)) = &self.crooked else { return d };
+        match self.else_if.filter(|e| e.start > open.start && e.start < end.start) {
+            Some(e) => d.note_at(e, "`else if` opens another `if`, which needs an `end` of its own; write `elseif`"),
+            None => d
+                .note_at(*open, format!("the `end` missing is probably that of this {what}"))
+                .note_at(*end, "because this `end`, which closes it, is indented less"),
+        }
+    }
+
+    /// Whether a declaration starts here, at the beginning of a line.
+    fn at_fresh_start(&self) -> bool {
+        let starts = match self.tok() {
+            Tok::Kw(k) => matches!(*k, "fn" | "export" | "local" | "function"),
+            Tok::Name(w) => self.at_type_decl() || self.at_const() || matches!(w.as_str(), "import" | "extern"),
+            _ => false,
+        };
+        starts && self.indent(self.span()) == (0, true)
+    }
+
     fn unexpected<T>(&self, wanted: &str) -> Res<T> {
         Err(Diag::new(self.span(), format!("expected {wanted}, found {}", show(self.tok()))))
     }
@@ -172,10 +292,22 @@ impl Parser {
             _ => false,
         };
         if found {
+            let end = self.span();
+            if closer == "end" && self.crooked.is_none() {
+                let (indent, first) = self.indent(end);
+                if first && end.line > open.line && indent < self.indent(open).0 {
+                    self.crooked = Some((open, what.to_string(), end));
+                }
+            }
             return Ok(self.bump());
         }
+        let ended = closer == "end" && *self.tok() == Tok::Eof;
         let err: Res<Span> = self.unexpected(&format!("`{closer}`"));
-        err.map_err(|d| if open.line == d.span.line { d } else { d.note_at(open, format!("to close this {what}")) })
+        let d =
+            err.map_err(
+                |d| if open.line == d.span.line { d } else { d.note_at(open, format!("to close this {what}")) },
+            );
+        d.map_err(|d| if ended { self.blame(d) } else { d })
     }
 
     fn name(&mut self, what: &str) -> Res<Name> {
@@ -234,15 +366,45 @@ impl Parser {
 
     // Modules -------------------------------------------------------------------
 
-    fn module(&mut self, declarations: bool) -> Res<Module> {
+    fn module(&mut self, declarations: bool, complete: &mut bool) -> Module {
         let mut m = Module::default();
-        while self.is_word("import") && matches!(self.ahead(1), Tok::Op("{")) {
-            m.imports.push(self.import()?);
-            self.eat_op(";");
-        }
         while *self.tok() != Tok::Eof {
-            if self.is_word("import") && matches!(self.ahead(1), Tok::Op("{")) {
-                return Err(Diag::new(self.span(), "imports must come before everything else"));
+            let start = self.pos;
+            if let Err(d) = self.items(&mut m, declarations) {
+                self.problems.push(d);
+                *complete = false;
+                (self.no_catch, self.no_record, self.match_stat, self.depth) = (false, false, false, 0);
+                self.crooked = None;
+                if self.pos == start {
+                    self.bump();
+                }
+                while *self.tok() != Tok::Eof && !self.at_fresh_start() {
+                    self.bump();
+                }
+            }
+        }
+        m.end = self.span();
+        m.datastar = std::mem::take(&mut self.datastar);
+        m
+    }
+
+    /// Imports and declarations, up to the end or the first mistake.
+    fn items(&mut self, m: &mut Module, declarations: bool) -> Res<()> {
+        while *self.tok() != Tok::Eof {
+            if self.is_word("import") && matches!(self.ahead(1), Tok::Op("{" | "*") | Tok::Name(_) | Tok::Str(_)) {
+                let late = !(m.types.is_empty() && m.stats.is_empty() && m.externs.is_empty());
+                if late {
+                    return Err(Diag::new(self.span(), "imports must come before everything else"));
+                }
+                if !matches!(self.ahead(1), Tok::Op("{")) {
+                    return Err(Diag::new(self.span(), "write `import { name, other } from \"module\"`"));
+                }
+                m.imports.push(self.import()?);
+                self.eat_op(";");
+                continue;
+            }
+            if self.is_kw("end") {
+                return Err(Diag::new(self.span(), "this `end` closes nothing"));
             }
             if self.is_word("extern") && matches!(self.ahead(1), Tok::Name(n) if n == "module") {
                 if !declarations {
@@ -277,8 +439,13 @@ impl Parser {
             m.stats.push(TopStat { exported, early, stat });
             self.eat_op(";");
         }
-        m.end = self.span();
-        Ok(m)
+        Ok(())
+    }
+
+    /// Whether a declaration such as `record` or `service` starts here.
+    fn at_type_decl(&self) -> bool {
+        matches!(self.ahead(1), Tok::Name(_))
+            && matches!(self.tok(), Tok::Name(w) if matches!(w.as_str(), "record" | "error" | "service" | "type" | "database" | "styles"))
     }
 
     /// `const` starts a statement only when a name follows.
@@ -337,13 +504,10 @@ impl Parser {
     /// `record`, `error`, `service`, `type`, `database` and `styles` start a declaration only when a
     /// name follows, so `error("x")` and `type(x)` are still calls.
     fn type_decl(&mut self) -> Res<Option<TypeDecl>> {
-        let word = match (self.tok(), self.ahead(1)) {
-            (Tok::Name(w), Tok::Name(_)) => w.clone(),
+        let word = match self.tok() {
+            Tok::Name(w) if self.at_type_decl() => w.clone(),
             _ => return Ok(None),
         };
-        if !matches!(word.as_str(), "record" | "error" | "service" | "type" | "database" | "styles") {
-            return Ok(None);
-        }
         self.bump();
         let name = self.name("a name")?;
         let generics = if word == "record" || word == "type" { self.generics()? } else { Vec::new() };
@@ -581,6 +745,9 @@ impl Parser {
             }
             Tok::Op("(") => {
                 self.bump();
+                if matches!(self.tok(), Tok::Name(_)) && matches!(self.ahead(1), Tok::Op(":")) {
+                    return Err(Diag::new(start, "a function's type is written `fn(x: number): number`"));
+                }
                 let mut all = Vec::new();
                 while !self.is_op(")") {
                     all.push(self.ty()?);
@@ -630,7 +797,17 @@ impl Parser {
     }
 
     fn signature(&mut self) -> Res<Sig> {
-        let ret = if self.eat_op(":") { Some(self.return_type()?) } else { None };
+        let arrow = self.is_op("-") && self.joined(">");
+        if arrow {
+            self.note(self.span().to(self.after(1).span), "write `:` before the result type, instead of `->`");
+            self.bump();
+        }
+        let ret = if arrow || self.is_op(":") {
+            self.bump();
+            Some(self.return_type()?)
+        } else {
+            None
+        };
         self.effects(ret)
     }
 
@@ -684,12 +861,10 @@ impl Parser {
                 if ends {
                     return Ok(Block { stats, close: p.span() });
                 }
-                if p.at_const() {
-                    return Err(Diag::new(p.span(), "`const` belongs at the top level of a module")
-                        .note("its value is worked out while compiling; use `local` here"));
-                }
-                if p.is_kw("export") || p.type_decl()?.is_some() {
-                    return Err(Diag::new(p.prev(), "declarations must be at the top level of a module"));
+                if p.is_kw("export") || p.at_type_decl() {
+                    let d = Diag::new(p.span(), "declarations must be at the top level of a module");
+                    let lost = p.crooked.is_none() && p.indent(p.span()) == (0, true);
+                    return Err(p.blame(if lost { d.note("is an `end` missing above this?") } else { d }));
                 }
                 let stat = p.stat()?;
                 let last = matches!(stat.kind, StatKind::Return(_) | StatKind::Break);
@@ -709,14 +884,14 @@ impl Parser {
         let start = self.span();
         let kind = match self.tok().clone() {
             Tok::Kw("local") => self.local()?,
-            Tok::Kw("fn") if matches!(self.ahead(1), Tok::Name(_)) => {
+            Tok::Kw(word @ ("fn" | "function")) if matches!(self.ahead(1), Tok::Name(_)) => {
+                if word == "function" {
+                    self.note(start, "write `fn` instead of `function`");
+                }
                 self.bump();
                 let name = self.name("a function name")?;
                 let generics = self.generics()?;
                 StatKind::Fn(self.function(start, Some(name), generics)?)
-            }
-            Tok::Kw("function") => {
-                return Err(Diag::new(start, "write `fn` instead of `function`"));
             }
             Tok::Kw("goto") => return Err(Diag::new(start, "LuaJoon has no `goto`")),
             Tok::Kw("provide") => {
@@ -748,7 +923,7 @@ impl Parser {
             Tok::Kw("while") => {
                 self.bump();
                 let cond = self.expr()?;
-                self.kw("do")?;
+                self.opener("do")?;
                 let body = self.block()?;
                 self.close("end", start, "`while`")?;
                 StatKind::While(cond, body)
@@ -776,9 +951,61 @@ impl Parser {
                 self.bump();
                 StatKind::Break
             }
-            _ => self.expr_stat()?,
+            _ => match self.foreign_stat()? {
+                Some(kind) => kind,
+                None => self.expr_stat()?,
+            },
         };
         Ok(Stat { span: start.to(self.prev()), kind })
+    }
+
+    /// A statement as in another language, where nothing else can be meant.
+    fn foreign_stat(&mut self) -> Res<Option<StatKind>> {
+        let (start, next) = (self.span(), self.after(1).clone());
+        let Tok::Name(word) = self.tok() else { return Ok(None) };
+        let same_line = next.span.line == start.line;
+        let named = same_line && matches!(next.tok, Tok::Name(_));
+        match word.as_str() {
+            "const" if named => {
+                let d = Diag::new(start, "`const` belongs at the top level of a module");
+                self.problems.push(d.note("its value is worked out while compiling; use `local` here"));
+                return self.local().map(Some);
+            }
+            "let" | "var" if named => {
+                let msg = format!("write `local` instead of `{word}`");
+                self.note(start, msg);
+                return self.local().map(Some);
+            }
+            "throw" | "raise" if named => {
+                let msg = format!("write `fail` instead of `{word}`");
+                self.note(start, msg);
+                self.bump();
+                let value = self.expr()?;
+                let span = start.to(value.span);
+                return Ok(Some(StatKind::Expr(self.expr_node(span, ExprKind::Fail(Box::new(value))))));
+            }
+            "continue" if !same_line || matches!(next.tok, Tok::Kw(_) | Tok::Op(";") | Tok::Eof) => {
+                let d = Diag::new(start, "LuaJoon has no `continue`");
+                self.problems.push(d.note("put the rest of the loop's body in an `if`"));
+                self.bump();
+                return Ok(Some(StatKind::Do(Block { stats: Vec::new(), close: start })));
+            }
+            _ => {}
+        }
+        let help = FOREIGN.iter().find(|(w, _)| w == word).map(|(_, help)| *help);
+        let opens = named
+            || same_line && matches!(next.tok, Tok::Kw("fn" | "function"))
+            || word == "try" && next.tok == Tok::Op("{");
+        match help {
+            Some(help) if opens => Err(Diag::new(start, help)),
+            _ => Ok(None),
+        }
+    }
+
+    /// `then` or `do`, where a brace is a habit from other languages.
+    fn opener(&mut self, word: &str) -> Res<Span> {
+        let brace = self.is_op("{");
+        self.kw(word).map_err(|d| if brace { d.note(format!("a block has no braces: `{word} ... end`")) } else { d })
     }
 
     fn local(&mut self) -> Res<StatKind> {
@@ -789,6 +1016,9 @@ impl Parser {
         let mut names = Vec::new();
         loop {
             let name = self.name("a variable name")?;
+            if self.is_op("<") {
+                return Err(Diag::new(self.span(), "a `local` can't have attributes such as `<const>`"));
+            }
             let ty = if self.eat_op(":") { Some(self.ty()?) } else { None };
             names.push((name, ty));
             if !self.eat_op(",") {
@@ -805,13 +1035,21 @@ impl Parser {
         loop {
             self.bump(); // `if` or `elseif`
             let cond = self.expr()?;
-            self.kw("then")?;
+            self.opener("then")?;
             arms.push((cond, self.block()?));
             if !self.is_kw("elseif") {
                 break;
             }
         }
-        let other = if self.eat_kw("else") { Some(self.block()?) } else { None };
+        let other = if self.is_kw("else") {
+            let at = self.bump();
+            if self.is_kw("if") && self.span().line == at.line {
+                self.else_if = Some(at.to(self.span()));
+            }
+            Some(self.block()?)
+        } else {
+            None
+        };
         self.close("end", start, "`if`")?;
         Ok(StatKind::If(arms, other))
     }
@@ -824,7 +1062,7 @@ impl Parser {
             if !(2..=3).contains(&bounds.len()) {
                 return Err(Diag::new(start, "a numeric `for` needs a start, a limit and an optional step"));
             }
-            self.kw("do")?;
+            self.opener("do")?;
             let body = self.block()?;
             self.close("end", start, "`for`")?;
             return Ok(StatKind::NumFor(names.remove(0), bounds, body));
@@ -837,7 +1075,7 @@ impl Parser {
         if self.is_op(",") {
             return Err(Diag::new(self.span(), "`for` loops over one call, such as `ipairs(xs)`"));
         }
-        self.kw("do")?;
+        self.opener("do")?;
         let body = self.block()?;
         self.close("end", start, "`for`")?;
         Ok(StatKind::GenFor(names, iter, body))
@@ -846,6 +1084,25 @@ impl Parser {
     fn expr_stat(&mut self) -> Res<StatKind> {
         self.match_stat = self.at_match();
         let first = self.expr()?;
+        let op = match self.tok() {
+            Tok::Op(op) if self.joined("=") || self.joined("+") => *op,
+            _ => "",
+        };
+        if matches!(op, "+" | "-" | "*" | "/" | "%" | "^" | "..") {
+            let (span, target) = (self.span().to(self.after(1).span), self.source(first.span));
+            let written = self.source(span);
+            let (msg, one) = match written {
+                "++" => (format!("LuaJoon has no `++`; write `{target} = {target} + 1`"), true),
+                _ => (format!("LuaJoon has no `{written}`; write `{target} = {target} {op} ...`"), false),
+            };
+            self.note(span, msg);
+            self.bump();
+            self.bump();
+            let right = if one { self.expr_node(span, ExprKind::Num("1".into())) } else { self.expr()? };
+            let value = ExprKind::Binary(op, Box::new(first.clone()), Box::new(right));
+            let value = self.expr_node(first.span.to(self.prev()), value);
+            return Ok(StatKind::Assign(vec![first], vec![value]));
+        }
         if self.is_op("=") || self.is_op(",") {
             let mut targets = vec![first];
             while self.eat_op(",") {
@@ -884,8 +1141,14 @@ impl Parser {
                 return Err(Diag::new(self.span(), "functions can't take a variable number of arguments yet"));
             }
             let param = self.name("a parameter name")?;
+            let optional = self.is_op("?");
+            if optional {
+                self.note(self.span(), format!("put the `?` after the type, as in `{}: string?`", param.s));
+                self.bump();
+            }
             let ty = if self.eat_op(":") {
-                Some(self.ty()?)
+                let t = self.ty()?;
+                Some(if optional { Type { span: t.span, kind: TypeKind::Optional(Box::new(t)) } } else { t })
             } else if name.is_some() {
                 return Err(Diag::new(
                     param.span,
@@ -894,21 +1157,40 @@ impl Parser {
             } else {
                 None
             };
+            if self.is_op("=") {
+                let d = Diag::new(self.span(), "a parameter can't have a default value");
+                return Err(
+                    d.note(format!("let it be nil, as in `{0}: string?`, and write `{0} or \"default\"`", param.s))
+                );
+            }
             params.push((param, ty));
             if !self.eat_op(",") {
                 break;
             }
         }
         self.close(")", open, "parameter list")?;
-        if name.is_none() && self.eat_op("=>") {
+        let mut sig = Sig::default();
+        if !self.is_op("=>") {
+            let from = self.span();
+            sig = self.signature()?;
+            if self.is_op("=>") && name.is_none() {
+                let d =
+                    Diag::new(from.to(self.prev()), "a function with `=>` can't say what it returns or how it fails");
+                self.problems.push(d.note("leave this out, or write a body with `return` and `end`"));
+            }
+        }
+        if self.is_op("=>") {
+            if name.is_some() {
+                self.note(self.span(), "`=>` is only for functions without a name; write `return` and `end`");
+            }
+            self.bump();
             let body = self.deeper(|p| p.expr_inheriting())?;
             let span = start.to(self.prev());
             return Ok(FnDef { span, name, generics, params, sig: Sig::default(), body: FnBody::Expr(body) });
         }
-        if self.is_op("=>") {
-            return Err(Diag::new(self.span(), "`=>` is only for functions without a name; write `return` and `end`"));
+        if self.is_op("{") {
+            return Err(Diag::new(self.span(), "a function's body has no braces; it ends with `end`"));
         }
-        let sig = self.signature()?;
         let body = self.block()?;
         self.close("end", start, "function")?;
         Ok(FnDef { span: start.to(self.prev()), name, generics, params, sig, body: FnBody::Block(body) })
@@ -962,9 +1244,23 @@ impl Parser {
 
     fn arm(&mut self) -> Res<Arm> {
         let start = self.span();
-        let error = self.name("an error name or `_`")?;
+        let paren = self.is_op("(");
+        let error = self.name("an error name or `_`").map_err(|d| {
+            if paren {
+                d.note("write `catch NotFound e => ...`, or `catch _ e => ...` for every error")
+            } else {
+                d
+            }
+        })?;
         let binding = if self.is_op("=>") { None } else { Some(self.name("a name for the error, or `=>`")?) };
-        self.op("=>")?;
+        let block = self.is_kw("do") || self.is_op("{");
+        self.op("=>").map_err(|d| {
+            if block {
+                d.note("a handler is one expression; for more, call a function")
+            } else {
+                d
+            }
+        })?;
         let first = self.pos;
         let outer = std::mem::replace(&mut self.no_catch, true);
         let body = self.deeper(|p| p.operand(0));
@@ -987,6 +1283,10 @@ impl Parser {
             Tok::Kw("not") => Some("not"),
             Tok::Op("-") => Some("-"),
             Tok::Op("#") => Some("#"),
+            Tok::Op("!") => {
+                self.note(start, "write `not` instead of `!`");
+                Some("not")
+            }
             _ => None,
         };
         let mut left = match unary {
@@ -999,6 +1299,11 @@ impl Parser {
             None => self.simple()?,
         };
         loop {
+            // `x += 1` and `x++`, which `expr_stat` reads.
+            let compound = self.joined("=") || self.is_op("+") && self.joined("+");
+            if compound && matches!(self.tok(), Tok::Op("+" | "-" | "*" | "/" | "%" | "^" | "..")) {
+                return Ok(left);
+            }
             let (op, l, r) = match self.tok() {
                 Tok::Kw("or") => ("or", 1, 2),
                 Tok::Kw("and") => ("and", 3, 4),
@@ -1008,12 +1313,28 @@ impl Parser {
                     "+" | "-" => (*o, 10, 11),
                     "*" | "/" | "%" => (*o, 11, 12),
                     "^" => ("^", 14, 13), // right associative, binds before unary
+                    "?" if self.joined("?") => ("?", 1, 2),
+                    "?" if self.joined(".") => {
+                        let d = Diag::new(self.span(), "LuaJoon has no `?.`");
+                        return Err(d.note("check the value first, as in `user and user.name`"));
+                    }
+                    "?" => {
+                        let d = Diag::new(self.span(), "LuaJoon has no `? :`");
+                        return Err(d.note("write `check and a or b`, or an `if` when `a` can be nil or false"));
+                    }
+                    "&" | "|" => return Err(Diag::new(self.span(), "LuaJoon has no bitwise operators")),
                     _ => return Ok(left),
                 },
                 _ => return Ok(left),
             };
             if l < min {
                 return Ok(left);
+            }
+            let mut op = op;
+            if op == "?" {
+                self.note(self.span().to(self.after(1).span), "LuaJoon has no `??`; write `or`");
+                self.bump();
+                op = "or";
             }
             self.bump();
             let right = self.deeper(|p| p.operand(r))?;
@@ -1036,7 +1357,10 @@ impl Parser {
                 let span = start.to(value.span);
                 return Ok(self.expr_node(span, ExprKind::Fail(Box::new(value))));
             }
-            Tok::Kw("fn") => {
+            Tok::Kw(word @ ("fn" | "function")) => {
+                if word == "function" {
+                    self.note(start, "write `fn` instead of `function`");
+                }
                 self.bump();
                 if self.is_op("<") {
                     return Err(Diag::new(self.span(), "a function expression can't have type parameters"));
@@ -1044,7 +1368,29 @@ impl Parser {
                 let def = self.function(start, None, Vec::new())?;
                 return Ok(self.expr_node(def.span, ExprKind::Fn(Box::new(def))));
             }
-            Tok::Kw("function") => return Err(Diag::new(start, "write `fn` instead of `function`")),
+            Tok::Name(w) if matches!(w.as_str(), "new" | "await") && self.named_next() => {
+                let d = Diag::new(start, format!("leave `{w}` out"));
+                self.problems.push(d.note(match w.as_str() {
+                    "new" => "a record is made with `Name { field = value }`",
+                    _ => "calling a function waits for its result",
+                }));
+                self.bump();
+                return self.simple();
+            }
+            Tok::Op("[") => {
+                self.note(start, "a list is written with braces, as in `{ 1, 2 }`");
+                self.bump();
+                let mut items = Vec::new();
+                while !self.is_op("]") {
+                    items.push(Item::Pos(self.expr()?));
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+                let end = self.close("]", start, "list")?;
+                return Ok(self.expr_node(start.to(end), ExprKind::Table(items)));
+            }
+            Tok::Op("|") => return Err(Diag::new(start, "a short function is written `fn(x) => x + 1`")),
             Tok::Op("...") => return Err(Diag::new(start, "functions can't take a variable number of arguments yet")),
             Tok::Op("{") => {
                 let items = self.table()?;
@@ -1060,6 +1406,11 @@ impl Parser {
         self.bump();
         let e = self.expr_node(start, kind);
         self.cast(e)
+    }
+
+    /// Whether a name follows on the same line.
+    fn named_next(&self) -> bool {
+        matches!(self.ahead(1), Tok::Name(n) if n != "as") && self.after(1).span.line == self.span().line
     }
 
     /// `route req { GET "/notes/:id" => show(id), ... }`
@@ -1149,6 +1500,10 @@ impl Parser {
                 self.bump();
                 Pattern::Rest
             }
+            Tok::Num(_) | Tok::Kw("true" | "false") => {
+                let d = Diag::new(start, "a `match` can't look for numbers or booleans");
+                return Err(d.note("compare them with `if` and `elseif`"));
+            }
             _ => Pattern::Names(self.names("|", "a record, a text, `nil` or `_`")?),
         };
         if self.is_op("{") {
@@ -1163,7 +1518,8 @@ impl Parser {
             let at = self.bump();
             if !blocks {
                 let d = Diag::new(at, "`do` only works where the `match` stands as a statement");
-                return Err(d.note("this `match` gives a value, so write an expression here"));
+                let d = d.note("this `match` gives a value, so write an expression here");
+                return Err(d.note("or leave out what is before `match`, and `return` inside each `do ... end`"));
             }
             let body = self.block()?;
             self.close("end", at, "`do`")?;
@@ -1183,6 +1539,7 @@ impl Parser {
             let at = self.bump();
             match self.toks[self.pos - 1].tok.clone() {
                 Tok::Html(text) => parts.push(Part::Ready(text)),
+                Tok::Datastar(claims) => self.datastar.push(claims),
                 Tok::HtmlHole(kind) => {
                     parts.push(Part::Hole(kind, self.expr()?));
                     self.close("}", at, "place for a value")?;
@@ -1248,7 +1605,18 @@ impl Parser {
         let open = self.op("{")?;
         let mut items = Vec::new();
         while !self.is_op("}") {
-            if self.at_field_name() && matches!(self.ahead(1), Tok::Op("=")) {
+            // `{ x:len() }` calls a method.
+            let method = matches!(self.ahead(2), Tok::Name(_) | Tok::Kw(_)) && *self.ahead(3) == Tok::Op("(");
+            let colon = matches!(self.ahead(1), Tok::Op(":")) && !method;
+            if colon && (self.at_field_name() || matches!(self.tok(), Tok::Str(_))) {
+                let (key, at) = (self.source(self.span()).to_string(), self.after(1).span);
+                let name = if let Tok::Str(raw) = self.tok() { unquote(raw).0 } else { key.clone() };
+                let key = if matches!(self.tok(), Tok::Str(_)) { format!("[{key}]") } else { key };
+                self.note(at, format!("write `{key} = ...`, with `=` instead of `:`"));
+                let name = Name { s: name, span: self.bump() };
+                self.bump();
+                items.push(Item::Named(name, self.expr()?));
+            } else if self.at_field_name() && matches!(self.ahead(1), Tok::Op("=")) {
                 let name = self.field_name()?;
                 self.bump();
                 items.push(Item::Named(name, self.expr()?));
@@ -1282,8 +1650,14 @@ impl Parser {
             }
             Tok::Op("(") => {
                 self.bump();
+                if self.is_op(")") && *self.ahead(1) == Tok::Op("=>") {
+                    return Err(Diag::new(start, "a short function is written `fn() => 1`"));
+                }
                 let inner = self.expr()?;
                 self.close(")", start, "parenthesis")?;
+                if self.is_op("=>") {
+                    return Err(Diag::new(start, "a short function is written `fn(x) => x + 1`"));
+                }
                 let span = start.to(self.prev());
                 self.expr_node(span, ExprKind::Paren(Box::new(inner)))
             }

@@ -1,0 +1,26 @@
+-- What calls work out from their arguments and from what they are for.
+
+record Heap<T> { items: T[], less: fn(T, T): boolean }
+record Step { name: string, cost: number }
+
+fn heap<T>(less: fn(T, T): boolean): Heap<T>
+  return Heap { items = {}, less = less }
+end
+
+fn add<T>(h: Heap<T>, item: T)
+  local at = 1
+  while h.items[at] and h.less(h.items[at], item) do at = at + 1 end
+  table.insert(h.items, at, item)
+end
+
+fn main()
+  -- Only the variable's type says what `a` and `b` are.
+  local steps: Heap<Step> = heap(fn(a, b) => a.cost < b.cost)
+  add(steps, { name = "b", cost = 2 })
+  add(steps, { name = "c", cost = 3 })
+  add(steps, { name = "a", cost = 1 })
+  for _, s in ipairs(steps.items) do print(s.name) end
+  --> a
+  --> b
+  --> c
+end

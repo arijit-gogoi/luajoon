@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use crate::css::Sheet;
+use crate::datastar::Claims;
 use crate::diag::Span;
 use crate::html::Hole;
 use crate::sql::Schema;
@@ -342,5 +343,7 @@ pub struct Module {
     pub types: Vec<TypeDecl>,
     pub stats: Vec<TopStat>,
     pub externs: Vec<Extern>,
+    /// What the attributes for Datastar say.
+    pub datastar: Vec<Claims>,
     pub end: Span,
 }

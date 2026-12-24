@@ -1,0 +1,82 @@
+-- What the app answers. Nothing here knows about nginx, so the test calls it directly.
+
+import { randomToken } from "luajoon.auth"
+import { live, Page, script, signals } from "luajoon.datastar"
+import { JsonError } from "luajoon.json"
+import { html, json, Request, Response, stylesheet, text } from "luajoon.openresty"
+import { SharedFull } from "luajoon.shared"
+import { acquireRelease, scoped, sleep } from "luajoon.std"
+import { cookie, sameSite, setCookie } from "luajoon.web"
+import { layout, results } from "page"
+import { mostOptions, Poll } from "poll"
+
+-- What the page's form holds, and what is wrong with it. In the page these are
+-- `$suggestion` and `$problem`.
+record Form derives Json { suggestion: string, problem: string }
+
+fn index(req: Request): Response requires Poll
+  local voter = cookie(req, "voter")
+  local page = html(200, layout(results(Poll.options(), Poll.watching(), voter and Poll.choice(voter))))
+  page.headers["Cache-Control"] = "no-store"
+  if voter then return page end
+  return setCookie(page, "voter", randomToken(), { seconds = 86400 * 30 })
+end
+
+-- Sends the results whenever they change, for as long as the page is open. It looks
+-- ten times a second, because nginx's workers can't wake each other.
+fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
+  scoped(fn()
+    acquireRelease(fn() Poll.arrive() end, fn(_) Poll.leave() end)
+    local seen = ""
+    while true do
+      local version = Poll.version()
+      if version ~= seen then
+        seen = version
+        page.patch(results(Poll.options(), Poll.watching(), Poll.choice(voter)))
+      end
+      sleep(100)
+    end
+  end)
+end
+
+fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
+  local sent = Form.fromJson(signals(req))
+  local name = (sent.suggestion:gsub("%s+", " ")):match("^ ?(.-) ?$") or ""
+  local options = Poll.options()
+  local problem = ""
+  if name == "" then problem = "Write something first." end
+  if #name > 60 then problem = "That is too long." end
+  if #options >= mostOptions then problem = "There are enough options now." end
+  for _, option in ipairs(options) do
+    if option.name:lower() == name:lower() then problem = "That one is there already." end
+  end
+  if problem ~= "" then return json(200, Form { suggestion = sent.suggestion, problem = problem }) end
+  Poll.add(name)
+  return json(200, Form { suggestion = "", problem = "" })
+end
+
+fn vote(voter: string, option: number): Response fails SharedFull requires Poll
+  Poll.vote(voter, option)
+  -- Every open page hears of it from `follow`, this one too.
+  return Response { status = 204, headers = {}, body = "" }
+end
+
+fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & Fiber
+  if not sameSite(req) then return text(403, "This came from another site.\n") end
+  local voter = cookie(req, "voter") or ""
+  return route req {
+    GET "/" => index(req),
+    GET "/live" => live(fn(page) follow(page, voter) catch SharedFull => print("the poll's memory is full") end),
+    POST "/votes/:option(number)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option),
+    POST "/options" => suggest(req),
+    GET "/app.css" => stylesheet(),
+    GET "/datastar.js" => script(),
+  }
+end
+
+export fn handle(req: Request): Response requires Poll & Fiber
+  return answer(req) catch {
+    JsonError e => text(400, e.message .. "\n"),
+    SharedFull => text(503, "The poll is full.\n"),
+  }
+end

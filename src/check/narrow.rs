@@ -4,26 +4,67 @@
 //! changed through another name for the same table, so a check on one ends with an
 //! assignment to any field of that name, and with a call, unless it is of one of
 //! Lua's own functions, which don't run the program's code.
+//!
+//! Entries such as `groups[name]` count like fields. Two keys can be equal, so any
+//! entry that is set ends the checks on all of them, and so does `table.insert` for
+//! those of lists.
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::expr::{unwrap_parens, Value};
+use super::expr::{describe, unwrap_parens, Value};
 use super::{Checker, AMBIENT};
 use crate::ast::*;
 use crate::diag::Span;
+use crate::lexer::unquote;
 use crate::scan::Scan;
 use crate::types::*;
 
-/// A variable, or a field inside one, such as `p.owner.name`.
+/// A variable, or a field or entry inside one, such as `p.owner.name` or `all[id]`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Path {
     var: usize,
-    fields: Vec<String>,
+    fields: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Step {
+    Field(String),
+    /// `[1]`
+    Num(String),
+    /// `[id]`, with a variable or field as the key.
+    Key(Path),
 }
 
 impl Path {
     fn starts_with(&self, other: &Path) -> bool {
         self.var == other.var && self.fields.starts_with(&other.fields)
+    }
+
+    /// Whether the variable is in this path, also as a key.
+    fn mentions(&self, var: usize) -> bool {
+        self.var == var || self.fields.iter().any(|s| matches!(s, Step::Key(k) if k.mentions(var)))
+    }
+
+    /// Whether this path or a key in it goes through a field of that name.
+    fn has_field(&self, name: &str) -> bool {
+        self.fields.iter().any(|s| match s {
+            Step::Field(f) => f == name,
+            Step::Num(_) => false,
+            Step::Key(k) => k.has_field(name),
+        })
+    }
+
+    /// Whether this path or a key in it goes through an entry that `which` picks, by
+    /// the path up to and including it.
+    fn has_entry(&self, which: &impl Fn(&Path) -> bool) -> bool {
+        self.fields.iter().enumerate().any(|(i, s)| {
+            let here = || which(&Path { var: self.var, fields: self.fields[..=i].to_vec() });
+            match s {
+                Step::Field(_) => false,
+                Step::Num(_) => here(),
+                Step::Key(k) => here() || k.has_entry(which),
+            }
+        })
     }
 }
 
@@ -66,19 +107,46 @@ impl State {
 
     /// Forget a variable that gets a new value, and its fields.
     fn forget(&mut self, var: usize) {
-        self.narrow.retain(|p, _| p.var != var);
-        self.lost.retain(|p, _| p.var != var);
+        self.narrow.retain(|p, _| !p.mentions(var));
+        self.lost.retain(|p, _| !p.mentions(var));
     }
 }
 
+/// Whether a path, or a key in it, goes through one of these entries of maps.
+fn goes_through(path: &Path, maps: &HashSet<Path>) -> bool {
+    let key = |s: &Step| matches!(s, Step::Key(k) if goes_through(k, maps));
+    maps.iter().any(|m| path.starts_with(m)) || path.fields.iter().any(key)
+}
+
+/// Lua's own functions that change a list and call nothing.
+fn moves_entries(name: &str) -> bool {
+    matches!(name, "table.insert" | "table.remove" | "table.sort")
+}
+
 impl Checker<'_> {
-    /// The variable or field an expression names, if checks on it can be remembered.
+    /// The variable, field or entry an expression names, if checks on it can be remembered.
     pub(super) fn path(&self, e: &Expr) -> Option<Path> {
         match &unwrap_parens(e).kind {
             ExprKind::Name(n) => self.find_var(n).map(|var| Path { var, fields: Vec::new() }),
             ExprKind::Field(base, name) => {
                 let mut path = self.path(base)?;
-                path.fields.push(name.s.clone());
+                path.fields.push(Step::Field(name.s.clone()));
+                Some(path)
+            }
+            ExprKind::Index(base, index) => {
+                let mut path = self.path(base)?;
+                path.fields.push(match &unwrap_parens(index).kind {
+                    // `t["a"]` is `t.a`.
+                    ExprKind::Str(raw) => Step::Field(unquote(raw).0),
+                    ExprKind::Num(n) => Step::Num(n.clone()),
+                    _ => {
+                        let key = self.path(index)?;
+                        if self.vars[key.var].no_narrow {
+                            return None;
+                        }
+                        Step::Key(key)
+                    }
+                });
                 Some(path)
             }
             _ => None,
@@ -191,6 +259,24 @@ impl Checker<'_> {
         }
     }
 
+    /// Forget what may have changed when a function runs. Other functions can assign
+    /// to the module's variables, but not to the locals of this one.
+    pub(super) fn forget_assigned(&mut self) {
+        let here = self.assigned_in.get(self.item);
+        let changes = |id: &usize| {
+            let var = &self.vars[*id];
+            if var.order.is_some() {
+                self.assigned.contains(&var.name)
+            } else {
+                here.is_some_and(|h| h.contains(&var.name))
+            }
+        };
+        let ids: Vec<usize> = self.scopes.iter().flat_map(|s| s.values()).filter(|id| changes(id)).copied().collect();
+        for id in ids {
+            self.state.forget(id);
+        }
+    }
+
     /// Variables that a nested function assigns to are never narrowed again.
     pub(super) fn captured(&mut self, names: &HashSet<String>) {
         for n in names {
@@ -208,13 +294,25 @@ impl Checker<'_> {
 
     /// A field of this name was set in some table.
     pub(super) fn field_set(&mut self, name: &str, at: Span) {
-        self.state.lose(Lost::Changed(at), |p| p.fields.iter().any(|f| f == name));
+        self.state.lose(Lost::Changed(at), |p| p.has_field(name));
+    }
+
+    /// The same where the table is a map, or may be: an entry can have that name.
+    pub(super) fn named_entry_set(&mut self, name: &str, at: Span) {
+        self.state.lose(Lost::Changed(at), |p| p.has_field(name) || p.has_entry(&|_| true));
     }
 
     /// An entry of a map was set, by a key that isn't known here.
     pub(super) fn entry_set(&mut self, at: Span) {
         let maps = std::mem::take(&mut self.map_fields);
-        self.state.lose(Lost::Changed(at), |p| maps.iter().any(|m| p.starts_with(m)));
+        self.state.lose(Lost::Changed(at), |p| p.has_entry(&|_| true) || goes_through(p, &maps));
+        self.map_fields = maps;
+    }
+
+    /// A list was made longer or shorter, which moves its entries.
+    fn list_changed(&mut self, at: Span) {
+        let maps = std::mem::take(&mut self.map_fields);
+        self.state.lose(Lost::Changed(at), |p| p.has_entry(&|entry| !maps.contains(entry)));
         self.map_fields = maps;
     }
 
@@ -226,7 +324,10 @@ impl Checker<'_> {
             return self.forget_fields(Lost::Changed(at));
         }
         for (name, at) in &code.fields_set {
-            self.field_set(name, *at);
+            self.named_entry_set(name, *at);
+        }
+        if let Some((_, at)) = code.calls.iter().find(|(name, _)| moves_entries(name)) {
+            self.list_changed(*at);
         }
         if let Some(at) = code.entry_set {
             self.entry_set(at);
@@ -284,6 +385,8 @@ impl Checker<'_> {
         };
         if !harmless {
             self.forget_fields(Lost::Changed(span));
+        } else if moves_entries(&describe(f)) {
+            self.list_changed(span);
         }
     }
 }

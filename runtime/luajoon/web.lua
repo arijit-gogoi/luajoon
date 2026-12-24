@@ -27,7 +27,7 @@ local function withHeader(response, name, value)
   local headers = {}
   for key, old in pairs(response.headers) do headers[key] = old end
   headers[name] = value
-  return { status = response.status, headers = headers, body = response.body }
+  return { status = response.status, headers = headers, body = response.body, stream = response.stream }
 end
 
 function web.setCookie(response, name, value, options)

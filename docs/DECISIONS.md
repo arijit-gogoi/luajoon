@@ -132,8 +132,61 @@ end
   response instead.
 - `print` writes to nginx's error log.
 - **Limits:** a header can be sent only once, so there can be one `Set-Cookie`.
-  Responses can't be streamed. `luajoon.fs` holds up the whole worker, because
+  `luajoon.fs` holds up the whole worker, because
   nginx has no other way to read files from Lua. Only the content phase works.
+
+## Streams
+
+- **`stream(status, contentType, body)`** gives a `Response` with a function in it,
+  `stream`, that `serve` calls. So functions that change a response still work, and a
+  test can call it without nginx.
+- The body runs after the handler has returned, with the services that were there when
+  `stream` was called. A service from a `provide` around `stream` itself, and not around
+  `serve`, has been released by then.
+- The body can't fail, because the status has been sent. A bug in it is logged, and
+  closes the connection without the end of the answer, so that the browser notices.
+- `send` waits until nginx has passed the text on, so a slow visitor doesn't fill the
+  memory. Other fibers of the request go on.
+- A visitor who leaves interrupts the body. nginx says so with
+  `lua_check_client_abort on`. Without it the next `send` notices, and a warning in the
+  log says that it is missing.
+- A reload of nginx waits for open streams. `worker_shutdown_timeout 5s;` limits that.
+- Over HTTP/1.1, browsers open at most six connections to one server, and each open stream
+  takes one. HTTP/2, which needs HTTPS, has no such limit.
+
+## Datastar
+
+`luajoon.datastar` is for version 1.0.5 of the script, which the runtime contains.
+
+- **`live(body)`** is a stream of Datastar's two events. `page.patch`, `page.place` and
+  `page.remove` send HTML, `page.signals` and `page.defaults` send signals. After 15
+  seconds without any, it sends a comment, so that nothing in between closes the
+  connection.
+- `patch` wants an `id` on the first element. Datastar would only write to the browser's
+  console if there were none.
+- One change needs no stream: `html(200, <p id="a">...</p>)` and `json(200, record)` work
+  as answers to Datastar.
+- **There is no new syntax.** The attributes are Datastar's own, and the compiler knows
+  them by name in every program: `data-text`, `data-show`, `data-class` and so on can't
+  be used for something else.
+- **Values:** in the JavaScript of an attribute, braces are JavaScript's. Inside a text
+  they hold a value, as in `"@get('/notes/{id}')"` or `"$name == '{name}'"`, escaped so
+  that it can't end the text. After `@get(` and the like it is percent-encoded. A whole
+  value, `data-show={open}` or `data-signals={record}`, becomes JSON.
+- **Routes:** the address in `@get('/path')` must fit a `GET` in some `route` of the
+  program. Not checked are addresses put together in JavaScript, those of other
+  servers, and programs without any `route`.
+- **Signals:** `$name` must be made somewhere in the program, by `data-signals`,
+  `data-bind`, `data-computed`, `data-ref`, `data-indicator`, or a record that the server
+  gives to `page.signals`. It needn't be the same page, because the compiler doesn't know
+  which functions make up a page. One `data-signals` that isn't a plain object or a
+  record turns this check off, because then the names aren't known.
+- `Vote.fromJson(signals(req))` checks that the pages have every signal that `Vote` needs.
+  Types aren't compared; `fromJson` does that when the program runs.
+- Like the warnings about CSS, the checks on routes and signals need the whole program,
+  so the editor doesn't show them.
+- The script turns text into code, so a page with a `Content-Security-Policy` must allow
+  `'unsafe-eval'`.
 
 ## Clients
 
@@ -248,6 +301,13 @@ end
 - TypeScript keeps the check after a call, which is wrong when the call changes the
   field. Here the error points to the call, and copying the field to a local solves it.
 - In a nested function no check on a field from outside counts, since it may run later.
+
+- **Entries** count like fields: `if not groups[name] then groups[name] = {} end` makes
+  `groups[name]` a list afterwards. The key can be a variable, a field, or a literal. Two
+  keys can be equal, so setting any entry ends the checks on all of them, and
+  `table.insert` and `table.remove` end those on entries of lists.
+- A check on a local counts in a nested function if nothing in the same function assigns
+  to that local. An assignment to one of the same name elsewhere doesn't matter.
 
 ## Unions and match
 
@@ -487,13 +547,34 @@ it returns become members, such as `Signup.fromForm`.
 - Logging requests and limiting them is nginx's job: `access_log` and `limit_req`.
 - `fetch` takes a `limit` for the size of an answer. It has none by itself.
 
+## The command line
+
+- LuaJoon is mostly written by coding agents, so an error should be enough to fix the
+  program with, without another look at the documentation.
+- **Every mistake at once.** Habits from other languages, such as `!=`, `x += 1` or
+  `let`, are errors that say what to write. The compiler goes on as if that had been
+  written, and checks the types too. After any other mistake it goes on at the next
+  declaration that starts a line without indentation.
+- Indentation never changes what a program means. It only helps to say which block lacks
+  its `end`.
+- A name that doesn't exist gets a note with the closest one, the import it needs, or
+  what it is called here (`xs.length` is `#xs`). `src/check/hints.rs` has the lists.
+- **`luajoon run`** compiles to one file in the system's temporary directory, which
+  removes itself when it starts. Traces name the `.joon` files.
+- **`luajoon test`** needs no syntax and no library: a test is a program, and comments
+  such as `--> 42` say what it prints, as in the compiler's own tests. It stops a test
+  after 60 seconds.
+- **`luajoon doc`** shows the declarations in `lib/`, so it can't be out of date. The
+  examples in `docs/GUIDE.md`, which `luajoon guide` prints, are run by the tests.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes
   about 30 ms in a debug build, so there is no incremental checking.
 - An open file is checked as if it were the program's entry point. Its imports
   are looked up from the nearest directory where all of them exist.
-- While a file has a syntax error, only that error is shown and hover is empty.
+- While a file has a syntax error whose meaning isn't clear, only syntax errors are shown
+  and hover is empty.
   Completion still works, by filling in what is missing around the cursor.
 - JSON and the protocol are written by hand, to stay free of dependencies.
 
@@ -515,4 +596,5 @@ it returns become members, such as `Signup.fromForm`.
 - Entries read with brackets, such as `t[k]`, aren't narrowed. Copy them to a local.
 - Something started in an outer scope can outlive a `provide` it was started in,
   and use a service whose layer has already been released.
-- The parser stops at the first syntax error in each file.
+- A file with a mistake whose meaning isn't clear, such as a missing `end`, has only its
+  syntax checked until that is fixed.

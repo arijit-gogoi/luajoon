@@ -1,0 +1,392 @@
+# Writing LuaJoon
+
+For anyone who has never seen it, people and coding agents alike. `luajoon guide`
+prints this. Every example here is compiled and run by the compiler's own tests.
+
+LuaJoon is Lua with types. The types also say how a function can fail (`fails`) and
+what it needs from outside (`requires`), and a program that forgets to handle an error
+or to supply a service doesn't compile. It becomes plain Lua for LuaJIT and Lua 5.4.
+
+## Working with the compiler
+
+```sh
+luajoon check app.joon          # every error at once; silent when there are none
+luajoon check --json app.joon   # the same as JSON
+luajoon run app.joon one two    # compile and run, with arguments
+luajoon test                    # run every test.joon and ..._test.joon below here
+luajoon doc                     # every module that comes with LuaJoon
+luajoon doc luajoon.std         # one module, with types and comments
+luajoon doc fetch               # one name, and the import it needs
+```
+
+- Check after each step. A check takes a few milliseconds and also covers every
+  imported module.
+- Read the notes under an error. They name what was probably meant, the import that is
+  missing, or the block that lacks its `end`.
+- Don't guess what a module offers: ask `luajoon doc`.
+- If the program compiles, no error is unhandled and no value is unexpectedly nil. What
+  is left are mistakes in logic, so test those.
+
+## A whole program
+
+```joon
+import { FsError, readFile } from "luajoon.fs"
+
+record Count { word: string, times: number }
+
+fn words(text: string): string[]
+  local out: string[] = {}
+  for word in text:gmatch("%a+") do
+    table.insert(out, word:lower())
+  end
+  return out
+end
+
+fn count(all: string[]): Count[]
+  local times: {[string]: number} = {}
+  for _, word in ipairs(all) do
+    times[word] = (times[word] or 0) + 1
+  end
+  local out: Count[] = {}
+  for word, n in pairs(times) do
+    table.insert(out, { word = word, times = n })
+  end
+  table.sort(out, fn(a, b) => a.times > b.times or a.times == b.times and a.word < b.word)
+  return out
+end
+
+fn main()
+  local text = readFile("/no/such/file") catch FsError => "The cat and the dog"
+  for _, c in ipairs(count(words(text))) do
+    print(c.word .. " " .. c.times)
+  end
+  --> the 2
+  --> and 1
+  --> cat 1
+  --> dog 1
+end
+```
+
+A program starts at `fn main()`, which takes and returns nothing. Command-line arguments
+come from `args()` in `luajoon.std`.
+
+## What differs from Lua and other languages
+
+| Instead of | Write |
+|---|---|
+| `function f() end`, `local function` | `fn f() end` |
+| `function(x) return x + 1 end`, `(x) => x + 1` | `fn(x) => x + 1` |
+| `!=`, `&&`, `\|\|`, `!x` | `~=`, `and`, `or`, `not x` |
+| `x += 1`, `x++` | `x = x + 1` |
+| `c ? a : b` | `c and a or b`, if `a` is never nil or false |
+| `a ?? b` | `a or b` |
+| `a?.b` | `a and a.b` |
+| `` `Hi ${name}` `` | `"Hi " .. name` |
+| `continue` | an `if` around the rest of the body |
+| `else if` | `elseif` |
+| `try { f() } catch (e) { g() }` | `f() catch _ e => g()` |
+| `throw`, `error("...")` for expected failures | `fail NotFound { id = id }` |
+| `require("m")` | `import { name } from "m"` |
+| `[1, 2]`, `{ a: 1 }` | `{ 1, 2 }`, `{ a = 1 }` |
+| `xs.length`, `xs.push(x)`, `xs.join(",")` | `#xs`, `table.insert(xs, x)`, `table.concat(xs, ",")` |
+| `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
+| `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
+| classes, methods, metatables | records, and functions that take them |
+| `async`, `await` | nothing; a call waits for its result |
+
+Lists start at 1. There are no default parameters, no functions with any number of
+arguments, no bitwise operators and no `goto`. A function returns at most one value;
+return a record for more.
+
+## Types
+
+```joon
+-- A record is a table with these fields. `?` marks what can be nil.
+record User { name: string, age: number?, tags: string[] }
+
+-- One of several texts.
+type Status = "open" | "done"
+
+-- One of several records. They need a field that tells them apart, which the
+-- compiler fills in.
+record Circle { kind: "circle", radius: number }
+record Square { kind: "square", side: number }
+type Shape = Circle | Square
+
+-- A record can hold itself; a `type` can't.
+record Tree { value: number, left: Tree?, right: Tree? }
+
+fn area(shape: Shape): number
+  return match shape {
+    Circle c => 3 * c.radius * c.radius,
+    Square s => s.side * s.side,
+  }
+end
+
+fn sum(tree: Tree?): number
+  if tree == nil then return 0 end
+  return tree.value + sum(tree.left) + sum(tree.right)
+end
+
+fn first<T>(list: T[], other: T): T
+  return list[1] or other
+end
+
+fn next(status: Status): Status
+  if status == "open" then return "done" end
+  return status
+end
+
+fn main()
+  local ann = User { name = "Ann", tags = {} }  -- `age` can be left out
+  local bob: User = { name = "Bob", age = 41, tags = { "new" } }
+  local shapes: Shape[] = { Circle { radius = 2 }, Square { side = 3 } }
+  for _, shape in ipairs(shapes) do print(area(shape)) end
+  --> 12
+  --> 9
+  print(ann.age or 0, bob.age, first(bob.tags, "none"), next("open"))
+  --> 0	41	new	done
+  print(sum(Tree { value = 1, left = Tree { value = 2 } })) --> 3
+end
+```
+
+- Parameters need a type. A function that isn't exported can leave the rest of its
+  signature out, and the compiler works it out. If you write any part, or `export` the
+  function, write all of it: result, `fails` and `requires`.
+- `a or b` needs both sides to have one type, so it is `user.age or 0` and not
+  `user.age or "none"`.
+- An empty table needs a type: `local names: string[] = {}`.
+- `match` must cover every case; `_ => ...` takes the rest. Where the `match` is a
+  statement, a case can be `Circle c => do ... end`, with `return` inside.
+- A plain table such as `{ id = 1 }` needs a record that it can be. Name it, as in
+  `User { ... }`, or give the variable a type.
+- `unknown` is for values from outside. Better than casting with `as`: `derives Json`,
+  below.
+
+### Nil
+
+`list[i]` and `map[key]` may always be nil, and so may a field like `age: number?`. Check
+before use:
+
+```joon
+record User { name: string, email: string? }
+
+fn show(user: User, names: string[]): string
+  local first = names[1]
+  if first == nil then return "nobody" end
+  -- From here on, `first` is a string.
+  if user.email ~= nil then
+    return first .. " " .. user.email:lower()
+  end
+  return first .. " " .. (names[2] or "alone")
+end
+
+fn main()
+  print(show(User { name = "a", email = "A@B.C" }, { "x" })) --> x a@b.c
+  print(show(User { name = "a" }, { "x" })) --> x alone
+end
+```
+
+A check on a field, such as `user.email`, holds until the program calls one of its own
+functions or assigns to a field with that name. Copy the field to a `local` to keep it.
+
+## Errors
+
+```joon
+error NotFound { id: string }
+error Refused { why: string }
+
+fn find(id: string): string fails NotFound
+  if id == "a" then return "Ann" end
+  fail NotFound { id = id }
+end
+
+-- What isn't caught goes on to the caller, so the signature lists it.
+fn greet(id: string): string fails NotFound | Refused
+  if id == "" then fail Refused { why = "no id" } end
+  return "Hello " .. find(id)
+end
+
+fn main()
+  print(greet("a") catch { NotFound e => "no " .. e.id, Refused e => e.why }) --> Hello Ann
+  print(greet("") catch { NotFound e => "no " .. e.id, Refused e => e.why }) --> no id
+  -- `_` catches everything that is left.
+  local text = greet("z") catch _ => "nobody"
+  print(text) --> nobody
+end
+```
+
+- `catch` belongs to one expression. Its handler is an expression too, and gives the
+  value instead, of the same type. To do more, call a function there, or `fail` with another error.
+- A `catch` without a use for the value can stand alone:
+  `save(x) catch Refused e => print(e.why)`.
+- `error("...")` and `assert` are for bugs. No signature shows them and `catch` doesn't
+  see them; the program stops with a trace.
+- Some functions need `requires Fiber`, which means that they can wait or fail. Lua's own
+  callbacks can't: a function given to `table.sort` must not fail or use a service.
+
+## Services
+
+A service is something from outside that a test wants to replace: a database, a clock, the
+network. Functions say what they need, and only `main` or a test supplies it.
+
+```joon
+-- file: notes.joon
+error NotFound { id: number }
+record Note { id: number, text: string }
+
+service Notes
+  get: fn(id: number): Note?,
+  add: fn(text: string): Note,
+end
+
+export fn read(id: number): string fails NotFound requires Notes
+  local note = Notes.get(id) or fail NotFound { id = id }
+  return note.text
+end
+
+export fn inMemory(): Notes
+  local all: Note[] = {}
+  return {
+    get = fn(id) => all[id],
+    add = fn(text)
+      local note = Note { id = #all + 1, text = text }
+      table.insert(all, note)
+      return note
+    end,
+  }
+end
+```
+
+```joon
+-- file: main.joon
+import { inMemory, NotFound, Notes, read } from "notes"
+
+fn main()
+  provide Notes = inMemory() in
+    Notes.add("milk")
+    print(read(1) catch NotFound => "nothing") --> milk
+    print(read(2) catch NotFound => "nothing") --> nothing
+  end
+end
+```
+
+- `import` finds `notes.joon` next to the program's first file, and `db.users` in
+  `db/users.joon`. Imports come first in a file. Functions and variables need `export`;
+  types, errors and services don't.
+- Modules can't import each other in a circle. Move what they share to a third one.
+- `layer Notes => open()` is a recipe for a service, for one that needs others or must be
+  closed: `provide layer Notes => connect(), layer Log => console() in ... end`. The
+  compiler works out the order.
+
+## Doing several things at once
+
+```joon
+import { all, forEach, retry, sleep, timeout, Timeout } from "luajoon.std"
+
+fn slow(n: number): number requires Fiber
+  sleep(n)
+  return n * 2
+end
+
+fn main()
+  local doubled = forEach({ 3, 2, 1 }, slow)  -- all at once; a third argument limits it
+  print(table.concat({ tostring(doubled[1]), tostring(doubled[3]) }, " ")) --> 6 2
+  local both = all({ fn() => slow(1), fn() => slow(2) })
+  print(#both) --> 2
+  print(timeout(5, fn() => slow(5000)) catch Timeout => -1) --> -1
+  print(retry(3, fn() => slow(1))) --> 2
+end
+```
+
+Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
+`scoped` and `acquireRelease` close things whatever happens.
+
+## Data from outside
+
+```joon
+import { JsonError } from "luajoon.json"
+
+record Item derives Json { name: string, price: number, note: string? }
+record Order derives Json { id: number, items: Item[], customer as "customer_name": string }
+
+fn main()
+  local text = '{"id":1,"customer_name":"Ann","items":[{"name":"tea","price":3}]}'
+  local order = Order.fromJson(text) catch _ => nil
+  if order then print(order.customer, #order.items) end --> Ann	1
+  print(Item.toJson(Item { name = "tea", price = 3 })) --> {"name":"tea","price":3}
+  local bad = Item.fromJson('{"name":"tea","price":"x"}') catch JsonError e => Item { name = e.message, price = 0 }
+  print(bad.name) --> `price` must be a number, but is a string
+end
+```
+
+## Tests
+
+A test is a program called `test.joon` or `something_test.joon`. Write what a line should
+print in a comment after `-->`, as in the examples above. `luajoon test` compares every
+printed line in order, and also fails if the program stops with an error. Without such
+comments, only the latter counts, so `assert(x == 1)` works too.
+
+Give the code under test its services with `provide`, as in `main.joon` above, and it
+needs no network, files or clock.
+
+## Web apps
+
+`luajoon.openresty` serves pages from nginx, which runs `main` once for each request.
+HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
+
+```joon
+import { each, Html } from "luajoon.html"
+import { html, Request, Response, text } from "luajoon.openresty"
+
+record Note { id: number, title: string }
+
+fn page(title: string, notes: Note[]): Html
+  return <html lang="en">
+    <head><title>{title}</title></head>
+    <body>
+      <ul>{each(notes, fn(note) => <li><a href="/notes/{note.id}">{note.title}</a></li>)}</ul>
+    </body>
+  </html>
+end
+
+fn answer(req: Request): Response
+  local notes = { Note { id = 1, title = "a < b" } }
+  return route req {
+    GET "/" => html(200, page("Notes", notes)),
+    GET "/notes/:id(number)" => text(200, "note " .. id),
+  }
+end
+
+fn get(path: string): string
+  local res = answer(Request { method = "GET", path = path, query = {}, headers = {}, body = "" })
+  return res.status .. " " .. res.body
+end
+
+fn main()
+  print(get("/notes/7")) --> 200 note 7
+  print(get("/notes/x"):sub(1, 3)) --> 404
+  print(get("/"):match("<li>.*</li>")) --> <li><a href="/notes/1">a &lt; b</a></li>
+end
+```
+
+- A real app has `serve(answer)` in `main`.
+- For a page that changes while it is open, use `live` from `luajoon.datastar` and
+  Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
+  A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
+  checks such addresses against the routes, and every `$signal`. `examples/poll` is a
+  whole app.
+- `database Notes from "schema.sql"` reads the tables from a file, and then
+  `Notes.query("SELECT id, title FROM notes WHERE done = ?", false)` has typed rows. A
+  wrong column doesn't compile.
+- `styles Card from "card.css"` makes `Card.title` out of `.title`.
+- In the compiler's repository, `examples/bookmarks` is a whole app with logins, and
+  `docs/DECISIONS.md` has every rule.
+- Values in HTML are escaped. Never build HTML or SQL by joining strings.
+
+## In another project
+
+Put this in that project's CLAUDE.md or AGENTS.md:
+
+> The code is in LuaJoon. Run `luajoon guide` before writing any. Use `luajoon check` after
+> each change, `luajoon test` before finishing, and `luajoon doc <name>` instead of guessing.

@@ -1,0 +1,16 @@
+-- A playable lesson on two pointers. nginx runs `main` for every request; see nginx.conf.
+
+import { handle } from "app"
+import { serve } from "luajoon.openresty"
+import { SqliteError } from "luajoon.sqlite"
+import { Db } from "store"
+
+fn main()
+  run() catch SqliteError e => error("the database: " .. e.message)
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Db => Db.open("data/goat.db") in
+    serve(handle)
+  end
+end

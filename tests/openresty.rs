@@ -735,3 +735,26 @@ fn keeps_bookmarks() {
     assert!(answers[0] == "401" && answers[13] == "429", "{answers:?}");
     assert!(send("GET", "/login", "", "").starts_with("HTTP/1.1 200 "));
 }
+
+/// The lesson in nginx, which keeps where each learner is in a file.
+#[test]
+fn goat_example() {
+    let Some(app) = with_sqlite("goat", "examples/goat/main.joon", false) else { return };
+    let send = |method: &str, path: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", app.port)).expect("connect");
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nCookie: learner=ann\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .expect("send");
+        let mut out = String::new();
+        s.read_to_string(&mut out).expect("a response");
+        out
+    };
+    send("POST", "/planks/3");
+    let answer = send("POST", "/planks/6");
+    assert!(answer.contains("on your first try"), "{answer}\n{}", app.log());
+    assert!(send("GET", "/").contains("Perfect fit"), "{}", app.log());
+    let log = app.log();
+    assert!(!log.contains("[error]"), "{log}");
+}

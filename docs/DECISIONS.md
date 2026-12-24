@@ -637,6 +637,8 @@ end
 - The compiler checks element and attribute names, closing tags, and nesting that
   a browser would silently repair. Names with a `-` and what is inside `<svg>`
   aren't checked. It can't check what a hole adds, such as text in a `<ul>`.
+- A piece can begin with an element of a drawing, such as `<g>` or `<path>`, so that
+  functions can give the parts of an `<svg>`. Inside other elements that is an error.
 - Attributes: a missing value leaves the attribute out, and one like `disabled`
   takes a boolean. Values can't go in attributes that hold code, such as `onclick`,
   or in `<script>` and `<style>`, which have no holes. A `style` takes only numbers.

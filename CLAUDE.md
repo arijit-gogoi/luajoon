@@ -72,7 +72,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server
 ```
 
 ## Commands

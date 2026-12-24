@@ -99,6 +99,31 @@ const OTHERS: &[&str] = &[
     "small", "source", "span", "strong", "sub", "sup", "svg", "textarea", "time", "track", "u", "var", "video", "wbr",
 ];
 
+/// Elements of drawings that HTML doesn't have. A piece of code can begin with one, so that
+/// functions can give the parts of an `<svg>`.
+const DRAWING: &[&str] = &[
+    "circle",
+    "clipPath",
+    "defs",
+    "ellipse",
+    "g",
+    "line",
+    "linearGradient",
+    "marker",
+    "mask",
+    "path",
+    "pattern",
+    "polygon",
+    "polyline",
+    "radialGradient",
+    "rect",
+    "stop",
+    "symbol",
+    "text",
+    "tspan",
+    "use",
+];
+
 const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
 
 /// Elements that work only directly inside certain others.
@@ -478,7 +503,7 @@ impl Markup {
 
     /// Whether the rules of HTML don't apply, as inside `<svg>`.
     fn foreign(&self) -> bool {
-        self.within(&["svg", "math"]).is_some()
+        self.within(&["svg", "math"]).is_some() || self.within(DRAWING).is_some()
     }
 
     fn parent(&self) -> &str {
@@ -690,12 +715,17 @@ impl Lexer<'_> {
         self.pos += 1;
         let (name, at) = self.markup_name();
         let span = start.to(at);
-        let foreign = m.foreign();
+        let drawing = DRAWING.contains(&name.as_str());
+        let outermost = m.open.iter().all(|o| o.name.is_empty());
+        let foreign = m.foreign() || drawing && outermost;
         let custom = foreign || name.contains('-');
         if !custom && !known(&name) {
             let lower = name.to_ascii_lowercase();
             if known(&lower) {
                 return error(span, format!("write `<{lower}>` in lower case"));
+            }
+            if drawing {
+                return error(span, format!("`<{name}>` belongs inside `<svg>`"));
             }
             let d = Diag::new(span, format!("there is no element `<{name}>`"));
             return Err(d.note("to insert what a function gives, call it in braces, as in `{card(note)}`"));

@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use luajoon::project::{compile, RUNTIME};
+use luajoon::project::{compile, describe, RUNTIME};
 
 const USAGE: &str = "\
 Usage:
   luajoon check <file.joon>             Report errors
   luajoon build <file.joon> [-o <dir>]  Write Lua to <dir> (default: build)
+  luajoon client <file.openapi.json>    Show what importing an API's description gives
   luajoon lsp                           Serve an editor over stdin and stdout
 
 The file is the program's entry point; the modules it imports are found next to
@@ -23,6 +24,18 @@ fn main() -> ExitCode {
         ["build", file] => (*file, Some(PathBuf::from("build"))),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => (*file, Some(PathBuf::from(dir))),
         ["lsp"] | ["lsp", "--stdio"] => return ExitCode::from(luajoon::lsp::run()),
+        ["client", file] => {
+            return match describe(Path::new(file), &|p| std::fs::read_to_string(p).ok()) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["--version" | "-V"] => {
             println!("luajoon {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;

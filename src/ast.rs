@@ -244,6 +244,8 @@ pub struct TypeDecl {
     pub generics: Vec<GenericName>,
     /// `record Note derives Json, Row { ... }`
     pub derives: Vec<Name>,
+    /// Fields that JSON or a table calls something else: `url as "html_url": string`.
+    pub renamed: Vec<(Name, String)>,
     pub kind: TypeDeclKind,
 }
 

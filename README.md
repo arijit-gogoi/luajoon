@@ -154,6 +154,23 @@ end
 Here `id` is a number, and an address where it isn't one gives 404. The compiler
 refuses two routes that match the same address.
 
+## Clients for other APIs
+
+Many services describe their API in an OpenAPI file. Put it next to your program as
+`pets.openapi.json`, and import typed functions and records from it:
+
+```
+import { connectPets, getPet, Pets, PetsError } from "pets"
+
+fn name(id: number): string fails PetsError requires Pets
+  return getPet(id).name
+end
+
+local pets = layer Pets => connectPets("https://pets.example", { Authorization = "Bearer ..." })
+```
+
+`luajoon client pets.openapi.json` lists what it offers.
+
 ## Checked SQL
 
 The compiler can check your SQL against a file that creates the tables. It gives

@@ -983,7 +983,7 @@ impl Checker<'_> {
         self.generics.push(sig.generics.clone());
         self.scopes.push(Default::default());
         for ((name, _), ty) in def.params.iter().zip(&sig.params) {
-            if self.scopes.last().is_some_and(|s| s.contains_key(&name.s)) {
+            if name.s != "_" && self.scopes.last().is_some_and(|s| s.contains_key(&name.s)) {
                 self.error(name.span, format!("parameter `{}` appears twice", name.s));
             }
             self.add_var(name, ty.clone(), VarKind::Local, None);

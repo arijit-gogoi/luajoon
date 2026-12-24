@@ -23,3 +23,5 @@ fn use(): string
   Good.toJson({ id = "1" }) --! expected `number`, found `string`
   return Good.toJson(Good.fromJson("")) --! can fail with `JsonError`
 end
+
+record Renamed { url as "html_url": string } --! only matters for a record that derives

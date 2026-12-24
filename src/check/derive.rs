@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::{Checker, TypeDef};
 use crate::ast::*;
 use crate::diag::Diag;
+use crate::emit::lua_string;
 use crate::types::*;
 
 const KINDS: [&str; 2] = ["Json", "Row"];
@@ -74,8 +75,7 @@ impl Checker<'_> {
         }
         self.world.records[id as usize].statics = statics;
         if !decl.derives.is_empty() {
-            let fields: Vec<String> =
-                decl.fields.iter().map(|(n, t)| format!("{{ \"{n}\", {} }}", self.describe_type(t))).collect();
+            let fields: Vec<String> = decl.fields.iter().map(|(n, t)| self.describe_field(d, n, t)).collect();
             self.notes.made.push((decl.name, "derive", format!("{{ {} }}", fields.join(", "))));
         }
     }
@@ -99,6 +99,12 @@ impl Checker<'_> {
             }
             _ => Err(format!("JSON has nothing like `{}`", shown())),
         }
+    }
+
+    fn describe_field(&self, d: &TypeDecl, name: &str, t: &Ty) -> String {
+        let renamed = d.renamed.iter().find(|(n, _)| n.s == name);
+        let outside = renamed.map_or(String::new(), |(_, s)| format!(", {}", lua_string(s)));
+        format!("{{ \"{name}\", {}{outside} }}", self.describe_type(t))
     }
 
     /// A type as `runtime/luajoon/derive.lua` reads it.

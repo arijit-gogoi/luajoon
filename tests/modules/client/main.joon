@@ -1,0 +1,65 @@
+-- Typed functions from an OpenAPI description, with a pretend server.
+
+import { Answer, HttpError } from "luajoon.http"
+import {
+  connectPets, createPet, end2, getPetsPetId, listPets, NewPet, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats,
+} from "pets"
+
+fn pretend(status: number, body: string): Pets
+  return {
+    send = fn(method, path, headers, sent)
+      print(method, path, headers["Content-Type"] or headers["X-Trace"] or "-", sent or "-")
+      return Answer { status = status, headers = {}, body = body }
+    end,
+  }
+end
+
+fn show(what: string, e: PetsError)
+  print(what, e.operation, e.status or 0, e.message)
+end
+
+fn run() fails PetsError
+  provide Pets = pretend(200, '[{"id":1,"chip":null,"name":"Tom","@type":"cat","end":true,"parent":{"id":2,"name":"P"},"any":[1]}]') in
+    for _, pet in ipairs(listPets({ limit = 5, tag = { "a b", "c" }, ids = { 1, 2 }, xTrace = "t" })) do
+      local parent = pet.parent
+      print(pet.id, pet.name, pet.type, pet.end2, parent and parent.name)
+    end
+    --> GET	/pets?limit=5&tag=a%20b&tag=c&ids=1,2	t	-
+    --> 1	Tom	cat	true	P
+    print(#listPets())
+    --> GET	/pets	-	-
+    --> 1
+    createPet(NewPet { name = "Tom", type = "cat", owner = { email = "a@b.c" } }) catch PetsError e => show("bad", e)
+    --> POST	/pets	application/json	{"name":"Tom","@type":"cat","owner":{"email":"a@b.c"}}
+    --> bad	createPet	200	`value` must be an object, but is a list
+  end
+  provide Pets = pretend(204, "") in
+    print(getPetsPetId(7))
+    --> GET	/pets/7	-	-
+    --> nil
+    end2(7) --> DELETE	/pets/7	-	-
+    print(savePhoto("a/b", "é", "png") == "")
+    --> PUT	/pets/a%2Fb/photos/%C3%A9	image/png	png
+    --> true
+    setStats({ ab = 1 }) --> PATCH	/stats	application/json	{"a b":1}
+    setStats(nil) --> PATCH	/stats	application/json	-
+  end
+  provide Pets = pretend(200, '{"dogs":2}') in
+    print(stats().dogs)
+    --> GET	/stats	-	-
+    --> 2
+  end
+  provide Pets = pretend(404, '{"message":"no such pet"}') in
+    getPetsPetId(8) catch PetsError e => show(ProblemInfo.fromJson(e.body).message catch _ => "?", e)
+    --> GET	/pets/8	-	-
+    --> no such pet	getPetsPetId	404	the answer is 404
+  end
+  provide Pets = { send = fn(_, path) => fail HttpError { url = path, message = "timeout" } } in
+    end2(1)
+  end
+end
+
+fn main()
+  run() catch PetsError e => show("down", e) --> down	end2	0	timeout
+  local _ = connectPets
+end

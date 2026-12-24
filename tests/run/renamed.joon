@@ -1,0 +1,13 @@
+-- Fields that have another name outside.
+
+import { JsonError } from "luajoon.json"
+import { SqliteError } from "luajoon.sqlite"
+
+record Repo derives Json, Row { url as "html_url": string, kind as "@type": string?, stars: number }
+
+fn main()
+  local repo = Repo.fromJson('{"html_url":"x","@type":"y","stars":1,"url":2}') catch JsonError e => Repo { url = e.message, stars = 0 }
+  print(repo.url, repo.kind, Repo.toJson(repo)) --> x	y	{"html_url":"x","@type":"y","stars":1}
+  print(Repo.fromJson('{"url":"x","stars":1}').url catch JsonError e => e.message) --> `html_url` is missing
+  print(Repo.fromRow({ html_url = "z", stars = 3 }).url catch SqliteError e => e.message) --> z
+end

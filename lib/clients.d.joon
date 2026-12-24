@@ -17,6 +17,12 @@ extern module "luajoon.http"
   escape: fn(text: string): string
 end
 
+-- What the code made from an OpenAPI description uses.
+extern module "luajoon.client"
+  address: fn(template: string, values: unknown[], query: unknown[][]): string
+  headerList: fn(list: unknown[][]): {[string]: string}
+end
+
 -- Redis, from inside OpenResty.
 extern module "luajoon.redis"
   error RedisError { message: string }

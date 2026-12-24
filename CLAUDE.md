@@ -17,6 +17,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
+| Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
@@ -35,6 +36,7 @@ src/html.rs                       the part of the lexer that reads HTML in code,
 src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
+src/openapi.rs                    turns an OpenAPI description into LuaJoon source
 src/project.rs                    finds, checks and compiles modules
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules

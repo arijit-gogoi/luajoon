@@ -228,6 +228,7 @@ Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
   This keeps the output small. The record's name becomes a value that exists at
   runtime, and importing it imports that value.
 - Records with type parameters can't derive anything.
+- `url as "html_url": string` is a field that JSON, or a table, calls `html_url`.
 
 ## Checked SQL
 
@@ -316,6 +317,25 @@ return route req {
 - The path is split as it was sent and decoded afterwards, so `%2F` in a value isn't
   a slash. `Request.rawPath` has it; tests can leave it out.
 - `route` is a word only before a name, as in `route req {`.
+
+## Clients from OpenAPI
+
+`import { getPet, Pet, Pets, connectPets } from "pets"` uses `pets.openapi.json` if
+there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that gives.
+
+- `src/openapi.rs` writes ordinary LuaJoon: a record for each schema, a function for
+  each operation, and a service with one function, `send`. So there is no new
+  syntax, and tests provide a pretend `send`.
+- Every function fails with one error, such as `PetsError`: no answer, an answer
+  other than 2xx, or one that doesn't fit the description. It has the status and
+  body, and the records can read the body.
+- Required parameters come first, then the body, then a record with the optional
+  ones. Names become `camelCase`, with a number if they are taken or a keyword.
+- What has no type here, such as one of several objects, is `unknown`. Bodies other
+  than JSON are strings.
+- Only what a program uses is written, because Lua allows 200 locals and a large API
+  has more functions. GitHub's whole description compiles in about a second.
+- It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
 
 ## Language server
 

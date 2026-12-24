@@ -1,0 +1,1 @@
+error E { a as "b": string } --! only the fields of a record

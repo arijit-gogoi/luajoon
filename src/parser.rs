@@ -332,9 +332,16 @@ impl Parser {
             self.bump();
             derives = self.names(",", "`Json` or `Row`")?;
         }
+        let mut renamed = Vec::new();
         let kind = match word.as_str() {
-            "record" => TypeDeclKind::Record(self.fields()?),
-            "error" => TypeDeclKind::Error(self.fields()?),
+            "record" => TypeDeclKind::Record(self.fields(&mut renamed)?),
+            "error" => {
+                let fields = self.fields(&mut renamed)?;
+                if let Some((name, _)) = renamed.first() {
+                    return Err(Diag::new(name.span, "only the fields of a record can have another name outside"));
+                }
+                TypeDeclKind::Error(fields)
+            }
             "database" => {
                 if !self.is_word("from") {
                     return self.unexpected("`from` and the file with the tables, as in `from \"schema.sql\"`");
@@ -359,14 +366,18 @@ impl Parser {
                 TypeDeclKind::Service(members)
             }
         };
-        Ok(Some(TypeDecl { name, generics, derives, kind }))
+        Ok(Some(TypeDecl { name, generics, derives, renamed, kind }))
     }
 
-    fn fields(&mut self) -> Res<Vec<(Name, Type)>> {
+    fn fields(&mut self, renamed: &mut Vec<(Name, String)>) -> Res<Vec<(Name, Type)>> {
         let open = self.op("{")?;
         let mut out = Vec::new();
         while !self.is_op("}") {
             let name = self.field_name()?;
+            if self.is_word("as") {
+                self.bump();
+                renamed.push((name.clone(), self.string("the name outside")?.0));
+            }
             self.op(":")?;
             out.push((name, self.ty()?));
             if !self.eat_op(",") {

@@ -1,0 +1,62 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Pet store", "version": "1" },
+  "servers": [{ "url": "https://pets.example/v1/" }],
+  "paths": {
+    "/pets": {
+      "get": {
+        "operationId": "list-pets",
+        "summary": "Every pet, a page at a time",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "tag", "in": "query", "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "ids", "in": "query", "explode": false, "schema": { "type": "array", "items": { "type": "integer" } } },
+          { "$ref": "#/components/parameters/Trace" }
+        ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } } } } } }
+      },
+      "post": {
+        "operationId": "createPet",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewPet" } } } },
+        "responses": { "201": { "description": "", "content": { "application/json; charset=utf-8": { "schema": { "$ref": "#/components/schemas/Pet" } } } }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/pets/{pet-id}": {
+      "parameters": [{ "name": "pet-id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+      "get": { "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pet" } } } }, "204": { "description": "none" } } },
+      "delete": { "operationId": "end", "responses": { "204": { "description": "" } } }
+    },
+    "/pets/{id}/photos/{name}": {
+      "put": {
+        "operationId": "savePhoto",
+        "requestBody": { "content": { "image/png": {} } },
+        "responses": { "200": { "content": { "text/plain": { "schema": { "type": "string" } } } } }
+      }
+    },
+    "/stats": {
+      "get": { "operationId": "stats", "responses": { "2XX": { "content": { "application/json": { "schema": { "type": "object", "additionalProperties": { "type": "integer" } } } } } } },
+      "patch": { "operationId": "setStats", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "a b": { "type": "integer" } } } } } }, "responses": {} }
+    }
+  },
+  "components": {
+    "parameters": { "Trace": { "name": "X-Trace", "in": "header", "schema": { "type": "string" } } },
+    "responses": { "Problem": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/problem-info" } } } } },
+    "schemas": {
+      "NewPet": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "born_at": { "type": "string", "nullable": true },
+          "@type": { "enum": ["cat", "dog"] },
+          "end": { "type": "boolean" },
+          "owner": { "type": "object", "required": ["email"], "properties": { "email": { "type": "string" } } }
+        }
+      },
+      "Pet": { "allOf": [{ "$ref": "#/components/schemas/NewPet" }, { "type": "object", "required": ["id", "chip"], "properties": { "chip": { "$ref": "#/components/schemas/Chip" }, "id": { "type": "integer" }, "parent": { "$ref": "#/components/schemas/Pet" }, "more": { "$ref": "#/components/schemas/Tree" }, "any": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }, "one": { "anyOf": [{ "type": "string" }, { "type": "null" }] } } }] },
+      "Chip": { "type": "object", "nullable": true, "properties": { "code": { "type": "string" } } },
+      "Tree": { "type": "array", "items": { "$ref": "#/components/schemas/Tree" } },
+      "problem-info": { "type": "object", "required": ["message"], "properties": { "message": { "type": "string" } } }
+    }
+  }
+}

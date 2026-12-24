@@ -94,6 +94,9 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        for (name, _) in decls.iter().filter(|d| d.derives.is_empty()).flat_map(|d| &d.renamed) {
+            self.error(name.span, "another name only matters for a record that derives `Json` or `Row`");
+        }
         for d in decls.iter().filter(|d| !d.derives.is_empty()) {
             self.derive(d);
         }

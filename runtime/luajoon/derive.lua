@@ -1,5 +1,5 @@
 -- What records get from `derives Json` and `derives Row`. The compiler describes
--- each field as `{ name, type }`, where a type is "string", "number", "boolean",
+-- each field as `{ name, type, nameOutside }`, the last only if it differs. A type is "string", "number", "boolean",
 -- "unknown", or a table with `optional`, `list`, `map` or `record`.
 
 local Effect = require("luajoon.effect")
@@ -49,11 +49,12 @@ local function read(kind, value, path)
     return out
   end
   for _, field in ipairs(described[kind.record]) do
-    local name, item = field[1], map[field[1]]
+    local name = field[3] or field[1]
+    local item = map[name]
     if item == nil and field[2] ~= "unknown" and not (type(field[2]) == "table" and field[2].optional) then
       error({ problem = "`" .. join(path, name) .. "` is missing" }, 0)
     end
-    out[name] = read(field[2], item, join(path, name))
+    out[field[1]] = read(field[2], item, join(path, name))
   end
   return out
 end
@@ -75,7 +76,7 @@ local function write(kind, value)
   else
     for _, field in ipairs(described[kind.record]) do
       local item = value[field[1]]
-      if item ~= nil then out[#out + 1] = json.encode(field[1]) .. ":" .. write(field[2], item) end
+      if item ~= nil then out[#out + 1] = json.encode(field[3] or field[1]) .. ":" .. write(field[2], item) end
     end
   end
   return "{" .. table.concat(out, ",") .. "}"
@@ -92,7 +93,7 @@ end
 local function readRow(record, row)
   local out = {}
   for _, field in ipairs(described[record]) do
-    local name, kind = field[1], field[2]
+    local name, kind = field[3] or field[1], field[2]
     local value = row[name]
     local optional = type(kind) == "table" and kind.optional
     if optional then kind = optional end
@@ -100,7 +101,7 @@ local function readRow(record, row)
     if value == nil and not optional and kind ~= "unknown" then
       error({ problem = "the row has no `" .. name .. "`, or it is null" }, 0)
     end
-    if value ~= nil then out[name] = read(kind, value, name) end
+    if value ~= nil then out[field[1]] = read(kind, value, name) end
   end
   return out
 end

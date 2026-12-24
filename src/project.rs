@@ -1,14 +1,16 @@
 //! Finding, checking and compiling a program's modules.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::ast::{Module, TypeDeclKind};
+use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::emit;
+use crate::openapi::generate;
 use crate::parser::parse;
+use crate::scan::Scan;
 use crate::sql::read_schema;
 use crate::types::World;
 
@@ -21,6 +23,7 @@ const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
+    ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
     ("luajoon/derive.lua", include_str!("../runtime/luajoon/derive.lua")),
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
@@ -64,6 +67,8 @@ struct Unit {
     ast: Module,
     notes: Notes,
     facts: Facts,
+    /// Made from a description. Only what the program uses is written.
+    generated: bool,
 }
 
 /// Reads a source file. Tests use one that reads from memory.
@@ -154,6 +159,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
+    prune(&mut l.units);
     let mut out = Vec::new();
     for u in &l.units {
         match emit(&u.ast, &u.notes, &u.source.text, u.name == name) {
@@ -166,6 +172,47 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     } else {
         Err(l.rendered())
     }
+}
+
+/// Leave out what nothing uses of modules made from descriptions. A large API has
+/// more functions than Lua allows locals.
+fn prune(units: &mut [Unit]) {
+    for i in 0..units.len() {
+        if !units[i].generated {
+            continue;
+        }
+        let imports = units.iter().flat_map(|u| &u.ast.imports).filter(|imp| imp.from == units[i].name);
+        let mut open: Vec<String> = imports.flat_map(|imp| imp.names.iter().map(|n| n.s.clone())).collect();
+        let mut used: HashSet<String> = HashSet::new();
+        let Unit { ast, notes, .. } = &mut units[i];
+        while let Some(name) = open.pop() {
+            if !used.insert(name.clone()) {
+                continue;
+            }
+            for top in &ast.stats {
+                if matches!(&top.stat.kind, StatKind::Fn(f) if f.name.as_ref().is_some_and(|n| n.s == name)) {
+                    open.extend(Scan::stat(&top.stat).names);
+                }
+            }
+            for (_, _, fields) in notes.made.iter().filter(|(n, ..)| *n == name) {
+                open.extend(fields.split("record = ").skip(1).filter_map(|r| r.split(' ').next()).map(String::from));
+            }
+        }
+        ast.stats.retain(|t| match &t.stat.kind {
+            StatKind::Fn(f) => f.name.as_ref().is_some_and(|n| used.contains(&n.s)),
+            _ => true,
+        });
+        notes.made.retain(|(n, ..)| used.contains(n));
+        notes.value_imports.retain(|n| used.contains(n));
+    }
+}
+
+/// The LuaJoon that importing an OpenAPI description gives.
+pub fn describe(path: &Path, read: Reader) -> Result<String, String> {
+    let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".openapi.json"));
+    let Some(name) = name else { return Err(format!("`{}` must end in `.openapi.json`", path.display())) };
+    let Some(text) = read(path) else { return Err(format!("can't read `{}`", path.display())) };
+    generate(&text, name)
 }
 
 impl<'a> Loader<'a> {
@@ -222,7 +269,14 @@ impl<'a> Loader<'a> {
         self.report(&source, checked.diags);
         self.modules.insert(name.to_string(), checked.info);
         self.sources.insert(name.to_string(), source.clone());
-        self.units.push(Unit { name: name.to_string(), source, ast, notes: checked.notes, facts: checked.facts });
+        self.units.push(Unit {
+            name: name.to_string(),
+            source,
+            ast,
+            notes: checked.notes,
+            facts: checked.facts,
+            generated: false,
+        });
     }
 
     /// Read the schema files that a module's databases name.
@@ -324,6 +378,22 @@ impl<'a> Loader<'a> {
                 false if !ok => Err(None),
                 false => Err(Some(Diag::new(span, format!("`{path}` doesn't declare `extern module \"{name}\"`")))),
             };
+        }
+        let description = file(".openapi.json");
+        if let Some(text) = (self.read)(&description) {
+            let path = description.display().to_string();
+            return match generate(&text, name) {
+                Ok(text) => {
+                    self.source_module(name, Rc::new(Source { path: format!("{path} (as LuaJoon)"), text }), false);
+                    self.units.last_mut().filter(|u| u.name == name).ok_or(None)?.generated = true;
+                    Ok(())
+                }
+                Err(msg) => Err(Some(Diag::new(span, format!("`{path}` can't be used: {msg}")))),
+            };
+        }
+        if [".openapi.yaml", ".openapi.yml"].iter().any(|e| (self.read)(&file(e)).is_some()) {
+            let d = Diag::new(span, format!("the description of `{name}` must be in JSON, not YAML"));
+            return Err(Some(d.note("most converters can do that, such as `yq -o json`")));
         }
         let d = Diag::new(span, format!("module `{name}` can't be found"));
         Err(Some(d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()))))

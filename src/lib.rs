@@ -9,6 +9,7 @@ mod html;
 mod json;
 mod lexer;
 pub mod lsp;
+mod openapi;
 mod parser;
 pub mod project;
 mod scan;

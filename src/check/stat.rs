@@ -353,6 +353,7 @@ impl Checker<'_> {
             }
         }
         self.function_item(def, id);
+        self.mark_var(name, id);
     }
 
     fn return_stat(&mut self, span: Span, value: Option<&Expr>) {

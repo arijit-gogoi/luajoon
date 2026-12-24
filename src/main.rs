@@ -9,6 +9,7 @@ const USAGE: &str = "\
 Usage:
   luajoon check <file.joon>             Report errors
   luajoon build <file.joon> [-o <dir>]  Write Lua to <dir> (default: build)
+  luajoon lsp                           Serve an editor over stdin and stdout
 
 The file is the program's entry point; the modules it imports are found next to
 it. The output includes the runtime, so `cd build && luajit main.lua` runs it.
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
         ["check", file] => (*file, None),
         ["build", file] => (*file, Some(PathBuf::from("build"))),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => (*file, Some(PathBuf::from(dir))),
+        ["lsp"] | ["lsp", "--stdio"] => return ExitCode::from(luajoon::lsp::run()),
         ["--version" | "-V"] => {
             println!("luajoon {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;

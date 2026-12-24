@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::ast::Module;
-use crate::check::{check_externs, check_module, Modules, Notes};
+use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::emit;
 use crate::parser::parse;
@@ -43,9 +44,10 @@ pub type Errors = Vec<String>;
 
 struct Unit {
     name: String,
-    source: Source,
+    source: Rc<Source>,
     ast: Module,
     notes: Notes,
+    facts: Facts,
 }
 
 /// Reads a source file. Tests use one that reads from memory.
@@ -53,7 +55,7 @@ pub type Reader<'a> = &'a (dyn Fn(&Path) -> Option<String> + Sync);
 
 /// The checker recurses into nested code, which can need more stack than a
 /// thread has by default.
-const STACK: usize = 256 * 1024 * 1024;
+pub const STACK: usize = 256 * 1024 * 1024;
 
 struct Loader<'a> {
     root: PathBuf,
@@ -65,7 +67,50 @@ struct Loader<'a> {
     loading: Vec<String>,
     /// Modules that failed, so each is reported once.
     failed: HashMap<String, ()>,
-    errors: Errors,
+    /// The file that defines each module.
+    sources: HashMap<String, Rc<Source>>,
+    problems: Vec<(Rc<Source>, Diag)>,
+}
+
+/// What an editor needs to know about one module.
+pub(crate) struct Analysis {
+    /// Errors in the module and in the ones it imports.
+    pub problems: Vec<(Rc<Source>, Diag)>,
+    /// The module itself, unless it or something it imports can't be read.
+    pub module: Option<(Module, Facts)>,
+    pub sources: HashMap<String, Rc<Source>>,
+    pub world: World,
+}
+
+/// Check one module of a program for an editor. Needs a large stack.
+pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> Analysis {
+    let mut l = Loader::new(root.to_path_buf(), read);
+    let source = Rc::new(source);
+    if source.path.ends_with(".d.joon") {
+        l.externs(source);
+        return Analysis { problems: l.problems, module: None, sources: l.sources, world: l.world };
+    }
+    l.source_module(name, source.clone(), true);
+    let unit = l.units.pop().filter(|u| u.name == name);
+    match &unit {
+        Some(u) if l.problems.is_empty() => {
+            if let Err(diags) = emit(&u.ast, &u.notes, &source.text, true) {
+                l.report(&source, diags);
+            }
+        }
+        Some(_) => {}
+        // Say why nothing in this file was checked.
+        None if !l.problems.iter().any(|(s, _)| Rc::ptr_eq(s, &source)) => {
+            if let Ok(ast) = parse(&source.text, false) {
+                if let Some(imp) = ast.imports.iter().find(|i| l.failed.contains_key(&i.from)) {
+                    let msg = format!("`{}` has errors, so this file can't be checked", imp.from);
+                    l.report(&source, vec![Diag::new(imp.from_span, msg)]);
+                }
+            }
+        }
+        None => {}
+    }
+    Analysis { problems: l.problems, module: unit.map(|u| (u.ast, u.facts)), sources: l.sources, world: l.world }
 }
 
 /// Check the program that starts at `entry` and compile it to Lua.
@@ -85,47 +130,58 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     let Some(name) = name.filter(|n| !n.contains('.')) else {
         return Err(vec![format!("error: `{}` isn't a .joon source file\n", entry.display())]);
     };
-    let mut l = Loader {
-        root: entry.parent().map(Path::to_path_buf).unwrap_or_default(),
-        read,
-        world: World::default(),
-        modules: Modules::new(),
-        units: Vec::new(),
-        loading: Vec::new(),
-        failed: HashMap::new(),
-        errors: Vec::new(),
-    };
-    for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB)] {
-        l.externs(Source { path: file.into(), text: text.into() });
-    }
+    let mut l = Loader::new(entry.parent().map(Path::to_path_buf).unwrap_or_default(), read);
     let Some(text) = (l.read)(entry) else {
         return Err(vec![format!("error: can't read `{}`\n", entry.display())]);
     };
-    l.source_module(name, Source { path: entry.display().to_string(), text }, true);
-    if !l.errors.is_empty() {
-        return Err(l.errors);
+    l.source_module(name, Rc::new(Source { path: entry.display().to_string(), text }), true);
+    if !l.problems.is_empty() {
+        return Err(l.rendered());
     }
     let mut out = Vec::new();
     for u in &l.units {
         match emit(&u.ast, &u.notes, &u.source.text, u.name == name) {
             Ok(lua) => out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua }),
-            Err(diags) => l.errors.extend(diags.iter().map(|d| u.source.render(d))),
+            Err(diags) => l.problems.extend(diags.into_iter().map(|d| (u.source.clone(), d))),
         }
     }
-    if l.errors.is_empty() {
+    if l.problems.is_empty() {
         Ok(out)
     } else {
-        Err(l.errors)
+        Err(l.rendered())
     }
 }
 
-impl Loader<'_> {
-    fn report(&mut self, source: &Source, mut diags: Vec<Diag>) {
-        diags.sort_by_key(|d| d.span);
-        self.errors.extend(diags.iter().map(|d| source.render(d)));
+impl<'a> Loader<'a> {
+    /// Starts with the modules that every program can use.
+    fn new(root: PathBuf, read: Reader<'a>) -> Loader<'a> {
+        let mut l = Loader {
+            root,
+            read,
+            world: World::default(),
+            modules: Modules::new(),
+            units: Vec::new(),
+            loading: Vec::new(),
+            failed: HashMap::new(),
+            sources: HashMap::new(),
+            problems: Vec::new(),
+        };
+        for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB)] {
+            l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
+        }
+        l
     }
 
-    fn source_module(&mut self, name: &str, source: Source, entry: bool) {
+    fn rendered(&self) -> Errors {
+        self.problems.iter().map(|(source, d)| source.render(d)).collect()
+    }
+
+    fn report(&mut self, source: &Rc<Source>, mut diags: Vec<Diag>) {
+        diags.sort_by_key(|d| d.span);
+        self.problems.extend(diags.into_iter().map(|d| (source.clone(), d)));
+    }
+
+    fn source_module(&mut self, name: &str, source: Rc<Source>, entry: bool) {
         let ast = match parse(&source.text, false) {
             Ok(ast) => ast,
             Err(d) => {
@@ -143,11 +199,12 @@ impl Loader<'_> {
         let checked = check_module(&mut self.world, &self.modules, name, &ast, entry);
         self.report(&source, checked.diags);
         self.modules.insert(name.to_string(), checked.info);
-        self.units.push(Unit { name: name.to_string(), source, ast, notes: checked.notes });
+        self.sources.insert(name.to_string(), source.clone());
+        self.units.push(Unit { name: name.to_string(), source, ast, notes: checked.notes, facts: checked.facts });
     }
 
     /// Read a declaration file and add the modules it describes.
-    fn externs(&mut self, source: Source) -> bool {
+    fn externs(&mut self, source: Rc<Source>) -> bool {
         let ast = match parse(&source.text, true) {
             Ok(ast) => ast,
             Err(d) => {
@@ -161,12 +218,13 @@ impl Loader<'_> {
         let (infos, diags) = check_externs(&mut self.world, &self.modules, &ast);
         let ok = diags.is_empty();
         self.report(&source, diags);
+        self.sources.extend(infos.iter().map(|(name, _)| (name.clone(), source.clone())));
         self.modules.extend(infos);
         ok
     }
 
     /// Load what a file imports. False if any of it couldn't be loaded.
-    fn imports(&mut self, source: &Source, ast: &Module) -> bool {
+    fn imports(&mut self, source: &Rc<Source>, ast: &Module) -> bool {
         let mut ok = true;
         for imp in &ast.imports {
             if self.modules.contains_key(&imp.from) {
@@ -178,7 +236,7 @@ impl Loader<'_> {
             }
             if let Err(msg) = self.load(&imp.from, imp.from_span) {
                 self.failed.insert(imp.from.clone(), ());
-                self.errors.extend(msg.map(|d| source.render(&d)));
+                self.problems.extend(msg.map(|d| (source.clone(), d)));
                 ok = false;
             }
         }
@@ -206,13 +264,13 @@ impl Loader<'_> {
         let file = |ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
         let (joon, decl) = (file(".joon"), file(".d.joon"));
         if let Some(text) = (self.read)(&joon) {
-            self.source_module(name, Source { path: joon.display().to_string(), text }, false);
+            self.source_module(name, Rc::new(Source { path: joon.display().to_string(), text }), false);
             return if self.modules.contains_key(name) { Ok(()) } else { Err(None) };
         }
         if let Some(text) = (self.read)(&decl) {
             let path = decl.display().to_string();
             self.loading.push(name.to_string());
-            let ok = self.externs(Source { path: path.clone(), text });
+            let ok = self.externs(Rc::new(Source { path: path.clone(), text }));
             self.loading.pop();
             return match self.modules.contains_key(name) {
                 true => Ok(()),

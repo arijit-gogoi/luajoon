@@ -47,6 +47,13 @@ Install the [luv](https://github.com/luvit/luv) module for real timers, files an
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
 
+## Editors
+
+`luajoon lsp` is a language server: it speaks the Language Server Protocol over
+stdin and stdout. Set it up in your editor as the server for `.joon` files. It
+shows errors as you type, types and comments on hover, definitions, completions
+and an outline.
+
 ## A bigger example
 
 [examples/tasks](examples/tasks) is a small task runner, like `make`. It runs

@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ast::GenericKind;
+use crate::diag::Span;
 
 pub type Set = BTreeSet<u32>;
 
@@ -141,6 +142,8 @@ pub struct Decl {
     pub name: String,
     pub generics: Vec<Generic>,
     pub fields: Vec<(String, Ty)>,
+    /// Where each field is.
+    pub places: HashMap<String, Span>,
 }
 
 impl Decl {

@@ -13,11 +13,12 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 |---|---|
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
+| Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.
 
-Not planned for the first version: language server, formatter, classes and
+Not planned for the first version: formatter, classes and
 metatables, varargs, `catch` around a block, concurrency syntax.
 
 ## Layout
@@ -27,10 +28,11 @@ src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/project.rs                    finds, checks and compiles modules
+src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and luajoon.std
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them
+tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor
 examples/                         users/ is the one in the spec; tasks/ is a task runner on luv
 ```
 

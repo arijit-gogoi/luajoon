@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use super::facts::What;
 use super::{Checker, TypeDef};
 use crate::ast::*;
 use crate::types::*;
@@ -29,6 +30,12 @@ impl Checker<'_> {
                 name: name.s.clone(),
                 generics: self.make_generics(&d.generics),
                 fields: Vec::new(),
+                places: match &d.kind {
+                    TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {
+                        f.iter().map(|(n, _)| (n.s.clone(), n.span)).collect()
+                    }
+                    TypeDeclKind::Alias(_) => Default::default(),
+                },
             };
             for g in &d.generics {
                 if g.kind != GenericKind::Type {
@@ -57,7 +64,11 @@ impl Checker<'_> {
             open.push((d, def));
         }
         for d in decls {
+            self.places.insert(d.name.s.clone(), (self.module.clone(), d.name.span));
+        }
+        for d in decls {
             self.force_alias(&d.name.s);
+            self.find_type_at(&d.name);
         }
         for (d, def) in open {
             match (&d.kind, def) {
@@ -135,6 +146,16 @@ impl Checker<'_> {
         self.types.get(name).cloned()
     }
 
+    /// Look up a type that the program mentions at `name`.
+    pub(super) fn find_type_at(&mut self, name: &Name) -> Option<TypeDef> {
+        let def = self.find_type(&name.s);
+        match &def {
+            Some(def) => self.mark(name, What::Type(def.clone()), self.places.get(&name.s).cloned()),
+            None => self.complete_type(name),
+        }
+        def
+    }
+
     /// The type for a written type.
     pub(super) fn resolve(&mut self, t: &Type) -> Ty {
         match &t.kind {
@@ -192,7 +213,7 @@ impl Checker<'_> {
 
     /// The service that `name` provides, or an error.
     pub(super) fn service(&mut self, name: &Name) -> Option<u32> {
-        match self.find_type(&name.s) {
+        match self.find_type_at(name) {
             Some(TypeDef::Service(id)) => return Some(id),
             Some(TypeDef::Alias(_, Ty::Bad)) => {}
             _ if name.s == "Fiber" => {
@@ -239,7 +260,7 @@ impl Checker<'_> {
         if let Some(t) = basic {
             return t;
         }
-        match self.find_type(&name.s) {
+        match self.find_type_at(name) {
             Some(TypeDef::Record(id)) => {
                 let want = self.world.records[id as usize].generics.len();
                 if count(self, want) {
@@ -293,7 +314,7 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            match self.find_type(&name.s) {
+            match self.find_type_at(name) {
                 Some(TypeDef::Error(id)) => {
                     eff.errs.insert(id);
                 }
@@ -319,7 +340,7 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            match self.find_type(&name.s) {
+            match self.find_type_at(name) {
                 Some(TypeDef::Service(id)) => {
                     eff.svcs.insert(id);
                 }

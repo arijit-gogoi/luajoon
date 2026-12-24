@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::decls::plural;
 use super::relate::Mismatch;
-use super::{Acc, Checker, FnCtx, Origin, Returns, State, TypeDef, VarKind, AMBIENT};
+use super::{Acc, Checker, FnCtx, Origin, Returns, State, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
@@ -211,12 +211,16 @@ impl Checker<'_> {
     fn name(&mut self, e: &Expr, name: &str) -> Ty {
         match self.lookup(name) {
             Some(Value::Var(id)) => self.use_var(e, id),
-            Some(Value::Global(t)) => t,
+            Some(Value::Global(t)) => {
+                self.mark_member(&Name { s: name.to_string(), span: e.span }, "_G", &t);
+                t
+            }
             Some(Value::Namespace(n)) => {
                 self.error(e.span, format!("`{n}` can only be used as `{n}.name`"));
                 Ty::Bad
             }
             None => {
+                self.complete_name(name);
                 let d = match self.find_type(name) {
                     Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
                     Some(TypeDef::Service(_)) => {
@@ -259,6 +263,7 @@ impl Checker<'_> {
                 return Ty::Bad;
             }
         }
+        self.mark_var(&Name { s: self.vars[id].name.clone(), span: e.span }, id);
         self.var_ty(id)
     }
 
@@ -269,16 +274,20 @@ impl Checker<'_> {
             Some(Value::Namespace(module)) => {
                 let t = self.modules.get(&module).and_then(|m| m.values.get(&name.s)).cloned();
                 if t.is_none() {
+                    self.complete_module(name, &module);
                     self.error(name.span, format!("`{module}` has no `{}` that LuaJoon knows about", name.s));
                 }
+                self.mark_member(name, &module, t.as_ref().unwrap_or(&Ty::Bad));
                 Some(t.unwrap_or(Ty::Bad))
             }
             Some(_) => None,
             None => {
                 let Some(TypeDef::Service(id)) = self.find_type(n) else { return None };
+                self.find_type_at(&Name { s: n.clone(), span: base.span });
                 let decl = &self.world.services[id as usize];
                 self.notes.services.insert(base.id, decl.tag());
                 let t = decl.field(&name.s).cloned();
+                self.see_field(name, &Ty::Svc(id));
                 if t.is_none() {
                     self.error(name.span, format!("the service `{n}` has no `{}`", name.s));
                 }
@@ -299,6 +308,7 @@ impl Checker<'_> {
 
     pub(super) fn field_of(&mut self, base_ty: &Ty, base: &Expr, name: &Name) -> Ty {
         let t = self.shallow(base_ty);
+        self.see_field(name, &t);
         let no_field = |c: &mut Self| {
             let msg = format!("`{}` has no field `{}`", c.world.show(&t), name.s);
             c.error(name.span, msg);
@@ -524,14 +534,22 @@ impl Checker<'_> {
                     }
                     seen.push(&name.s);
                     match fields.iter().find(|(n, _)| *n == name.s) {
-                        Some((_, t)) => self.expect(v, t),
+                        Some((_, t)) => {
+                            self.mark_field(name, t);
+                            self.expect(v, t);
+                        }
                         None => {
+                            self.complete_fields(&name.s, fields);
                             self.check(v, None);
                             self.error(name.span, format!("`{owner}` has no field `{}`", name.s));
                         }
                     }
                 }
                 Item::Pos(v) | Item::Keyed(_, v) => {
+                    if matches!(&v.kind, ExprKind::Call(f, _) if describe(f) == PLACEHOLDER) {
+                        self.complete_fields(PLACEHOLDER, fields);
+                        continue;
+                    }
                     self.check(v, None);
                     self.error(v.span, format!("write the fields of `{owner}` as `name = value`"));
                 }
@@ -545,7 +563,7 @@ impl Checker<'_> {
     }
 
     fn construct(&mut self, e: &Expr, name: &Name, items: &[Item], want: Option<&Ty>) -> Ty {
-        let t = match self.find_type(&name.s) {
+        let t = match self.find_type_at(name) {
             Some(TypeDef::Record(id)) => {
                 let n = self.world.records[id as usize].generics.len();
                 Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect())
@@ -832,7 +850,7 @@ impl Checker<'_> {
 
     /// Take the error an arm names out of `left`, and return its type.
     fn caught_error(&mut self, name: &Name, arm: &Arm, left: &mut Acc, caught: &mut Set) -> Ty {
-        let id = match self.find_type(&name.s) {
+        let id = match self.find_type_at(name) {
             Some(TypeDef::Error(id)) => id,
             Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
             Some(_) => {
@@ -1057,9 +1075,13 @@ impl Checker<'_> {
         let recv = self.check(base, None);
         let recv = self.shallow(&recv);
         let f = if recv == Ty::Str {
+            if let Some(t) = self.modules.get("string").and_then(|m| m.values.get(&name.s)).cloned() {
+                self.mark_member(name, "string", &t);
+            }
             match self.modules.get("string").and_then(|m| m.values.get(&name.s)) {
                 Some(t) => t.clone(),
                 None => {
+                    self.complete_module(name, "string");
                     self.error(name.span, format!("strings have no method `{}` that LuaJoon knows about", name.s));
                     Ty::Bad
                 }

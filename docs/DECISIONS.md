@@ -110,6 +110,16 @@ end
 - Layers are built one after another, where Effect builds them at the same time.
 - `layer` is a keyword only before a service or `{`, and as the start of a type.
 
+## Language server
+
+- Every change checks the open files again from scratch. The largest example takes
+  about 30 ms in a debug build, so there is no incremental checking.
+- An open file is checked as if it were the program's entry point. Its imports
+  are looked up from the nearest directory where all of them exist.
+- While a file has a syntax error, only that error is shown and hover is empty.
+  Completion still works, by filling in what is missing around the cursor.
+- JSON and the protocol are written by hand, to stay free of dependencies.
+
 ## Lua output
 
 - A `catch _` handler is passed to `rt.catch` under the key `_`.

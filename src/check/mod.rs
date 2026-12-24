@@ -7,6 +7,7 @@
 
 mod decls;
 mod expr;
+mod facts;
 mod graph;
 mod layers;
 mod relate;
@@ -14,6 +15,8 @@ mod stat;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+
+pub use facts::{Facts, Found, Mark, What, PLACEHOLDER};
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -41,6 +44,8 @@ pub struct ModuleInfo {
     pub values: HashMap<String, Ty>,
     /// Values that exist but aren't exported, for a better message.
     pub private: HashSet<String>,
+    /// Where each exported name is defined.
+    pub places: HashMap<String, Span>,
 }
 
 pub type Modules = HashMap<String, ModuleInfo>;
@@ -211,11 +216,15 @@ pub struct Checker<'a> {
     muted: u32,
     diags: Vec<Diag>,
     notes: Notes,
+    /// The module and place that define each imported name and each type.
+    places: HashMap<String, (String, Span)>,
+    facts: Facts,
 }
 
 pub struct Checked {
     pub info: ModuleInfo,
     pub notes: Notes,
+    pub facts: Facts,
     pub diags: Vec<Diag>,
 }
 
@@ -225,7 +234,7 @@ pub fn check_module(world: &mut World, modules: &Modules, name: &str, ast: &Modu
     c.imports(&ast.imports);
     c.declare_types(&ast.types);
     let info = c.module_body(ast, entry);
-    Checked { info, notes: c.notes, diags: c.diags }
+    Checked { info, notes: c.notes, facts: c.facts, diags: c.diags }
 }
 
 /// Read the modules described by a declaration file.
@@ -237,6 +246,7 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
         c.imports(&ast.imports);
         c.declare_types(&ext.types);
         let mut info = ModuleInfo { types: c.own_types(&ext.types), ..ModuleInfo::default() };
+        info.places = names_of(&ext.types).chain(ext.members.iter().map(|(n, _)| (n.s.clone(), n.span))).collect();
         for (name, ty) in &ext.members {
             let t = c.resolve(ty);
             if info.values.insert(name.s.clone(), t).is_some() {
@@ -280,6 +290,8 @@ impl<'a> Checker<'a> {
             muted: 0,
             diags: Vec::new(),
             notes: Notes::default(),
+            places: HashMap::new(),
+            facts: Facts::default(),
         }
     }
 
@@ -299,6 +311,9 @@ impl<'a> Checker<'a> {
         let id = self.vars.len();
         self.vars.push(Var { name: name.s.clone(), span: name.span, ty, kind, no_narrow: false, order });
         self.scopes.last_mut().expect("a scope").insert(name.s.clone(), id);
+        if order.is_none() {
+            self.mark_var(name, id);
+        }
         id
     }
 
@@ -364,6 +379,12 @@ impl<'a> Checker<'a> {
             };
             for n in &imp.names {
                 let (value, ty) = (info.values.get(&n.s), info.types.get(&n.s));
+                if n.s == PLACEHOLDER {
+                    self.complete_import(info);
+                }
+                if let Some(at) = info.places.get(&n.s) {
+                    self.places.insert(n.s.clone(), (imp.from.clone(), *at));
+                }
                 if value.is_none() && ty.is_none() {
                     let msg = if info.private.contains(&n.s) {
                         format!("`{}` isn't exported from `{}`; add `export` to it there", n.s, imp.from)
@@ -386,6 +407,9 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(t) = ty {
                     self.types.insert(n.s.clone(), t.clone());
+                    if value.is_none() {
+                        self.find_type_at(n);
+                    }
                 }
             }
         }
@@ -421,9 +445,14 @@ impl<'a> Checker<'a> {
         }
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };
+        info.places = names_of(&ast.types).collect();
         for top in stats {
             for name in top_names(&top.stat) {
+                if let Some(id) = self.find_var(&name.s) {
+                    self.mark_var(name, id);
+                }
                 if top.exported {
+                    info.places.insert(name.s.clone(), name.span);
                     if let Some(id) = self.find_var(&name.s) {
                         info.values.insert(name.s.clone(), self.vars[id].ty.clone());
                     }
@@ -602,6 +631,10 @@ impl<'a> Checker<'a> {
 fn first_origin(acc: &Acc) -> Option<Origin> {
     let maps = [&acc.errs, &acc.err_vars, &acc.svcs, &acc.svc_vars];
     maps.iter().find_map(|m| m.values().next()).or(acc.fiber.as_ref()).cloned()
+}
+
+fn names_of(types: &[TypeDecl]) -> impl Iterator<Item = (String, Span)> + '_ {
+    types.iter().map(|d| (d.name.s.clone(), d.name.span))
 }
 
 /// The variables a module-level statement defines.

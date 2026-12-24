@@ -26,6 +26,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Unions of records and texts, and `match`, beyond the spec | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
+| What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
@@ -52,12 +53,14 @@ src/openapi.rs                    turns an OpenAPI description into LuaJoon sour
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
+src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
+src/check/probe.rs                checks a program as if a function had a new error or service
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs runs the command
+tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
 examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
 ```
 

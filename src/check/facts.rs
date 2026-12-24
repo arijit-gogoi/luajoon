@@ -1,11 +1,12 @@
 //! What an editor asks about: what each name in the source means, and what could
 //! be written at the cursor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Checker, ModuleInfo, TypeDef, VarKind, AMBIENT};
 use crate::ast::Name;
 use crate::diag::Span;
+use crate::sql::Use;
 use crate::types::*;
 
 /// Stands for the word being written when an editor asks for completions.
@@ -38,11 +39,45 @@ pub enum Found {
     Module,
 }
 
+/// A line of a `route`, except `_`, which has no method.
+#[derive(Debug)]
+pub struct RouteFact {
+    pub method: Option<String>,
+    pub path: String,
+    pub at: Span,
+    pub body: Span,
+}
+
+/// `find = fn(id) => ...`, in a table that stands for a service.
+#[derive(Debug)]
+pub struct GiveFact {
+    pub name: Span,
+    pub body: Span,
+    pub member: (String, Span),
+}
+
+/// SQL that was checked.
+#[derive(Debug)]
+pub struct QueryFact {
+    /// The whole call.
+    pub span: Span,
+    pub sql: String,
+    /// The module and name of the `database`.
+    pub database: (String, String),
+    pub uses: BTreeSet<Use>,
+}
+
 #[derive(Debug, Default)]
 pub struct Facts {
     /// If two cover the same place, the later one is right.
     pub marks: Vec<Mark>,
     pub completions: BTreeMap<String, Found>,
+    pub routes: Vec<RouteFact>,
+    pub queries: Vec<QueryFact>,
+    /// Where a table sets a member of a service, the code there, and which member.
+    pub gives: Vec<GiveFact>,
+    /// SQL whose rows become a record, and each field that it sets.
+    pub rows: Vec<(Span, (String, Span))>,
 }
 
 fn value(ty: Ty) -> What {

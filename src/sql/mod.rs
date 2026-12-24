@@ -8,7 +8,7 @@ mod check;
 mod parse;
 mod schema;
 
-pub use check::{check, Checked};
+pub use check::{check, Checked, Use};
 pub use schema::{read_schema, Schema};
 
 /// A range of bytes in the SQL.

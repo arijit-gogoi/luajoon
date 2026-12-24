@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::narrow::State;
+use super::probe::nested;
 use super::{Checker, Origin, Returns, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -378,7 +379,10 @@ impl Checker<'_> {
 
     fn nested_function(&mut self, def: &FnDef) {
         let name = def.name.as_ref().expect("a named function");
-        let sig = self.signature_of(def);
+        let mut sig = self.signature_of(def);
+        if let Some(more) = self.probed(&nested(def)) {
+            sig.eff = sig.eff.union(&more);
+        }
         let id = self.add_var(name, Ty::Fn(Rc::new(sig)), VarKind::Fn, None);
         if def.sig.is_empty() && Scan::function(def).names.contains(&name.s) {
             self.muted += 1;

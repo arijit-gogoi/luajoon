@@ -1,6 +1,8 @@
 //! What a schema file creates, statement by statement.
 
-use super::check::{conditions, Checker};
+use std::collections::BTreeSet;
+
+use super::check::{conditions, Checker, Use};
 use super::parse::{lex, Check, ColumnDef, Expr, ExprKind, Id, Parser, Statement, Tok};
 use super::{problem, At, Kind, Res, Value};
 
@@ -19,6 +21,10 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub rowid: bool,
     pub view: bool,
+    /// Where its name is in the file.
+    pub at: At,
+    /// What a view gets its rows from.
+    pub reads: BTreeSet<Use>,
 }
 
 impl Table {
@@ -180,6 +186,8 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             }
             columns.iter_mut().for_each(|c| c.integer &= def.rowid);
             let mut t = Table {
+                at: def.name.at,
+                reads: BTreeSet::new(),
                 name: def.name.s,
                 columns: columns.iter().map(column).collect(),
                 rowid: def.rowid,
@@ -193,7 +201,7 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
         }
         Statement::CreateView(name, cols, select) => {
             free(s, &name)?;
-            let mut columns = Checker::new(s, 0).view(&select)?;
+            let (mut columns, reads) = Checker::new(s, 0).view(&select)?;
             if !cols.is_empty() && cols.len() != columns.len() {
                 let msg = format!("the view has {} names for {} columns", cols.len(), columns.len());
                 return problem(name.at, msg);
@@ -201,7 +209,7 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             for (c, name) in columns.iter_mut().zip(&cols) {
                 c.name = name.s.clone();
             }
-            s.tables.push(Table { name: name.s, columns, rowid: false, view: true });
+            s.tables.push(Table { at: name.at, name: name.s, columns, rowid: false, view: true, reads });
         }
         Statement::CreateIndex(table, exprs) => check_all(s, s.find(&table)?, exprs.iter())?,
         Statement::AddColumn(table, c, checks, refs) => {

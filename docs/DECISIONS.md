@@ -566,6 +566,19 @@ it returns become members, such as `Signup.fromForm`.
   after 60 seconds.
 - **`luajoon doc`** shows the declarations in `lib/`, so it can't be out of date. The
   examples in `docs/GUIDE.md`, which `luajoon guide` prints, are run by the tests.
+- **`luajoon impact`** answers from what the checker found, never from the text. So that
+  an agent can act on the answer without opening files, it shows the line of each use,
+  and it stays short: past 40 places it only counts.
+- What a new error or service would do is found by checking the program with a made-up
+  one, again and again until no signature changes (`src/check/probe.rs`). Errors that the
+  program had before are left out.
+- Code that stands in for a service's member reaches whoever uses the member. Stand-ins
+  in tests don't, since programs don't run them.
+- `impact` and `map` look at every program below a directory: files with a `main` first,
+  then what none of them imports. A program with errors gets an answer too, with a note.
+- `map` shows only names once every signature would take more than 150 lines. It isn't
+  meant to be read before every task: a graph helps with "what does this reach", and
+  hardly with finding things.
 
 ## Windows
 

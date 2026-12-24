@@ -14,6 +14,7 @@ luajoon check app.joon          # every error at once; silent when there are non
 luajoon check --json app.joon   # the same as JSON
 luajoon run app.joon one two    # compile and run, with arguments
 luajoon test                    # run every test.joon and ..._test.joon below here
+luajoon impact find             # what a change to `find` would reach
 luajoon doc                     # every module that comes with LuaJoon
 luajoon doc luajoon.std         # one module, with types and comments
 luajoon doc fetch               # one name, and the import it needs
@@ -24,6 +25,8 @@ luajoon doc fetch               # one name, and the import it needs
 - Read the notes under an error. They name what was probably meant, the import that is
   missing, or the block that lacks its `end`.
 - Don't guess what a module offers: ask `luajoon doc`.
+- Before you change something that other code uses, run `luajoon impact` on it; see
+  [below](#changing-a-program).
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 
@@ -330,6 +333,46 @@ comments, only the latter counts, so `assert(x == 1)` works too.
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
 
+## Changing a program
+
+`luajoon impact <name>` shows, before you make a change, what it would reach:
+
+```
+$ luajoon impact find
+fn find(id: string): User fails NotFound requires Db
+  store.joon:12
+
+Used in 1 place:
+  app.joon:30  show  local user = find(id)
+
+Through them it reaches:
+  app.joon: answer
+  main.joon: main
+
+Routes: GET /users/:id
+
+Tables behind it: reads users
+
+If it can fail with a new error, or needs a new service:
+ add it to `fails` or `requires` of
+  app.joon: show, answer
+ or catch or provide it before it gets to
+  main.joon:7  serve(answer)
+
+Tests that reach it: luajoon test app_test.joon  (2 uses in them)
+```
+
+- The name can be a function, a type, a field or a member of a service (`User.name`,
+  `Links.find`), a route (`"GET /users/:id"`), an SQL table or column (`users.name`), or
+  a place (`store.joon:12`).
+- Use it instead of searching for the name. The compiler knows which `find` is meant, and
+  follows it through services, routes and SQL, which a search can't.
+- The part about a new error is not a guess: the compiler checks the program as if the
+  change were made. Edit the signatures listed there in one go.
+- It doesn't see addresses in links and forms, or code that isn't LuaJoon.
+- `luajoon map` is an overview of a program you don't know: each file with what it
+  offers, its routes and tables. `--json` works with both.
+
 ## Web apps
 
 `luajoon.openresty` serves pages from nginx, which runs `main` once for each request.
@@ -388,5 +431,6 @@ end
 
 Put this in that project's CLAUDE.md or AGENTS.md:
 
-> The code is in LuaJoon. Run `luajoon guide` before writing any. Use `luajoon check` after
-> each change, `luajoon test` before finishing, and `luajoon doc <name>` instead of guessing.
+> The code is in LuaJoon. Run `luajoon guide` before writing any. Run `luajoon impact
+> <name>` before changing anything that other code uses, `luajoon check` after each change
+> and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.

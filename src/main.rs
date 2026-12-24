@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use luajoon::project::{compile_messages, describe, json_report, Message, RUNTIME};
 use luajoon::run::count;
-use luajoon::{doc, run};
+use luajoon::{doc, impact, run};
 
 const USAGE: &str = "\
 Usage:
@@ -16,12 +16,18 @@ Usage:
   luajoon run <file.joon> [<args>...]    Compile and run a program
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
+  luajoon impact [--json] <name> [<path>] What a change to it would reach, before you make it
+  luajoon map [--json] [<path>]          The modules of a program, with what each offers
   luajoon client <file.openapi.json>     Show what importing an API's description gives
   luajoon lsp                            Serve an editor over stdin and stdout
 
 The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
 Lua 5.4; `--lua <command>` right after them names another.
+
+`impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
+table. It and `map` look at every program in a directory (default: here). A
+file narrows the question down to what is in it.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
 `build` and `check` take `--json`, which prints one object on stdout:
@@ -36,7 +42,7 @@ fn main() -> ExitCode {
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     // What follows the file of `run` belongs to the program.
     let own = if args.first() == Some(&"run") { 1 } else { args.len() };
-    let json = args[..own].contains(&"--json") && matches!(args[0], "check" | "build");
+    let json = args[..own].contains(&"--json") && matches!(args[0], "check" | "build" | "impact" | "map");
     if json {
         args.retain(|a| *a != "--json");
     }
@@ -54,6 +60,10 @@ fn main() -> ExitCode {
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
+        ["impact", name] => ask(impact::impact(name, Path::new("."), json)),
+        ["impact", name, path] => ask(impact::impact(name, Path::new(path), json)),
+        ["map"] => ask(impact::map(Path::new("."), json)),
+        ["map", path] => ask(impact::map(Path::new(path), json)),
         ["guide"] => show(doc::GUIDE),
         ["doc"] => show(&doc::list()),
         ["doc", name] => match doc::find(name) {
@@ -88,6 +98,16 @@ fn show(text: &str) -> ExitCode {
     // A pipe that is closed early, as by `head`, is no reason to panic.
     let _ = std::io::stdout().write_all(text.as_bytes());
     ExitCode::SUCCESS
+}
+
+fn ask(answer: Result<String, String>) -> ExitCode {
+    match answer {
+        Ok(text) => show(&text),
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Print what the compiler said, and turn it into an exit code.

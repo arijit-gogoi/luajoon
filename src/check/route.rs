@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::{Checker, TypeDef, VarKind};
+use super::{Checker, RouteFact, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::types::*;
@@ -85,6 +85,18 @@ impl Checker<'_> {
         let rest = arms.iter().position(|a| a.route.is_none());
         lines.extend(rest.map(|i| format!("{} _ _", i + 1)));
         self.notes.routes.insert(e.id, lines.join("\n"));
+
+        if self.muted == 0 {
+            for a in arms {
+                let route = a.route.as_ref();
+                self.facts.routes.push(RouteFact {
+                    method: route.map(|r| r.method.clone()),
+                    path: route.map_or(String::new(), |r| r.path.clone()),
+                    at: route.map_or(a.body.span, |r| r.path_span),
+                    body: a.body.span,
+                });
+            }
+        }
 
         let before = self.state.clone();
         let mut after = before.unreached();

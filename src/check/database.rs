@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::decls::plural;
 use super::expr::{describe, unwrap_parens, Value as Known};
-use super::{Checker, Origin, TypeDef};
+use super::{Checker, Origin, QueryFact, TypeDef};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::emit::lua_string;
@@ -97,7 +97,7 @@ impl Checker<'_> {
         let eff = Eff { errs, svcs: Set::from([id]), ..Eff::default() }.normal();
         self.acc.add(&eff, &Origin { span: f.span, callee: Some(describe(f)) });
 
-        let checked = self.query(e, member, args, &schema);
+        let checked = self.query(e, member, args, &schema, (decl.module, decl.name));
         let params = checked.as_ref().map(|c| c.params.clone()).unwrap_or_default();
         for (i, arg) in args.iter().enumerate().skip(1) {
             match params.get(i - 1) {
@@ -136,7 +136,14 @@ impl Checker<'_> {
     }
 
     /// Check the SQL of a call. `None` after an error.
-    fn query(&mut self, e: &Expr, member: &Name, args: &[Expr], schema: &Schema) -> Option<Checked> {
+    fn query(
+        &mut self,
+        e: &Expr,
+        member: &Name,
+        args: &[Expr],
+        schema: &Schema,
+        database: (String, String),
+    ) -> Option<Checked> {
         let Some(first) = args.first() else {
             self.error(e.span, format!("`{}` needs the SQL to run", member.s));
             return None;
@@ -162,7 +169,13 @@ impl Checker<'_> {
                     let note = "use `execute`, or add `RETURNING` for the changed rows".to_string();
                     (Default::default(), "this gives no rows".to_string(), Some(note))
                 }
-                _ => return Some(c),
+                _ => {
+                    if self.muted == 0 {
+                        let uses = c.uses.clone();
+                        self.facts.queries.push(QueryFact { span: e.span, sql, database, uses });
+                    }
+                    return Some(c);
+                }
             },
             Err(p) if p.unknown => {
                 (p.at, p.msg, Some("`unchecked` runs any SQL, and gives rows without types".to_string()))
@@ -187,6 +200,9 @@ impl Checker<'_> {
         let decl = self.world.records[*id as usize].clone();
         let types = Subst::for_generics(&decl.generics, args);
         for (name, field) in &decl.fields {
+            if let (0, Some(place)) = (self.muted, decl.places.get(name)) {
+                self.facts.rows.push((at, (decl.module.clone(), *place)));
+            }
             let field = self.apply(&types.ty(field));
             let msg = match rows.iter().find(|(n, _)| n == name) {
                 None if field.accepts_nil() => continue,

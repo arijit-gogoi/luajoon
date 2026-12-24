@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{top_names, Acc, Checker, Const, TypeDef};
+use super::{owned, top_names, Acc, Checker, Const, TypeDef};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::scan::Scan;
@@ -66,7 +66,9 @@ impl Checker<'_> {
         }
         // The program itself starts from its other statements and its exports.
         let is_main = |i: usize| self.notes.has_main && top_names(&stats[i].stat).iter().any(|n| n.s == "main");
-        let roots = (0..stats.len()).filter(|i| !stats[*i].early && (!is_fn(*i) || stats[*i].exported || is_main(*i)));
+        let roots = (0..stats.len()).filter(|i| {
+            !stats[*i].early && (!is_fn(*i) || stats[*i].exported || is_main(*i) || owned(&stats[*i].stat))
+        });
         let roots: Vec<usize> = roots.collect();
         let mut kept = reach(&self.uses, roots.iter().copied(), is_fn);
         kept.extend(roots);

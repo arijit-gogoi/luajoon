@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Module, StatKind, TypeDeclKind};
-use crate::check::{check_externs, check_module, Facts, Modules, Notes};
+use crate::check::{check_externs, check_module, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
@@ -18,13 +18,14 @@ use crate::parser::{parse, parse_all};
 use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
 use crate::sql::read_schema;
-use crate::types::World;
+use crate::types::{Decl, World};
 
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
+pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
@@ -35,6 +36,10 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
     ("luajoon/bench.lua", include_str!("../runtime/luajoon/bench.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
+    ("luajoon/config.lua", include_str!("../runtime/luajoon/config.lua")),
+    ("luajoon/log.lua", include_str!("../runtime/luajoon/log.lua")),
+    ("luajoon/secret.lua", include_str!("../runtime/luajoon/secret.lua")),
+    ("luajoon/collections.lua", include_str!("../runtime/luajoon/collections.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
     ("luajoon/datastar.lua", include_str!("../runtime/luajoon/datastar.lua")),
@@ -184,7 +189,7 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
     let unit = l.units.pop().filter(|u| u.name == name);
     match &unit {
         Some(u) if l.problems.is_empty() => {
-            if let Err(diags) = emit(&u.ast, &u.notes, &source.text, Want::Entry) {
+            if let Err(diags) = emit(&u.name, &u.ast, &u.notes, &source.text, Want::Entry) {
                 l.report(&source, diags);
             }
         }
@@ -201,6 +206,43 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
         None => {}
     }
     Analysis { problems: l.problems, module: unit.map(|u| (u.ast, u.facts)), sources: l.sources, world: l.world }
+}
+
+/// A whole program with what the checker found out about it, even if it has errors.
+pub(crate) struct Survey {
+    pub modules: Vec<Surveyed>,
+    pub sources: HashMap<String, Rc<Source>>,
+    pub world: World,
+    pub problems: Vec<(Rc<Source>, Diag)>,
+}
+
+pub(crate) struct Surveyed {
+    pub name: String,
+    pub source: Rc<Source>,
+    pub ast: Module,
+    pub facts: Facts,
+    pub generated: bool,
+}
+
+/// Check the program that starts with the module `name`. Needs a large stack.
+pub(crate) fn survey(root: &Path, name: &str, source: Source, read: Reader, probe: Option<Probe>) -> Survey {
+    let mut l = Loader::new(root.to_path_buf(), read);
+    l.world.probe = probe.map(|p| {
+        // Nothing in a program can have this name.
+        let made_up = Decl { name: "?".into(), ..Decl::default() };
+        let all = if p.effect == Effect::Error { &mut l.world.errors } else { &mut l.world.services };
+        all.push(made_up);
+        Probe { id: all.len() as u32 - 1, ..p }
+    });
+    l.source_module(name, Rc::new(source), true);
+    let modules = l.units.into_iter().map(|u| Surveyed {
+        name: u.name,
+        source: u.source,
+        ast: u.ast,
+        facts: u.facts,
+        generated: u.generated,
+    });
+    Survey { modules: modules.collect(), sources: l.sources, world: l.world, problems: l.problems }
 }
 
 /// Check the program that starts at `entry` and compile it to Lua.
@@ -249,7 +291,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
         let runs = u.name == name && u.notes.has_main;
-        match run_early(&mut sandbox, u).and_then(|()| emit(&u.ast, &u.notes, &u.source.text, want)) {
+        match run_early(&mut sandbox, u).and_then(|()| emit(&u.name, &u.ast, &u.notes, &u.source.text, want)) {
             Ok(lua) => {
                 sandbox.add(&u.name, &lua);
                 out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs });
@@ -274,7 +316,7 @@ fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
     let text = &u.source.text;
     let show = |d: Diag, p: &Problem| p.notes.iter().fold(d, |d, n| d.note(n));
     if !u.notes.with.is_empty() {
-        let lua = emit(&u.ast, &u.notes, text, Want::Derives)?;
+        let lua = emit(&u.name, &u.ast, &u.notes, text, Want::Derives)?;
         let mut found = Vec::new();
         for p in sandbox.derives(&u.name, &lua) {
             let decl = u.ast.types.iter().find(|d| format!("{}/{}", u.name, d.name.s) == p.record);
@@ -310,7 +352,7 @@ fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
     for i in 0..u.notes.consts.len() {
         let c = &u.notes.consts[i];
         let item = c.item;
-        let lua = emit(&u.ast, &u.notes, text, Want::Const(c))?;
+        let lua = emit(&u.name, &u.ast, &u.notes, text, Want::Const(c))?;
         let StatKind::Local(names, _) = &u.ast.stats[item].stat.kind else { continue };
         let name = &names[0].0;
         match sandbox.value(&u.name, &lua, &rt) {
@@ -386,6 +428,7 @@ impl<'a> Loader<'a> {
             ("lua.d.joon", LUA_LIB),
             ("html.d.joon", HTML_LIB),
             ("luajoon.d.joon", STD_LIB),
+            ("observe.d.joon", OBSERVE_LIB),
             ("clients.d.joon", CLIENTS_LIB),
             ("bench.d.joon", BENCH_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
@@ -619,6 +662,9 @@ impl<'a> Loader<'a> {
             return Err(Some(d.note("most converters can do that, such as `yq -o json`")));
         }
         let d = Diag::new(span, format!("module `{name}` can't be found"));
+        if name == "coroutine" {
+            return Err(Some(d.note(COROUTINES)));
+        }
         Err(Some(d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()))))
     }
 }

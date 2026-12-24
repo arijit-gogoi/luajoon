@@ -98,7 +98,7 @@ fn main()
 
     -- Released on failure and on a timeout too.
     fn slow() fails Refused requires Log
-      provide storage in sleep(500) end
+      provide storage in sleep(60000) end
     end
     timeout(5, slow) catch { Timeout => print("late"), Refused => nil }
     --> open hidden

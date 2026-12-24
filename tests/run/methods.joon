@@ -1,0 +1,91 @@
+-- Functions of a record: methods, and others such as `User.new`.
+error Empty {}
+
+record User { read id: number, name: string, nick: string? }
+
+fn User.new(id: number, name: string): User
+  return User { id = id, name = name }
+end
+
+fn User:greet(greeting: string): string
+  return greeting .. " " .. self:shown()
+end
+
+-- Defined after its first use.
+fn User:shown(): string
+  return self.nick or self.name
+end
+
+fn User:rename(name: string) fails Empty
+  if name == "" then fail Empty {} end
+  self.name = name
+end
+
+fn User:copy(): User return User { id = self.id, name = self.name, nick = self.nick } end
+
+record Box<T> { value: T }
+
+fn Box.of<T>(value: T): Box<T> return Box { value = value } end
+fn Box<V>:get(): V return self.value end
+fn Box<T>:map<U>(f: fn(T): U): Box<U> return Box { value = f(self.value) } end
+
+-- A union has the methods that all of its records have.
+record Circle { kind: "circle", radius: number }
+record Square { kind: "square", side: number }
+type Shape = Circle | Square
+
+fn Circle:area(): number return 3 * self.radius * self.radius end
+fn Square:area(): number return self.side * self.side end
+fn Circle:grow(by: number): Shape return Circle { radius = self.radius + by } end
+fn Square:grow(by: number): Shape return Square { side = self.side + by } end
+
+-- Functions as fields still work with a colon, and strings have their own methods.
+record Counter { n: number, add: fn(self: Counter, by: number): number }
+
+-- Methods work on records however they were made.
+record Note derives Json { title: string, done: boolean }
+fn Note:line(): string return (self.done and "[x] " or "[ ] ") .. self.title:upper() end
+fn Note.empty(): Note return Note { title = "", done = false } end
+
+const early = User.new(9, "Early"):greet("At compile time,")
+
+fn total(shapes: Shape[]): number
+  local sum = 0
+  for _, s in ipairs(shapes) do sum = sum + s:area() end
+  return sum
+end
+
+fn main()
+  local user = User.new(1, "Ann")
+  print(user:greet("Hi")) --> Hi Ann
+  user:rename("Bob") catch Empty => nil
+  print(user:greet("Hello")) --> Hello Bob
+  user:rename("") catch Empty => print("empty") --> empty
+  user.nick = "Bo"
+  print(user:copy():greet("Hey")) --> Hey Bo
+  local User = "hidden"
+  print(user:shown(), User) --> Bo	hidden
+  local list = { user }
+  print(list[1] and list[1]:shown()) --> Bo
+
+  local box = Box.of(4)
+  print(box:get() + 1, box:map(fn(n) => "n" .. n):get()) --> 5	n4
+  print(total({ Circle { radius = 1 }, Square { side = 2 } })) --> 7
+  local shape: Shape = Square { side = 1 }
+  print(shape:grow(2):area()) --> 9
+  -- As a value, a method takes its record first.
+  local area = Circle.area
+  print(area(Circle { radius = 2 })) --> 12
+
+  local counter: Counter = { n = 0, add = fn(self, by)
+    self.n = self.n + by
+    return self.n
+  end }
+  counter:add(2)
+  print(counter:add(3)) --> 5
+
+  local note = Note.fromJson('{"title":"milk","done":true}') catch _ => Note.empty()
+  print(note:line()) --> [x] MILK
+  print(Note.toJson(note)) --> {"title":"milk","done":true}
+  print(early) --> At compile time, Early
+end

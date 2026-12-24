@@ -1,0 +1,29 @@
+import { Bag, newBag } from "bags"
+import { Square, Shape, some, square, total, split, TooBig } from "shapes"
+
+const unit = Square.unit():area() + 1
+
+fn show(s: Shape): string return `{s.kind} {s:area()}` end
+
+fn main()
+  print(unit) --> 2
+  print(square(3):area(), Square.unit().side) --> 9	1
+  -- `Circle` isn't imported by name, and its methods still work.
+  for _, s in ipairs(some()) do print(s:area(), show(s)) end
+  --> 1	square 1
+  --> 6	circle 6
+  print(total(square(2), square(1)), total()) --> 5	0
+  local big = square(5):grow(9) catch TooBig e => Square { side = e.size - 14 }
+  print(big.side, (square(1):grow() catch TooBig => Square.unit()).side) --> 0	2
+  local sum = square(1) + square(2)
+  sum += square(4)
+  print(sum.side, sum == square(7), sum ~= square(7)) --> 7	true	false
+  local a, b = split(4)
+  print(a == 2, b) --> true	0
+  local grow = Square.grow
+  print((grow(square(1), 3) catch TooBig => square(0)).side) --> 4
+
+  local seen: Bag<string> = newBag()
+  seen:add("a"):add("b"):add("a")
+  print(seen:has("a"), seen:has("c"), seen.size, #seen:all()) --> true	false	2	2
+end

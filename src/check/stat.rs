@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::narrow::State;
+use super::probe::nested;
 use super::{Checker, Origin, Returns, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -45,6 +46,17 @@ impl Checker<'_> {
                 self.ctx.loops += 1;
                 self.scopes.push(Default::default());
                 self.stats(body, false);
+                if Scan::block(body).continues {
+                    // Then the rest of the body may not have run.
+                    self.state = self.merge_states(self.state.clone(), entry.clone());
+                    let inside = self.scopes.last().expect("a scope");
+                    let names = Scan::expr(cond).names;
+                    if let Some(name) = names.iter().find(|n| inside.contains_key(*n)) {
+                        let msg = format!("this can't use `{name}`, because `continue` may skip its definition");
+                        let d = Diag::new(cond.span, msg);
+                        self.report(d.note(format!("define `{name}` before the loop")));
+                    }
+                }
                 let (yes, _) = self.condition(cond);
                 self.scopes.pop();
                 self.ctx.loops -= 1;
@@ -83,13 +95,14 @@ impl Checker<'_> {
             }
             StatKind::Fn(def) => self.nested_function(def),
             StatKind::Provide(given, body) => self.provide(st.span, given, body, tail),
-            StatKind::Return(value) => self.return_stat(st.span, value.as_ref()),
-            StatKind::Break => {
+            StatKind::Return(values) => self.return_stat(st.span, values),
+            StatKind::Break | StatKind::Continue => {
+                let word = if let StatKind::Break = st.kind { "break" } else { "continue" };
                 if self.ctx.loops == 0 {
-                    let msg = if self.ctx.in_provide {
-                        "`break` can't leave a `provide` block"
+                    let msg = if self.ctx.provides.is_empty() {
+                        format!("`{word}` outside a loop")
                     } else {
-                        "`break` outside a loop"
+                        format!("`{word}` can't leave a `provide` block")
                     };
                     self.error(st.span, msg);
                 }
@@ -143,7 +156,7 @@ impl Checker<'_> {
 
     fn pairs(&mut self, name: &str, arg: &Expr) -> Vec<Ty> {
         let t = self.check(arg, None);
-        match (name, self.shallow(&t)) {
+        match (name, self.shallow(&t).readable()) {
             (_, Ty::Array(t)) => vec![Ty::Num, (*t).clone()],
             ("pairs", Ty::Map(k, v)) => vec![(*k).clone(), (*v).clone()],
             (_, Ty::Bad | Ty::Never | Ty::EmptyTable) => vec![Ty::Bad, Ty::Bad],
@@ -174,7 +187,7 @@ impl Checker<'_> {
             }
             _ => {
                 let d = Diag::new(iter.span, format!("a `for` loop can't go over `{}`", self.world.show(&t)));
-                let list = matches!(t, Ty::Array(_) | Ty::Map(..));
+                let list = matches!(t.readable(), Ty::Array(_) | Ty::Map(..));
                 self.report(if list { d.note("wrap it in `ipairs(...)` or `pairs(...)`") } else { d });
                 vec![Ty::Bad]
             }
@@ -198,7 +211,7 @@ impl Checker<'_> {
             let all = if spreads { self.check_multi(v, want.as_ref()) } else { vec![self.check(v, want.as_ref())] };
             for (k, t) in all.iter().enumerate().take(names.len() - i) {
                 if let Some(w) = &written[i + k] {
-                    self.fit(v, t, w);
+                    self.fit_part(v, t, w, all.len());
                 }
                 got.push(Some(self.apply(t)));
             }
@@ -226,6 +239,12 @@ impl Checker<'_> {
                 (None, Some(Ty::Nil) | None) => {
                     let d = Diag::new(name.span, format!("nothing says what `{}` can be besides nil", name.s));
                     self.report(d.note(format!("write its type, as in `local {}: string?`", name.s)));
+                    Ty::Bad
+                }
+                (None, Some(t)) if unsettled(t) => {
+                    let d = Diag::new(name.span, format!("nothing says what `{}` holds", name.s));
+                    let shown = self.world.show(t).replace("never", "string");
+                    self.report(d.note(format!("write its type, as in `local {}: {shown} = ...`", name.s)));
                     Ty::Bad
                 }
                 (None, Some(t)) => t.clone(),
@@ -260,7 +279,7 @@ impl Checker<'_> {
             let spreads = i + 1 == values.len() && i + 1 < targets.len();
             let all = if spreads { self.check_multi(v, Some(&types[i])) } else { vec![self.check(v, Some(&types[i]))] };
             for (k, t) in all.iter().enumerate().take(targets.len() - i) {
-                self.fit(v, t, &types[i + k]);
+                self.fit_part(v, t, &types[i + k], all.len());
                 got.push(self.apply(t));
             }
         }
@@ -331,7 +350,24 @@ impl Checker<'_> {
             }
             ExprKind::Field(base, name) => {
                 let t = self.check(base, None);
-                match self.shallow(&t) {
+                let t = self.shallow(&t);
+                self.see_fixed(e, base, &t, &name.s);
+                let reads = |(id, _): &&(u32, Vec<Ty>)| self.world.records[*id as usize].reads(&name.s);
+                if let Some((id, _)) = t.members().iter().find(reads) {
+                    let decl = &self.world.records[*id as usize];
+                    let (of, native) = (decl.name.clone(), decl.native);
+                    self.see_field(name, &t);
+                    let msg = format!("`{}` can't be changed, because `{of}` declares it with `read`", name.s);
+                    let d = Diag::new(name.span, msg);
+                    self.report(if native {
+                        d
+                    } else {
+                        d.note(format!("make a new one, as in `{of} {{ {} = ... }}`", name.s))
+                    });
+                    return Ty::Bad;
+                }
+                match t {
+                    Ty::Read(_) => self.only_read(e.span),
                     Ty::Map(k, v) if !matches!(&*k, Ty::Texts(all) if !all.contains(&name.s)) => {
                         self.in_map(e);
                         (*v).clone().opt()
@@ -359,6 +395,10 @@ impl Checker<'_> {
             }
             ExprKind::Index(base, index) => {
                 let t = self.check(base, None);
+                if let Ty::Read(_) = self.shallow(&t) {
+                    self.check(index, None);
+                    return self.only_read(e.span);
+                }
                 let removable = matches!(self.shallow(&t), Ty::Map(..));
                 if removable {
                     self.in_map(e);
@@ -374,11 +414,20 @@ impl Checker<'_> {
         }
     }
 
+    fn only_read(&mut self, span: Span) -> Ty {
+        let d = Diag::new(span, "this can't be changed, because its type says `read`");
+        self.report(d.note("make a new list or map, or leave `read` out of the type"));
+        Ty::Bad
+    }
+
     // Functions and services ---------------------------------------------------------------
 
     fn nested_function(&mut self, def: &FnDef) {
         let name = def.name.as_ref().expect("a named function");
-        let sig = self.signature_of(def);
+        let mut sig = self.signature_of(def);
+        if let Some(more) = self.probed(&nested(def)) {
+            sig.eff = sig.eff.union(&more);
+        }
         let id = self.add_var(name, Ty::Fn(Rc::new(sig)), VarKind::Fn, None);
         if def.sig.is_empty() && Scan::function(def).names.contains(&name.s) {
             self.muted += 1;
@@ -400,23 +449,35 @@ impl Checker<'_> {
         self.mark_var(name, id);
     }
 
-    fn return_stat(&mut self, span: Span, value: Option<&Expr>) {
+    fn return_stat(&mut self, span: Span, values: &[Expr]) {
         if self.ctx.return_blocked {
             let d = Diag::new(span, "`return` can't leave this `provide` block");
             self.report(d.note("it works only when `provide` is the last statement of its function"));
         }
-        match value {
-            Some(e) => self.return_value(e),
-            None => match &mut self.ctx.returns {
+        if !values.is_empty() {
+            self.return_values(span, values);
+        } else {
+            match &mut self.ctx.returns {
                 Returns::Known(rets) => {
-                    if let Some(t) = rets.first().filter(|t| !t.accepts_nil()).cloned() {
-                        let msg = format!("this must return a `{}`", self.world.show(&t));
+                    let rets = rets.clone();
+                    if rets.iter().any(|t| !t.accepts_nil()) {
+                        let msg = format!("this must return a `{}`", self.show_all(&rets));
                         self.error(span, msg);
                     }
                 }
                 Returns::Infer { bare, .. } => *bare = true,
-            },
+            }
         }
         self.state.reachable = false;
+    }
+}
+
+/// Whether nothing said what some part of this holds, as after `local s = newSet()`.
+fn unsettled(t: &Ty) -> bool {
+    match t {
+        Ty::Rec(_, args) => args.iter().any(|a| *a == Ty::Never || unsettled(a)),
+        Ty::Array(t) => **t == Ty::Never || unsettled(t),
+        Ty::Opt(t) | Ty::Read(t) => unsettled(t),
+        _ => false,
     }
 }

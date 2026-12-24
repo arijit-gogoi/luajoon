@@ -62,11 +62,11 @@ impl Checker<'_> {
         let outer = std::mem::take(&mut self.acc);
         let loops = std::mem::replace(&mut self.ctx.loops, 0);
         let blocked = self.ctx.return_blocked;
-        let nested = std::mem::replace(&mut self.ctx.in_provide, true);
+        self.ctx.provides.push(span.start);
         self.ctx.return_blocked = blocked || !tail;
         self.block(body, tail);
         self.ctx.return_blocked = blocked;
-        self.ctx.in_provide = nested;
+        self.ctx.provides.pop();
         self.ctx.loops = loops;
         if layer {
             self.forget_fields(Lost::Changed(span));

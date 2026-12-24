@@ -1,0 +1,23 @@
+-- What the declarations of luajoon.collections rule out.
+import { Cache, newCache, newPriorityQueue, newQueue, newSet } from "luajoon.collections"
+
+record Job { due: number }
+error Late {}
+
+fn sooner(a: Job, b: Job): boolean fails Late
+  if a.due < 0 then fail Late {} end
+  return a.due < b.due
+end
+
+fn main()
+  local seen = newSet({ "a" })
+  seen:add(1) --! expected `string`, found `number`
+  for name in seen do print(name) end --! a `for` loop can't go over `Set<string>`
+  print(#seen) --! `#` needs a string or a list, found `Set<string>`
+  seen:union(newSet({ 1 })) --! found `Set<number>`
+  print(newQueue({ 1 }):pop() + 1) --! `+` needs numbers, found `number?`
+  local jobs = newPriorityQueue(sooner) --! this function can fail with `Late`
+  local cache: Cache<string, number> = newCache(10)
+  cache:set("a", "b") --! expected `number`, found `string`
+  print(cache:peek("a")) --! `Cache<string, number>` has no method `peek`
+end

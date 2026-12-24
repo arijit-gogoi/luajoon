@@ -1,0 +1,4 @@
+record P { x: number }
+fn f()
+  fn P:move() end --! top level
+end

@@ -2,6 +2,7 @@
 
 import { Html } from "luajoon.html"
 
+-- Stability: unstable
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   args: fn(): string[]
@@ -25,8 +26,8 @@ extern module "luajoon.std"
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  all: fn<T, fails e, requires r>(tasks: (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
-  forEach: fn<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+  all: fn<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+  forEach: fn<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.
@@ -40,6 +41,7 @@ extern module "luajoon.std"
   ): T fails e requires r & s & Scope
 end
 
+-- Stability: unstable
 extern module "luajoon.fs"
   error FsError { path: string, message: string }
   readFile: fn(path: string): string fails FsError
@@ -48,6 +50,7 @@ extern module "luajoon.fs"
   appendFile: fn(path: string, text: string) fails FsError
 end
 
+-- Stability: unstable
 extern module "luajoon.json"
   error JsonError { message: string }
   -- A table without entries becomes `[]`. What JSON can't hold, such as a
@@ -63,15 +66,110 @@ extern module "luajoon.json"
   asMap: fn(value: unknown): {[string]: unknown}?
 end
 
+-- Data structures, for when a list or a map isn't enough. They work everywhere, and
+-- nothing in them waits. In nginx, each worker has its own copy: what all workers must
+-- agree on belongs in `luajoon.shared`, Redis or a database. None can hold nil, and a
+-- record is found again only by the same table, not by an equal one.
+-- Stability: unstable
+extern module "luajoon.collections"
+  -- Holds each item once, in the order they were added.
+  record Set<T> {
+    -- Says whether the item is new.
+    fn add(item: T): boolean,
+    fn has(item: T): boolean,
+    -- Says whether it was there.
+    fn remove(item: T): boolean,
+    fn clear(),
+    fn size(): number,
+    -- For loops: `for item in set:each() do`. The set can be changed meanwhile.
+    fn each(): fn(): T?,
+    fn toList(): T[],
+    -- These make a new set: what is in either, in both, or only in the first.
+    fn union(other: Set<T>): Set<T>,
+    fn intersection(other: Set<T>): Set<T>,
+    fn difference(other: Set<T>): Set<T>,
+    fn isSubsetOf(other: Set<T>): boolean,
+  }
+  newSet: fn<T>(items: T[]?): Set<T>
+
+  -- A map that keeps its keys in the order they were added, where `pairs` gives them in
+  -- any order.
+  record OrderedMap<K, V> {
+    fn get(key: K): V?,
+    -- A key that is there already keeps its place.
+    fn set(key: K, value: V),
+    fn has(key: K): boolean,
+    -- Says whether it was there.
+    fn remove(key: K): boolean,
+    fn clear(),
+    fn size(): number,
+    -- For loops: `for key, value in map:each() do`. The map can be changed meanwhile.
+    fn each(): fn(): (K?, V),
+    fn keys(): K[],
+    fn values(): V[],
+  }
+  newOrderedMap: fn<K, V>(): OrderedMap<K, V>
+
+  -- First in, first out. `pop` is as fast for a long queue as for a short one, unlike
+  -- `table.remove(list, 1)`.
+  record Queue<T> {
+    fn push(item: T),
+    -- Takes the first item, or gives nil if there is none.
+    fn pop(): T?,
+    -- The first item, which stays.
+    fn peek(): T?,
+    fn clear(),
+    fn size(): number,
+    -- For loops: `for item in queue:each() do`. The queue can be changed meanwhile.
+    fn each(): fn(): T?,
+    fn toList(): T[],
+  }
+  newQueue: fn<T>(items: T[]?): Queue<T>
+
+  -- Gives the item that comes before all others, whenever it was added. Items that
+  -- neither comes before the other keep the order they were added in.
+  record PriorityQueue<T> {
+    fn push(item: T),
+    -- Takes the first item, or gives nil if there is none.
+    fn pop(): T?,
+    -- The first item, which stays.
+    fn peek(): T?,
+    fn clear(),
+    fn size(): number,
+    -- Every item, first to last. The queue keeps them.
+    fn toList(): T[],
+  }
+  -- `before` compares as for `table.sort`: `newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)`.
+  -- Don't change what it looks at while an item is in the queue.
+  newPriorityQueue: fn<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
+
+  -- Keeps at most `limit` entries. When it is full, a new one replaces the one that
+  -- `get` or `set` used longest ago. An entry never gets too old by itself, so `remove`
+  -- what has changed.
+  record Cache<K, V> {
+    fn get(key: K): V?,
+    fn set(key: K, value: V),
+    -- Doesn't count as use.
+    fn has(key: K): boolean,
+    -- Says whether it was there.
+    fn remove(key: K): boolean,
+    fn clear(),
+    fn size(): number,
+  }
+  newCache: fn<K, V>(limit: number): Cache<K, V>
+end
+
 -- What a record looks like to a function that gives it members, such as
 -- `fn Form<T>(shape: Shape<T>): Forms<T>`, used as `record Signup derives Form`.
+-- Stability: unstable
 extern module "luajoon.derive"
   record Field {
     name: string,
     -- What JSON or a table calls it. The same, unless written with `as`.
     outside: string,
-    -- A "choice" allows some texts, and a "union" some records.
-    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union",
+    -- A "choice" allows some texts, and a "union" some records. A "secret" is a
+    -- `Secret` from `luajoon.config`.
+    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union" | "secret",
     optional: boolean,
     -- What a list or map holds.
     item: Field?,
@@ -100,6 +198,7 @@ extern module "luajoon.derive"
 end
 
 -- Web apps. nginx runs the program's `main` once for each request.
+-- Stability: unstable
 extern module "luajoon.openresty"
   record Request {
     method: string,

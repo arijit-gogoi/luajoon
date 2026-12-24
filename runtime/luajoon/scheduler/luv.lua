@@ -62,6 +62,9 @@ function LuvScheduler:now()
   return self.uv.now()
 end
 
+---The most exact clock there is, in milliseconds, to measure how long something takes.
+function LuvScheduler:precise() return self.uv.hrtime() / 1e6 end
+
 ---Run the loop until `done()` is true or nothing is left to wait for.
 function LuvScheduler:runUntil(done)
   while not done() and self.uv.loop_alive() do self.uv.run("once") end

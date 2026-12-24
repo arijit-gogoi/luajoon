@@ -12,8 +12,11 @@ or to supply a service doesn't compile. It becomes plain Lua for LuaJIT and Lua 
 ```sh
 luajoon check app.joon          # every error at once; silent when there are none
 luajoon check --json app.joon   # the same as JSON
+luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
+luajoon run --trace app.joon    # also show every step, its time and how it failed
 luajoon test                    # run every test.joon and ..._test.joon below here
+luajoon impact find             # what a change to `find` would reach
 luajoon bench                   # measure every bench.joon and ..._bench.joon
 luajoon doc                     # every module that comes with LuaJoon
 luajoon doc luajoon.std         # one module, with types and comments
@@ -25,6 +28,10 @@ luajoon doc fetch               # one name, and the import it needs
 - Read the notes under an error. They name what was probably meant, the import that is
   missing, or the block that lacks its `end`.
 - Don't guess what a module offers: ask `luajoon doc`.
+- Before you change something that other code uses, run `luajoon impact` on it; see
+  [below](#changing-a-program).
+- `luajoon doc` says how stable each thing is. Everything is `unstable` for now, so a new
+  version may change it; check your program again after an update.
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 
@@ -78,12 +85,11 @@ come from `args()` in `luajoon.std`.
 | `function f() end`, `local function` | `fn f() end` |
 | `function(x) return x + 1 end`, `(x) => x + 1` | `fn(x) => x + 1` |
 | `!=`, `&&`, `\|\|`, `!x` | `~=`, `and`, `or`, `not x` |
-| `x += 1`, `x++` | `x = x + 1` |
+| `x++` | `x += 1`; also `-=`, `*=`, `/=`, `%=`, `^=` and `..=` |
 | `c ? a : b` | `c and a or b`, if `a` is never nil or false |
 | `a ?? b` | `a or b` |
 | `a?.b` | `a and a.b` |
-| `` `Hi ${name}` `` | `"Hi " .. name` |
-| `continue` | an `if` around the rest of the body |
+| `` `Hi ${name}` `` | `` `Hi {name}` ``, for strings and numbers |
 | `else if` | `elseif` |
 | `try { f() } catch (e) { g() }` | `f() catch _ e => g()` |
 | `throw`, `error("...")` for expected failures | `fail NotFound { id = id }` |
@@ -92,12 +98,14 @@ come from `args()` in `luajoon.std`.
 | `xs.length`, `xs.push(x)`, `xs.join(",")` | `#xs`, `table.insert(xs, x)`, `table.concat(xs, ",")` |
 | `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
 | `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
-| classes, methods, metatables | records, and functions that take them |
+| `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
+| `extends`, metatables | an `interface`, or a union of records |
+| `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
+| `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
 
-Lists start at 1. There are no default parameters, no functions with any number of
-arguments, no bitwise operators and no `goto`. A function returns at most one value;
-return a record for more.
+Lists start at 1. There are no bitwise operators and no `goto`. `continue` and `break` work
+in every loop.
 
 ## Types
 
@@ -164,6 +172,83 @@ end
 - `unknown` is for values from outside. Better than casting with `as`: `derives Json`,
   below.
 
+### Functions
+
+```joon
+-- `sep` can be left out. `words` takes any number of arguments, and is a list here.
+fn join(first: string, sep: string = " ", ...words: string): string
+  local out = first
+  for _, word in ipairs(words) do out ..= sep .. word end
+  return out
+end
+
+-- Two results.
+fn divide(a: number, b: number): (number, number)
+  return math.floor(a / b), a % b
+end
+
+fn main()
+  print(join("a"), join("a", "-", "b", "c")) --> a	a-b-c
+  local list = { "x", "y" }
+  print(join("a", nil, ...list)) --> a x y
+  local whole, rest = divide(7, 2)
+  print(`7 is 2 * {whole} + {rest}`) --> 7 is 2 * 3 + 1
+end
+```
+
+- `...list` passes a list on, as the last argument, to a function that takes any number.
+- A call in the middle of an expression or a list of values counts as its first result.
+
+### Methods, interfaces and operators
+
+```joon
+-- `read` fields are set when the record is made, and never again.
+record User { read id: number, name: string, read tags: read string[] }
+
+-- `self` is the record. Without `self`, write a dot.
+fn User:greet(greeting: string = "Hello"): string
+  return `{greeting} {self.name}`
+end
+
+fn User.new(name: string): User
+  return User { id = 1, name = name, tags = {} }
+end
+
+-- Any record with these fields and methods is a `Greeter`, without saying so.
+interface Greeter { read name: string, fn greet(greeting: string?): string }
+
+fn welcome(all: Greeter[])
+  for _, one in ipairs(all) do print(one.name, one:greet("Hi")) end
+end
+
+record Vec { x: number, y: number }
+fn Vec:__add(other: Vec): Vec return Vec { x = self.x + other.x, y = self.y + other.y } end
+fn Vec:__eq(other: Vec): boolean return self.x == other.x and self.y == other.y end
+
+fn main()
+  local ann = User.new("Ann")
+  print(ann:greet()) --> Hello Ann
+  welcome({ ann }) --> Ann	Hi Ann
+  local sum = Vec { x = 1, y = 2 } + Vec { x = 3, y = 4 }
+  sum += Vec { x = 1, y = 1 }
+  print(sum.x, sum == Vec { x = 5, y = 7 }) --> 5	true
+end
+```
+
+- Methods go at the top level of the module that declares the record. Their signatures are
+  complete, as for exported functions: result, `fails` and `requires`. Whoever has the
+  record can call them, without an import.
+- A record stays a plain table, so one that came from JSON or SQL has its methods too.
+- If every record of a union has a method, the union has it.
+- An interface field without `read` can be assigned, so the record's field must have
+  exactly that type and not be `read`. A list of records isn't a list of an interface:
+  give the list its type where you make it, as in `welcome({ ann })`.
+- `read T[]` and `read {[K]: V}` can't be changed through that name. Every list fits
+  `read T[]`, so it is the best type for a parameter that is only looked at.
+- Operators are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`,
+  `__lt`, `__le`, `__unm` and `__len`. The record comes first: `v * 2`, not `2 * v`.
+  Without `__eq`, `==` asks whether both are the same table.
+
 ### Nil
 
 `list[i]` and `map[key]` may always be nil, and so may a field like `age: number?`. Check
@@ -189,7 +274,8 @@ end
 ```
 
 A check on a field, such as `user.email`, holds until the program calls one of its own
-functions or assigns to a field with that name. Copy the field to a `local` to keep it.
+functions or assigns to a field with that name. Copy the field to a `local` to keep it, or
+declare it with `read`: a check on such a field lasts.
 
 ## Errors
 
@@ -301,7 +387,89 @@ end
 ```
 
 Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
-`scoped` and `acquireRelease` close things whatever happens.
+
+Each of these runs in a *fiber*, a task that can wait without stopping the others. There
+are no coroutines in LuaJoon, and nothing to create, resume or yield. If only a coroutine
+will do, put it in [a Lua file](#calling-lua).
+
+| To | Use |
+|---|---|
+| wait for something, one after the other | an ordinary call, as in `slow(1)` |
+| do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
+| do a few different things at once, with one type of result | `all({ f, g })` |
+| go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
+| give up after a while, or try again | `timeout`, `retry` |
+| close something whatever happens | `acquireRelease` in a `scoped` |
+| give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
+
+```joon
+import { scoped, sleep, start } from "luajoon.std"
+
+fn slow(n: number): number requires Fiber
+  sleep(n)
+  return n * 2
+end
+
+fn main()
+  local sum = scoped(fn()
+    local later = start(fn() => slow(2))
+    local now = slow(1)     -- `later` runs in the meantime
+    return now + later()    -- waits for it
+  end)
+  print(sum) --> 6
+end
+```
+
+When a `scoped` ends, it stops what `start` left running in it.
+
+## More than lists and maps
+
+```joon
+import { Cache, newCache, newOrderedMap, newPriorityQueue, newQueue, newSet, OrderedMap, Set } from "luajoon.collections"
+
+record Job { name: string, due: number }
+
+fn main()
+  local seen: Set<string> = newSet()                  -- each item once
+  print(seen:add("a"), seen:add("a"), seen:has("b")) --> true	false	false
+  print(newSet({ 1, 2 }):union(newSet({ 2, 3 })):size()) --> 3
+
+  local ages: OrderedMap<string, number> = newOrderedMap()  -- keeps the order of its keys
+  ages:set("Zoe", 40)
+  ages:set("Ann", 30)
+  for name, age in ages:each() do print(name, age) end
+  --> Zoe	40
+  --> Ann	30
+
+  local waiting = newQueue({ "x", "y" })              -- first in, first out
+  waiting:push("z")
+  print(waiting:pop(), waiting:size()) --> x	2
+
+  local jobs = newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)  -- the soonest first
+  jobs:push({ name = "later", due = 9 })
+  jobs:push({ name = "now", due = 1 })
+  local job = jobs:pop()
+  print(job and job.name) --> now
+
+  local pages: Cache<string, string> = newCache(2)    -- drops what was used longest ago
+  pages:set("/a", "A")
+  pages:set("/b", "B")
+  pages:set("/c", "C")
+  print(pages:get("/a"), pages:get("/c")) --> nil	C
+end
+```
+
+- A list and a map are enough for most programs. Use an `OrderedMap` where `pairs` would
+  give another order each time, and a `Queue` instead of `table.remove(list, 1)`.
+- An empty one needs a type, as `seen` has here. They are made only by these functions.
+- Loop with `each()`. `toList()`, and `keys()` and `values()` of a map, give lists.
+- A record is found again only by the same table, so use its id as the key.
+- **In a web app**, one made inside a request is gone after it. To keep one, `export` it
+  from a module that `main.joon` imports; nginx runs `main.joon` itself anew each time.
+  Each nginx worker then has its own copy, which the others don't see and a reload empties.
+  That is fine for a cache of what can be worked out again and never changes. For what all
+  workers must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
+  outlast nginx or be seen by other servers, use Redis or a database.
 
 ## Data from outside
 
@@ -321,12 +489,123 @@ fn main()
 end
 ```
 
+## Calling Lua
+
+What LuaJoon can't express, or what a library already does, can stay in a Lua file. A
+`.d.joon` file with the same name says what is in it:
+
+```lua
+-- file: words.lua
+local M = {}
+
+function M.each(text)
+  return coroutine.wrap(function()
+    for word in text:gmatch("%a+") do coroutine.yield(word) end
+  end)
+end
+
+return M
+```
+
+```joon
+-- file: words.d.joon
+extern module "words"
+  each: fn(text: string): (fn(): string?)
+end
+```
+
+```joon
+-- file: letters.joon
+import { each } from "words"
+
+fn main()
+  local next = each("one two")
+  print(next() or "", next() or "") --> one	two
+  print(next() == nil) --> true
+end
+```
+
+- The compiler believes the declaration, so check it against the Lua. `unknown` is right
+  for what isn't certain.
+- Such a file can't call `sleep`, `fetch` or anything else that needs `Fiber`, and a
+  coroutine must not be left waiting for one.
+- `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
+  to the other files in `build`.
+
+## Settings and secrets
+
+```joon
+import { Config, ConfigError, reveal, Secret } from "luajoon.config"
+
+record Settings derives Config {
+  port: number with { default = 8080 },  -- PORT
+  apiKey: Secret,                        -- API_KEY
+  region as "AWS_REGION": string?,
+}
+
+fn main()
+  -- In a real program, `Settings.fromEnv()`.
+  local settings = Settings.fromMap({ API_KEY = "abc123" }) catch ConfigError e => error(e.message)
+  print(settings.port, settings.apiKey) --> 8080	<secret>
+  print(#reveal(settings.apiKey)) --> 6
+  Settings.fromMap({ PORT = "x" }) catch ConfigError e => print(e.message)
+  --> `PORT` must be a number, but is "x"; `API_KEY` is missing
+end
+```
+
+Read settings at the start of `main`, so that a missing one shows at once. Use `reveal` only
+where the text is needed.
+
+## Logs and traces
+
+```joon
+import { annotate, capture, logInfo, span } from "luajoon.log"
+
+error NotFound { id: number }
+
+fn load(id: number): string fails NotFound requires Fiber
+  return span("load", fn()
+    if id > 1 then fail NotFound { id = id } end
+    annotate({ size = 4 })
+    return "milk"
+  end, { id = id })
+end
+
+fn main()
+  -- `capture` gives the steps as text, for tests.
+  print(capture(fn()
+    logInfo("start", { user = "Ann" })
+    load(1) catch NotFound => ""
+    load(2) catch NotFound => ""
+  end))
+  --> info: start  user=Ann
+  --> load  id=1 size=4
+  --> load  id=2  FAILED NotFound id=2
+end
+```
+
+- When something goes wrong and you don't see why, use `luajoon run --trace app.joon`. It
+  shows every step inside the one that started it, with its time and how it failed.
+- Give a name to each step worth seeing with `span`. Web requests, SQL, `fetch` and Redis
+  are steps already.
+- Any function can log, without a change to its signature. Values belong in the fields, not
+  in the message. `LUAJOON_LOG=debug` also shows `logDebug`.
+- In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
+  `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
+
 ## Tests
 
 A test is a program called `test.joon` or `something_test.joon`. Write what a line should
 print in a comment after `-->`, as in the examples above. `luajoon test` compares every
 printed line in order, and also fails if the program stops with an error. Without such
 comments, only the latter counts, so `assert(x == 1)` works too.
+
+A project's checks, in CI or before a commit, are both of these:
+
+```sh
+luajoon check --strict main.joon   # also fails for warnings, such as CSS that nothing uses
+luajoon test
+```
 
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
@@ -355,13 +634,53 @@ end
 2. `luajoon bench` after it says what got faster or slower, on LuaJIT and on Lua 5.4.
    Code that is fast on one can be slow on the other.
 
-- "no clear change" means that the difference could be chance. It is not a reason to run
-  it again until it says "faster".
+- "no clear change" means less than 10%, or that it could be chance. Don't run it again
+  until it says "faster".
 - Return the result, and take the input from a variable, as above. LuaJIT may leave out
   work that nobody uses.
 - Only the time that the processor works counts, not waiting. `provide` a service that
   answers at once in place of the network.
 - Saved results only mean something on the machine that made them, so don't commit them.
+
+## Changing a program
+
+`luajoon impact <name>` shows, before you make a change, what it would reach:
+
+```
+$ luajoon impact find
+fn find(id: string): User fails NotFound requires Db
+  store.joon:12
+
+Used in 1 place:
+  app.joon:30  show  local user = find(id)
+
+Through them it reaches:
+  app.joon: answer
+  main.joon: main
+
+Routes: GET /users/:id
+
+Tables behind it: reads users
+
+If it can fail with a new error, or needs a new service:
+ add it to `fails` or `requires` of
+  app.joon: show, answer
+ or catch or provide it before it gets to
+  main.joon:7  serve(answer)
+
+Tests that reach it: luajoon test app_test.joon  (2 uses in them)
+```
+
+- The name can be a function, a type, a field or a member of a service (`User.name`,
+  `Links.find`), a method (`User:greet`), a route (`"GET /users/:id"`), an SQL table or column (`users.name`), or
+  a place (`store.joon:12`).
+- Use it instead of searching for the name. The compiler knows which `find` is meant, and
+  follows it through services, routes and SQL, which a search can't.
+- The part about a new error is not a guess: the compiler checks the program as if the
+  change were made. Edit the signatures listed there in one go.
+- It doesn't see addresses in links and forms, or code that isn't LuaJoon.
+- `luajoon map` is an overview of a program you don't know: each file with what it
+  offers, its routes and tables. `--json` works with both.
 
 ## Web apps
 
@@ -421,5 +740,6 @@ end
 
 Put this in that project's CLAUDE.md or AGENTS.md:
 
-> The code is in LuaJoon. Run `luajoon guide` before writing any. Use `luajoon check` after
-> each change, `luajoon test` before finishing, and `luajoon doc <name>` instead of guessing.
+> The code is in LuaJoon. Run `luajoon guide` before writing any. Run `luajoon impact
+> <name>` before changing anything that other code uses, `luajoon check` after each change,
+> and `luajoon check --strict main.joon` and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.

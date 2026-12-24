@@ -1,0 +1,4 @@
+fn next(): number return 1 end
+fn f(all: {[number]: number})
+  all[next()] += 1 --! would run this call twice
+end

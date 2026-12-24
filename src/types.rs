@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ast::GenericKind;
+use crate::check::Probe;
 use crate::diag::Span;
 use crate::sql::Schema;
 
@@ -24,6 +25,8 @@ pub enum Ty {
     EmptyTable,
     Array(Rc<Ty>),
     Map(Rc<Ty>, Rc<Ty>),
+    /// A list or map that can't be changed from here; build with [`Ty::read`].
+    Read(Rc<Ty>),
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
@@ -97,6 +100,23 @@ impl Ty {
 
     pub fn array(self) -> Ty {
         Ty::Array(Rc::new(self))
+    }
+
+    /// A list or map of this type that can't be changed from here.
+    pub fn read(self) -> Ty {
+        match self {
+            Ty::Array(_) | Ty::Map(..) => Ty::Read(Rc::new(self)),
+            Ty::Opt(t) => (*t).clone().read().opt(),
+            t => t,
+        }
+    }
+
+    /// The list or map behind a `read`, for code that only looks at it.
+    pub fn readable(&self) -> Ty {
+        match self {
+            Ty::Read(t) => (**t).clone(),
+            t => t.clone(),
+        }
     }
 
     pub fn accepts_nil(&self) -> bool {
@@ -182,7 +202,8 @@ pub struct LayerTy {
     pub eff: Eff,
 }
 
-/// A record, error or service. Records are the only ones with generics.
+/// A record, interface, error or service. An interface is among the records, and only
+/// these have generics.
 #[derive(Clone, Debug, Default)]
 pub struct Decl {
     pub module: String,
@@ -196,6 +217,14 @@ pub struct Decl {
     /// Members of the name itself, such as `Note.fromJson`. If there are any, the
     /// name is also a value when the program runs.
     pub statics: Vec<(String, Ty)>,
+    /// Fields that are only set when the record is made.
+    pub read: Vec<String>,
+    /// Without `self`. They can use the generics of the record.
+    pub methods: Vec<(String, FnTy)>,
+    /// Takes any record with its fields and methods.
+    pub interface: bool,
+    /// Lua code provides it, so its methods are found by the running program.
+    pub native: bool,
     /// The tables behind a `database`, which is a service.
     pub schema: Option<Rc<Schema>>,
     /// Where each field is.
@@ -205,6 +234,26 @@ pub struct Decl {
 impl Decl {
     pub fn derives(&self, kind: &str) -> bool {
         self.derives.iter().any(|k| k == kind)
+    }
+
+    pub fn reads(&self, name: &str) -> bool {
+        self.read.iter().any(|n| n == name)
+    }
+
+    pub fn method(&self, name: &str) -> Option<&FnTy> {
+        self.methods.iter().find(|(n, _)| n == name).map(|(_, f)| f)
+    }
+
+    /// Whether the name is also a table when the program runs.
+    pub fn is_value(&self) -> bool {
+        !self.interface
+            && !self.native
+            && !(self.derives.is_empty() && self.methods.is_empty() && self.statics.is_empty())
+    }
+
+    /// Whether a value finds its methods by itself.
+    pub fn has_own_methods(&self) -> bool {
+        (self.interface || self.native) && !self.methods.is_empty()
     }
 
     pub fn field(&self, name: &str) -> Option<&Ty> {
@@ -229,6 +278,8 @@ pub struct World {
     pub param_names: Vec<String>,
     /// Members of the name of a union, such as `Link.fromJson`, by its module and name.
     pub unions: HashMap<(String, String), Vec<(String, Ty)>>,
+    /// Set while the compiler finds out what a change would do.
+    pub probe: Option<Probe>,
 }
 
 impl World {
@@ -298,6 +349,7 @@ impl World {
             Ty::Bad | Ty::Infer(_) => "_".into(),
             Ty::EmptyTable => "{}".into(),
             Ty::Array(t) => format!("{}[]", self.show_atom(t)),
+            Ty::Read(t) => format!("read {}", self.show(t)),
             Ty::Opt(t) => format!("{}?", self.show_atom(t)),
             Ty::Map(k, v) => format!("{{[{}]: {}}}", self.show(k), self.show(v)),
             Ty::Texts(all) => {
@@ -330,14 +382,14 @@ impl World {
     fn show_atom(&self, t: &Ty) -> String {
         let s = self.show(t);
         match t {
-            Ty::Fn(_) | Ty::Layer(_) | Ty::Union(_) => format!("({s})"),
+            Ty::Fn(_) | Ty::Layer(_) | Ty::Union(_) | Ty::Read(_) => format!("({s})"),
             Ty::Texts(all) if all.len() > 1 => format!("({s})"),
             Ty::Errs(set, vars) if set.len() + vars.len() > 1 => format!("({s})"),
             _ => s,
         }
     }
 
-    fn show_fn(&self, f: &FnTy) -> String {
+    pub fn show_fn(&self, f: &FnTy) -> String {
         let mut params: Vec<String> = f.params.iter().map(|p| self.show(p)).collect();
         if let Some(v) = &f.variadic {
             params.push(format!("...{}", self.show(v)));
@@ -400,7 +452,29 @@ impl Subst {
     }
 
     pub fn ty(&self, t: &Ty) -> Ty {
-        map_ty(t, &mut |t| if let Ty::Var(id) = t { self.types.get(id).cloned() } else { None }, &|e| self.eff(e))
+        map_ty(t, &mut |t| self.var(t), &|e| self.eff(e))
+    }
+
+    pub fn function(&self, f: &FnTy) -> FnTy {
+        map_fn(f, &mut |t| self.var(t), &|e| self.eff(e))
+    }
+
+    fn var(&self, t: &Ty) -> Option<Ty> {
+        match t {
+            Ty::Var(id) => self.types.get(id).cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// The same for the parts of a function's type.
+pub fn map_fn(f: &FnTy, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff) -> Eff) -> FnTy {
+    FnTy {
+        generics: f.generics.clone(),
+        params: f.params.iter().map(|p| map_ty(p, leaf, eff)).collect(),
+        variadic: f.variadic.as_ref().map(|v| map_ty(v, leaf, eff)),
+        rets: f.rets.iter().map(|r| map_ty(r, leaf, eff)).collect(),
+        eff: eff(&f.eff),
     }
 }
 
@@ -411,6 +485,7 @@ pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff
     }
     match t {
         Ty::Array(x) => map_ty(x, leaf, eff).array(),
+        Ty::Read(x) => map_ty(x, leaf, eff).read(),
         Ty::Opt(x) => map_ty(x, leaf, eff).opt(),
         Ty::Map(k, v) => Ty::Map(Rc::new(map_ty(k, leaf, eff)), Rc::new(map_ty(v, leaf, eff))),
         Ty::Rec(id, args) => Ty::Rec(*id, args.iter().map(|a| map_ty(a, leaf, eff)).collect()),
@@ -418,13 +493,7 @@ pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff
             let each = |(id, args): &(u32, Vec<Ty>)| (*id, args.iter().map(|a| map_ty(a, leaf, eff)).collect());
             Ty::Union(all.iter().map(each).collect())
         }
-        Ty::Fn(f) => Ty::Fn(Rc::new(FnTy {
-            generics: f.generics.clone(),
-            params: f.params.iter().map(|p| map_ty(p, leaf, eff)).collect(),
-            variadic: f.variadic.as_ref().map(|v| map_ty(v, leaf, eff)),
-            rets: f.rets.iter().map(|r| map_ty(r, leaf, eff)).collect(),
-            eff: eff(&f.eff),
-        })),
+        Ty::Fn(f) => Ty::Fn(Rc::new(map_fn(f, leaf, eff))),
         Ty::Errs(errs, vars) if !vars.is_empty() => {
             let e = eff(&Eff { errs: errs.clone(), err_vars: vars.clone(), ..Eff::default() });
             if e.errs.is_empty() && e.err_vars.is_empty() {

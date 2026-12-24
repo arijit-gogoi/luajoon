@@ -62,6 +62,38 @@ fn runs_a_program() {
 }
 
 #[test]
+fn traces_a_program() {
+    let main = "import { logInfo, span } from \"luajoon.log\"
+fn main()
+  span(\"load\", fn() logInfo(\"loaded\", { n = 2 }) end)
+  print(\"done\")
+end
+";
+    let here = dir("trace", &[("main.joon", main)]);
+    for lua in ["luajit", "lua5.4"] {
+        for args in [["--lua", lua, "--trace"], ["--trace", "--lua", lua]] {
+            let out = luajoon(&here, &[&["run"], &args[..], &["main.joon"]].concat());
+            let err = text(&out.stderr);
+            assert_eq!(text(&out.stdout), "done\n", "{err}");
+            assert!(err.contains("Z  INFO  loaded  n=2  [main > load]\ntrace: main  "), "{err}");
+            assert!(err.contains("\n  load  ") && err.ends_with("\n    info: loaded  n=2\n"), "{err}");
+        }
+    }
+    let run = |name: &str, value: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+        let out = command.args(["run", "main.joon"]).current_dir(&here).env(name, value).output().expect("run luajoon");
+        text(&out.stderr)
+    };
+    assert_eq!(run("LUAJOON_LOG", "warning"), "");
+    assert!(run("LUAJOON_LOG", "all").contains("LUAJOON_LOG can be debug, info, warning, error or none, not `all`"));
+    assert!(run("LUAJOON_TRACE", "none/t.jsonl").contains("traces can't be written: none/t.jsonl"));
+    run("LUAJOON_TRACE", "t.jsonl");
+    run("LUAJOON_TRACE", "t.jsonl");
+    let lines = std::fs::read_to_string(here.join("t.jsonl")).expect("traces");
+    assert_eq!(lines.lines().filter(|l| l.starts_with("{\"resourceSpans\":[")).count(), 2, "{lines}");
+}
+
+#[test]
 fn runs_tests() {
     let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";
     let files = [
@@ -192,8 +224,32 @@ fn writes_errors_as_json() {
 fn explains_itself() {
     let here = dir("doc", &[("x", "")]);
     assert!(text(&luajoon(&here, &["guide"]).stdout).starts_with("# Writing LuaJoon"));
-    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs: FsError, readFile"));
+    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs, unstable: FsError, readFile"));
     assert!(text(&luajoon(&here, &["doc", "readFile"]).stdout).contains("import { readFile } from \"luajoon.fs\""));
     assert_eq!(luajoon(&here, &["doc", "nothing"]).status.code(), Some(1));
     assert_eq!(luajoon(&here, &["compile"]).status.code(), Some(2));
+}
+
+#[test]
+fn strict_fails_for_warnings() {
+    let app = "import { Html } from \"luajoon.html\"\nstyles Card from \"card.css\"\n\
+        fn page(): Html return <p class={Card.box}>a</p> end\nfn main() print(page()) end\n";
+    let here = dir("strict", &[("main.joon", app), ("card.css", ".box { color: red }\n.old { color: blue }\n")]);
+    let out = luajoon(&here, &["check", "main.joon"]);
+    let shown = text(&out.stderr);
+    assert!(out.status.success() && shown.contains("card.css:2:2: warning: nothing uses the class `old`"), "{shown}");
+
+    let out = luajoon(&here, &["check", "--strict", "main.joon"]);
+    let shown = text(&out.stderr);
+    assert!(shown.ends_with("\n1 warning, which `--strict` treats as errors\n"), "{shown}");
+    assert_eq!(out.status.code(), Some(1));
+    let out = luajoon(&here, &["check", "--strict", "--json", "main.joon"]);
+    assert!(text(&out.stdout).starts_with(r#"{"ok":false,"problems":[{"severity":"warning""#));
+
+    assert_eq!(luajoon(&here, &["build", "main.joon", "--strict"]).status.code(), Some(1));
+    assert!(!here.join("build").exists());
+    std::fs::write(here.join("card.css"), ".box { color: red }\n").expect("write file");
+    assert!(luajoon(&here, &["check", "--strict", "main.joon"]).status.success());
+    assert!(luajoon(&here, &["build", "--strict", "main.joon"]).status.success());
+    assert!(here.join("build/main.lua").exists());
 }

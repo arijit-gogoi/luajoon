@@ -16,7 +16,7 @@ const LUAS: &[(&str, &[&str])] = &[("luajit", &["luajit"]), ("lua5.4", &["lua5.4
 const RUNS: usize = 10;
 
 /// Smaller changes than this happen without any change to the code.
-const SMALLEST: f64 = 1.05;
+const SMALLEST: f64 = 1.1;
 
 /// One run of a program that takes longer has probably hung.
 const LIMIT: Duration = Duration::from_secs(600);
@@ -48,25 +48,28 @@ impl<'a> Options<'a> {
     }
 }
 
-/// What one benchmark took on one Lua, in seconds, for each run.
+/// What one benchmark took on one Lua.
 #[derive(Clone, Debug, PartialEq)]
 struct Timing {
     name: String,
     lua: String,
-    seconds: Vec<f64>,
+    /// For each run, how many times longer than the reference in bench.lua.
+    relative: Vec<f64>,
+    /// How many seconds the reference took at its fastest.
+    unit: f64,
 }
 
 impl Timing {
     fn low(&self) -> f64 {
-        self.seconds.iter().copied().fold(f64::INFINITY, f64::min)
+        self.relative.iter().copied().fold(f64::INFINITY, f64::min)
     }
 
     fn high(&self) -> f64 {
-        self.seconds.iter().copied().fold(0.0, f64::max)
+        self.relative.iter().copied().fold(0.0, f64::max)
     }
 
     fn median(&self) -> f64 {
-        let mut all = self.seconds.clone();
+        let mut all = self.relative.clone();
         all.sort_by(f64::total_cmp);
         let half = all.len() / 2;
         if all.len() % 2 == 1 {
@@ -84,7 +87,7 @@ impl Timing {
     /// How far most runs are from the middle, as a part of it. The furthest on each
     /// side may have been disturbed.
     fn spread(&self) -> f64 {
-        let mut all = self.seconds.clone();
+        let mut all = self.relative.clone();
         all.sort_by(f64::total_cmp);
         let most = if all.len() > 4 { &all[1..all.len() - 1] } else { &all[..] };
         let middle = self.median();
@@ -93,16 +96,15 @@ impl Timing {
 
     /// "faster", "slower" or "same". This is the Mann-Whitney test: it looks at how
     /// often a run of one is slower than a run of the other, which would be half of the
-    /// time without a change. Chance alone gives an answer other than "same" about once
-    /// in a hundred times.
+    /// time without a change.
     fn change(&self, old: &Timing) -> &'static str {
         let (now, before) = (self.median(), old.median());
         let slower: f64 = self
-            .seconds
+            .relative
             .iter()
-            .flat_map(|a| old.seconds.iter().map(move |b| if a > b { 1.0 } else { f64::from(a == b) / 2.0 }))
+            .flat_map(|a| old.relative.iter().map(move |b| if a > b { 1.0 } else { f64::from(a == b) / 2.0 }))
             .sum();
-        let (n, m) = (self.seconds.len() as f64, old.seconds.len() as f64);
+        let (n, m) = (self.relative.len() as f64, old.relative.len() as f64);
         let usual = (n * m * (n + m + 1.0) / 12.0).sqrt();
         let off = slower - n * m / 2.0;
         let sure = (off.abs() - 0.5) / usual >= 2.5;
@@ -116,15 +118,20 @@ impl Timing {
     }
 
     fn json(&self) -> Json {
-        let seconds: Vec<Json> = self.seconds.iter().map(|s| Json::Num(*s)).collect();
-        object! { "name" => self.name.as_str(), "lua" => self.lua.as_str(), "seconds" => seconds }
+        let relative: Vec<Json> = self.relative.iter().map(|s| Json::Num(*s)).collect();
+        object! { "name" => self.name.as_str(), "lua" => self.lua.as_str(), "relative" => relative }
     }
 
     fn from_json(json: &Json) -> Option<Timing> {
-        let seconds: Option<Vec<f64>> =
-            json.at(&["seconds"]).items().iter().map(|s| if let Json::Num(n) = s { Some(*n) } else { None }).collect();
-        let seconds = seconds.filter(|s| !s.is_empty())?;
-        Some(Timing { name: json.at(&["name"]).str()?.into(), lua: json.at(&["lua"]).str()?.into(), seconds })
+        let relative: Option<Vec<f64>> =
+            json.at(&["relative"]).items().iter().map(|s| if let Json::Num(n) = s { Some(*n) } else { None }).collect();
+        let relative = relative.filter(|s| !s.is_empty())?;
+        Some(Timing {
+            name: json.at(&["name"]).str()?.into(),
+            lua: json.at(&["lua"]).str()?.into(),
+            relative,
+            unit: f64::INFINITY,
+        })
     }
 }
 
@@ -191,11 +198,16 @@ fn run_once(entry: &Path, lua: &(String, String), out: &mut Vec<Timing>) -> Resu
         return Err(format!("{printed}{problem}it failed on {}\n", lua.0));
     }
     for line in text.lines() {
-        let Some((seconds, name)) = line.split_once('\t') else { continue };
-        let seconds: f64 = seconds.parse().map_err(|_| format!("`{seconds}` isn't a time\n"))?;
+        let mut parts = line.splitn(3, '\t');
+        let mut number = || parts.next()?.parse::<f64>().ok();
+        let (Some(relative), Some(unit)) = (number(), number()) else { continue };
+        let Some(name) = parts.next() else { continue };
         match out.iter_mut().find(|t| t.name == name && t.lua == lua.0) {
-            Some(t) => t.seconds.push(seconds),
-            None => out.push(Timing { name: name.into(), lua: lua.0.clone(), seconds: vec![seconds] }),
+            Some(t) => {
+                t.relative.push(relative);
+                t.unit = t.unit.min(unit);
+            }
+            None => out.push(Timing { name: name.into(), lua: lua.0.clone(), relative: vec![relative], unit }),
         }
     }
     if text.is_empty() {
@@ -214,6 +226,12 @@ fn measure(entry: &Path, luas: &[(String, String)]) -> Result<Vec<Timing>, Strin
         }
     }
     // Next to each other, the Luas are easy to compare.
+    // One speed for all, at which the machine is least disturbed.
+    for (lua, _) in luas {
+        let all = || out.iter().filter(|t| t.lua == *lua);
+        let unit = all().map(|t| t.unit).fold(f64::INFINITY, f64::min);
+        out.iter_mut().filter(|t| t.lua == *lua).for_each(|t| t.unit = unit);
+    }
     let names: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
     out.sort_by_key(|t| names.iter().position(|n| *n == t.name));
     Ok(out)
@@ -245,11 +263,12 @@ fn table(new: &[Timing], old: &[Timing]) -> String {
     let mut out = String::new();
     for (i, t) in new.iter().enumerate() {
         let name = if i > 0 && new[i - 1].name == t.name { "" } else { &t.name };
-        let middle = t.median();
+        let middle = t.median() * t.unit;
         let spread = t.spread() * 100.0;
         let mut line = format!("  {name:names$}  {:luas$}  {:>7} ±{spread:.0}%", t.lua, show(middle));
         if let Some(before) = t.among(old) {
-            let was = before.median();
+            // At today's speed of the machine, so that the two compare.
+            let was = before.median() * t.unit;
             line = format!("{line:<w$}  ", w = names + luas + 21);
             line += &match t.change(before) {
                 "faster" => format!("{:.2}x faster", was / middle),
@@ -312,10 +331,10 @@ pub fn bench(options: &Options) -> ExitCode {
                         "file" => name.as_str(),
                         "name" => t.name.as_str(),
                         "lua" => t.lua.as_str(),
-                        "seconds" => Json::Num(t.median()),
-                        "low" => Json::Num(t.low()),
-                        "high" => Json::Num(t.high()),
-                        "saved" => old.map_or(Json::Null, |o| Json::Num(o.median())),
+                        "seconds" => Json::Num(t.median() * t.unit),
+                        "low" => Json::Num(t.low() * t.unit),
+                        "high" => Json::Num(t.high() * t.unit),
+                        "saved" => old.map_or(Json::Null, |o| Json::Num(o.median() * t.unit)),
                         "change" => old.map_or(Json::Null, |o| t.change(o).into()),
                     }
                 }));
@@ -349,8 +368,8 @@ pub fn bench(options: &Options) -> ExitCode {
 mod tests {
     use super::*;
 
-    fn timing(seconds: &[f64]) -> Timing {
-        Timing { name: "a".into(), lua: "luajit".into(), seconds: seconds.to_vec() }
+    fn timing(relative: &[f64]) -> Timing {
+        Timing { name: "a".into(), lua: "luajit".into(), relative: relative.to_vec(), unit: f64::INFINITY }
     }
 
     #[test]

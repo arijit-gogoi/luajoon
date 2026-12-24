@@ -1,6 +1,6 @@
 //! A recursive descent parser.
 //!
-//! Many mistakes are habits from other languages, such as `x += 1`. Where only one
+//! Many mistakes are habits from other languages, such as `x != 1`. Where only one
 //! thing can be meant, the parser notes the mistake and goes on as if that had been
 //! written, so that the types are checked too. After any other mistake it goes on at
 //! the next declaration that starts a line.
@@ -9,6 +9,7 @@ use crate::ast::*;
 use crate::datastar::Claims;
 use crate::diag::{Diag, Span};
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
+use crate::scan::Scan;
 
 type Res<T> = Result<T, Diag>;
 
@@ -26,6 +27,8 @@ struct Parser<'a> {
     no_record: bool,
     /// The next `match` is a statement, so its cases can be blocks.
     match_stat: bool,
+    /// Reading a declaration file.
+    declarations: bool,
     depth: u32,
     problems: Vec<Diag>,
     datastar: Vec<Claims>,
@@ -34,6 +37,16 @@ struct Parser<'a> {
     crooked: Option<(Span, String, Span)>,
     /// The last `else if`, which opens a block of its own.
     else_if: Option<Span>,
+}
+
+/// What stands between the braces of a record, an error or an interface.
+#[derive(Default)]
+struct Body {
+    fields: Vec<(Name, Type)>,
+    renamed: Vec<(Name, String)>,
+    options: Vec<(Name, Vec<(Name, String)>)>,
+    read: Vec<Name>,
+    methods: Vec<(Name, FnType)>,
 }
 
 /// A module, as far as it can be read.
@@ -59,6 +72,7 @@ pub fn parse_all(text: &str, declarations: bool) -> Parsed {
         no_catch: false,
         no_record: false,
         match_stat: false,
+        declarations,
         depth: 0,
         problems: Vec::new(),
         datastar: Vec::new(),
@@ -93,6 +107,7 @@ fn show(tok: &Tok) -> String {
         Tok::Kw(s) | Tok::Op(s) => format!("`{s}`"),
         Tok::Str(_) => "a string".into(),
         Tok::HtmlStart | Tok::Datastar(_) | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
+        Tok::TextStart | Tok::Text(_) | Tok::TextHole | Tok::TextEnd => "a text".into(),
         Tok::Eof => "the end of the file".into(),
     }
 }
@@ -101,11 +116,14 @@ fn show(tok: &Tok) -> String {
 const FOREIGN: &[(&str, &str)] = &[
     ("try", "LuaJoon has no `try`; handle the errors of a call right there, as in `load(x) catch NotFound => nil`"),
     ("switch", "LuaJoon has no `switch`; write `match x { \"a\" => ..., _ => ... }`"),
-    ("class", "LuaJoon has no classes; write `record Name { field: string }`, and functions that take one"),
+    (
+        "class",
+        "LuaJoon has no classes; write `record Name { field: string }`, and methods as `fn Name:method() ... end`",
+    ),
     ("struct", "write `record Name { field: string }`"),
-    ("interface", "write `record Name { field: string }`, or a `service` for something tests can replace"),
-    ("trait", "write a `service`, or a record with functions as fields"),
-    ("impl", "LuaJoon has no methods; write functions that take the record"),
+    ("trait", "write `interface Name { fn method(): string }`"),
+    ("protocol", "write `interface Name { fn method(): string }`"),
+    ("impl", "write each method as `fn Name:method() ... end`; a record fits an interface without saying so"),
     ("enum", "write the choices as a type, as in `type Status = \"open\" | \"done\"`"),
     ("elif", "write `elseif`"),
     ("async", "leave `async` out; any function can wait, and calling it waits for its result"),
@@ -433,10 +451,15 @@ impl Parser<'_> {
             if let StatKind::Return(_) = stat.kind {
                 return Err(Diag::new(stat.span, "a module can't `return`; mark what it offers with `export`"));
             }
-            if let StatKind::Break = stat.kind {
-                return Err(Diag::new(stat.span, "`break` outside a loop"));
+            if let StatKind::Break | StatKind::Continue = stat.kind {
+                let word = self.source(stat.span).to_string();
+                return Err(Diag::new(stat.span, format!("`{word}` outside a loop")));
             }
-            m.stats.push(TopStat { exported, early, stat });
+            let owned = matches!(&stat.kind, StatKind::Fn(def) if def.owner.is_some());
+            if owned && exported {
+                self.note(stat.span, "leave out `export`; the functions of a record go wherever the record does");
+            }
+            m.stats.push(TopStat { exported: exported && !owned, early, stat });
             self.eat_op(";");
         }
         Ok(())
@@ -444,8 +467,8 @@ impl Parser<'_> {
 
     /// Whether a declaration such as `record` or `service` starts here.
     fn at_type_decl(&self) -> bool {
-        matches!(self.ahead(1), Tok::Name(_))
-            && matches!(self.tok(), Tok::Name(w) if matches!(w.as_str(), "record" | "error" | "service" | "type" | "database" | "styles"))
+        let word = |w: &str| matches!(w, "record" | "interface" | "error" | "service" | "type" | "database" | "styles");
+        matches!(self.ahead(1), Tok::Name(_)) && matches!(self.tok(), Tok::Name(w) if word(w))
     }
 
     /// `const` starts a statement only when a name follows.
@@ -501,7 +524,7 @@ impl Parser<'_> {
         Ok(e)
     }
 
-    /// `record`, `error`, `service`, `type`, `database` and `styles` start a declaration only when a
+    /// `record`, `interface`, `error`, `service`, `type`, `database` and `styles` start a declaration only when a
     /// name follows, so `error("x")` and `type(x)` are still calls.
     fn type_decl(&mut self) -> Res<Option<TypeDecl>> {
         let word = match self.tok() {
@@ -510,24 +533,29 @@ impl Parser<'_> {
         };
         self.bump();
         let name = self.name("a name")?;
-        let generics = if word == "record" || word == "type" { self.generics()? } else { Vec::new() };
+        let open = matches!(word.as_str(), "record" | "interface" | "type");
+        let generics = if open { self.generics()? } else { Vec::new() };
         let mut derives = Vec::new();
         if matches!(word.as_str(), "record" | "type") && self.is_word("derives") {
             self.bump();
             derives = self.names(",", "what to derive, such as `Json`")?;
         }
-        let (mut renamed, mut options) = (Vec::new(), Vec::new());
+        let mut body = Body::default();
         let kind = match word.as_str() {
-            "record" => TypeDeclKind::Record(self.fields(&mut renamed, &mut options)?),
-            "error" => {
-                let fields = self.fields(&mut renamed, &mut options)?;
-                if let Some((name, _)) = renamed.first() {
+            "record" | "interface" | "error" => {
+                body = self.fields(&word)?;
+                if let (Some((name, _)), true) = (body.renamed.first(), word != "record") {
                     return Err(Diag::new(name.span, "only the fields of a record can have another name outside"));
                 }
-                if let Some((name, _)) = options.first() {
+                if let (Some((name, _)), true) = (body.options.first(), word != "record") {
                     return Err(Diag::new(name.span, "only the fields of a record can have options"));
                 }
-                TypeDeclKind::Error(fields)
+                let fields = std::mem::take(&mut body.fields);
+                match word.as_str() {
+                    "record" => TypeDeclKind::Record(fields),
+                    "interface" => TypeDeclKind::Interface(fields),
+                    _ => TypeDeclKind::Error(fields),
+                }
             }
             "database" => {
                 if !self.is_word("from") {
@@ -561,30 +589,57 @@ impl Parser<'_> {
                 TypeDeclKind::Service(members)
             }
         };
-        Ok(Some(TypeDecl { name, generics, derives, renamed, options, kind }))
+        let Body { renamed, options, read, methods, .. } = body;
+        Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, kind }))
     }
 
-    #[allow(clippy::type_complexity)]
-    fn fields(
-        &mut self,
-        renamed: &mut Vec<(Name, String)>,
-        options: &mut Vec<(Name, Vec<(Name, String)>)>,
-    ) -> Res<Vec<(Name, Type)>> {
+    fn fields(&mut self, word: &str) -> Res<Body> {
         let open = self.op("{")?;
-        let mut out = Vec::new();
+        let mut out = Body::default();
         while !self.is_op("}") {
+            if self.is_kw("fn") && matches!(self.ahead(1), Tok::Name(_) | Tok::Kw(_)) {
+                let at = self.bump();
+                let name = self.field_name()?;
+                if word != "interface" && !(word == "record" && self.declarations) {
+                    let d = Diag::new(at.to(name.span), "a method goes below the record it belongs to");
+                    return Err(d.note(format!("write `fn Name:{}() ... end` there", name.s)));
+                }
+                out.methods.push((name, self.fn_type()?));
+                if !self.eat_op(",") {
+                    break;
+                }
+                continue;
+            }
+            // `read` is also a good name for a field.
+            let read = self.is_word("read")
+                && match self.ahead(1) {
+                    Tok::Name(n) => n != "as" || !matches!(self.ahead(2), Tok::Str(_)),
+                    Tok::Kw(k) => JOON_ONLY.contains(k),
+                    _ => false,
+                };
+            if read || self.is_word("readonly") && matches!(self.ahead(1), Tok::Name(_)) {
+                if !read {
+                    self.note(self.span(), "write `read` instead of `readonly`");
+                }
+                self.bump();
+                out.read.push(Name { s: String::new(), span: self.span() });
+            }
             let name = self.field_name()?;
+            if let Some(r) = out.read.last_mut().filter(|r| r.span == name.span) {
+                r.s = name.s.clone();
+            }
             if self.is_word("as") {
                 self.bump();
-                renamed.push((name.clone(), self.string("the name outside")?.0));
+                out.renamed.push((name.clone(), self.string("the name outside")?.0));
             }
             self.op(":")?;
             let ty = self.ty()?;
             if self.is_word("with") {
                 self.bump();
-                options.push((name.clone(), self.options()?));
+                let options = self.options()?;
+                out.options.push((name.clone(), options));
             }
-            out.push((name, ty));
+            out.fields.push((name, ty));
             if !self.eat_op(",") {
                 break;
             }
@@ -679,6 +734,17 @@ impl Parser<'_> {
     }
 
     fn optional_type(&mut self) -> Res<Type> {
+        // Before a list or a map on the same line, `read` isn't the name of a type.
+        let read = self.is_word("read") || self.is_word("readonly");
+        let follows = matches!(self.ahead(1), Tok::Name(_) | Tok::Str(_) | Tok::Op("{" | "(") | Tok::Kw("fn"));
+        if read && follows && self.after(1).span.line == self.span().line {
+            if self.is_word("readonly") {
+                self.note(self.span(), "write `read` instead of `readonly`");
+            }
+            let start = self.bump();
+            let inner = self.deeper(|p| p.optional_type())?;
+            return Ok(Type { span: start.to(inner.span), kind: TypeKind::Read(Box::new(inner)) });
+        }
         let mut t = self.prim_type()?;
         loop {
             let same_line = self.span().line == self.prev().line;
@@ -765,35 +831,41 @@ impl Parser<'_> {
             }
             Tok::Kw("fn") => {
                 self.bump();
-                let generics = self.generics()?;
-                let open = self.op("(")?;
-                let mut params = Vec::new();
-                let mut variadic = None;
-                while !self.is_op(")") {
-                    if self.eat_op("...") {
-                        variadic = Some(self.ty()?);
-                        break;
-                    }
-                    let named = self.at_field_name() && matches!(self.ahead(1), Tok::Op(":"));
-                    let name = if named {
-                        let n = self.field_name()?;
-                        self.bump();
-                        Some(n)
-                    } else {
-                        None
-                    };
-                    params.push((name, self.ty()?));
-                    if !self.eat_op(",") {
-                        break;
-                    }
-                }
-                self.close(")", open, "parameter list")?;
-                let sig = self.signature()?;
-                TypeKind::Fn(Box::new(FnType { generics, params, variadic, sig }))
+                TypeKind::Fn(Box::new(self.fn_type()?))
             }
             _ => return self.unexpected("a type"),
         };
         Ok(Type { span: start.to(self.prev()), kind })
+    }
+
+    /// The type of a function, after `fn` or a method's name.
+    fn fn_type(&mut self) -> Res<FnType> {
+        let generics = self.generics()?;
+        let open = self.op("(")?;
+        let mut params = Vec::new();
+        let mut variadic = None;
+        while !self.is_op(")") {
+            let rest = self.eat_op("...");
+            let named = self.at_field_name() && matches!(self.ahead(1), Tok::Op(":"));
+            let name = if named {
+                let n = self.field_name()?;
+                self.bump();
+                Some(n)
+            } else {
+                None
+            };
+            let ty = self.ty()?;
+            if rest {
+                variadic = Some(ty);
+                break;
+            }
+            params.push((name, ty));
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.close(")", open, "parameter list")?;
+        Ok(FnType { generics, params, variadic, sig: self.signature()? })
     }
 
     fn signature(&mut self) -> Res<Sig> {
@@ -867,11 +939,15 @@ impl Parser<'_> {
                     return Err(p.blame(if lost { d.note("is an `end` missing above this?") } else { d }));
                 }
                 let stat = p.stat()?;
-                let last = matches!(stat.kind, StatKind::Return(_) | StatKind::Break);
+                let owner = if let StatKind::Fn(def) = &stat.kind { def.owner.as_ref() } else { None };
+                if let Some(o) = owner {
+                    return Err(Diag::new(o.name.span, "the functions of a record go at the top level of a module"));
+                }
+                let last = matches!(stat.kind, StatKind::Return(_) | StatKind::Break | StatKind::Continue);
                 stats.push(stat);
                 p.eat_op(";");
                 if last && !matches!(p.tok(), Tok::Kw("end" | "else" | "elseif" | "until") | Tok::Eof) {
-                    return Err(Diag::new(p.span(), "nothing can follow `return` or `break` in a block"));
+                    return Err(Diag::new(p.span(), "nothing can follow `return`, `break` or `continue` in a block"));
                 }
             }
         });
@@ -890,8 +966,19 @@ impl Parser<'_> {
                 }
                 self.bump();
                 let name = self.name("a function name")?;
-                let generics = self.generics()?;
-                StatKind::Fn(self.function(start, Some(name), generics)?)
+                let mut generics = self.generics()?;
+                if !self.is_op(":") && !self.is_op(".") {
+                    return self.fn_stat(start, name, None, generics);
+                }
+                let method = self.is_op(":");
+                self.bump();
+                let member = self.field_name()?;
+                let count = generics.len();
+                generics.append(&mut self.generics()?);
+                let full = format!("{}{}{}", name.s, if method { ":" } else { "." }, member.s);
+                let full = Name { s: full, span: member.span };
+                let owner = Owner { name, generics: count, member, method };
+                return self.fn_stat(start, full, Some(owner), generics);
             }
             Tok::Kw("goto") => return Err(Diag::new(start, "LuaJoon has no `goto`")),
             Tok::Kw("provide") => {
@@ -940,12 +1027,7 @@ impl Parser<'_> {
                 self.bump();
                 let done =
                     self.is_op(";") || matches!(self.tok(), Tok::Kw("end" | "else" | "elseif" | "until") | Tok::Eof);
-                let value = if done { None } else { Some(self.expr()?) };
-                if self.is_op(",") {
-                    return Err(Diag::new(self.span(), "a function returns one value")
-                        .note("return a record to give back several"));
-                }
-                StatKind::Return(value)
+                StatKind::Return(if done { Vec::new() } else { self.expr_list()? })
             }
             Tok::Kw("break") => {
                 self.bump();
@@ -959,7 +1041,26 @@ impl Parser<'_> {
         Ok(Stat { span: start.to(self.prev()), kind })
     }
 
-    /// A statement as in another language, where nothing else can be meant.
+    fn fn_stat(&mut self, start: Span, name: Name, owner: Option<Owner>, generics: Vec<GenericName>) -> Res<Stat> {
+        let mut def = self.function(start, Some(name), generics)?;
+        if let Some(o) = owner.as_ref().filter(|o| o.method) {
+            // What `self` is follows from the name.
+            let named = |n: &Name| Type { span: o.name.span, kind: TypeKind::Name(n.clone(), Vec::new()) };
+            let args = def.generics[..o.generics].iter().map(|g| named(&g.name)).collect();
+            let ty = Type { span: o.name.span, kind: TypeKind::Name(o.name.clone(), args) };
+            let name = Name { s: "self".into(), span: o.name.span };
+            if let Some(p) = def.params.iter().find(|p| p.name.s == "self") {
+                let d = Diag::new(p.name.span, "a method written with `:` has `self` already; leave it out");
+                self.problems.push(d);
+                def.params.retain(|p| p.name.s != "self");
+            }
+            def.params.insert(0, Param { name, ty: Some(ty), default: None });
+        }
+        def.owner = owner;
+        Ok(Stat { span: start.to(self.prev()), kind: StatKind::Fn(Box::new(def)) })
+    }
+
+    /// `continue`, or a statement as in another language, where nothing else can be meant.
     fn foreign_stat(&mut self) -> Res<Option<StatKind>> {
         let (start, next) = (self.span(), self.after(1).clone());
         let Tok::Name(word) = self.tok() else { return Ok(None) };
@@ -985,10 +1086,8 @@ impl Parser<'_> {
                 return Ok(Some(StatKind::Expr(self.expr_node(span, ExprKind::Fail(Box::new(value))))));
             }
             "continue" if !same_line || matches!(next.tok, Tok::Kw(_) | Tok::Op(";") | Tok::Eof) => {
-                let d = Diag::new(start, "LuaJoon has no `continue`");
-                self.problems.push(d.note("put the rest of the loop's body in an `if`"));
                 self.bump();
-                return Ok(Some(StatKind::Do(Block { stats: Vec::new(), close: start })));
+                return Ok(Some(StatKind::Continue));
             }
             _ => {}
         }
@@ -1089,16 +1188,24 @@ impl Parser<'_> {
             _ => "",
         };
         if matches!(op, "+" | "-" | "*" | "/" | "%" | "^" | "..") {
-            let (span, target) = (self.span().to(self.after(1).span), self.source(first.span));
-            let written = self.source(span);
-            let (msg, one) = match written {
-                "++" => (format!("LuaJoon has no `++`; write `{target} = {target} + 1`"), true),
-                _ => (format!("LuaJoon has no `{written}`; write `{target} = {target} {op} ...`"), false),
-            };
-            self.note(span, msg);
+            let span = self.span().to(self.after(1).span);
+            let one = self.source(span) == "++";
+            if one {
+                self.note(span, format!("LuaJoon has no `++`; write `{} += 1`", self.source(first.span)));
+            }
+            if !matches!(first.kind, ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..)) {
+                return Err(Diag::new(first.span, "this can't be assigned to"));
+            }
+            if !Scan::expr(&first).calls.is_empty() {
+                let d = Diag::new(first.span, format!("`{}` would run this call twice", self.source(span)));
+                return Err(d.note("put what the call gives in a `local` first"));
+            }
             self.bump();
             self.bump();
-            let right = if one { self.expr_node(span, ExprKind::Num("1".into())) } else { self.expr()? };
+            let mut right = if one { self.expr_node(span, ExprKind::Num("1".into())) } else { self.expr()? };
+            if let ExprKind::Binary(..) = right.kind {
+                right = self.expr_node(right.span, ExprKind::Paren(Box::new(right.clone())));
+            }
             let value = ExprKind::Binary(op, Box::new(first.clone()), Box::new(right));
             let value = self.expr_node(first.span.to(self.prev()), value);
             return Ok(StatKind::Assign(vec![first], vec![value]));
@@ -1136,9 +1243,25 @@ impl Parser<'_> {
     fn function(&mut self, start: Span, name: Option<Name>, generics: Vec<GenericName>) -> Res<FnDef> {
         let open = self.op("(")?;
         let mut params = Vec::new();
+        let mut rest = None;
         while !self.is_op(")") {
             if self.is_op("...") {
-                return Err(Diag::new(self.span(), "functions can't take a variable number of arguments yet"));
+                let at = self.bump();
+                if !matches!(self.tok(), Tok::Name(_)) {
+                    let d = Diag::new(at, "a parameter for any number of arguments needs a name");
+                    return Err(d.note("write `...parts: string`; `parts` is then a `string[]`"));
+                }
+                let param = self.name("a parameter name")?;
+                let ty = if self.eat_op(":") { Some(self.ty()?) } else { None };
+                if ty.is_none() && name.is_some() {
+                    let msg = format!("parameter `{0}` needs a type, as in `...{0}: string`", param.s);
+                    return Err(Diag::new(param.span, msg));
+                }
+                rest = Some(Param { name: param, ty, default: None });
+                if self.is_op(",") {
+                    return Err(Diag::new(self.span(), "a parameter with `...` takes the rest, so it comes last"));
+                }
+                break;
             }
             let param = self.name("a parameter name")?;
             let optional = self.is_op("?");
@@ -1157,13 +1280,8 @@ impl Parser<'_> {
             } else {
                 None
             };
-            if self.is_op("=") {
-                let d = Diag::new(self.span(), "a parameter can't have a default value");
-                return Err(
-                    d.note(format!("let it be nil, as in `{0}: string?`, and write `{0} or \"default\"`", param.s))
-                );
-            }
-            params.push((param, ty));
+            let default = if self.eat_op("=") { Some(self.expr()?) } else { None };
+            params.push(Param { name: param, ty, default });
             if !self.eat_op(",") {
                 break;
             }
@@ -1186,14 +1304,16 @@ impl Parser<'_> {
             self.bump();
             let body = self.deeper(|p| p.expr_inheriting())?;
             let span = start.to(self.prev());
-            return Ok(FnDef { span, name, generics, params, sig: Sig::default(), body: FnBody::Expr(body) });
+            let (owner, sig) = (None, Sig::default());
+            return Ok(FnDef { span, name, owner, generics, params, rest, sig, body: FnBody::Expr(body) });
         }
         if self.is_op("{") {
             return Err(Diag::new(self.span(), "a function's body has no braces; it ends with `end`"));
         }
         let body = self.block()?;
         self.close("end", start, "function")?;
-        Ok(FnDef { span: start.to(self.prev()), name, generics, params, sig, body: FnBody::Block(body) })
+        let (span, body) = (start.to(self.prev()), FnBody::Block(body));
+        Ok(FnDef { span, name, owner: None, generics, params, rest, sig, body })
     }
 
     // Expressions -------------------------------------------------------------------
@@ -1391,7 +1511,11 @@ impl Parser<'_> {
                 return Ok(self.expr_node(start.to(end), ExprKind::Table(items)));
             }
             Tok::Op("|") => return Err(Diag::new(start, "a short function is written `fn(x) => x + 1`")),
-            Tok::Op("...") => return Err(Diag::new(start, "functions can't take a variable number of arguments yet")),
+            Tok::Op("...") => {
+                let d = Diag::new(start, "`...` only works as the last argument of a call, as in `f(...list)`");
+                return Err(d.note("a function names its own, as in `...parts: string`; `parts` is then a list"));
+            }
+            Tok::TextStart => return self.text(),
             Tok::Op("{") => {
                 let items = self.table()?;
                 let span = start.to(self.prev());
@@ -1549,6 +1673,32 @@ impl Parser<'_> {
         }
     }
 
+    /// `` `Hello {name}` ``
+    fn text(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        let mut parts = Vec::new();
+        let mut values = false;
+        loop {
+            let at = self.bump();
+            match self.toks[self.pos - 1].tok.clone() {
+                Tok::Text(raw) => parts.push(TextPart::Ready(raw)),
+                Tok::TextHole => {
+                    values = true;
+                    parts.push(TextPart::Value(self.expr()?));
+                    self.close("}", at, "place for a value")?;
+                }
+                _ => {
+                    let kind = match parts.first() {
+                        _ if values => ExprKind::Text(parts),
+                        Some(TextPart::Ready(raw)) => ExprKind::Str(raw.clone()),
+                        _ => ExprKind::Str("\"\"".into()),
+                    };
+                    return Ok(self.expr_node(start.to(at), kind));
+                }
+            }
+        }
+    }
+
     /// `layer` is an ordinary name unless a service or `{` follows it.
     fn at_layer(&self) -> bool {
         self.is_word("layer")
@@ -1583,8 +1733,10 @@ impl Parser<'_> {
         let def = FnDef {
             span,
             name: None,
+            owner: None,
             generics: Vec::new(),
             params: Vec::new(),
+            rest: None,
             sig: Sig::default(),
             body: FnBody::Expr(body),
         };
@@ -1644,6 +1796,10 @@ impl Parser<'_> {
                 if self.is_op("{") && self.span().line == start.line && !self.no_record {
                     let items = self.table()?;
                     let span = start.to(self.prev());
+                    if (self.is_op(":") || self.is_op(".")) && self.span().line == span.line {
+                        let d = Diag::new(self.span(), "a record that is written out needs parentheses before this");
+                        return Err(d.note(format!("write `({s} {{ ... }})`, or put it in a `local` first")));
+                    }
                     return Ok(self.expr_node(span, ExprKind::Construct(Name { s, span: start }, items)));
                 }
                 self.expr_node(start, ExprKind::Name(s))
@@ -1694,7 +1850,7 @@ impl Parser<'_> {
                     ExprKind::Call(Box::new(e), args)
                 }
                 Tok::Op("{") if self.no_record => return self.cast(e),
-                Tok::Op("{") | Tok::Str(_) if same_line => {
+                Tok::Op("{") | Tok::Str(_) | Tok::TextStart if same_line => {
                     return Err(Diag::new(self.span(), "a call needs parentheses, as in `f(x)`"));
                 }
                 _ => return self.cast(e),
@@ -1706,8 +1862,21 @@ impl Parser<'_> {
     fn args(&mut self) -> Res<Vec<Expr>> {
         let open = self.op("(")?;
         let mut out = Vec::new();
-        if !self.is_op(")") {
-            out = self.expr_list()?;
+        while !self.is_op(")") {
+            if self.is_op("...") {
+                let at = self.bump();
+                let list = self.expr()?;
+                let span = at.to(list.span);
+                out.push(self.expr_node(span, ExprKind::Spread(Box::new(list))));
+                if self.is_op(",") {
+                    return Err(Diag::new(self.span(), "a list with `...` must be the last argument"));
+                }
+                break;
+            }
+            out.push(self.expr()?);
+            if !self.eat_op(",") {
+                break;
+            }
         }
         self.close(")", open, "call")?;
         Ok(out)

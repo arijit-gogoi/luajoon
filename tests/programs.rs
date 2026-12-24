@@ -179,16 +179,22 @@ fn runs_programs_with_several_modules() {
 fn guide_examples() {
     let guide = read(&root().join("docs/GUIDE.md")).expect("guide");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide-source");
-    let blocks: Vec<&str> =
-        guide.split("```joon\n").skip(1).map(|b| b.split("```\n").next().expect("a block")).collect();
+    // The language of each block, and what is in it.
+    let blocks: Vec<(&str, &str)> = guide
+        .split("\n```")
+        .skip(1)
+        .step_by(2)
+        .filter_map(|b| b.split_once('\n'))
+        .filter(|(lang, _)| matches!(*lang, "joon" | "lua"))
+        .collect();
     assert!(blocks.len() >= 8);
-    for (i, block) in blocks.iter().enumerate() {
+    for (i, (lang, block)) in blocks.iter().enumerate() {
         let named = block.strip_prefix("-- file: ").and_then(|b| b.lines().next());
-        write(&dir, named.unwrap_or("only.joon"), block);
+        write(&dir, named.unwrap_or("only.joon"), &format!("{block}\n"));
         if block.contains("luajoon.bench") {
             // It prints how long something took.
             compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-        } else if block.contains("fn main()") {
+        } else if *lang == "joon" && block.contains("fn main()") {
             run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
         }
     }
@@ -272,6 +278,8 @@ fn reports_import_problems() {
     };
     let missing = run(&[("main.joon", "import { x } from \"nowhere\"\n")]);
     assert!(missing.contains("module `nowhere` can't be found"), "{missing}");
+    let fibers = run(&[("main.joon", "import { wrap } from \"coroutine\"\n")]);
+    assert!(fibers.contains("LuaJoon has fibers instead"), "{fibers}");
     let cycle = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "import { y } from \"main\"\n")]);
     assert!(cycle.contains("modules import each other: main -> a -> main"), "{cycle}");
     let private = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "fn x() end\n")]);

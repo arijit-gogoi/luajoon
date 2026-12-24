@@ -30,9 +30,6 @@ fn condition(a: number)
   if a == 1 { return } --! a block has no braces
 end
 
-fn default(a: number = 1) --! a parameter can't have a default value
-end
-
 fn handler()
   local a = risky() catch (e) => 1 --! or `catch _ e => ...` for every error
 end

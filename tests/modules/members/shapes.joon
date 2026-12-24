@@ -1,0 +1,25 @@
+export interface Shape { read kind: string, fn area(): number }
+export error TooBig { size: number }
+
+export record Square { kind: "square", side: number }
+export record Circle { kind: "circle", r: number }
+export type Any = Square | Circle
+
+fn Square.unit(): Square return Square { side = 1 } end
+fn Square:area(): number return self.side * self.side end
+fn Square:grow(by: number = 1): Square fails TooBig
+  if self.side + by > 9 then fail TooBig { size = self.side + by } end
+  return Square { side = self.side + by }
+end
+fn Square:__add(other: Square): Square return Square { side = self.side + other.side } end
+fn Square:__eq(other: Square): boolean return self.side == other.side end
+fn Circle:area(): number return self.r * 3 end
+
+export fn some(): Any[] return { Square.unit(), Circle { r = 2 } } end
+export fn square(side: number): Square return Square { side = side } end
+export fn total(...shapes: Shape): number
+  local n = 0
+  for _, s in ipairs(shapes) do n += s:area() end
+  return n
+end
+export fn split(a: number, b: number = 2): (number, number) return a / b, a % b end

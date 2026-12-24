@@ -1,6 +1,7 @@
 -- The parts of Lua's standard library that LuaJoon programs can use without an
 -- import. Only what works the same on LuaJIT 2.1 and Lua 5.4 is listed.
 
+-- Stability: unstable
 extern module "_G"
   print: fn(...unknown)
   type: fn(value: unknown): string
@@ -13,6 +14,7 @@ extern module "_G"
   pcall: fn<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
 end
 
+-- Stability: unstable
 extern module "string"
   byte: fn(s: string, i: number?): number?
   char: fn(...number): string
@@ -29,8 +31,9 @@ extern module "string"
   upper: fn(s: string): string
 end
 
+-- Stability: unstable
 extern module "table"
-  concat: fn(xs: string[], sep: string?, i: number?, j: number?): string
+  concat: fn(xs: read string[], sep: string?, i: number?, j: number?): string
   -- `table.insert(xs, position, value)` works too, and moves the rest up.
   insert: fn<T>(xs: T[], value: T)
   remove: fn<T>(xs: T[], pos: number?): T?
@@ -38,6 +41,7 @@ extern module "table"
   sort: fn<T>(xs: T[], less: (fn(T, T): boolean)?)
 end
 
+-- Stability: unstable
 extern module "math"
   abs: fn(x: number): number
   ceil: fn(x: number): number
@@ -57,6 +61,7 @@ extern module "math"
   tan: fn(x: number): number
 end
 
+-- Stability: unstable
 extern module "os"
   clock: fn(): number
   date: fn(format: string?, time: number?): string
@@ -68,6 +73,7 @@ extern module "os"
   tmpname: fn(): string
 end
 
+-- Stability: unstable
 extern module "io"
   record File {
     read: fn(self: File, format: string?): string?,

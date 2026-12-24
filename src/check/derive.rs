@@ -218,8 +218,12 @@ impl Checker<'_> {
         match t {
             Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Unknown | Ty::Bad => Ok(()),
             Ty::Opt(t) => self.convertible(t, kind),
+            Ty::Rec(id, _) if self.is_secret(*id) => match KINDS.contains(&kind) {
+                true => Err("a `Secret` never leaves the program like this; use a string here, and `reveal`".into()),
+                false => Ok(()),
+            },
             _ if kind == "Row" => Err(format!("a column holds text, a number or a boolean, not `{}`", shown())),
-            Ty::Array(t) => self.convertible(t, kind),
+            Ty::Read(t) | Ty::Array(t) => self.convertible(t, kind),
             Ty::Map(k, _) if !matches!(**k, Ty::Str | Ty::Texts(_)) => {
                 Err(format!("in JSON, names are text, but this is `{}`", shown()))
             }
@@ -228,6 +232,11 @@ impl Checker<'_> {
                 let decl = &self.world.records[*id as usize];
                 if decl.derives("Json") || !KINDS.contains(&kind) && !decl.derives.is_empty() {
                     return Ok(());
+                }
+                if decl.interface || decl.native {
+                    let other = "keep plain data here, and convert it";
+                    let what = if decl.interface { "is an interface, so it" } else { "comes with a library and" };
+                    return Err(format!("`{}` {what} can't be converted; {other}", decl.name));
                 }
                 let it = if KINDS.contains(&kind) { "it" } else { "something" };
                 Err(format!("`{0}` must derive {it} too: `record {0} derives Json {{ ... }}`", decl.name))
@@ -251,11 +260,13 @@ impl Checker<'_> {
             Ty::Num => "\"number\"".into(),
             Ty::Str => "\"string\"".into(),
             Ty::Opt(t) => format!("{{ optional = {} }}", self.describe_type(t)),
+            Ty::Read(t) => self.describe_type(t),
             Ty::Array(t) => format!("{{ list = {} }}", self.describe_type(t)),
             Ty::Map(k, v) => match &**k {
                 Ty::Texts(all) => format!("{{ map = {}, keys = {} }}", self.describe_type(v), text_list(all)),
                 _ => format!("{{ map = {} }}", self.describe_type(v)),
             },
+            Ty::Rec(id, _) if self.is_secret(*id) => "\"secret\"".into(),
             Ty::Rec(id, _) => format!("{{ record = {} }}", self.made_record(*id)),
             Ty::Texts(all) => format!("{{ choice = {} }}", text_list(all)),
             Ty::Union(all) => {
@@ -285,8 +296,18 @@ impl Checker<'_> {
         let decl = self.world.records[id as usize].clone();
         if let Some((_, t)) = decl.statics.iter().find(|(n, _)| *n == name.s) {
             self.find_type_at(&Name { s: decl.name.clone(), span: base.span });
-            self.mark_field(name, t);
-            return Some(t.clone());
+            match decl.places.get(&name.s) {
+                Some(at) => self.mark(name, super::What::Function(t.clone()), Some((decl.module.clone(), *at))),
+                None => self.mark_field(name, t),
+            }
+            return Some(if self.use_member(id, &name.s, name.span) { t.clone() } else { Ty::Bad });
+        }
+        if let Some(f) = decl.method(&name.s).filter(|_| decl.is_value()) {
+            self.find_type_at(&Name { s: decl.name.clone(), span: base.span });
+            let t = self.unbound(id, f);
+            let place = decl.places.get(&name.s).map(|at| (decl.module.clone(), *at));
+            self.mark(name, super::What::Function(t.clone()), place);
+            return Some(if self.use_member(id, &name.s, name.span) { t } else { Ty::Bad });
         }
         self.complete_fields(&name.s, &decl.statics);
         if let Some((_, kind)) = MEMBERS.iter().find(|(n, _)| *n == name.s) {
@@ -294,10 +315,15 @@ impl Checker<'_> {
             self.report(d.note(format!("it gets one from `record {} derives {kind} {{ ... }}`", decl.name)));
             return Some(Ty::Bad);
         }
-        if decl.statics.is_empty() {
+        if decl.statics.is_empty() && decl.methods.is_empty() {
             return None;
         }
-        let hint = self.hint_member(&name.s, decl.statics.iter().map(|(n, _)| n));
+        let all = decl.statics.iter().map(|(n, _)| n).chain(decl.methods.iter().map(|(n, _)| n));
+        let hint = if name.s == "new" {
+            Some(format!("write `{0} {{ ... }}`, or a function `fn {0}.new(): {0} ... end`", decl.name))
+        } else {
+            self.hint_member(&name.s, all)
+        };
         self.error_hint(name.span, format!("the type `{}` has no `{}`", decl.name, name.s), hint);
         Some(Ty::Bad)
     }

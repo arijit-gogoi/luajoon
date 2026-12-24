@@ -56,6 +56,18 @@ pub enum ExprKind {
     Match(Box<Expr>, Vec<Case>),
     /// `layer { a, b }`
     Layers(Vec<Expr>),
+    /// `` `Hello {name}` ``, with at least one value.
+    Text(Vec<TextPart>),
+    /// `...list`, only as the last argument of a call.
+    Spread(Box<Expr>),
+}
+
+/// A part of a text with values in it.
+#[derive(Clone, Debug)]
+pub enum TextPart {
+    /// A literal as Lua writes it, with its quotes.
+    Ready(String),
+    Value(Expr),
 }
 
 /// A part of HTML in code.
@@ -177,14 +189,39 @@ impl Sig {
 }
 
 #[derive(Clone, Debug)]
+pub struct Param {
+    pub name: Name,
+    pub ty: Option<Type>,
+    /// `greeting: string = "Hello"`
+    pub default: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
 pub struct FnDef {
     pub span: Span,
-    /// `None` for a function expression.
+    /// `None` for a function expression. A function of a record is called
+    /// `User:greet` or `User.new`, which no variable can be.
     pub name: Option<Name>,
+    /// The record that the function belongs to.
+    pub owner: Option<Owner>,
+    /// Those of the owner come first.
     pub generics: Vec<GenericName>,
-    pub params: Vec<(Name, Option<Type>)>,
+    /// A method's first one is `self`.
+    pub params: Vec<Param>,
+    /// `...parts: string`, which comes last.
+    pub rest: Option<Param>,
     pub sig: Sig,
     pub body: FnBody,
+}
+
+#[derive(Clone, Debug)]
+pub struct Owner {
+    pub name: Name,
+    pub generics: usize,
+    /// The name after the `:` or `.`.
+    pub member: Name,
+    /// `fn User:greet()`, not `fn User.new()`.
+    pub method: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -207,6 +244,8 @@ pub enum TypeKind {
     Array(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Optional(Box<Type>),
+    /// `read string[]`
+    Read(Box<Type>),
     Union(Vec<Type>),
     /// Several return values, or none for `()`.
     Tuple(Vec<Type>),
@@ -250,10 +289,11 @@ pub enum StatKind {
     If(Vec<(Expr, Block)>, Option<Block>),
     NumFor(Name, Vec<Expr>, Block),
     GenFor(Vec<Name>, Expr, Block),
-    Fn(FnDef),
+    Fn(Box<FnDef>),
     Provide(Vec<Given>, Block),
-    Return(Option<Expr>),
+    Return(Vec<Expr>),
     Break,
+    Continue,
 }
 
 /// One entry of a `provide`.
@@ -282,12 +322,18 @@ pub struct TypeDecl {
     /// What a field tells the functions it derives: `title: string with { max = 80 }`.
     /// Each value is a literal as Lua writes it.
     pub options: Vec<(Name, Vec<(Name, String)>)>,
+    /// Fields that are only set when the record is made: `read id: number`.
+    pub read: Vec<Name>,
+    /// Methods of an interface, or of a record that Lua code provides.
+    pub methods: Vec<(Name, FnType)>,
     pub kind: TypeDeclKind,
 }
 
 #[derive(Clone, Debug)]
 pub enum TypeDeclKind {
     Record(Vec<(Name, Type)>),
+    /// `interface Named { name: string }`
+    Interface(Vec<(Name, Type)>),
     Error(Vec<(Name, Type)>),
     Service(Vec<(Name, Type)>),
     Alias(Type),

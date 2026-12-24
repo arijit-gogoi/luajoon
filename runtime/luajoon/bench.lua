@@ -26,23 +26,37 @@ local function measureTick()
   return to - from
 end
 
----How many seconds one call of `body` takes.
----@param body fun(): any
----@return number
-local function measure(body)
-  local loop = (loadstring or load)(LOOP, "=bench")
-  local sink = {}
-  local function time(n)
+-- Work that never changes, measured in turns with the body. A computer's speed goes up
+-- and down by a third from one second to the next when other programs or virtual machines
+-- share it, and that slows both alike, so how they compare says more than any time does.
+-- Saved results count in it: when changing it, rename `relative` in src/bench.rs, so that
+-- old ones aren't used. It makes no garbage, which would cost more next to a large heap.
+local texts, order = {}, {}
+for i = 1, 300 do texts[i], order[i] = string.rep("x", i % 50), i end
+local function reference()
+  local sum = 0
+  for _ = 1, 20 do
+    for i = 1, 300 do
+      sum = sum + #texts[order[i]]
+      order[i] = order[(i * 7) % 300 + 1]
+    end
+    for i = 1, 300 do order[i] = (order[i] + i) % 300 + 1 end
+  end
+  return sum
+end
+
+-- A function that gives the seconds that `n` calls of `body` take.
+local function timer(body)
+  local loop, sink = (loadstring or load)(LOOP, "=bench"), {}
+  return function(n)
     local from = clock()
     loop(body, n, sink)
     return clock() - from
   end
-  tick = tick or measureTick()
-  local goal = math.max(SAMPLE, 20 * tick)
-  -- Garbage from before is not this body's.
-  collectgarbage()
-  collectgarbage()
+end
 
+-- How many calls take `goal` seconds, after `least` seconds to warm up.
+local function calibrate(time, goal, least)
   local n, warm, started = 1, 0, os.time()
   while true do
     local t = time(n)
@@ -52,21 +66,40 @@ local function measure(body)
       return nil, "it mostly waits, and `bench` only counts the time that the processor works; "
         .. "`provide` something that answers at once"
     end
-    if t >= goal and warm >= WARMUP then break end
-    if t < goal then
-      -- A short time says little, so go up in steps.
-      n = math.ceil(n * math.min(4, t > 0 and 1.2 * goal / t or 4))
-    end
+    if t >= goal and warm >= least then return n end
+    -- A short time says little, so go up in steps.
+    if t < goal then n = math.ceil(n * math.min(4, t > 0 and 1.2 * goal / t or 4)) end
   end
+end
 
-  -- What disturbs a sample only ever makes it slower, so the fastest says the most.
-  local fastest, count, total = math.huge, 0, 0
-  while total < TOTAL or count < 3 and total < LONGEST do
+---How long one call of `body` takes, as a multiple of the reference, and how many
+---seconds the reference took at its fastest.
+---@param body fun(): any
+---@return number, number
+local function measure(body)
+  tick = tick or measureTick()
+  local goal = math.max(SAMPLE, 20 * tick)
+  local time, timeReference = timer(body), timer(reference)
+  -- Garbage from before is not this body's.
+  collectgarbage()
+  collectgarbage()
+  local many = calibrate(timeReference, goal / 2, WARMUP / 4)
+  local n, problem = calibrate(time, goal, WARMUP)
+  if not n then return nil, problem end
+
+  local ratios, total = {}, 0
+  local before = timeReference(many) / many
+  local fastest = before
+  while total < TOTAL or #ratios < 3 and total < LONGEST do
     local t = time(n)
-    total = total + t
-    fastest, count = math.min(fastest, t / n), count + 1
+    local after = timeReference(many) / many
+    ratios[#ratios + 1] = t / n / ((before + after) / 2)
+    before, fastest, total = after, math.min(fastest, after), total + t
   end
-  return fastest
+  table.sort(ratios)
+  local half = math.floor(#ratios / 2)
+  if #ratios % 2 == 1 then return ratios[half + 1], fastest end
+  return (ratios[half] + ratios[half + 1]) / 2, fastest
 end
 
 local function show(seconds)
@@ -85,15 +118,15 @@ function bench.bench(name, body)
   name = name:gsub("%s+", " ")
   if seen[name] then error("two benchmarks are called `" .. name .. "`", 2) end
   seen[name] = true
-  local seconds, problem = measure(body)
-  if not seconds then error("can't measure `" .. name .. "`: " .. problem, 2) end
+  local relative, unit = measure(body)
+  if not relative then error("can't measure `" .. name .. "`: " .. unit, 2) end
   local path = os.getenv("LUAJOON_BENCH")
   if not path then
-    print(name .. ": " .. show(seconds))
+    print(name .. ": " .. show(relative * unit))
     return
   end
   local file = assert(io.open(path, "a"))
-  file:write(string.format("%.17g", seconds), "\t", name, "\n")
+  file:write(string.format("%.17g\t%.17g", relative, unit), "\t", name, "\n")
   file:close()
 end
 

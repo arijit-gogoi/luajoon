@@ -106,7 +106,8 @@ impl Checker<'_> {
                 CaseBody::Block(b) => self.block(b, false),
                 CaseBody::Expr(body) => {
                     self.discard = discard && matches!(body.kind, ExprKind::Catch(..) | ExprKind::Match(..));
-                    let rets = self.check_multi(body, want);
+                    let mut rets = self.check_multi(body, want);
+                    self.adapt_first(body, &mut rets, want);
                     self.discard = false;
                     if rets.len() > 1 && !discard {
                         self.notes.truncate.insert(body.id);

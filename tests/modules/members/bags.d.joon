@@ -1,0 +1,10 @@
+extern module "bags"
+  -- Things that are in it or not.
+  record Bag<T> {
+    fn add(value: T): Bag<T>,
+    fn has(value: T): boolean,
+    read size: number,
+    all: fn(self: Bag<T>): read T[],
+  }
+  newBag: fn<T>(): Bag<T>
+end

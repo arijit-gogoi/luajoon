@@ -1,11 +1,12 @@
 //! What an editor asks about: what each name in the source means, and what could
 //! be written at the cursor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Checker, ModuleInfo, TypeDef, VarKind, AMBIENT};
 use crate::ast::Name;
 use crate::diag::Span;
+use crate::sql::Use;
 use crate::types::*;
 
 /// Stands for the word being written when an editor asks for completions.
@@ -38,11 +39,47 @@ pub enum Found {
     Module,
 }
 
+/// A line of a `route`, except `_`, which has no method.
+#[derive(Debug)]
+pub struct RouteFact {
+    pub method: Option<String>,
+    pub path: String,
+    pub at: Span,
+    pub body: Span,
+}
+
+/// `find = fn(id) => ...`, in a table that stands for a service.
+#[derive(Debug)]
+pub struct GiveFact {
+    pub name: Span,
+    pub body: Span,
+    pub member: (String, Span),
+}
+
+/// SQL that was checked.
+#[derive(Debug)]
+pub struct QueryFact {
+    /// The whole call.
+    pub span: Span,
+    pub sql: String,
+    /// The module and name of the `database`.
+    pub database: (String, String),
+    pub uses: BTreeSet<Use>,
+}
+
 #[derive(Debug, Default)]
 pub struct Facts {
     /// If two cover the same place, the later one is right.
     pub marks: Vec<Mark>,
     pub completions: BTreeMap<String, Found>,
+    pub routes: Vec<RouteFact>,
+    pub queries: Vec<QueryFact>,
+    /// Where a table sets a member of a service, the code there, and which member.
+    pub gives: Vec<GiveFact>,
+    /// SQL whose rows become a record, and each field that it sets.
+    pub rows: Vec<(Span, (String, Span))>,
+    /// Where a record becomes an interface, and each thing in it that is needed there.
+    pub views: Vec<(Span, (String, Span))>,
 }
 
 fn value(ty: Ty) -> What {
@@ -165,7 +202,8 @@ impl Checker<'_> {
             return;
         }
         let ids: Vec<usize> = self.scopes.iter().rev().flat_map(|s| s.values().copied()).collect();
-        for id in ids {
+        // The functions of a record aren't variables.
+        for id in ids.into_iter().filter(|id| !self.vars[*id].name.contains([':', '.'])).collect::<Vec<_>>() {
             let (name, ty) = (self.vars[id].name.clone(), self.var_ty(id));
             self.offer_all(vec![(name, ty)], value);
         }
@@ -215,5 +253,7 @@ impl Checker<'_> {
         // still what the writer is looking for.
         let fields = self.fields_of(&self.shallow(&t.non_nil()));
         self.offer_all(fields, What::Field);
+        let methods = self.methods_of(&self.shallow(&t.non_nil()));
+        self.offer_all(methods.into_iter().map(|(n, f)| (n, Ty::Fn(f.into()))).collect(), What::Function);
     }
 }

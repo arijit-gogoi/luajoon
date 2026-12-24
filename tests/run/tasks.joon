@@ -36,13 +36,24 @@ fn job(name: string, ms: number): string requires Log
   return name
 end
 
+-- `a` goes on until `c` has ended, so the order never depends on how fast this runs.
 fn together(): string requires Log
   return scoped(fn()
-    local a = start(fn() => job("a", 8))
+    local ended = false
+    local a = start(fn()
+      Log.line("start a")
+      while not ended do sleep(1) end
+      Log.line("end a")
+      return "a"
+    end)
     local b = start(fn() => job("b", 2))
     Log.line("both started")
     -- `c` waits for `b` only.
-    local c = start(fn() => job("after " .. b(), 1))
+    local c = start(fn()
+      local name = job("after " .. b(), 1)
+      ended = true
+      return name
+    end)
     return a() .. ", " .. c() .. ", " .. a()
   end)
 end
@@ -74,7 +85,7 @@ fn main()
     --> try 1
     --> try 2
     --> stopped at 2
-    print(together())
+    print(timeout(60000, together) catch Timeout => "stuck")
     --> both started
     --> start a
     --> start b
@@ -84,7 +95,7 @@ fn main()
     --> end a
     --> a, after b, a
     scoped(fn()
-      start(fn() => job("long", 500))
+      start(fn() => job("long", 60000))
       sleep(2)
     end)
     --> start long

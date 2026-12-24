@@ -29,8 +29,8 @@ luajoon doc fetch               # one name, and the import it needs
 - Don't guess what a module offers: ask `luajoon doc`.
 - Before you change something that other code uses, run `luajoon impact` on it; see
   [below](#changing-a-program).
-- `luajoon doc` says how stable each thing is. `stable` stays as it is in later versions,
-  `unstable` may change in any of them, and `deprecated` will go.
+- `luajoon doc` says how stable each thing is. Everything is `unstable` for now, so a new
+  version may change it; check your program again after an update.
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 

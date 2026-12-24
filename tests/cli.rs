@@ -163,7 +163,7 @@ fn writes_errors_as_json() {
 fn explains_itself() {
     let here = dir("doc", &[("x", "")]);
     assert!(text(&luajoon(&here, &["guide"]).stdout).starts_with("# Writing LuaJoon"));
-    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs, stable: FsError, readFile"));
+    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs, unstable: FsError, readFile"));
     assert!(text(&luajoon(&here, &["doc", "readFile"]).stdout).contains("import { readFile } from \"luajoon.fs\""));
     assert_eq!(luajoon(&here, &["doc", "nothing"]).status.code(), Some(1));
     assert_eq!(luajoon(&here, &["compile"]).status.code(), Some(2));

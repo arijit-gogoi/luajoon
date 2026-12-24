@@ -114,7 +114,7 @@ extern module "luajoon.shared"
 end
 
 -- What web pages need besides HTML.
--- Stability: stable
+-- Stability: unstable
 extern module "luajoon.web"
   -- The fields that a page's form sent. For one sent more than once, the first.
   form: fn(request: Request): {[string]: string}

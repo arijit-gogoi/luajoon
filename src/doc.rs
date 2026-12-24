@@ -174,15 +174,20 @@ mod tests {
             let text = find(name).expect("a name");
             text.lines().find_map(|l| l.strip_prefix("-- Stability: ").map(str::to_string)).expect("a label")
         };
-        assert_eq!(label("luajoon.std"), "stable");
-        assert_eq!(label("retry"), "stable");
-        assert_eq!(label("logInfo"), "unstable");
-        assert_eq!(label("luajoon.openresty.serve"), "stable");
-        assert_eq!(label("luajoon.openresty.stream"), "unstable");
-        assert!(list().contains("luajoon.std, stable: args,") && list().contains(", stream (unstable),"));
+        // Nothing is stable yet.
+        assert_eq!(label("luajoon.std"), "unstable");
+        assert_eq!(label("retry"), "unstable");
+        assert!(list().contains("luajoon.std, unstable: args,"));
+        // A name can have a label of its own.
+        let member = |lines| Member { name: "a", lines };
+        let own = member(vec!["-- Stability: stable", "a: number"]);
+        let other = member(vec!["-- About b.", "b: number"]);
+        let module = Module { name: "m", about: vec!["-- Stability: unstable"], members: Vec::new() };
+        assert_eq!(own.alone(&module), "-- Stability: stable\na: number");
+        assert_eq!(other.alone(&module), "-- About b.\n-- Stability: unstable\nb: number");
     }
 
-    /// What is stable stays as `tests/stable.txt` has it. After adding something, or
+    /// What is stable stays as `tests/stable.txt` has it. Without that file, nothing is yet. After adding something, or
     /// calling something stable, run this with `UPDATE_STABLE=1`. That refuses to change or
     /// remove a declaration, which could break programs: deprecate the old one instead.
     #[test]

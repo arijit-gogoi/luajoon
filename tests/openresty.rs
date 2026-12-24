@@ -8,6 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use luajoon::project::{compile, RUNTIME};
@@ -34,6 +35,20 @@ fn nginx() -> Option<(&'static str, String)> {
     assert!(std::env::var_os("CI_OPENRESTY").is_none(), "nginx with Lua isn't installed");
     eprintln!("skipped: nginx with Lua isn't installed");
     None
+}
+
+/// A port that no other test has had. Two that start at the same time could otherwise get
+/// the same one, and then one of them talks to the other's nginx.
+fn free_port() -> u16 {
+    static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
+        if !given.contains(&port) {
+            given.push(port);
+            return port;
+        }
+    }
 }
 
 impl App {
@@ -63,7 +78,7 @@ impl App {
         if native.exists() {
             std::fs::copy(native, dir.join("build/native.lua")).expect("copy file");
         }
-        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
+        let port = free_port();
         let temp: String = ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"]
             .iter()
             .map(|t| format!("  {t}_temp_path {t};\n"))
@@ -475,6 +490,14 @@ fn lets_workers_communicate() {
     assert_eq!(part(0).len(), 40, "every value arrives once: {answers:?}");
     assert!(part(1).len() > 1, "only one worker answered: {answers:?}");
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
+}
+
+#[test]
+fn keeps_what_modules_hold() {
+    let Some(app) = App::start("kept", "tests/openresty/kept.joon") else { return };
+    for (path, answer) in [("/a", "2 1"), ("/b", "2 2"), ("/c", "2 2")] {
+        app.expect("GET", path, "", 200, &format!("\r\n\r\n{answer}"));
+    }
 }
 
 /// Serve `main` with threads for SQLite, or without. The directory `data` is for

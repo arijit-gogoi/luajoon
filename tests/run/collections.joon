@@ -1,0 +1,101 @@
+-- Data structures from luajoon.collections. What is checked at runtime only is in
+-- spec/collections_spec.lua.
+import { Cache, newCache, newOrderedMap, newPriorityQueue, newQueue, newSet, OrderedMap, Queue, Set } from "luajoon.collections"
+import { encode } from "luajoon.json"
+import { sleep, start, scoped } from "luajoon.std"
+
+record Job { name: string, due: number }
+record User { id: number, name: string }
+
+fn unique<T>(items: T[]): T[]
+  return newSet(items):toList()
+end
+
+fn sets()
+  local seen: Set<string> = newSet()
+  print(seen:add("b"), seen:add("a"), seen:add("b"), seen:size()) --> true	true	false	2
+  print(seen:has("a"), seen:remove("a"), seen:remove("a"), seen:has("a")) --> true	true	false	false
+  local small = newSet({ 3, 1, 2 })
+  local even = newSet({ 2, 4 })
+  print(encode(small:union(even)), encode(small:intersection(even)), encode(small:difference(even))) --> [3,1,2,4]	[2]	[3,1]
+  print(newSet({ 1 }):isSubsetOf(small), even:isSubsetOf(small)) --> true	false
+  local sum = 0
+  for n in small:each() do sum = sum + n end
+  print(sum, small) --> 6	Set(3)
+  print(table.concat(unique({ "x", "y", "x" }), " ")) --> x y
+end
+
+fn maps()
+  local ages: OrderedMap<string, number> = newOrderedMap()
+  for _, name in ipairs({ "Zoe", "Ann", "Mia" }) do ages:set(name, #name) end
+  ages:set("Zoe", 40)
+  for name, age in ages:each() do print(name .. " " .. age) end
+  --> Zoe 40
+  --> Ann 3
+  --> Mia 3
+  local ann = ages:get("Ann")
+  if ann ~= nil then print(ann + 1) end --> 4
+  print(ages:get("Bob"), ages:has("Bob"), ages:remove("Ann")) --> nil	false	true
+  print(table.concat(ages:keys(), " "), #ages:values(), encode(ages)) --> Zoe Mia	2	{"Zoe":40,"Mia":3}
+end
+
+fn queues() requires Fiber
+  local jobs = newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)
+  jobs:push({ name = "late", due = 9 })
+  jobs:push({ name = "soon", due = 1 })
+  jobs:push({ name = "also soon", due = 1 })
+  local names: string[] = {}
+  for _, job in ipairs(jobs:toList()) do table.insert(names, job.name) end
+  print(table.concat(names, ", ")) --> soon, also soon, late
+  local job = jobs:pop()
+  print(job and job.name or "none", jobs:size()) --> soon	2
+
+  -- Two fibers share a queue.
+  local work: Queue<number> = newQueue({ 1, 2, 3 })
+  local done: number[] = {}
+  fn worker() requires Fiber
+    while true do
+      local n = work:pop()
+      if n == nil then return end
+      sleep(1)
+      table.insert(done, n)
+    end
+  end
+  scoped(fn()
+    local a = start(worker)
+    local b = start(worker)
+    a()
+    b()
+  end)
+  print(#done, work:peek(), work:size()) --> 3	nil	0
+end
+
+fn caches()
+  local users: Cache<number, User> = newCache(2)
+  fn find(id: number): User
+    local known = users:get(id)
+    if known then return known end
+    print("load " .. id)
+    local user = User { id = id, name = "user " .. id }
+    users:set(id, user)
+    return user
+  end
+  find(1)
+  find(2)
+  find(1)
+  find(3)
+  find(1)
+  find(2)
+  --> load 1
+  --> load 2
+  --> load 3
+  --> load 2
+  print(users:size(), users:has(3)) --> 2	false
+end
+
+fn main()
+  sets()
+  maps()
+  queues()
+  caches()
+end

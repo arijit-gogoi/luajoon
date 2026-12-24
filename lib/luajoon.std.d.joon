@@ -4,4 +4,20 @@ extern module "luajoon.std"
   error Timeout {}
   sleep: fn(ms: number) uses Fiber
   timeout: fn<T, !e, uses r>(ms: number, body: fn(): T ! e uses r): T ! e | Timeout uses r & Fiber
+
+  -- Runs every task and gives the results in order. At most `limit` run at once;
+  -- without one, all do. The first failure stops the others.
+  all: fn<T, !e, uses r>(tasks: (fn(): T ! e uses r)[], limit: number?): T[] ! e uses r & Fiber
+  forEach: fn<T, U, !e, uses r>(xs: T[], f: fn(T): U ! e uses r, limit: number?): U[] ! e uses r & Fiber
+
+  -- Where acquired resources belong. Only `scoped` can provide it, because no
+  -- value fits `opaque`.
+  service Scope opaque: never end
+  -- Releases what `body` acquired when it ends, last first, whatever happens.
+  scoped: fn<T, !e, uses r>(body: fn(): T ! e uses r & Scope): T ! e uses r & Fiber
+  -- `acquire` can't be interrupted, and `release` always runs once it succeeds.
+  acquireRelease: fn<T, !e, uses r, uses s>(
+    acquire: fn(): T ! e uses r,
+    release: fn(T) uses s
+  ): T ! e uses r & s & Scope
 end

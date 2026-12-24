@@ -16,6 +16,9 @@ end
 
 Cause.empty = make({})
 
+---A cause with a single reason.
+function Cause.of(reason) return make({ reason }) end
+
 function Cause.fail(err)
   return make({ { _tag = "Fail", error = err } })
 end

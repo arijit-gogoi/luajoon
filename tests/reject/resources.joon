@@ -1,0 +1,36 @@
+import { all, forEach, scoped, acquireRelease, Scope } from "luajoon.std"
+error Bad {}
+service Db find: fn(id: string): string end
+
+fn open(): number uses Scope
+  return acquireRelease(fn() => 1, fn(n) end)
+end
+
+fn leaks(): number uses Fiber
+  return open() --! `leaks` needs the service `Scope`
+end
+
+fn failingRelease(): number uses Scope
+  return acquireRelease(fn() => 1, fn(n) fail Bad {} end) --! this function can fail with `Bad`
+end
+
+fn needs(): string[] uses Fiber
+  return all({ fn() => Db.find("a"), fn() => fail Bad {} }) --! needs the service `Db` --! can fail with `Bad`
+end
+
+fn mixed() uses Fiber
+  all({ fn() => 1, fn() => "x" }) --! expected `number`, found `string`
+end
+
+fn fake()
+  provide Scope = {} in --! `Scope` needs the field `opaque`
+    open()
+  end
+end
+
+fn kept(): string uses Fiber
+  return scoped(fn() --! `kept` needs the service `Db`
+    open()
+    return Db.find("a")
+  end)
+end

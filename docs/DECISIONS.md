@@ -33,6 +33,17 @@ The spec leaves these open. Each can still change.
   use. It leaves out what differs between the two targets, such as `unpack`.
 - `build` writes the runtime next to the program, so the output runs as it is.
 
+## Resources and concurrency
+
+- `luajoon.std` has `all`, `forEach`, `scoped` and `acquireRelease`.
+- **Limits:** in LuaJoon programs, `all(tasks)` and `forEach(xs, f)` run
+  everything at once unless given a limit. The runtime's own `Effect.all` and
+  `Effect.forEach` run one at a time by default, as in Effect TS.
+- **`Scope` is a service**, so the compiler reports a resource acquired outside
+  `scoped`. Programs can't provide it themselves.
+- **`release` can't fail.** It can use services, and gets the ones that were
+  provided when the resource was acquired.
+
 ## Lua output
 
 - A `catch _` handler is passed to `rt.catch` under the key `_`.

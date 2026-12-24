@@ -1,0 +1,62 @@
+import { all, forEach, sleep, scoped, acquireRelease, timeout, Scope, Timeout } from "luajoon.std"
+
+error Broken { name: string }
+service Log write: fn(text: string) end
+record Conn { name: string }
+
+fn open(name: string): Conn ! Broken uses Log & Scope
+  return acquireRelease(fn()
+    if name == "bad" then fail Broken { name = name } end
+    Log.write("open " .. name)
+    return Conn { name = name }
+  end, fn(c) Log.write("close " .. c.name) end)
+end
+
+-- `scoped` takes care of Scope, and leaves the callback's other needs.
+fn withConn<T, !e, uses r>(name: string, f: fn(Conn): T ! e uses r): T ! e | Broken uses r & Log
+  return scoped(fn() => f(open(name)))
+end
+
+fn after<T>(ms: number, value: T): T uses Fiber
+  sleep(ms)
+  return value
+end
+
+fn main()
+  provide Log = { write = print } in
+    print(withConn("a", fn(c) => "using " .. c.name) catch Broken => "none")
+    --> open a
+    --> close a
+    --> using a
+    print(withConn("bad", fn(c) => c.name) catch Broken e => "broken " .. e.name) --> broken bad
+    local late = timeout(5, fn() => withConn("slow", fn(c) => after(500, c.name))) catch {
+      Timeout => "late",
+      Broken => "broken",
+    }
+    print(late)
+    --> open slow
+    --> close slow
+    --> late
+    scoped(fn()
+      open("x")
+      open("y")
+    end) catch Broken => nil
+    --> open x
+    --> open y
+    --> close y
+    --> close x
+    -- Services reach the work that runs at the same time.
+    forEach({ "1", "2" }, fn(x) Log.write("item " .. x) end)
+    --> item 1
+    --> item 2
+  end
+  -- The slower task starts first, but results keep their order.
+  print(table.concat(all({ fn() => after(4, "a"), fn() => after(1, "b") }), " ")) --> a b
+  print(#forEach({ 1, 2, 3 }, fn(x) => after(1, x * 2), 2)) --> 3
+  print(#(all({ fn() => check(1), fn() => check(2) }) catch Broken => {})) --> 0
+end
+
+fn check(n: number): number ! Broken
+  if n == 2 then fail Broken { name = "two" } end
+  return n
+end

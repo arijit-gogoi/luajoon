@@ -12,9 +12,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Part | State |
 |---|---|
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
-| Runtime M0 to M2 (effects, `gen`, services, fibers) | Done |
-| Runtime M3 (Scope, `acquireRelease`, `all`, `forEach` with limits) | Next |
-| Runtime M4 (luv adapter, `runCallback`, Layer, FiberRef) | After M3 |
+| Runtime M0 to M3 (effects, `gen`, services, fibers, scopes, `all`, `forEach`) | Done |
+| Runtime M4 (luv adapter, `runCallback`, Layer, FiberRef) | Next |
 
 Not planned for the first version: language server, formatter, classes and
 metatables, varargs, `catch` around a block, concurrency syntax.

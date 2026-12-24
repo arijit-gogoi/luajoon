@@ -292,6 +292,15 @@ function Effect.provideService(eff, id, impl)
   end)
 end
 
+---Run `eff` with exactly the services in `context`.
+function Effect.provideContext(eff, context)
+  return Effect.withFiber(function(fiber)
+    fiber:push(setmetatable({ context = fiber.context }, RestoreContext))
+    fiber.context = context
+    return eff
+  end)
+end
+
 -- gen -----------------------------------------------------------------------------
 
 local MARK = {}
@@ -460,6 +469,92 @@ function Effect.timeoutFail(eff, ms, makeError)
   end)
 end
 
+-- Collections ------------------------------------------------------------------------
+
+local function forEachSequential(xs, f)
+  local out, n = {}, #xs
+  local function step(i)
+    if i > n then return Exit.succeed(out) end
+    return Effect.flatMap(f(xs[i], i), function(value)
+      out[i] = value
+      return step(i + 1)
+    end)
+  end
+  return step(1)
+end
+
+-- Runs up to `limit` fibers at once. The first failure interrupts the rest, and
+-- the result waits for them, adding any failures from their cleanup.
+local function forEachConcurrent(xs, f, limit, parent)
+  return Effect.async(function(resume)
+    local out, n = {}, #xs
+    local started, running = 0, {}
+    local count = 0
+    local failure, cancelled
+
+    local function finish()
+      if count == 0 then resume(failure and Exit.failCause(failure) or Exit.succeed(out)) end
+    end
+
+    local function pump()
+      while not failure and not cancelled and started < n and count < limit do
+        started = started + 1
+        count = count + 1
+        local i = started
+        local eff = Effect.suspend(function() return f(xs[i], i) end)
+        -- In an uninterruptible region, the work is uninterruptible too.
+        local fiber = Fiber.fork(parent.scheduler, eff, {
+          context = parent.context,
+          interruptible = parent.interruptible,
+        })
+        running[fiber] = true
+        fiber:addObserver(function(exit)
+          running[fiber] = nil
+          count = count - 1
+          if exit._op == "Success" then
+            out[i] = exit.value
+          elseif failure then
+            for _, reason in ipairs(exit.cause.reasons) do
+              if reason._tag ~= "Interrupt" then failure = Cause.combine(failure, Cause.of(reason)) end
+            end
+          else
+            failure = exit.cause
+            for other in pairs(running) do other:interruptUnsafe(parent.id) end
+          end
+          pump()
+          if started == n or failure then finish() end
+        end)
+      end
+    end
+
+    pump()
+    return Effect.suspend(function()
+      cancelled = true
+      local fibers = {}
+      for fiber in pairs(running) do fibers[#fibers + 1] = fiber end
+      table.sort(fibers, function(a, b) return a.id < b.id end)
+      return Fiber.interruptAll(fibers, parent.id)
+    end)
+  end)
+end
+
+---Run `f(x, i)` for every element and collect the results in order. One at a
+---time by default; `opts.concurrency` is a number or "unbounded".
+---@param opts { concurrency: number|"unbounded"|nil }?
+function Effect.forEach(xs, f, opts)
+  return Effect.withFiber(function(fiber)
+    local limit = opts and opts.concurrency or 1
+    if limit == "unbounded" then limit = math.huge end
+    if #xs == 0 then return Exit.succeed({}) end
+    if limit <= 1 then return forEachSequential(xs, f) end
+    return forEachConcurrent(xs, f, limit, fiber)
+  end)
+end
+
+---Run a list of effects and collect the results in order. Takes the same
+---options as `forEach`.
+function Effect.all(effs, opts) return Effect.forEach(effs, identity, opts) end
+
 -- Running ---------------------------------------------------------------------------
 
 ---Start `eff` on a new root fiber.
@@ -484,7 +579,7 @@ end
 
 for _, name in ipairs({
   "flatMap", "map", "as", "andThen", "catchCause", "catchAll", "catchTags", "catchTag", "exit",
-  "onExit", "ensuring", "onInterrupt", "uninterruptible", "interruptible", "provideService",
+  "onExit", "ensuring", "onInterrupt", "uninterruptible", "interruptible", "provideService", "provideContext",
   "fork", "forkDaemon", "race", "timeout", "timeoutFail",
 }) do
   methods[name] = Effect[name]

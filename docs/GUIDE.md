@@ -302,6 +302,55 @@ end
 Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
 `scoped` and `acquireRelease` close things whatever happens.
 
+## More than lists and maps
+
+```joon
+import { Cache, newCache, newOrderedMap, newPriorityQueue, newQueue, newSet, OrderedMap, Set } from "luajoon.collections"
+
+record Job { name: string, due: number }
+
+fn main()
+  local seen: Set<string> = newSet()                  -- each item once
+  print(seen:add("a"), seen:add("a"), seen:has("b")) --> true	false	false
+  print(newSet({ 1, 2 }):union(newSet({ 2, 3 })):size()) --> 3
+
+  local ages: OrderedMap<string, number> = newOrderedMap()  -- keeps the order of its keys
+  ages:set("Zoe", 40)
+  ages:set("Ann", 30)
+  for name, age in ages:each() do print(name, age) end
+  --> Zoe	40
+  --> Ann	30
+
+  local waiting = newQueue({ "x", "y" })              -- first in, first out
+  waiting:push("z")
+  print(waiting:pop(), waiting:size()) --> x	2
+
+  local jobs = newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)  -- the soonest first
+  jobs:push({ name = "later", due = 9 })
+  jobs:push({ name = "now", due = 1 })
+  local job = jobs:pop()
+  print(job and job.name) --> now
+
+  local pages: Cache<string, string> = newCache(2)    -- drops what was used longest ago
+  pages:set("/a", "A")
+  pages:set("/b", "B")
+  pages:set("/c", "C")
+  print(pages:get("/a"), pages:get("/c")) --> nil	C
+end
+```
+
+- A list and a map are enough for most programs. Use an `OrderedMap` where `pairs` would
+  give another order each time, and a `Queue` instead of `table.remove(list, 1)`.
+- An empty one needs a type, as `seen` has here. They are made only by these functions.
+- Loop with `each()`. `toList()`, and `keys()` and `values()` of a map, give lists.
+- A record is found again only by the same table, so use its id as the key.
+- **In a web app**, one made inside a request is gone after it. To keep one, `export` it
+  from a module that `main.joon` imports; nginx runs `main.joon` itself anew each time.
+  Each nginx worker then has its own copy, which the others don't see and a reload empties.
+  That is fine for a cache of what can be worked out again and never changes. For what all
+  workers must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
+  outlast nginx or be seen by other servers, use Redis or a database.
+
 ## Data from outside
 
 ```joon

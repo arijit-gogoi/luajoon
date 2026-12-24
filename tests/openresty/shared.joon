@@ -1,0 +1,57 @@
+-- Shared dictionaries, for tests/openresty.rs, which runs several workers.
+
+import { Request, Response, serve, text } from "luajoon.openresty"
+import { dictionary, SharedFull } from "luajoon.shared"
+import { sleep, timeout, Timeout } from "luajoon.std"
+import { worker } from "native"
+
+fn basics(): string fails SharedFull requires Fiber
+  local d = dictionary("test")
+  local out: string[] = {}
+  fn show(value: unknown) table.insert(out, tostring(value)) end
+  show(d.get("a"))
+  d.set("a", "a")
+  show(d.get("a"))
+  show(d.add("b", "b"))
+  show(d.add("a", "b"))
+  show(d.get("a"))
+  d.increment("n", 5)
+  show(d.get("n"))
+  show(d.increment("n", 2))
+  d.push("queue", "1")
+  show(d.push("queue", "2"))
+  show(d.receive("queue"))
+  show(d.pop("queue"))
+  show(d.pop("queue"))
+  d.set("short", "x", 0.01)
+  d.delete("a")
+  sleep(30)
+  show(d.get("short"))
+  show(timeout(20, fn() => d.receive("queue")) catch Timeout => "late")
+  d.set("big", ("x"):rep(2000000)) catch SharedFull => show("full")
+  return table.concat(out, " ") .. "\n"
+end
+
+fn handle(req: Request): Response fails SharedFull requires Fiber
+  if req.path == "/basics" then return text(200, basics()) end
+  if req.path == "/missing" then return text(200, dictionary("none").get("a") or "") end
+  local d = dictionary("test")
+  if req.path == "/misuse" then
+    d.push("list", "1")
+    return text(200, d.get("list") or "")
+  end
+  if req.path == "/push" then
+    d.push("jobs", req.query.value or "")
+    return text(200, "")
+  end
+  if req.path == "/receive" then
+    local job = d.receive("jobs")
+    d.increment("done")
+    return text(200, job .. " " .. worker())
+  end
+  return text(200, d.get("done") or "")
+end
+
+fn main()
+  serve(fn(req) => handle(req) catch SharedFull => text(507, "full"))
+end

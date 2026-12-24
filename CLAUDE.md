@@ -15,7 +15,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
-| Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`) | Done |
+| Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.

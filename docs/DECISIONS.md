@@ -158,6 +158,18 @@ They are written here because OpenResty has no HTTP client of its own.
 - **Limits:** no HTTP/2, no compression, and answers of any size are read into
   memory. Redis can't push messages, as with `SUBSCRIBE`.
 
+## Shared dictionaries
+
+- `luajoon.shared` wraps nginx's `lua_shared_dict`. An app can have several, so a
+  dictionary is a value and not a service.
+- Values are text, and counters are numbers that `get` gives as text.
+- When a dictionary is full, `set` drops what was used least recently, as nginx
+  does. `SharedFull` means that this wasn't enough. Queues never make room.
+- A missing dictionary, or using a queue as a text, is a bug and so a defect.
+- **`receive`** looks at the queue again after 1 ms, then less and less often, up
+  to every 50 ms, because nginx can't wake one worker from another. Each value
+  reaches one receiver; there is no way to reach all workers at once.
+
 ## SQLite
 
 - It calls the C library through LuaJIT's FFI, so nothing has to be compiled.

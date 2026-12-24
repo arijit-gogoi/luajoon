@@ -102,6 +102,17 @@ end
 local database = layer Sqlite => open("/var/lib/app/app.db")
 ```
 
+nginx's workers can share memory, for caches, counters and queues. This allows 100
+requests a minute from each address:
+
+```
+import { dictionary, SharedFull } from "luajoon.shared"
+
+fn allowed(address: string): boolean fails SharedFull
+  return dictionary("limits").increment(address, 1, 60) <= 100
+end
+```
+
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
 ## Editors

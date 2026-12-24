@@ -1,0 +1,63 @@
+-- Memory that nginx's workers share, for .joon programs. Declared in
+-- lib/clients.d.joon.
+
+local Effect = require("luajoon.effect")
+
+---The longest pause between two looks at a queue, in milliseconds.
+local MAX_PAUSE = 50
+
+local shared = {}
+
+---@param name string as in `lua_shared_dict name 10m;`
+function shared.dictionary(name)
+  local ngx = rawget(_G, "ngx")
+  if not (ngx and ngx.shared) then error("shared dictionaries work only inside OpenResty", 0) end
+  local dict = ngx.shared[name]
+  if not dict then error("nginx.conf needs `lua_shared_dict " .. name .. " 10m;`", 0) end
+
+  -- Running out of memory can happen to any program. The other problems, such as
+  -- using a queue as a text, are bugs.
+  local function check(result, problem)
+    if result then return result end
+    if problem == "no memory" then
+      return Effect.run(Effect.fail({ _tag = "luajoon.shared/SharedFull", dictionary = name }))
+    end
+    error("shared dictionary `" .. name .. "`: " .. tostring(problem), 0)
+  end
+
+  local function pop(key)
+    local value, problem = dict:rpop(key)
+    if value == nil and problem then check(nil, problem) end
+    return value
+  end
+
+  return {
+    get = function(key)
+      local value, problem = dict:get(key)
+      if value == nil and type(problem) == "string" then check(nil, problem) end
+      return value ~= nil and tostring(value) or nil
+    end,
+    set = function(key, value, seconds) check(dict:set(key, value, seconds or 0)) end,
+    add = function(key, value, seconds)
+      local ok, problem = dict:add(key, value, seconds or 0)
+      if problem == "exists" then return false end
+      return check(ok, problem)
+    end,
+    delete = function(key) dict:delete(key) end,
+    increment = function(key, by, seconds) return check(dict:incr(key, by or 1, 0, seconds or 0)) end,
+    keys = function(limit) return dict:get_keys(limit or 1000) end,
+    push = function(key, value) return check(dict:lpush(key, value)) end,
+    pop = pop,
+    receive = function(key)
+      local pause = 1
+      while true do
+        local value = pop(key)
+        if value ~= nil then return value end
+        Effect.run(Effect.sleep(pause))
+        pause = math.min(pause * 2, MAX_PAUSE)
+      end
+    end,
+  }
+end
+
+return shared

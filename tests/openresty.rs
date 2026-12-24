@@ -360,6 +360,36 @@ fn talks_to_redis() {
 }
 
 #[test]
+fn lets_workers_communicate() {
+    let app = App::start_with("shared", "tests/openresty/shared.joon", |conf, _| {
+        conf.replace("events {}", "worker_processes 4;\nevents {}")
+            .replace("http {\n", "http {\nlua_shared_dict test 1m;\n")
+            // Spreads connections over the workers.
+            .replacen(";\n    # Stop", " reuseport;\n    # Stop", 1)
+    });
+    let Some(app) = app else { return };
+    app.expect("GET", "/basics", "", 200, "nil a true false a 5 7 2 1 2 nil nil late full\n");
+    app.expect("GET", "/misuse", "", 500, "");
+    assert!(app.log().contains("shared dictionary `test`: value is a list"), "{}", app.log());
+    app.expect("GET", "/missing", "", 500, "");
+    assert!(app.log().contains("nginx.conf needs `lua_shared_dict none 10m;`"), "{}", app.log());
+
+    let last = |answer: String| answer.lines().last().expect("a line").to_string();
+    let answers: Vec<String> = std::thread::scope(|s| {
+        let waiting: Vec<_> = (0..40).map(|_| s.spawn(|| last(app.expect("GET", "/receive", "", 200, "")))).collect();
+        std::thread::sleep(Duration::from_millis(50));
+        for i in 0..40 {
+            app.expect("GET", &format!("/push?value={i}"), "", 200, "");
+        }
+        waiting.into_iter().map(|w| w.join().expect("an answer")).collect()
+    });
+    let part = |at| answers.iter().filter_map(|a| a.split(' ').nth(at)).collect::<std::collections::HashSet<_>>();
+    assert_eq!(part(0).len(), 40, "every value arrives once: {answers:?}");
+    assert!(part(1).len() > 1, "only one worker answered: {answers:?}");
+    app.expect("GET", "/count", "", 200, "\r\n\r\n40");
+}
+
+#[test]
 fn shares_a_sqlite_file() {
     let Some(app) = App::start("sqlite", "tests/openresty/clients.joon") else { return };
     // The worker may run as another user, who also needs to add files next to it.

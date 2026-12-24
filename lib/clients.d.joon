@@ -1,4 +1,4 @@
--- Clients for other servers and databases, which come with the LuaJoon runtime.
+-- Clients for other servers, databases and nginx's shared memory, which come with the LuaJoon runtime.
 
 import { Scope } from "luajoon.std"
 
@@ -68,4 +68,32 @@ extern module "luajoon.sqlite"
   -- Opens a file, or creates it. `":memory:"` is a new database that is gone
   -- afterwards.
   open: fn(path: string): Sqlite fails SqliteError requires Scope
+end
+
+-- Memory that nginx's workers share, from inside OpenResty. It lasts until nginx
+-- stops, and is much faster than Redis.
+extern module "luajoon.shared"
+  -- There is no room, even after dropping what was used least recently.
+  error SharedFull { dictionary: string }
+  record Dictionary {
+    get: fn(key: string): string?,
+    -- With `seconds`, the key is gone after that time.
+    set: fn(key: string, value: string, seconds: number?) fails SharedFull,
+    -- Sets a key only if it is missing, and says whether it was.
+    add: fn(key: string, value: string, seconds: number?): boolean fails SharedFull,
+    delete: fn(key: string),
+    -- Adds `by`, or 1, and gives the new number. A missing key counts as 0, and
+    -- `seconds` is how long it then lasts.
+    increment: fn(key: string, by: number?, seconds: number?): number fails SharedFull,
+    -- At most `limit` keys, or 1000. Other workers wait meanwhile.
+    keys: fn(limit: number?): string[],
+    -- Adds to the end of a queue and gives its length.
+    push: fn(queue: string, value: string): number fails SharedFull,
+    -- Takes the first of a queue. Each value goes to one taker.
+    pop: fn(queue: string): string?,
+    -- The same, but waits until there is one.
+    receive: fn(queue: string): string requires Fiber,
+  }
+  -- `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`.
+  dictionary: fn(name: string): Dictionary
 end

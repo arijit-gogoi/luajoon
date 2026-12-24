@@ -1,0 +1,75 @@
+-- What a library that records can derive looks like.
+
+import { DeriveError, Field, Shape, ShapeError } from "luajoon.derive"
+import { asNumber, asString } from "luajoon.json"
+
+export error FormError { problems: {[string]: string} }
+
+export record Forms<T> {
+  -- Reads what a browser sends, which is all text.
+  fromForm: fn(sent: {[string]: string}): T fails FormError,
+  labels: fn(): string[],
+}
+
+fn label(field: Field): string
+  return asString(field.option("label")) or field.name
+end
+
+fn problem(field: Field, text: string?): string?
+  local max = asNumber(field.option("max"))
+  if not text or text == "" then
+    if field.optional or field.kind == "boolean" then
+      return nil
+    end
+    return label(field) .. " is needed"
+  end
+  if field.kind == "number" and not tonumber(text) then
+    return label(field) .. " must be a number"
+  end
+  if max and #text > max then
+    return label(field) .. " is too long"
+  end
+  return nil
+end
+
+export fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
+  for _, field in ipairs(shape.fields) do
+    field.option("max")
+    field.option("label")
+    if field.kind ~= "string" and field.kind ~= "number" and field.kind ~= "boolean" then
+      fail DeriveError { field = field.name, message = "a form can't hold a " .. field.kind }
+    end
+  end
+  return Forms {
+    labels = fn()
+      local out: string[] = {}
+      for _, field in ipairs(shape.fields) do
+        table.insert(out, label(field))
+      end
+      return out
+    end,
+    fromForm = fn(sent)
+      local problems: {[string]: string} = {}
+      local values: {[string]: unknown} = {}
+      local bad = false
+      for _, field in ipairs(shape.fields) do
+        local text = sent[field.name]
+        local wrong = problem(field, text)
+        if wrong then
+          problems[field.name] = wrong
+          bad = true
+        elseif field.kind == "number" then
+          values[field.name] = tonumber(text or "")
+        elseif field.kind == "boolean" then
+          values[field.name] = text ~= nil
+        elseif text ~= "" then
+          values[field.name] = text
+        end
+      end
+      if bad then
+        fail FormError { problems = problems }
+      end
+      return shape.make(values) catch ShapeError e => fail FormError { problems = { [e.field] = e.message } }
+    end,
+  }
+end

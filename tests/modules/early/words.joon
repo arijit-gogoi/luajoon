@@ -1,0 +1,18 @@
+-- Used only while the main module is compiled.
+
+export record Word { text: string, size: number }
+
+export error NoWords {}
+
+export fn split(text: string): Word[] fails NoWords
+  local out: Word[] = {}
+  for w in text:gmatch("%a+") do
+    if w then
+      table.insert(out, Word { text = w, size = #w })
+    end
+  end
+  if #out == 0 then
+    fail NoWords {}
+  end
+  return out
+end

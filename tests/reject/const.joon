@@ -1,0 +1,33 @@
+-- `const` works a value out while compiling.
+
+service Db
+  get: fn(): number
+end
+
+fn fromDb(): number requires Db
+  return Db.get()
+end
+
+local started = 1
+
+fn next(): number
+  return started + 1
+end
+
+const a = fromDb() --! a `const` can't use services, and this needs `Db`
+const b = next() --! `b` can't be worked out, because it uses `started`, which only exists when the program runs
+const c = fn(x: number) => x --! a `const` holds data, not `fn(number): number`
+const d = 1 + "x" --! `+` needs numbers
+const e: string = 5 --! expected `string`, found `number`
+const f = later() --! `f` can't be worked out, because it uses `g`, which isn't worked out by then
+const g = 5
+const h = i --! `i` is used before it is defined
+const i = 6
+
+fn later(): number
+  return g
+end
+
+fn main()
+  g = 6 --! `g` can't be assigned to, because it is a `const`
+end

@@ -246,6 +246,9 @@ pub struct TypeDecl {
     pub derives: Vec<Name>,
     /// Fields that JSON or a table calls something else: `url as "html_url": string`.
     pub renamed: Vec<(Name, String)>,
+    /// What a field tells the functions it derives: `title: string with { max = 80 }`.
+    /// Each value is a literal as Lua writes it.
+    pub options: Vec<(Name, Vec<(Name, String)>)>,
     pub kind: TypeDeclKind,
 }
 
@@ -286,6 +289,8 @@ pub struct Extern {
 #[derive(Clone, Debug)]
 pub struct TopStat {
     pub exported: bool,
+    /// `const x = f()`: a local whose value is worked out while compiling.
+    pub early: bool,
     pub stat: Stat,
 }
 

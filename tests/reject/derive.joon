@@ -1,11 +1,11 @@
 -- What can't be derived.
 
-import { JsonError } from "luajoon.json"
+import { sleep } from "luajoon.std"
 
 error Lost {}
 record Plain { id: number }
 record Box<T> derives Json { value: T } --! a record with type parameters can't derive anything yet
-record Bad derives Json, Xml { --! `Xml` can't be derived, only `Json` and `Row`
+record Bad derives Json, Xml { --! `Xml` can't be derived
   id: number,
   run: fn(): string, --! JSON has nothing like `fn(): string`
   plain: Plain, --! `Plain` must derive it too
@@ -25,3 +25,11 @@ fn use(): string
 end
 
 record Renamed { url as "html_url": string } --! only matters for a record that derives
+
+fn Own<T>(value: T): T
+  return value
+end
+record Uses derives Own { id: number } --! `Own` can't be derived
+record Sleeps derives sleep { id: number } --! `sleep` isn't a function that records can derive
+record Options derives Json { id: number with { max = 1 } } --! `Json` and `Row` have no options
+record NoDerive { id: number with { max = 1 } } --! options are for what a record derives

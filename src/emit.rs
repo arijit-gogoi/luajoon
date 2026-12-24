@@ -4,9 +4,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::Notes;
+use crate::check::{Const, Notes};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
+use crate::scan::Scan;
 
 /// LuaJIT's limits. Lua 5.4 allows the same locals and more captures.
 const MAX_LOCALS: usize = 200;
@@ -31,8 +32,20 @@ struct Emitter<'a> {
     diags: Vec<Diag>,
 }
 
+/// Which part of a module to write.
+#[derive(Clone, Copy)]
+pub enum Want<'a> {
+    Module,
+    /// The module that the program starts with, which also runs `main`.
+    Entry,
+    /// What the compiler runs to check what records derive.
+    Derives,
+    /// What the compiler runs to work out a constant: Lua that gives a function.
+    Const(&'a Const),
+}
+
 /// Write a checked module as Lua.
-pub fn emit(ast: &Module, notes: &Notes, text: &str, entry: bool) -> Result<String, Vec<Diag>> {
+pub fn emit(ast: &Module, notes: &Notes, text: &str, want: Want) -> Result<String, Vec<Diag>> {
     let mut e = Emitter {
         notes,
         lines: text.lines().collect(),
@@ -43,7 +56,7 @@ pub fn emit(ast: &Module, notes: &Notes, text: &str, entry: bool) -> Result<Stri
         next_local: 0,
         diags: Vec::new(),
     };
-    e.module(ast, entry);
+    e.module(ast, want);
     if e.diags.is_empty() {
         Ok(e.out)
     } else {
@@ -67,7 +80,7 @@ pub fn lua_string(s: &str) -> String {
 }
 
 /// `rt`, or the first of `rt1`, `rt2` and so on that the source doesn't contain.
-fn runtime_name(text: &str) -> String {
+pub fn runtime_name(text: &str) -> String {
     let words: HashSet<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
     let mut name = "rt".to_string();
     let mut n = 0;
@@ -169,15 +182,31 @@ impl Emitter<'_> {
 
     // Modules --------------------------------------------------------------------------
 
-    fn module(&mut self, ast: &Module, entry: bool) {
+    fn module(&mut self, ast: &Module, want: Want) {
+        let kept = |i: usize| match want {
+            Want::Module | Want::Entry => !self.notes.dropped.contains(&i),
+            Want::Derives => false,
+            Want::Const(c) => c.needs.contains(&i) || c.item == i,
+        };
+        let stats: Vec<(usize, &TopStat)> = ast.stats.iter().enumerate().filter(|(i, _)| kept(*i)).collect();
+        let imports: HashSet<String> = match want {
+            Want::Module | Want::Entry => {
+                self.notes.value_imports.difference(&self.notes.dropped_imports).cloned().collect()
+            }
+            Want::Derives | Want::Const(_) => {
+                let used = stats.iter().flat_map(|(_, t)| Scan::stat(&t.stat).names);
+                used.chain(self.notes.with.iter().map(|(_, f, _)| f.clone()))
+                    .filter(|n| self.notes.value_imports.contains(n))
+                    .collect()
+            }
+        };
         let start = Span { line: 1, ..Span::default() };
         self.open_frame(start);
         let rt = self.rt.clone();
         self.put(&format!("local {rt} = require(\"luajoon.lang\")"));
         self.local(&rt, start);
         for imp in &ast.imports {
-            let names: Vec<&str> =
-                imp.names.iter().map(|n| n.s.as_str()).filter(|n| self.notes.value_imports.contains(*n)).collect();
+            let names: Vec<&str> = imp.names.iter().map(|n| n.s.as_str()).filter(|n| imports.contains(*n)).collect();
             if names.is_empty() {
                 continue;
             }
@@ -198,15 +227,51 @@ impl Emitter<'_> {
                 self.put(&format!("{name}, {args})"));
             }
         }
-        if !self.notes.forward.is_empty() {
-            let names: Vec<&str> = self.notes.forward.iter().map(String::as_str).collect();
+        for (record, function, args) in &self.notes.with {
+            self.put("; ");
+            self.runtime("deriveWith");
+            self.put(&format!("{record}, {args}, {function})"));
+        }
+        let is_kept = |n: &&str| {
+            stats
+                .iter()
+                .any(|(_, t)| matches!(&t.stat.kind, StatKind::Fn(d) if d.name.as_ref().is_some_and(|d| d.s == *n)))
+        };
+        let forward: Vec<&str> = self.notes.forward.iter().map(String::as_str).filter(is_kept).collect();
+        if !forward.is_empty() {
+            let names = forward;
             self.put(&format!("; local {}", names.join(", ")));
             names.iter().for_each(|n| self.local(n, start));
         }
-        for top in &ast.stats {
-            self.separated(&top.stat);
+        for (i, top) in stats {
+            match (&top.stat.kind, want) {
+                (_, Want::Const(c)) if c.item == i => {}
+                (StatKind::Local(names, _), _) if top.early => {
+                    if top.stat.span.line <= self.line {
+                        self.put("; ");
+                    } else {
+                        self.sync(top.stat.span);
+                    }
+                    let (name, value) = (&names[0].0, self.notes.values.get(&i).map_or("nil", String::as_str));
+                    self.put(&format!("local {} = {value}", name.s));
+                    self.local(&name.s, name.span);
+                }
+                _ => self.separated(&top.stat),
+            }
         }
-        if entry && self.notes.has_main {
+        if let Want::Const(c) = want {
+            if let StatKind::Local(_, values) = &ast.stats[c.item].stat.kind {
+                // Functions below it may already have used its line.
+                self.put("; return function() return ");
+                self.open_frame(ast.stats[c.item].stat.span);
+                self.expr(&values[0]);
+                self.close_frame();
+                self.put(" end");
+            }
+            self.put("\n");
+            return self.close_frame();
+        }
+        if let (Want::Entry, true) = (want, self.notes.has_main) {
             self.put("\n");
             self.runtime("main");
             self.put("main)");
@@ -337,7 +402,7 @@ impl Emitter<'_> {
                 self.function(def);
             }
             StatKind::Provide(given, body) => {
-                if crate::scan::Scan::block(body).returns {
+                if Scan::block(body).returns {
                     self.put("return ");
                 }
                 if let [Given::Value(name, value)] = given.as_slice() {

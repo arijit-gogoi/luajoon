@@ -59,6 +59,9 @@ function rt.route(request, routes, bodies) return require("luajoon.route").run(r
 ---Add what a record derives; see derive.lua.
 function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
 
+---Add what one of the program's functions gives a record; see derive.lua.
+function rt.deriveWith(...) require("luajoon.derive").with(...) end
+
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 

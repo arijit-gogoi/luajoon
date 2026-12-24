@@ -171,6 +171,37 @@ local pets = layer Pets => connectPets("https://pets.example", { Authorization =
 
 `luajoon client pets.openapi.json` lists what it offers.
 
+## Values worked out while compiling
+
+`const` runs code while your program is compiled and keeps the result:
+
+```
+const config = Config.fromJson(readFile("config.json"))
+const squares = table_of_squares(1000)
+```
+
+If `config.json` is missing or wrong, the program doesn't compile. The code runs in a
+sandbox: it can read files next to your program, and nothing else.
+
+## Your own derives
+
+`derives` also takes a function. It gets a description of the record, and returns
+the members to add:
+
+```
+import { Form } from "form"
+
+record Signup derives Form {
+  name: string with { label = "Your name", max = 40 },
+  age: number,
+}
+
+local signup = Signup.fromForm(sent)
+```
+
+`tests/modules/form/form.joon` is what `Form` can look like. It can also refuse a
+record while compiling, for example because a form can't hold a list.
+
 ## Checked SQL
 
 The compiler can check your SQL against a file that creates the tables. It gives

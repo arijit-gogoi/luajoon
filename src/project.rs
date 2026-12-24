@@ -7,9 +7,10 @@ use std::rc::Rc;
 use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::diag::{Diag, Source, Span};
-use crate::emit::emit;
+use crate::emit::{emit, runtime_name, Want};
 use crate::openapi::generate;
 use crate::parser::parse;
+use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
 use crate::sql::read_schema;
 use crate::types::World;
@@ -115,7 +116,7 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
     let unit = l.units.pop().filter(|u| u.name == name);
     match &unit {
         Some(u) if l.problems.is_empty() => {
-            if let Err(diags) = emit(&u.ast, &u.notes, &source.text, true) {
+            if let Err(diags) = emit(&u.ast, &u.notes, &source.text, Want::Entry) {
                 l.report(&source, diags);
             }
         }
@@ -161,10 +162,19 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     }
     prune(&mut l.units);
     let mut out = Vec::new();
-    for u in &l.units {
-        match emit(&u.ast, &u.notes, &u.source.text, u.name == name) {
-            Ok(lua) => out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua }),
-            Err(diags) => l.problems.extend(diags.into_iter().map(|d| (u.source.clone(), d))),
+    let mut sandbox = Sandbox::new(l.root.clone(), l.read);
+    for u in &mut l.units {
+        let want = if u.name == name { Want::Entry } else { Want::Module };
+        match run_early(&mut sandbox, u).and_then(|()| emit(&u.ast, &u.notes, &u.source.text, want)) {
+            Ok(lua) => {
+                sandbox.add(&u.name, &lua);
+                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua });
+            }
+            // What imports this module may need it to run.
+            Err(diags) => {
+                l.problems.extend(diags.into_iter().map(|d| (u.source.clone(), d)));
+                break;
+            }
         }
     }
     if l.problems.is_empty() {
@@ -172,6 +182,62 @@ fn compile_here(entry: &Path, read: Reader) -> Result<Vec<Output>, Errors> {
     } else {
         Err(l.rendered())
     }
+}
+
+/// Run what a module does while compiling: check what its records derive with the
+/// program's own functions, and work out its constants.
+fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
+    let text = &u.source.text;
+    let show = |d: Diag, p: &Problem| p.notes.iter().fold(d, |d, n| d.note(n));
+    if !u.notes.with.is_empty() {
+        let lua = emit(&u.ast, &u.notes, text, Want::Derives)?;
+        let mut found = Vec::new();
+        for p in sandbox.derives(&u.name, &lua) {
+            let decl = u.ast.types.iter().find(|d| format!("{}/{}", u.name, d.name.s) == p.record);
+            let place = decl.map(|d| match &d.kind {
+                TypeDeclKind::Record(fields) => {
+                    let field = fields.iter().map(|(n, _)| n).find(|n| Some(&n.s) == p.field.as_ref());
+                    let derives = d.derives.iter().find(|n| Some(&n.s) == p.derive.as_ref());
+                    field.or(derives).unwrap_or(&d.name).span
+                }
+                _ => d.name.span,
+            });
+            found.push(show(Diag::new(place.unwrap_or_default(), &p.msg), &p));
+        }
+        for d in &u.ast.types {
+            let own = d.derives.iter().any(|n| u.notes.with.iter().any(|(r, f, _)| *r == d.name.s && *f == n.s));
+            if !own {
+                continue;
+            }
+            for (field, options) in &d.options {
+                for (option, _) in options {
+                    if !sandbox.used(&format!("{}/{}", u.name, d.name.s), &field.s, &option.s) {
+                        let msg = format!("nothing that `{}` derives looks at the option `{}`", d.name.s, option.s);
+                        found.push(Diag::new(option.span, msg));
+                    }
+                }
+            }
+        }
+        if !found.is_empty() {
+            return Err(found);
+        }
+    }
+    let rt = runtime_name(text);
+    for i in 0..u.notes.consts.len() {
+        let c = &u.notes.consts[i];
+        let item = c.item;
+        let lua = emit(&u.ast, &u.notes, text, Want::Const(c))?;
+        let StatKind::Local(names, _) = &u.ast.stats[item].stat.kind else { continue };
+        let name = &names[0].0;
+        match sandbox.value(&u.name, &lua, &rt) {
+            Ok(value) => drop(u.notes.values.insert(item, value)),
+            Err(p) => {
+                let msg = format!("`{}` can't be worked out: {}", name.s, p.msg);
+                return Err(vec![show(Diag::new(name.span, msg), &p)]);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Leave out what nothing uses of modules made from descriptions. A large API has

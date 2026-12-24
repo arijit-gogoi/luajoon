@@ -100,6 +100,13 @@ impl Checker<'_> {
         for d in decls.iter().filter(|d| !d.derives.is_empty()) {
             self.derive(d);
         }
+        // These come last, so that they can look into every record.
+        for d in decls.iter().filter(|d| !d.derives.is_empty()) {
+            self.derive_with(d);
+        }
+        for (name, _) in decls.iter().filter(|d| d.derives.is_empty()).flat_map(|d| &d.options) {
+            self.error(name.span, "options are for what a record derives, and this derives nothing");
+        }
     }
 
     pub(super) fn own_types(&self, decls: &[TypeDecl]) -> std::collections::HashMap<String, TypeDef> {

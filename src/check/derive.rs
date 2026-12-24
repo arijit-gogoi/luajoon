@@ -23,16 +23,90 @@ fn function(param: Ty, ret: Ty, error: Option<u32>) -> Ty {
 
 impl Checker<'_> {
     /// The kinds a declaration names, reporting unknown ones.
-    pub(super) fn derives(&mut self, d: &TypeDecl) -> Vec<&'static str> {
-        let mut out = Vec::new();
+    pub(super) fn derives(&mut self, d: &TypeDecl) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
         for name in &d.derives {
-            match KINDS.iter().find(|k| **k == name.s) {
-                Some(k) if out.contains(k) => self.error(name.span, format!("`{k}` is derived twice")),
-                Some(k) => out.push(*k),
-                None => self.error(name.span, format!("`{}` can't be derived, only `Json` and `Row`", name.s)),
+            if out.contains(&name.s) {
+                self.error(name.span, format!("`{}` is derived twice", name.s));
+            } else if KINDS.contains(&name.s.as_str()) || self.find_var(&name.s).is_some() {
+                out.push(name.s.clone());
+            } else {
+                let d = Diag::new(name.span, format!("`{}` can't be derived", name.s));
+                self.report(
+                    d.note("a record can derive `Json`, `Row` and what a function imported from another module gives"),
+                );
             }
         }
         out
+    }
+
+    /// What a function such as `Form<T>(shape: Shape<T>): Forms<T>` gives a
+    /// record. `None` if it isn't one that records can derive.
+    fn given_by(&self, function: &FnTy, record: &Ty) -> Option<Vec<(String, Ty)>> {
+        let Some(TypeDef::Record(shape)) = self.modules.get("luajoon.derive")?.types.get("Shape") else { return None };
+        let [g] = function.generics.as_slice() else { return None };
+        let ([Ty::Rec(id, args)], [Ty::Rec(out, out_args)]) = (function.params.as_slice(), function.rets.as_slice())
+        else {
+            return None;
+        };
+        let error = self.library_error("luajoon.derive", "DeriveError")?;
+        let pure = Eff { errs: Set::new(), fiber: false, ..function.eff.clone() }.is_pure();
+        if id != shape || *args != [Ty::Var(g.id)] || !pure || function.eff.errs.iter().any(|e| *e != error) {
+            return None;
+        }
+        let subst = Subst::for_generics(&function.generics, std::slice::from_ref(record));
+        let out = &self.world.records[*out as usize];
+        let args: Vec<Ty> = out_args.iter().map(|a| subst.ty(a)).collect();
+        let inner = Subst::for_generics(&out.generics, &args);
+        Some(out.fields.iter().map(|(n, t)| (n.clone(), inner.ty(t))).collect())
+    }
+
+    /// Add what the program's own functions give a record.
+    pub(super) fn derive_with(&mut self, d: &TypeDecl) {
+        let Some(TypeDef::Record(id)) = self.types.get(&d.name.s).cloned() else { return };
+        let decl = self.world.records[id as usize].clone();
+        let mut own = false;
+        for name in d.derives.iter().filter(|n| !KINDS.contains(&n.s.as_str()) && decl.derives(&n.s)) {
+            own = true;
+            let var = self.find_var(&name.s).expect("found before");
+            self.mark_var(name, var);
+            let given = match self.vars[var].ty.clone() {
+                Ty::Bad => continue,
+                Ty::Fn(f) => self.given_by(&f, &Ty::Rec(id, Vec::new())),
+                _ => None,
+            };
+            let Some(given) = given else {
+                let d = Diag::new(name.span, format!("`{}` isn't a function that records can derive", name.s));
+                self.report(d.note(format!(
+                    "such a function starts like `fn {}<T>(shape: Shape<T>): Some<T> fails DeriveError`, where `Some` is a record",
+                    name.s
+                )));
+                continue;
+            };
+            for (member, ty) in given {
+                let statics = &mut self.world.records[id as usize].statics;
+                if statics.iter().any(|(n, _)| *n == member) {
+                    let msg = format!("`{}` gets `{member}` from `{}` and from something before it", decl.name, name.s);
+                    self.error(name.span, msg);
+                } else {
+                    statics.push((member, ty));
+                }
+            }
+            let options: Vec<String> = d
+                .options
+                .iter()
+                .map(|(field, all)| {
+                    let all: Vec<String> = all.iter().map(|(n, v)| format!("[\"{}\"] = {v}", n.s)).collect();
+                    format!("[\"{}\"] = {{ {} }}", field.s, all.join(", "))
+                })
+                .collect();
+            let args = format!("\"{}\", \"{}\", {{ {} }}", decl.tag(), name.s, options.join(", "));
+            self.notes.with.push((decl.name.clone(), name.s.clone(), args));
+        }
+        if let (false, Some((name, _))) = (own, d.options.first()) {
+            let d = Diag::new(name.span, "`Json` and `Row` have no options");
+            self.report(d.note("options are for functions of your own that a record derives"));
+        }
     }
 
     pub(super) fn library_error(&self, module: &str, name: &str) -> Option<u32> {
@@ -62,13 +136,13 @@ impl Checker<'_> {
         }
         let rec = Ty::Rec(id, Vec::new());
         let mut statics = Vec::new();
-        if decl.derives.contains(&"Json") {
+        if decl.derives("Json") {
             let error = self.library_error("luajoon.json", "JsonError");
             statics.push(("fromJson".to_string(), function(Ty::Str, rec.clone(), error)));
             statics.push(("listFromJson".to_string(), function(Ty::Str, rec.clone().array(), error)));
             statics.push(("toJson".to_string(), function(rec.clone(), Ty::Str, None)));
         }
-        if decl.derives.contains(&"Row") {
+        if decl.derives("Row") {
             let error = self.library_error("luajoon.sqlite", "SqliteError");
             let row = Ty::Map(Rc::new(Ty::Str), Rc::new(Ty::Unknown));
             statics.push(("fromRow".to_string(), function(row, rec, error)));
@@ -92,11 +166,13 @@ impl Checker<'_> {
             Ty::Map(_, v) => self.convertible(v, kind),
             Ty::Rec(id, _) => {
                 let decl = &self.world.records[*id as usize];
-                if decl.derives.contains(&"Json") {
+                if decl.derives("Json") || !KINDS.contains(&kind) && !decl.derives.is_empty() {
                     return Ok(());
                 }
-                Err(format!("`{0}` must derive it too: `record {0} derives Json {{ ... }}`", decl.name))
+                let it = if KINDS.contains(&kind) { "it" } else { "something" };
+                Err(format!("`{0}` must derive {it} too: `record {0} derives Json {{ ... }}`", decl.name))
             }
+            _ if !KINDS.contains(&kind) => Err(format!("records that derive something hold data, not `{}`", shown())),
             _ => Err(format!("JSON has nothing like `{}`", shown())),
         }
     }

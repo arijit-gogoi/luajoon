@@ -5,6 +5,7 @@
 //! module is checked once in source order, which is when errors are reported and
 //! the [`Notes`] for the emitter are taken.
 
+mod consts;
 mod database;
 mod decls;
 mod derive;
@@ -84,12 +85,31 @@ pub struct Notes {
     pub queries: HashMap<ExprId, Vec<String>>,
     /// What each `route` matches, by the id of the expression; see route.lua.
     pub routes: HashMap<ExprId, String>,
+    /// What records derive with functions of the program: the record, the
+    /// function, and more arguments for lang.lua.
+    pub with: Vec<(String, String, String)>,
+    pub consts: Vec<Const>,
+    /// Statements and imports that only constants need, so the program leaves
+    /// them out.
+    pub dropped: BTreeSet<usize>,
+    pub dropped_imports: HashSet<String>,
+    /// The Lua for each constant, by its statement. Filled in by `project.rs`.
+    pub values: HashMap<usize, String>,
     pub has_main: bool,
+}
+
+/// A `const`, by the position of its statement.
+#[derive(Debug)]
+pub struct Const {
+    pub item: usize,
+    /// The functions and earlier constants it uses, however indirectly.
+    pub needs: BTreeSet<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarKind {
     Local,
+    Const,
     Fn,
     Import,
 }
@@ -215,6 +235,8 @@ pub struct Checker<'a> {
     fn_depth: u32,
     /// The module-level statement being checked.
     item: usize,
+    /// Whether that is a `const`, which can use every function.
+    early: bool,
     /// Set while checking an expression whose value is dropped.
     discard: bool,
     infer: Vec<Option<Ty>>,
@@ -227,6 +249,8 @@ pub struct Checker<'a> {
     muted: u32,
     diags: Vec<Diag>,
     notes: Notes,
+    /// Which module-level statements each one uses.
+    uses: BTreeMap<usize, BTreeSet<usize>>,
     /// The module and place that define each imported name and each type.
     places: HashMap<String, (String, Span)>,
     facts: Facts,
@@ -300,6 +324,7 @@ impl<'a> Checker<'a> {
             ctx: FnCtx { returns: Returns::Known(Vec::new()), loops: 0, return_blocked: false, in_provide: false },
             fn_depth: 0,
             item: 0,
+            early: false,
             discard: false,
             infer: Vec::new(),
             fixed: HashSet::new(),
@@ -309,6 +334,7 @@ impl<'a> Checker<'a> {
             muted: 0,
             diags: Vec::new(),
             notes: Notes::default(),
+            uses: BTreeMap::new(),
             places: HashMap::new(),
             facts: Facts::default(),
         }
@@ -453,6 +479,7 @@ impl<'a> Checker<'a> {
 
         for (i, top) in stats.iter().enumerate() {
             self.item = i;
+            self.early = top.early;
             if let StatKind::Fn(def) = &top.stat.kind {
                 let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
                 self.function_item(def, id);
@@ -460,16 +487,20 @@ impl<'a> Checker<'a> {
                 self.acc = Acc::default();
                 self.stat(&top.stat, false);
                 let acc = std::mem::take(&mut self.acc);
-                if let Some(origin) = first_origin(&acc) {
+                if top.early {
+                    self.check_const(&top.stat, &acc);
+                } else if let Some(origin) = first_origin(&acc) {
                     let d = Diag::new(origin.span, "code outside functions can't fail, use services or suspend")
                         .note("it runs when the module is loaded, before there is a fiber; move it into a function");
                     self.report(d);
                 }
             }
         }
+        self.early = false;
         if entry {
             self.check_main(stats);
         }
+        self.plan_consts(ast);
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };
         info.places = names_of(&ast.types).collect();
@@ -503,7 +534,11 @@ impl<'a> Checker<'a> {
                 if let Some(TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_)) = self.types.get(&name.s) {
                     self.error(name.span, format!("`{}` is already the name of a type", name.s));
                 }
-                let kind = if matches!(top.stat.kind, StatKind::Fn(_)) { VarKind::Fn } else { VarKind::Local };
+                let kind = match &top.stat.kind {
+                    StatKind::Fn(_) => VarKind::Fn,
+                    _ if top.early => VarKind::Const,
+                    _ => VarKind::Local,
+                };
                 let id = self.add_var(name, Ty::Never, kind, Some(i));
                 self.vars[id].no_narrow = self.assigned.contains(&name.s)
                     && stats.iter().any(|t| Scan::stat(&t.stat).assigned_in_fn.contains(&name.s));
@@ -542,6 +577,7 @@ impl<'a> Checker<'a> {
                 stable = true;
                 for &i in &open {
                     self.item = i;
+                    self.early = stats[i].early;
                     let ids: Vec<usize> =
                         top_names(&stats[i].stat).iter().filter_map(|n| self.find_var(&n.s)).collect();
                     let before: Vec<Ty> = ids.iter().map(|id| self.vars[*id].ty.clone()).collect();

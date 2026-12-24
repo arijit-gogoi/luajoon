@@ -1,0 +1,33 @@
+-- Records can derive what a function of the program gives.
+
+import { Form, FormError } from "form"
+import { Show } from "show"
+
+record Signup derives Json, Form, Show {
+  name: string with { label = "Your name", max = 10 },
+  age: number,
+  email as "e-mail": string?,
+  news: boolean,
+}
+
+record Tree derives Show { value: number, children: Tree[] }
+
+fn try(sent: {[string]: string})
+  print(Signup.show(Signup.fromForm(sent))) catch FormError e => print("no", e.problems.name, e.problems.age)
+end
+
+fn main()
+  print(table.concat(Signup.labels(), ", "))    --> Your name, age, email, news
+  try({ name = "Ann", age = "31", news = "on" })
+  --> Signup(name=Ann, age=31, news=true)
+  try({ name = "Ann", age = "31", email = "a@b.example" })
+  --> Signup(name=Ann, age=31, email=a@b.example, news=false)
+  try({ name = "Ann of the long name", age = "old" })
+  --> no	Your name is too long	age must be a number
+  print(Signup.toJson(Signup { name = "Bo", age = 5, news = true, email = "x" }))
+  --> {"name":"Bo","age":5,"e-mail":"x","news":true}
+  print(Tree.show(Tree { value = 1, children = { Tree { value = 2, children = {} } } }))
+  --> Tree(value=1, children=table)
+  print(Tree.kinds()) --> value:number children:list children.item:record(2)
+  print(Signup.check({ name = "Bo", age = "5", news = true })) --> age: `age` must be a number, but is a string
+end

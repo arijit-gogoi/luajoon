@@ -337,6 +337,53 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
 
+## Values worked out while compiling
+
+`const primes = sieve(1000)` runs `sieve` while compiling and writes its result into
+the Lua.
+
+- It is one name at the top of a module, with any expression. It can use imports,
+  every function of the module, and constants above it. What a program sets up as it
+  starts, such as a `local`, doesn't exist yet, so using one is an error.
+- It may fail, unlike other code outside functions. The failure is an error in the
+  program: `` `config` can't be worked out: it fails with `JsonError`: ... ``.
+- The value must be a tree of data or HTML. Functions, metatables and tables that
+  contain themselves can't be written as Lua.
+- What only constants use, functions and imports, isn't in the program.
+- Numbers are worked out by Lua 5.4. Whole numbers above 2^53 can differ from what
+  LuaJIT would give.
+- The editor checks a `const` like other code, but doesn't run it.
+
+## Code that runs in the compiler
+
+`src/sandbox.rs` runs it in Lua 5.4 through `mlua`. A library's code runs when a
+program that uses it is compiled, so it gets very little:
+
+- No `os`, `io`, `debug`, `load` or `string.dump`, and no compiled Lua.
+- `readFile` only reads text files in the directory of the program's first file, also
+  through links. Nothing can be written. There is no network.
+- 200 million steps, 10 seconds and 512 MB. Catching the error doesn't help. One
+  thing isn't limited: a single call of a Lua function in C, such as `string.find`
+  with a pattern made to be slow.
+- `math.random` gives the same numbers each time, so that compiling twice gives the
+  same program.
+
+## Own derives
+
+A record can derive any imported function like
+`fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError`. The fields of the record
+it returns become members, such as `Signup.fromForm`.
+
+- There is no new kind of declaration, and derives don't write code as text. They are
+  checked once, in their own module, like other functions.
+- The function runs twice: in the compiler, where a `DeriveError` is an error at the
+  field it names, and when the program starts, to make the members.
+- It must come from another module, because members are made before the module's own
+  functions exist.
+- `title: string with { max = 80 }` gives a field options. An option that nothing asks
+  for during compiling is an error, which catches misspelled ones. So a derive asks
+  for all of its options up front.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

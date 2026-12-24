@@ -250,7 +250,7 @@ impl Checker<'_> {
         let var = &self.vars[id];
         if let Some(order) = var.order {
             let early = match var.kind {
-                VarKind::Fn if self.fn_depth > 0 => {
+                VarKind::Fn if self.fn_depth > 0 || self.early => {
                     if order > self.item {
                         self.notes.forward.insert(var.name.clone());
                     }
@@ -265,6 +265,7 @@ impl Checker<'_> {
                 self.report(d);
                 return Ty::Bad;
             }
+            self.uses.entry(self.item).or_default().insert(order);
         }
         self.mark_var(&Name { s: self.vars[id].name.clone(), span: e.span }, id);
         self.var_ty(id)
@@ -589,7 +590,11 @@ impl Checker<'_> {
         let t = match self.find_type_at(name) {
             Some(TypeDef::Record(id)) => {
                 let n = self.world.records[id as usize].generics.len();
-                Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect())
+                match want.map(Ty::non_nil) {
+                    // Knowing the type parameters gives functions inside their types.
+                    Some(w @ Ty::Rec(..)) if matches!(w, Ty::Rec(other, _) if other == id) && !self.is_open(&w) => w,
+                    _ => Ty::Rec(id, (0..n).map(|_| self.fresh_infer()).collect()),
+                }
             }
             Some(TypeDef::Error(id)) => Ty::Errs(Set::from([id]), Set::new()),
             Some(TypeDef::Alias(g, t @ (Ty::Rec(..) | Ty::Errs(..)))) if g.is_empty() => t,

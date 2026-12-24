@@ -29,7 +29,7 @@ pub struct Token {
     pub span: Span,
 }
 
-const KEYWORDS: &[&str] = &[
+pub const KEYWORDS: &[&str] = &[
     "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for",
     "function", "goto", "if", "in", "local", "nil", "not", "or", "provide", "repeat", "requires", "return", "then",
     "true", "until", "while",

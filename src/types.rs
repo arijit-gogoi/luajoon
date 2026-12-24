@@ -144,7 +144,7 @@ pub struct Decl {
     pub generics: Vec<Generic>,
     pub fields: Vec<(String, Ty)>,
     /// What the compiler writes for it, such as `Json`.
-    pub derives: Vec<&'static str>,
+    pub derives: Vec<String>,
     /// Members of the name itself, such as `Note.fromJson`. If there are any, the
     /// name is also a value when the program runs.
     pub statics: Vec<(String, Ty)>,
@@ -155,6 +155,10 @@ pub struct Decl {
 }
 
 impl Decl {
+    pub fn derives(&self, kind: &str) -> bool {
+        self.derives.iter().any(|k| k == kind)
+    }
+
     pub fn field(&self, name: &str) -> Option<&Ty> {
         self.fields.iter().find(|(n, _)| n == name).map(|(_, t)| t)
     }

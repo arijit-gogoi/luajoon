@@ -12,6 +12,7 @@ pub mod lsp;
 mod openapi;
 mod parser;
 pub mod project;
+mod sandbox;
 mod scan;
 mod sql;
 mod types;

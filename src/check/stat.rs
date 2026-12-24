@@ -299,6 +299,10 @@ impl Checker<'_> {
                 if self.use_var(e, id) == Ty::Bad {
                     return Ty::Bad;
                 }
+                if self.vars[id].kind == VarKind::Const {
+                    self.error(e.span, format!("`{n}` can't be assigned to, because it is a `const`"));
+                    return Ty::Bad;
+                }
                 if self.vars[id].kind != VarKind::Local {
                     self.error(e.span, format!("`{n}` can't be assigned to, because it is a function or an import"));
                     return Ty::Bad;

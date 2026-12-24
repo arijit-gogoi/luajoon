@@ -258,21 +258,36 @@ impl Parser {
                 self.eat_op(";");
                 continue;
             }
-            if exported && !self.is_kw("fn") && !self.is_kw("local") {
+            let early = self.at_const();
+            if exported && !self.is_kw("fn") && !self.is_kw("local") && !early {
                 return self.unexpected("a declaration after `export`");
             }
-            let stat = self.stat()?;
+            let stat = if early { self.constant()? } else { self.stat()? };
             if let StatKind::Return(_) = stat.kind {
                 return Err(Diag::new(stat.span, "a module can't `return`; mark what it offers with `export`"));
             }
             if let StatKind::Break = stat.kind {
                 return Err(Diag::new(stat.span, "`break` outside a loop"));
             }
-            m.stats.push(TopStat { exported, stat });
+            m.stats.push(TopStat { exported, early, stat });
             self.eat_op(";");
         }
         m.end = self.span();
         Ok(m)
+    }
+
+    /// `const` starts a statement only when a name follows.
+    fn at_const(&self) -> bool {
+        self.is_word("const") && matches!(self.ahead(1), Tok::Name(_))
+    }
+
+    fn constant(&mut self) -> Res<Stat> {
+        let start = self.bump();
+        let name = self.name("a name")?;
+        let ty = if self.eat_op(":") { Some(self.ty()?) } else { None };
+        self.op("=")?;
+        let kind = StatKind::Local(vec![(name, ty)], vec![self.expr()?]);
+        Ok(Stat { span: start.to(self.prev()), kind })
     }
 
     fn import(&mut self) -> Res<Import> {
@@ -330,15 +345,18 @@ impl Parser {
         let mut derives = Vec::new();
         if word == "record" && self.is_word("derives") {
             self.bump();
-            derives = self.names(",", "`Json` or `Row`")?;
+            derives = self.names(",", "what to derive, such as `Json`")?;
         }
-        let mut renamed = Vec::new();
+        let (mut renamed, mut options) = (Vec::new(), Vec::new());
         let kind = match word.as_str() {
-            "record" => TypeDeclKind::Record(self.fields(&mut renamed)?),
+            "record" => TypeDeclKind::Record(self.fields(&mut renamed, &mut options)?),
             "error" => {
-                let fields = self.fields(&mut renamed)?;
+                let fields = self.fields(&mut renamed, &mut options)?;
                 if let Some((name, _)) = renamed.first() {
                     return Err(Diag::new(name.span, "only the fields of a record can have another name outside"));
+                }
+                if let Some((name, _)) = options.first() {
+                    return Err(Diag::new(name.span, "only the fields of a record can have options"));
                 }
                 TypeDeclKind::Error(fields)
             }
@@ -366,10 +384,15 @@ impl Parser {
                 TypeDeclKind::Service(members)
             }
         };
-        Ok(Some(TypeDecl { name, generics, derives, renamed, kind }))
+        Ok(Some(TypeDecl { name, generics, derives, renamed, options, kind }))
     }
 
-    fn fields(&mut self, renamed: &mut Vec<(Name, String)>) -> Res<Vec<(Name, Type)>> {
+    #[allow(clippy::type_complexity)]
+    fn fields(
+        &mut self,
+        renamed: &mut Vec<(Name, String)>,
+        options: &mut Vec<(Name, Vec<(Name, String)>)>,
+    ) -> Res<Vec<(Name, Type)>> {
         let open = self.op("{")?;
         let mut out = Vec::new();
         while !self.is_op("}") {
@@ -379,12 +402,44 @@ impl Parser {
                 renamed.push((name.clone(), self.string("the name outside")?.0));
             }
             self.op(":")?;
-            out.push((name, self.ty()?));
+            let ty = self.ty()?;
+            if self.is_word("with") {
+                self.bump();
+                options.push((name.clone(), self.options()?));
+            }
+            out.push((name, ty));
             if !self.eat_op(",") {
                 break;
             }
         }
         self.close("}", open, "list of fields")?;
+        Ok(out)
+    }
+
+    /// `{ max = 80, label = "Title" }`
+    fn options(&mut self) -> Res<Vec<(Name, String)>> {
+        let open = self.op("{")?;
+        let mut out: Vec<(Name, String)> = Vec::new();
+        while !self.is_op("}") {
+            let name = self.field_name()?;
+            if out.iter().any(|(n, _)| n.s == name.s) {
+                return Err(Diag::new(name.span, format!("`{}` is given twice", name.s)));
+            }
+            self.op("=")?;
+            let minus = if self.eat_op("-") { "-" } else { "" };
+            let value = match self.tok().clone() {
+                Tok::Num(n) => format!("{minus}{n}"),
+                Tok::Str(s) if minus.is_empty() => s,
+                Tok::Kw(k @ ("true" | "false")) if minus.is_empty() => k.to_string(),
+                _ => return self.unexpected("a string, a number, `true` or `false`"),
+            };
+            self.bump();
+            out.push((name, value));
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.close("}", open, "list of options")?;
         Ok(out)
     }
 
@@ -610,6 +665,10 @@ impl Parser {
                 };
                 if ends {
                     return Ok(Block { stats, close: p.span() });
+                }
+                if p.at_const() {
+                    return Err(Diag::new(p.span(), "`const` belongs at the top level of a module")
+                        .note("its value is worked out while compiling; use `local` here"));
                 }
                 if p.is_kw("export") || p.type_decl()?.is_some() {
                     return Err(Diag::new(p.prev(), "declarations must be at the top level of a module"));

@@ -18,6 +18,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
+| Values worked out while compiling (`const table = build()`), beyond the spec | Done |
+| Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
@@ -37,6 +39,7 @@ src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
+src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules
@@ -70,7 +73,10 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
   everywhere.
 - A new check needs a line in `tests/reject/`; new behaviour needs a program in
   `tests/run/`, which runs on both targets.
-- No dependencies so far. Keep it that way unless one clearly pays for itself.
+- `mlua`, with Lua 5.4 inside, is the only dependency. Keep it that way unless
+  another clearly pays for itself.
+- Code that the compiler runs may come from anyone's library. Whatever the sandbox
+  offers it needs a test in `reports_problems_while_compiling`.
 
 ## Runtime rules
 

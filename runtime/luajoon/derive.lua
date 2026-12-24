@@ -1,7 +1,9 @@
--- What records get from `derives Json` and `derives Row`. The compiler describes
--- each field as `{ name, type, nameOutside }`, the last only if it differs. A type is "string", "number", "boolean",
--- "unknown", or a table with `optional`, `list`, `map` or `record`.
+-- What records get from `derives`. The compiler describes each field as
+-- `{ name, type, nameOutside }`, the last only if it differs. A type is "string",
+-- "number", "boolean", "unknown", or a table with `optional`, `list`, `map` or
+-- `record`.
 
+local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local json = require("luajoon.json")
 
@@ -120,6 +122,97 @@ function derive.define(record, fields)
   end
   function record.toJson(value) return write(one, value) end
   function record.fromRow(row) return checked("luajoon.sqlite/SqliteError", readRow, record, row) end
+end
+
+-- Functions of the program that records derive ----------------------------------
+
+---Check a value that a program made, without copying it.
+local function check(kind, value, path)
+  if kind == "unknown" then return end
+  if type(kind) == "string" then
+    if type(value) ~= kind then mismatch(value, path, "a " .. kind) end
+    return
+  end
+  if kind.optional then
+    if value ~= nil then check(kind.optional, value, path) end
+    return
+  end
+  if type(value) ~= "table" then mismatch(value, path, WANTED[next(kind)]) end
+  if kind.list then
+    for i, item in ipairs(value) do check(kind.list, item, path .. "[" .. i .. "]") end
+  elseif kind.map then
+    for name, item in pairs(value) do check(kind.map, item, join(path, name)) end
+  else
+    for _, field in ipairs(described[kind.record]) do check(field[2], value[field[1]], join(path, field[1])) end
+  end
+end
+
+local function fieldsOf(record, options, noteOption)
+  local out = {}
+  for i, f in ipairs(described[record]) do
+    local own = options[f[1]] or {}
+    local function describeKind(kind)
+      local optional = type(kind) == "table" and kind.optional
+      kind = optional or kind
+      return {
+        name = f[1],
+        outside = f[3] or f[1],
+        optional = optional and true or false,
+        kind = type(kind) == "string" and kind or next(kind),
+        item = type(kind) == "table" and not kind.record and describeKind(kind.list or kind.map) or nil,
+        fields = function() return type(kind) == "table" and kind.record and fieldsOf(kind.record, {}, noteOption) or {} end,
+        option = function(name)
+          noteOption(f[1], name)
+          return own[name]
+        end,
+      }
+    end
+    out[i] = describeKind(f[2])
+  end
+  return out
+end
+
+local function shapeOf(record, tag, options)
+  local kinds = {}
+  for _, field in ipairs(described[record]) do kinds[field[1]] = field[2] end
+  return {
+    name = tag:match("[^/]*$"),
+    fields = fieldsOf(record, options, function(field, name)
+      if derive.onOption then derive.onOption(tag, field, name) end
+    end),
+    get = function(value, name) return value[name] end,
+    make = function(values)
+      local out = {}
+      for _, field in ipairs(described[record]) do
+        local name = field[1]
+        local ok, problem = pcall(check, field[2], values[name], name)
+        if not ok then
+          if type(problem) ~= "table" or not problem.problem then error(problem, 0) end
+          Effect.run(Effect.fail({ _tag = "luajoon.derive/ShapeError", field = name, message = problem.problem }))
+        end
+        out[name] = values[name]
+      end
+      return out
+    end,
+  }
+end
+
+---Add what one of the program's functions gives. The compiler sets `onOption`
+---and `onFailure` when it does this to check a program.
+---@param record table where to put the members
+---@param tag string the record's name, such as `users/Signup`
+---@param name string what the function is called
+---@param options table<string, table>
+---@param give fun(shape: table): table
+function derive.with(record, tag, name, options, give)
+  local exit = Effect.runSyncExit(Effect.gen(function() return give(shapeOf(record, tag, options)) end))
+  if exit._op == "Success" then
+    for key, member in pairs(exit.value) do record[key] = member end
+  elseif derive.onFailure then
+    derive.onFailure(tag, name, exit.cause)
+  else
+    error(Cause.pretty(exit.cause), 0)
+  end
 end
 
 return derive

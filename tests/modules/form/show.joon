@@ -1,0 +1,52 @@
+import { Field, Shape, ShapeError } from "luajoon.derive"
+
+export record Shown<T> {
+  show: fn(T): string,
+  kinds: fn(): string,
+  check: fn({[string]: unknown}): string requires Fiber,
+}
+
+fn kinds(fields: Field[], prefix: string): string
+  local out: string[] = {}
+  for _, f in ipairs(fields) do
+    table.insert(out, prefix .. f.name .. ":" .. f.kind)
+    local item = f.item
+    if item then
+      table.insert(out, f.name .. ".item:" .. item.kind .. "(" .. #item.fields() .. ")")
+    end
+  end
+  return table.concat(out, " ")
+end
+
+export fn Show<T>(shape: Shape<T>): Shown<T>
+  return Shown {
+    show = fn(value)
+      local out: string[] = {}
+      for _, f in ipairs(shape.fields) do
+        local v = shape.get(value, f.name)
+        if v ~= nil then
+          table.insert(out, f.name .. "=" .. (if_table(v) or tostring(v)))
+        end
+      end
+      return shape.name .. "(" .. table.concat(out, ", ") .. ")"
+    end,
+    kinds = fn() => kinds(shape.fields, ""),
+    check = fn(values) => problem(shape, values),
+  }
+end
+
+fn if_table(v: unknown): string?
+  if type(v) == "table" then
+    return "table"
+  end
+  return nil
+end
+
+fn problem<T>(shape: Shape<T>, values: {[string]: unknown}): string requires Fiber
+  return ok(shape, values) catch ShapeError e => e.field .. ": " .. e.message
+end
+
+fn ok<T>(shape: Shape<T>, values: {[string]: unknown}): string fails ShapeError
+  shape.make(values)
+  return "ok"
+end

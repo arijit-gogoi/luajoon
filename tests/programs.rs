@@ -371,3 +371,106 @@ end
         assert_eq!(child.wait().expect("exit").code(), Some(130), "{lua}");
     }
 }
+
+/// What goes wrong in code that the compiler runs is an error in the program.
+#[test]
+fn reports_problems_while_compiling() {
+    let run = |files: &[(&str, &str)]| {
+        let files: Vec<(String, String)> = files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect();
+        let read = move |p: &Path| files.iter().find(|(n, _)| p.to_str() == Some(n)).map(|(_, t)| t.clone());
+        compile(Path::new("main.joon"), &read).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    let constant = |value: &str| {
+        let main = format!(
+            "import {{ readFile, writeFile }} from \"luajoon.fs\"\nimport {{ decode }} from \"luajoon.json\"\n\
+             import {{ sleep }} from \"luajoon.std\"\nerror Odd {{ n: number }}\n\
+             fn spin(): number\n  local n = 0\n  while true do\n    n = n + 1\n  end\n  return 1\nend\n\
+             fn odd(n: number): number fails Odd\n  if n > 2 then\n    fail Odd {{ n = n }}\n  end\n  return n\nend\n\
+             record Loop {{ next: Loop?, run: (fn())? }}\n\
+             fn loop(): Loop\n  local l = Loop {{}}\n  l.next = l\n  return l\nend\n\
+             fn slept(): number requires Fiber\n  sleep(5)\n  return 1\nend\n\
+             fn wrote(): number fails FsError\n  writeFile(\"x\", \"y\")\n  return 1\nend\n\
+             const x = {value}\n"
+        );
+        run(&[("main.joon", &main.replace("readFile, writeFile", "FsError, readFile, writeFile")), ("data.txt", "{")])
+    };
+    for (value, expected) in [
+        ("odd(3)", "main.joon:32:7: error: `x` can't be worked out: it fails with `Odd { n = 3 }`"),
+        ("decode(readFile(\"data.txt\"))", "it fails with `JsonError`: "),
+        ("readFile(\"none.txt\")", "it fails with `FsError`: `none.txt`: there is no such text file"),
+        ("readFile(\"../main.joon\")", "only files in the program's directory can be read"),
+        ("readFile(\"/etc/passwd\")", "only files in the program's directory can be read"),
+        ("wrote()", "files can't be written while compiling"),
+        ("os.getenv(\"HOME\")", "`os.getenv` can't be used while compiling"),
+        ("slept()", "waiting for something"),
+        ("spin()", "it takes too long"),
+        ("string.rep(\"x\", 1e10)", "resulting string too large"),
+        ("loop()", "`next` contains itself, and only a tree of data can be kept"),
+        ("Loop { next = Loop { run = fn() end } }", "`next.run` is a function, and only data can be kept"),
+        ("assert(nil as string?, \"boom\")", "boom"),
+    ] {
+        let got = constant(value);
+        assert!(got.contains(expected), "{value}\n{got}");
+    }
+    assert_eq!(constant("odd(1)"), "");
+
+    // Code in plain Lua can try more.
+    let lua = |body: &str| {
+        run(&[
+            ("main.joon", "import { f } from \"lib\"\nconst x = f()\n"),
+            ("lib.d.joon", "extern module \"lib\"\n  f: fn(): unknown\nend\n"),
+            ("lib.lua", &format!("return {{ f = function() {body} end }}")),
+        ])
+    };
+    assert_eq!(lua("return 1"), "");
+    for name in ["load", "loadfile", "dofile", "loadstring", "collectgarbage", "string.dump", "package", "utf8"] {
+        assert_eq!(lua(&format!("assert({name} == nil)")), "", "{name}");
+    }
+    let cases = [
+        ("return io.open('/etc/passwd')", "`io.open` can't be used while compiling"),
+        ("return os.execute('true')", "`os.execute` can't be used while compiling"),
+        ("return require('../../secret')", "can't be used while compiling"),
+        ("return require('ffi')", "module `ffi` can't be used while compiling"),
+        ("return debug.getregistry()", "nil value"),
+        ("return setmetatable({}, { __gc = function() while true do end end })", "`__gc` can't be used"),
+        ("while true do pcall(function() while true do end end) end", "it takes too long"),
+        ("while true do xpcall(function() while true do end end, function() end) end", "it takes too long"),
+        (
+            "while true do local c = coroutine.create(function() while true do end end) coroutine.resume(c) end",
+            "it takes too long",
+        ),
+        ("while true do pcall(coroutine.wrap(function() while true do end end)) end", "it takes too long"),
+        ("local t = {} while true do t[#t + 1] = ('x'):rep(1e6) .. #t end", "not enough memory"),
+        ("local function f() local ok, e = pcall(f) return ok and e or error(e, 0) end return f()", "stack overflow"),
+        ("return setmetatable({}, {})", "has a metatable"),
+        ("return { [{}] = 1 }", "has a table as a key"),
+        ("local t = {} for i = 1, 70000 do t[i] = {} end return t", "LuaJIT allows about 60000"),
+        ("local t = {} for i = 1, 200 do t = { t } end return t", "levels deep"),
+    ];
+    // Some take a second or two.
+    std::thread::scope(|s| {
+        for part in cases.chunks(cases.len().div_ceil(4)) {
+            s.spawn(move || {
+                for (body, expected) in part {
+                    let got = lua(body);
+                    assert!(got.contains(expected), "{body}\n{got}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn reports_what_a_derive_rejects() {
+    let dir = root().join("tests/modules/form");
+    let run = |main: &'static str| {
+        let dir = dir.clone();
+        let read =
+            move |p: &Path| if p.ends_with("main.joon") { Some(main.to_string()) } else { fs::read_to_string(p).ok() };
+        compile(&dir.join("main.joon"), &read).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    let got = run("import { Form } from \"form\"\nrecord A derives Form {\n  x: number,\n  y: string[],\n}\n");
+    assert!(got.contains("main.joon:4:3: error: a form can't hold a list"), "{got}");
+    let got = run("import { Form } from \"form\"\nrecord A derives Form {\n  x: number with { mxa = 5 },\n}\n");
+    assert!(got.contains("main.joon:3:20: error: nothing that `A` derives looks at the option `mxa`"), "{got}");
+}

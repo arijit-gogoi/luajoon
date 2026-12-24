@@ -1,0 +1,50 @@
+-- `const`: values that are worked out while compiling.
+
+import { readFile } from "luajoon.fs"
+import { Html, render } from "luajoon.html"
+import { split, Word } from "words"
+
+record Config derives Json { name: string, limit: number, tags: string[] }
+
+const config = Config.fromJson(readFile("config.json"))
+
+fn squares(n: number): number[]
+  local out: number[] = {}
+  for i = 1, n do
+    out[i] = i * i
+  end
+  return out
+end
+
+const table10 = squares(10)
+const total: number = sum(table10)
+
+fn sum(xs: number[]): number
+  local t = 0
+  for _, x in ipairs(xs) do
+    t = t + x
+  end
+  return t
+end
+
+export const words = split("some words here")
+const byName: {[string]: number} = { ["a b"] = 1, ["end"] = 2, plain = 3, ["quote\""] = 4 }
+const odd: number[] = { 1 / 4, 1e300, -0.5, 3 / 1, math.huge }
+const nothing: string? = nil
+const page: Html = <p class="x">{config.name} & more</p>
+const bytes = string.char(0, 1, 200, 10) .. "é"
+
+fn main()
+  print(config.name, config.limit, config.tags[2])  --> bookmarks	25	joon
+  print(#table10, table10[10], total)               --> 10	100	385
+  for _, w in ipairs(words) do
+    print(w.text, w.size)
+  end
+  --> some	4
+  --> words	5
+  --> here	4
+  print(byName["a b"], byName["end"], byName.plain, byName["quote\""]) --> 1	2	3	4
+  print(odd[1], odd[2], odd[3], odd[4] == 3, odd[5] == math.huge)      --> 0.25	1e+300	-0.5	true	true
+  print(nothing, render(page))                      --> nil	<p class="x">bookmarks &amp; more</p>
+  print(#bytes, bytes:byte(3))                      --> 6	200
+end

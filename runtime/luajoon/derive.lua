@@ -5,25 +5,42 @@
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
 -- the records that have such a text in that field.
+--
+-- "date" and "time" are what time.lua makes, from text. "seconds" and "milliseconds" are
+-- times that are numbers outside. `{ text = Money, name = "Money" }` is a record that has
+-- its own `fromText` and `toText`.
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local json = require("luajoon.json")
 local rules = require("luajoon.rules")
 local secret = require("luajoon.secret")
+local time = require("luajoon.time")
 
 local derive = {}
 
 ---Fields by record. Records can contain each other.
 local described = setmetatable({}, { __mode = "k" })
 
+---What times are called in a `Field`, whatever they are outside.
+local UNITS = { seconds = "time", milliseconds = "time" }
+
+local WANTED_TEXT = {
+  number = "a number",
+  boolean = "true or false",
+  date = 'a date such as "2026-12-24"',
+  time = 'a time with its zone, such as "2026-12-24T21:31:52Z"',
+  seconds = "a time in seconds since 1970",
+  milliseconds = "a time in milliseconds since 1970",
+}
+
 local WANTED = { list = "a list", map = "an object", record = "an object", union = "an object" }
 
 ---What a type that isn't optional is called in a `Field`.
 local function nameOf(kind)
-  if type(kind) == "string" then return kind end
+  if type(kind) == "string" then return UNITS[kind] or kind end
   -- `keys` and `tag` only add to one of these.
-  for _, name in ipairs({ "list", "map", "record", "choice", "union" }) do
+  for _, name in ipairs({ "text", "list", "map", "record", "choice", "union" }) do
     if kind[name] then return name end
   end
 end
@@ -135,9 +152,25 @@ local function pick(found, kind, value, path, inJson)
   mismatch(found, text, join(path, where), nil, texts)
 end
 
+---A date or time from its form outside, or from one that has been read already.
+local function readTime(kind, value, loose)
+  if time.kind(value) == nameOf(kind) then return value end
+  if UNITS[kind] then return type(value) == "number" and time.fromNumber(value, kind) or nil end
+  if type(value) ~= "string" then return nil end
+  if kind == "date" then return time.parseDate(value) end
+  return time.parseTime(value, loose)
+end
+
+local check
+
 ---Check a decoded value, and copy the parts that the type has.
 local function read(found, kind, value, path)
   if kind == "unknown" then return value end
+  if kind == "date" or kind == "time" or UNITS[kind] then
+    local out = readTime(kind, value)
+    if not out then mismatch(found, value, path, WANTED_TEXT[kind], {}) end
+    return out
+  end
   if type(kind) == "string" then
     if type(value) ~= kind then return mismatch(found, value, path, "a " .. kind) end
     return value
@@ -145,6 +178,14 @@ local function read(found, kind, value, path)
   if kind.optional then
     if value == nil or value == json.NULL then return nil end
     return read(found, kind.optional, value, path)
+  end
+  if kind.text then
+    if type(value) ~= "string" then return mismatch(found, value, path, "text") end
+    local out = kind.text.fromText(value)
+    -- The text itself isn't shown, because it may be a password.
+    if out == nil then return add(found, path, "must be a valid " .. kind.name) end
+    check(found, kind, out, path)
+    return out
   end
   if kind.choice then
     if not contains(kind.choice, value) then return mismatch(found, value, path, nil, kind.choice) end
@@ -190,8 +231,10 @@ end
 
 ---Unlike `json.encode`, this knows an empty map from an empty list.
 local function write(kind, value)
+  if UNITS[kind] then return json.encode(time.toNumber(value, kind)) end
   if type(kind) == "string" then return json.encode(value) end
   if kind.optional then return value == nil and "null" or write(kind.optional, value) end
+  if kind.text then return json.encode(kind.text.toText(value)) end
   if kind.choice then return json.encode(value) end
   local out = {}
   if kind.list then
@@ -226,6 +269,7 @@ local function readRow(record, row)
     local optional = type(kind) == "table" and kind.optional
     if optional then kind = optional end
     if kind == "boolean" and type(value) == "number" then value = value ~= 0 end
+    if kind == "time" then value = readTime(kind, value, true) or value end
     if value == nil and not optional and kind ~= "unknown" then
       add(found, name, "is null, or not in the row")
     end
@@ -239,17 +283,22 @@ local function readRow(record, row)
 end
 
 ---Check a value that a program made, without copying it.
-local function check(found, kind, value, path)
+function check(found, kind, value, path)
   if kind == "unknown" then return end
   if kind == "secret" then
     -- Say nothing about what it is, in case it is the text of one.
     if not secret.is(value) then add(found, path, "must be a secret") end
     return
   end
+  if kind == "date" or kind == "time" or UNITS[kind] then
+    if time.kind(value) ~= nameOf(kind) then mismatch(found, value, path, "a " .. nameOf(kind)) end
+    return
+  end
   if type(kind) == "string" then
     if type(value) ~= kind then mismatch(found, value, path, "a " .. kind) end
     return
   end
+  if kind.text then kind = { record = kind.text } end
   if kind.optional then
     if value ~= nil then check(found, kind.optional, value, path) end
     return
@@ -318,11 +367,59 @@ function derive.check(record, name, checkName, body)
   end
 end
 
+---Turn columns of rows into what the program has for them. `columns` has the names of the
+---booleans, which SQLite keeps as 1 and 0, and the types of others by their names.
+---@param rows table[]
+---@param columns table
+function derive.columns(rows, columns)
+  local found = {}
+  for name, kind in pairs(columns) do
+    if type(name) == "number" then name, kind = kind, "boolean" end
+    for _, row in ipairs(rows) do
+      local value = row[name]
+      if value ~= nil then
+        if kind == "boolean" then
+          row[name] = value ~= 0
+        else
+          if kind == "time" then value = readTime(kind, value, true) or value end
+          row[name] = read(found, kind, value, name)
+        end
+      end
+    end
+  end
+  return finish(found, "luajoon.sqlite/SqliteError", rows)
+end
+
 ---@param union table where to put the members
 ---@param kind table with `union` and `tag`
 function derive.union(union, kind) addJson(union, kind) end
 
 -- Functions of the program that records derive ----------------------------------
+
+---A value from what a person or the environment gives, or nil if it doesn't fit.
+local function fromText(kind, text)
+  if kind == "string" then return text end
+  if kind == "number" or UNITS[kind] then
+    local n = (text:find("^%-?%d+$") or text:find("^%-?%d+%.%d+$")) and tonumber(text) or nil
+    return n and UNITS[kind] and time.fromNumber(n, kind) or not UNITS[kind] and n or nil
+  end
+  if kind == "boolean" then
+    if text == "true" or text == "1" then return true end
+    if text == "false" or text == "0" then return false end
+    return nil
+  end
+  if kind == "date" or kind == "time" then return readTime(kind, text) end
+  if type(kind) ~= "table" then return nil end
+  if kind.choice then return contains(kind.choice, text) and text or nil end
+  if kind.text then return kind.text.fromText(text) end
+end
+
+local function wantedOf(kind)
+  if type(kind) == "string" then return WANTED_TEXT[kind] or "a " .. kind end
+  if kind.choice then return oneOf(kind.choice) end
+  if kind.text then return "a valid " .. kind.name end
+  return WANTED[nameOf(kind)]
+end
 
 local function fieldsOf(record, options, noteOption)
   local out = {}
@@ -337,6 +434,8 @@ local function fieldsOf(record, options, noteOption)
         optional = optional and true or false,
         kind = nameOf(kind),
         item = type(kind) == "table" and (kind.list or kind.map) and describeKind(kind.list or kind.map) or nil,
+        wanted = wantedOf(kind),
+        fromText = function(text) return fromText(kind, text) end,
         choices = type(kind) == "table" and kind.choice or {},
         tag = type(kind) == "table" and kind.tag or nil,
         cases = function()

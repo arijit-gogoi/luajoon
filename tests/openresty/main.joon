@@ -3,6 +3,7 @@
 import { live, script } from "luajoon.datastar"
 import { blocking, html, json, Request, Response, serve, stream, text } from "luajoon.openresty"
 import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
+import { fromSeconds, now, parseTime, zone } from "luajoon.time"
 import { nginxSleep } from "native"
 
 record Echo {
@@ -19,6 +20,12 @@ fn handle(req: Request): Response requires Fiber
   if req.path == "/page" then return html(200, <p>Hi {req.query.name or "you"}</p>) end
   if req.path:match("^/tags") then
     return route req { GET "/tags/:name" => text(200, "tag " .. name), GET "/tags/:id(number)" => json(200, id) }
+  end
+  -- The clock is nginx's, and time zones come from files.
+  if req.path == "/clock" then
+    local sent = parseTime("2026-12-24T21:31:52Z") or now()
+    local right = math.abs(now():secondsUntil(fromSeconds(os.time()))) < 2
+    return text(200, sent:format("%F %H:%M", zone("Asia/Kolkata")) .. " " .. tostring(right))
   end
   if req.path == "/empty" then return Response { status = 204, headers = { ["X-Kind"] = "none" }, body = "" } end
   -- Three waits of 100 ms at the same time, on nginx's threads and on timers.

@@ -1,0 +1,95 @@
+-- Dates, and types of the program, as they come from JSON, rows, settings and forms.
+
+import { Config, ConfigError } from "luajoon.config"
+import { JsonError } from "luajoon.json"
+import { SqliteError } from "luajoon.sqlite"
+import { date, Date, parseTime, Time } from "luajoon.time"
+import { Form, FormError } from "luajoon.web"
+
+record Money derives Text { cents: number with { min = 0 }, currency: string }
+
+fn Money.fromText(text: string): Money?
+  local whole, cents, currency = text:match("^(%-?%d+)%.(%d%d) (%u%u%u)$")
+  if not whole or not cents or not currency then return nil end
+  return Money { cents = (tonumber(whole) or 0) * 100 + (tonumber(cents) or 0), currency = currency }
+end
+
+fn Money:toText(): string
+  return string.format("%d.%02d %s", math.floor(self.cents / 100), self.cents % 100, self.currency)
+end
+
+record Invoice derives Json, Row {
+  issued: Date,
+  paidAt as "paid_at": Time?,
+  total: Money,
+  seen: Time? with { format = "seconds" },
+}
+
+record Report derives Json { days: Date[], byName: {[string]: Money}, made: Time with { format = "milliseconds" } }
+
+record Settings derives Config {
+  start: Date with { default = "2026-01-01" },
+  limit: Money with { default = "10.00 EUR" },
+  stop: Time?,
+}
+
+record Order derives Form {
+  name: string with { min = 1 },
+  on: Date,
+  amount: number with { min = 1, whole = true },
+  price: Money?,
+  size: "s" | "m",
+  gift: boolean,
+  note: string?,
+}
+
+fn try(sent: {[string]: string})
+  local o = Order.fromForm(sent) catch FormError e => show(e)
+  if o then print(o.name, o.on, o.amount, o.price and o.price:toText(), o.size, o.gift, o.note) end
+end
+
+fn show(e: FormError): Order?
+  for _, p in ipairs(e.problems) do print(p.path .. ": " .. p.message) end
+  return nil
+end
+
+fn main()
+  local text = '{"issued":"2026-12-24","paid_at":"2026-12-24T22:00:00+01:00","total":"12.50 EUR","seen":1798147912}'
+  local invoice = Invoice.fromJson(text) catch JsonError e => error(e.message)
+  print(invoice.issued:addDays(30), invoice.paidAt, invoice.total.cents, invoice.seen) --> 2027-01-23	2026-12-24T21:00:00.000Z	1250	2026-12-24T21:31:52.000Z
+  print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paid_at":"2026-12-24T21:00:00.000Z","total":"12.50 EUR","seen":1798147912}
+  print(#Invoice.problems(invoice)) --> 0
+
+  Invoice.fromJson('{"issued":"24.12.2026","paid_at":"2026-12-24T22:00:00","total":"12.5","seen":"now"}') catch JsonError e => print(e.message)
+  --> `issued` must be a date such as "2026-12-24", but is "24.12.2026"; `paid_at` must be a time with its zone, such as "2026-12-24T21:31:52Z", but is "2026-12-24T22:00:00"; `total` must be a valid Money; `seen` must be a time in seconds since 1970, but is "now"
+  Invoice.fromJson('{"issued":5,"total":7}') catch JsonError e => print(e.message)
+  --> `issued` must be a date such as "2026-12-24", but is a number; `total` must be text, but is a number
+  Invoice.fromJson('{"issued":"2026-12-24","total":"-3.00 EUR"}') catch JsonError e => print(e.message)
+  --> `total.cents` must be at least 0, but is -300
+
+  local report = '{"days":["2026-01-01","2026-01-02"],"byName":{"Ann":"1.00 EUR"},"made":1798147912345}'
+  local r = Report.fromJson(report) catch JsonError e => error(e.message)
+  print(#r.days, r.days[2]) --> 2	2026-01-02
+  print(Report.toJson(r) == report) --> true
+
+  -- SQLite's own times have no zone, and are in UTC.
+  local row = Invoice.fromRow({ issued = "2026-12-24", paid_at = "2026-12-24 21:31:52", total = "1.00 EUR" }) catch SqliteError e => error(e.message)
+  print(row.issued == date(2026, 12, 24), row.paidAt == parseTime("2026-12-24T21:31:52Z"), row.total.cents) --> true	true	100
+  Invoice.fromRow({ issued = "x", total = "y" }) catch SqliteError e => print(e.message)
+  --> `issued` must be a date such as "2026-12-24", but is "x"; `total` must be a valid Money
+
+  local s = Settings.fromMap({}) catch ConfigError e => error(e.message)
+  print(s.start, s.limit.cents, s.stop) --> 2026-01-01	1000	nil
+  Settings.fromMap({ START = "soon", LIMIT = "1", STOP = "2026-12-24" }) catch ConfigError e => print(e.message)
+  --> `START` must be a date such as "2026-12-24", but is "soon"; `LIMIT` must be a valid Money, but is "1"; `STOP` must be a time with its zone, such as "2026-12-24T21:31:52Z", but is "2026-12-24"
+
+  try({ name = "Ann", on = "2026-12-24", amount = " 3 ", price = "2.00 EUR", size = "m", gift = "on", note = "" }) --> Ann	2026-12-24	3	2.00 EUR	m	true	nil
+  try({ name = "Bob", on = "2026-12-24", amount = "3", price = "", size = "s" }) --> Bob	2026-12-24	3	nil	s	false	nil
+  try({ name = "", on = "", amount = "0", price = "2", size = "xl", gift = "maybe" })
+  --> name: must have at least 1 character, but has none
+  --> on: is missing
+  --> amount: must be at least 1, but is 0
+  --> price: must be a valid Money
+  --> size: must be one of "m", "s"
+  --> gift: must be true or false
+end

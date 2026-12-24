@@ -49,6 +49,10 @@ pub enum Kind {
     Num,
     Str,
     Bool,
+    /// Text such as `2026-12-24`.
+    Date,
+    /// Text such as `2026-12-24T21:31:52.000Z`.
+    Time,
     /// Anything that a column can hold.
     Any,
     /// Only `NULL`.
@@ -61,6 +65,8 @@ impl Kind {
             Kind::Num => "a number",
             Kind::Str => "text",
             Kind::Bool => "a boolean",
+            Kind::Date => "a date",
+            Kind::Time => "a time",
             Kind::Any => "anything",
             Kind::Null => "null",
         }
@@ -71,7 +77,14 @@ impl Kind {
     fn fits(self, other: Kind) -> bool {
         let loose = |k| matches!(k, Kind::Any | Kind::Null);
         let number = |k| matches!(k, Kind::Num | Kind::Bool);
-        self == other || loose(self) || loose(other) || number(self) && number(other)
+        // `date(...)` can be compared with any column that has such texts.
+        let dates = |a, b| (a, b) == (Kind::Date, Kind::Str);
+        self == other
+            || dates(self, other)
+            || dates(other, self)
+            || loose(self)
+            || loose(other)
+            || number(self) && number(other)
     }
 
     fn join(self, other: Kind) -> Kind {

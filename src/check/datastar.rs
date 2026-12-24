@@ -41,6 +41,7 @@ impl Checker<'_> {
             Ty::Nil | Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::EmptyTable | Ty::Bad | Ty::Never => true,
             Ty::Opt(t) | Ty::Read(t) | Ty::Array(t) => self.is_data(&self.apply(t), depth),
             Ty::Map(k, v) => matches!(**k, Ty::Str | Ty::Texts(_)) && self.is_data(&self.apply(v), depth),
+            Ty::Rec(..) if self.time_kind(t).is_some() => true,
             Ty::Rec(..) | Ty::Union(_) => t.members().iter().all(|(id, _)| {
                 // One inside itself has been looked at already.
                 !self.is_html(*id)
@@ -72,7 +73,7 @@ impl Checker<'_> {
             return out.push(at.clone());
         };
         let fields = self.fields_of(t);
-        if fields.is_empty() || at.len() > 8 {
+        if fields.is_empty() || self.time_kind(t).is_some() || at.len() > 8 {
             return out.push(at.clone());
         }
         let decl = &self.world.records[*id as usize];

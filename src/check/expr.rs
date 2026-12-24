@@ -231,7 +231,30 @@ impl Checker<'_> {
                 d.note(format!("a `match` on the text can turn it into a `{}`", self.world.show(&want.non_nil())))
             }
             (Ty::Unknown, _) => d.note(format!("if you are sure, write `as {w}`")),
-            _ => d,
+            _ => match self.hint_text(&got.non_nil(), &want.non_nil()) {
+                Some(help) => d.note(help),
+                None => d,
+            },
+        }
+    }
+
+    /// How to turn a date or a record that derives `Text` into text, or the other way.
+    fn hint_text(&self, got: &Ty, want: &Ty) -> Option<String> {
+        let own = |t: &Ty| match t {
+            Ty::Rec(id, _) => Some(&self.world.records[*id as usize]).filter(|d| d.derives("Text")),
+            _ => None,
+        };
+        match (got, want) {
+            (Ty::Str, t) if self.time_kind(t) == Some("date") => {
+                Some("`date(2026, 12, 24)` makes one, and `parseDate` reads it from a text that may be wrong".into())
+            }
+            (Ty::Str, t) if self.time_kind(t) == Some("time") => {
+                Some("`parseTime` in `luajoon.time` reads one from a text that may be wrong".into())
+            }
+            (Ty::Str, t) => own(t).map(|d| format!("`{}.fromText` reads one", d.name)),
+            (t, Ty::Str) if self.time_kind(t).is_some() => Some("write `:text()` after it".into()),
+            (t, Ty::Str) => own(t).map(|_| "write `:toText()` after it".into()),
+            _ => None,
         }
     }
 
@@ -882,7 +905,13 @@ impl Checker<'_> {
             d = d.note("`..` joins strings, and `tonumber(...)` reads a number");
         } else if let (Ty::Rec(id, _), true) = (got.non_nil(), allowed.contains(&Ty::Num)) {
             let decl = &self.world.records[id as usize];
-            if !decl.interface && !decl.native {
+            if self.time_kind(&got.non_nil()).is_some() {
+                d = d.note(if msg.starts_with("`..`") || msg.starts_with("a text") {
+                    "write `:text()` after it, or `:format(...)`; `luajoon doc luajoon.time` has the patterns"
+                } else {
+                    "dates have `addDays` and `daysUntil`, and times `addSeconds` and `secondsUntil`"
+                });
+            } else if !decl.interface && !decl.native {
                 d = d.note(format!("a record can define operators, as in `fn {0}:__add(other: {0}): {0}`", decl.name));
             }
         }
@@ -915,6 +944,7 @@ impl Checker<'_> {
                 }
                 Ty::Bool
             }
+            "<" | ">" | "<=" | ">=" if self.time_kind(&x).is_some() && x == y => Ty::Bool,
             "<" | ">" | "<=" | ">=" => {
                 let msg = format!("`{op}` compares two numbers or two strings");
                 if self.need(a, &x, &[Ty::Num, Ty::Str], &msg)

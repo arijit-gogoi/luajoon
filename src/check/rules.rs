@@ -14,12 +14,15 @@ const RULES: [(&str, &str, &str); 6] = [
     ("max", "a number, a string, a list or a map", "max = 80"),
     ("whole", "a number", "whole = true"),
     ("pattern", "a string", "pattern = \"%u%d+\""),
-    ("format", "a string", "format = \"email\""),
+    ("format", "a string or a `Time`", "format = \"email\""),
     ("check", "any type", "check = isCode"),
 ];
 
 /// `rules.lua` knows what each means.
 const FORMATS: [&str; 3] = ["email", "url", "uuid"];
+
+/// Numbers since 1970 that a `Time` can be outside the program.
+const UNITS: [&str; 2] = ["seconds", "milliseconds"];
 
 pub fn is_rule(option: &str) -> bool {
     RULES.iter().any(|(name, ..)| *name == option)
@@ -136,6 +139,20 @@ impl Checker<'_> {
                         let all: Vec<String> = RULES.iter().map(|(n, ..)| n.to_string()).collect();
                         let hint = self.hint_member(&name.s, all.iter()).map(|h| h.replace("it has", "the rules are"));
                         self.error_hint(name.span, format!("there is no rule `{}`", name.s), hint);
+                    }
+                    continue;
+                }
+                let is_time = self.time_kind(&ty) == Some("time");
+                if name.s == "format" && is_time {
+                    let unit = match value {
+                        OptionValue::Literal(s) if s.starts_with(['"', '\'']) => unquote(s).0,
+                        _ => String::new(),
+                    };
+                    if UNITS.contains(&unit.as_str()) {
+                        rules.unit = Some(unit);
+                    } else {
+                        let d = Diag::new(name.span, "`format` of a `Time` can be \"seconds\", \"milliseconds\"");
+                        self.report(d.note("without it, a time is a text such as \"2026-12-24T21:31:52Z\""));
                     }
                     continue;
                 }
@@ -264,8 +281,15 @@ impl Checker<'_> {
 
     /// A constant that reads a record may need the functions that check it.
     pub(super) fn use_checks(&mut self, stats: &[TopStat]) {
-        let is_check =
-            |t: &TopStat| top_names(&t.stat).iter().any(|n| self.notes.checks.iter().any(|(.., f)| *f == n.s));
+        let texts = self.types.iter().filter_map(|(name, t)| match t {
+            super::TypeDef::Record(id) if self.world.records[*id as usize].derives("Text") => Some(name.clone()),
+            _ => None,
+        });
+        let texts: Vec<String> = texts.collect();
+        let converts = |f: &str| texts.iter().any(|t| f == format!("{t}.fromText") || f == format!("{t}:toText"));
+        let is_check = |t: &TopStat| {
+            top_names(&t.stat).iter().any(|n| self.notes.checks.iter().any(|(.., f)| *f == n.s) || converts(&n.s))
+        };
         let checks: Vec<usize> = (0..stats.len()).filter(|i| is_check(&stats[*i])).collect();
         if checks.is_empty() {
             return;

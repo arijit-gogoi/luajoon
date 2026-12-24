@@ -1,0 +1,14 @@
+-- What `Config` and `Form` say about fields that they can't read.
+
+import { Config } from "luajoon.config"
+import { Date } from "luajoon.time"
+import { Form } from "luajoon.web"
+
+record Settings derives Config {
+  start: Date with { default = "today" }, --! the default must be a date such as "2026-12-24"
+}
+record Many derives Form {
+  names: string[], --! a form sends text
+}
+
+fn main() end

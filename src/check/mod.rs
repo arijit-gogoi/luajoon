@@ -96,7 +96,8 @@ pub struct Notes {
     /// Types that are also values: the name, the function of lang.lua that adds
     /// its members, and more arguments for that.
     pub made: Vec<(String, &'static str, String)>,
-    /// For each call that runs checked SQL, which columns are booleans.
+    /// For each call that runs checked SQL, which columns to convert, as Lua for
+    /// `derive.columns`.
     pub queries: HashMap<ExprId, Vec<String>>,
     /// The class each `Card.title` stands for, by the id of `Card`.
     pub classes: HashMap<ExprId, String>,
@@ -577,6 +578,7 @@ impl<'a> Checker<'a> {
             self.check_main(stats);
         }
         self.check_rules(ast);
+        self.check_texts(ast);
         self.plan_consts(ast);
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };

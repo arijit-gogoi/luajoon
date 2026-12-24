@@ -25,6 +25,14 @@ impl Checker<'_> {
         matches!(secret, Some(TypeDef::Record(id)) if *id == record)
     }
 
+    /// "date" or "time" for those of `luajoon.time`.
+    pub(super) fn time_kind(&self, t: &Ty) -> Option<&'static str> {
+        let Ty::Rec(record, _) = t else { return None };
+        let types = &self.modules.get("luajoon.time")?.types;
+        let is = |name: &str| matches!(types.get(name), Some(TypeDef::Record(id)) if id == record);
+        [("Date", "date"), ("Time", "time")].into_iter().find(|(name, _)| is(name)).map(|(_, kind)| kind)
+    }
+
     pub(super) fn html(&mut self, parts: &[Part]) -> Ty {
         for part in parts {
             if let Part::Hole(kind, e) = part {
@@ -51,7 +59,7 @@ impl Checker<'_> {
             Hole::Number => matches!(t, Ty::Num),
             Hole::Json(_) => return self.data_hole(e, &t),
             Hole::Signals(_) => return self.signals_hole(e, &t),
-            _ => matches!(t, Ty::Str | Ty::Texts(_) | Ty::Num),
+            _ => matches!(t, Ty::Str | Ty::Texts(_) | Ty::Num) || self.time_kind(&t) == Some("date"),
         };
         if fits || matches!(t, Ty::Bad | Ty::Never | Ty::Nil) && (whole || t != Ty::Nil) {
             return;
@@ -69,6 +77,9 @@ impl Checker<'_> {
         } else if t == Ty::Bool && !matches!(unwrap_parens(e).kind, ExprKind::Binary("and" | "or", ..)) {
             d = d.note("to show something only then, write `condition and \"text\"`");
         }
+        if self.time_kind(&t.non_nil()) == Some("time") {
+            d = d.note("write `format(\"%e %B %Y, %H:%M\", zone)`, because the hour depends on the zone");
+        }
         self.report(d);
     }
 
@@ -77,7 +88,7 @@ impl Checker<'_> {
             Ty::Str | Ty::Texts(_) | Ty::Num | Ty::EmptyTable => true,
             Ty::Read(t) => self.can_show(t),
             Ty::Array(t) => self.can_show(&self.apply(t)) || **t == Ty::Bad,
-            Ty::Rec(id, _) => self.is_html(*id),
+            Ty::Rec(id, _) => self.is_html(*id) || self.time_kind(t) == Some("date"),
             _ => false,
         }
     }

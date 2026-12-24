@@ -9,7 +9,10 @@ local config = {}
 config.secret = secret.make
 config.reveal = secret.reveal
 
-local WANTED = { number = "a number", boolean = "true or false" }
+---The kinds that one text can hold.
+local KINDS = {
+  string = true, number = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
+}
 
 ---`redisPassword` is REDIS_PASSWORD outside, unless the record names it with `as`.
 local function outside(field)
@@ -17,28 +20,12 @@ local function outside(field)
   return (field.name:gsub("(%l)(%u)", "%1_%2"):gsub("(%d)(%u)", "%1_%2"):upper())
 end
 
-local function contains(list, wanted)
-  for _, one in ipairs(list) do
-    if one == wanted then return true end
-  end
-  return false
-end
-
 ---The value of a field, or nil and what it must be.
 local function parse(field, text)
-  if field.kind == "string" then return text end
   if field.kind == "secret" then return secret.make(text) end
-  if field.kind == "number" then
-    if text:find("^%-?%d+$") or text:find("^%-?%d+%.%d+$") then return tonumber(text) end
-  elseif field.kind == "boolean" then
-    if text == "true" or text == "1" then return true end
-    if text == "false" or text == "0" then return false end
-  elseif contains(field.choices, text) then
-    return text
-  end
-  local choices = {}
-  for i, choice in ipairs(field.choices) do choices[i] = json.encode(choice) end
-  return nil, WANTED[field.kind] or "one of " .. table.concat(choices, ", ")
+  local value = field.fromText(text)
+  if value == nil then return nil, field.wanted end
+  return value
 end
 
 local function refuse(field, message)
@@ -50,17 +37,21 @@ function config.Config(shape)
   local defaults = {}
   for _, field in ipairs(shape.fields) do
     local kind, default = field.kind, field.option("default")
-    if not (kind == "string" or kind == "number" or kind == "boolean" or kind == "secret" or kind == "choice") then
-      refuse(field, "a setting is text, a number, a boolean, a choice or a `Secret`, not a " .. kind)
+    if not KINDS[kind] then
+      refuse(field, "a setting is text, a number, a boolean, a choice, a date or a `Secret`, not a " .. kind)
     end
     if default ~= nil then
       if kind == "secret" then refuse(field, "a secret in the program's code isn't secret, so it can't have a default") end
       if field.optional then refuse(field, "with a default it is never nil, so leave out the `?`") end
-      local fits = kind == "choice" and contains(field.choices, default) or type(default) == kind
-      if not fits then refuse(field, "the default doesn't fit the type of the field") end
-      local broken = field.problem(default)
-      if broken then refuse(field, "the default " .. broken) end
-      defaults[field.name] = default
+      if kind == "date" or kind == "time" then default = field.fromText(tostring(default)) end
+      if kind == "text" and type(default) == "string" then
+        -- The program's own functions aren't there yet.
+        defaults[field.name] = function() return parse(field, default) end
+      else
+        local broken = default == nil and "must be " .. field.wanted or field.problem(default)
+        if broken then refuse(field, "the default " .. broken) end
+        defaults[field.name] = function() return default end
+      end
     end
   end
 
@@ -71,8 +62,12 @@ function config.Config(shape)
       local name = outside(field)
       local text = get(name)
       if text == nil or text == "" then
-        values[field.name] = defaults[field.name]
-        if defaults[field.name] == nil and not field.optional then
+        local default, wanted
+        if defaults[field.name] then default, wanted = defaults[field.name]() end
+        values[field.name] = default
+        if wanted then
+          problems[#problems + 1] = "the default of `" .. name .. "` must be " .. wanted
+        elseif default == nil and not field.optional then
           problems[#problems + 1] = "`" .. name .. "` is missing" .. (hint and hint(name) or "")
         end
       else

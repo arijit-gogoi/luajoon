@@ -301,7 +301,11 @@ fn reports_schema_problems() {
     for (sql, expected) in [
         ("CREATE TABLE a (x TEXT);\nCREATE TABLE a (y TEXT);", "schema.sql:2:14: error: there is already a table `a`"),
         ("CREATE TABLE a (x TEXT, X TEXT);", "column `X` is declared twice"),
-        ("CREATE TABLE a (x DATETIME);", "use INTEGER, REAL, TEXT, BLOB or BOOLEAN"),
+        ("CREATE TABLE a (x MONEY);", "use INTEGER, REAL, TEXT, BLOB, BOOLEAN, DATE or TIMESTAMP"),
+        (
+            "CREATE TABLE a (x TIMESTAMP DEFAULT CURRENT_TIMESTAMP);",
+            "write a `?`, or `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`",
+        ),
         ("CREATE TABLE a (x TEXT REFERENCES b (id));", "there is no table `b`"),
         ("CREATE TABLE a (x TEXT, CHECK (y > 1));", "there is no column `y` here"),
         ("CREATE TABLE a (x TEXT);\nCREATE INDEX i ON a (y);", "there is no column `y` here"),

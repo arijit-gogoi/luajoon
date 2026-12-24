@@ -1,0 +1,20 @@
+-- A type of another module that converts from text, and constants that hold dates.
+
+import { Money } from "money"
+import { JsonError } from "luajoon.json"
+import { date, Date, Time } from "luajoon.time"
+
+record Price derives Json { amount: Money, since: Date, size: Size?, at: Time? }
+record Size derives Text { n: number }
+
+const FIRST = Price.fromJson('{"amount":"1.50","since":"2026-01-01","size":"xx","at":"2026-01-01T00:00:00Z"}') catch JsonError e => error(e.message)
+const DAYS: Date[] = { date(2026, 1, 1), date(2026, 5, 1) }
+
+fn Size.fromText(text: string): Size? return Size { n = #text } end
+fn Size:toText(): string return string.rep("x", self.n) end
+
+fn main()
+  print(FIRST.amount.cents, FIRST.since == DAYS[1], FIRST.size and FIRST.size.n) --> 150	true	2
+  print(Price.toJson(FIRST)) --> {"amount":"1.50","since":"2026-01-01","size":"xx","at":"2026-01-01T00:00:00.000Z"}
+  print(DAYS[2]) --> 2026-05-01
+end

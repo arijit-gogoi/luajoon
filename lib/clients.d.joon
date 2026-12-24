@@ -1,5 +1,7 @@
 -- Clients for other servers, databases and nginx's shared memory, which come with the LuaJoon runtime.
 
+import { DeriveError, Shape } from "luajoon.derive"
+import { Problem } from "luajoon.json"
 import { Request, Response } from "luajoon.openresty"
 import { Scope } from "luajoon.std"
 
@@ -118,6 +120,13 @@ end
 extern module "luajoon.web"
   -- The fields that a page's form sent. For one sent more than once, the first.
   form: fn(request: Request): {[string]: string}
+  -- `problems` has the name of each wrong field and what is wrong with it, to show there.
+  error FormError { message: string, problems: Problem[] }
+  record Forms<T> { fromForm: fn(sent: {[string]: string}): T fails FormError }
+  -- For `record Signup derives Form { name: string, born: Date }`, used as
+  -- `Signup.fromForm(form(req))`. An empty field is nil, or missing if it has to be there,
+  -- except that a `string` can be empty. A checkbox is a boolean.
+  Form: fn<T>(shape: Shape<T>): Forms<T> fails DeriveError
   cookie: fn(request: Request, name: string): string?
   record CookieOptions {
     -- How long the browser keeps it. Otherwise until the browser is closed.

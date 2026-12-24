@@ -141,6 +141,9 @@ function rt.styles(_, ...) require("luajoon.styles").add(...) end
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 
+---A date or time that was worked out while compiling.
+function rt.moment(text) return require("luajoon.time").moment(text) end
+
 local function newScheduler()
   if pcall(require, "luv") then return require("luajoon.scheduler.luv").default() end
   return require("luajoon.scheduler.blocking").new()

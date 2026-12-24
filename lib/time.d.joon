@@ -1,0 +1,76 @@
+-- Dates, times and time zones, which come with the LuaJoon runtime.
+
+-- A `Date` is a day in the calendar, such as when an invoice is due. A `Time` is an exact
+-- moment, the same everywhere, such as when it was paid. A zone says which day and hour it
+-- is somewhere at that moment. All three never change; methods give a new one.
+--
+-- `==`, `<` and the like compare two dates or two times, and both can be the key of a map.
+-- As a field of a record they are read from text and written as text: "2026-12-24" and
+-- "2026-12-24T21:31:52.000Z". `created: Time with { format = "seconds" }`, or
+-- "milliseconds", is for numbers since 1970 instead.
+--
+-- `format` takes a pattern, such as "%e %B %Y" for `24 December 2026`:
+--   %Y 2026   %y 26   %m 12   %B December   %b Dec   %d 04   %e 4   %F 2026-12-04
+--   %A Thursday   %a Thu   %% a percent sign, and for times:
+--   %H 21   %I 09   %l 9   %p PM   %M 31   %S 52   %T 21:31:52   %z +05:30
+-- Stability: unstable
+extern module "luajoon.time"
+  record Date {
+    read year: number,
+    read month: number,
+    read day: number,
+    -- 1 is Monday, and 7 Sunday.
+    read weekday: number,
+    fn addDays(n: number): Date,
+    -- A month after 31 January is the last day of February.
+    fn addMonths(n: number): Date,
+    fn startOfMonth(): Date,
+    fn endOfMonth(): Date,
+    -- Negative if `other` is before.
+    fn daysUntil(other: Date): number,
+    -- The moment when clocks there show this time on this day, or midnight. Where clocks go
+    -- forward and skip it, as much later. Where they show it twice, the first.
+    fn at(zone: Zone, hour: number?, minute: number?, second: number?): Time,
+    fn format(pattern: string): string,
+    -- As in `2026-12-24`.
+    fn text(): string,
+  }
+  record Time {
+    -- For days, go through `toDate` and `at`, since some have 23 or 25 hours.
+    fn addSeconds(n: number): Time,
+    fn secondsUntil(other: Time): number,
+    -- The day it is there at this moment.
+    fn toDate(zone: Zone): Date,
+    fn inZone(zone: Zone): Clock,
+    fn format(pattern: string, zone: Zone): string,
+    -- As in `2026-12-24T21:31:52.000Z`, always as long and in UTC.
+    fn text(): string,
+    -- Since 1970.
+    fn seconds(): number,
+  }
+  record Zone {
+    read name: string,
+    -- What clocks there add to UTC at that moment, in seconds.
+    fn offset(time: Time): number,
+  }
+  -- What the calendar and the clock on the wall show.
+  record Clock { date: Date, hour: number, minute: number, second: number, offset: number }
+
+  -- A day that doesn't exist is a defect; `parseDate` is for what a user writes.
+  date: fn(year: number, month: number, day: number): Date
+  -- Takes only the form `2026-12-24`.
+  parseDate: fn(text: string): Date?
+  -- Takes `2026-12-24T21:31:52Z`, also with a fraction, or with `+05:30` instead of `Z`.
+  parseTime: fn(text: string): Time?
+  -- Takes `2026-12-24T21:31`, which `<input type="datetime-local">` sends.
+  parseLocal: fn(text: string, zone: Zone): Time?
+  now: fn(): Time
+  today: fn(zone: Zone): Date
+  fromSeconds: fn(seconds: number): Time
+  -- A place such as "Asia/Kolkata", or an offset such as "+05:30". Places come from the
+  -- computer's list, on Linux the package `tzdata`. One it doesn't have is a defect.
+  zone: fn(name: string): Zone
+  -- The same for a name that a user gives.
+  findZone: fn(name: string): Zone?
+  utc: Zone
+end

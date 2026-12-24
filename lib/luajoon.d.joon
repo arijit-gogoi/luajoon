@@ -153,8 +153,10 @@ extern module "luajoon.derive"
     -- What JSON or a table calls it. The same, unless written with `as`.
     outside: string,
     -- A "choice" allows some texts, and a "union" some records. A "secret" is a
-    -- `Secret` from `luajoon.config`.
-    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union" | "secret",
+    -- `Secret` from `luajoon.config`, "date" and "time" are from `luajoon.time`, and a
+    -- "text" is a record that derives `Text`.
+    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union" | "secret"
+      | "date" | "time" | "text",
     optional: boolean,
     -- What a list or map holds.
     item: Field?,
@@ -172,6 +174,11 @@ extern module "luajoon.derive"
     -- What is wrong with a value for this field, such as "must be at least 1, but is 0",
     -- or nil. This checks the type and the rules, such as `with { min = 1 }`.
     problem: fn(value: unknown): string?,
+    -- The value that a text such as "12", "true" or "2026-12-24" stands for, or nil if it
+    -- doesn't fit. Always nil for a list, map, record, union or secret.
+    fromText: fn(text: string): unknown,
+    -- What a value has to be, to go after "must be ", such as "a number".
+    wanted: string,
   }
   record Shape<T> {
     name: string,

@@ -125,7 +125,10 @@ local function plain(value)
     return value
   end
   local text
-  if kind == "table" and not secret.is(value) then
+  local meta = kind == "table" and getmetatable(value)
+  if meta and meta.__text then
+    text = meta.__text(value)
+  elseif kind == "table" and not secret.is(value) then
     local ok, encoded = pcall(json.encode, value)
     text = ok and encoded or tostring(value)
   else

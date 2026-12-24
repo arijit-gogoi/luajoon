@@ -1,0 +1,12 @@
+-- An amount that is text outside, such as "12.50".
+export record Money derives Text { cents: number }
+
+fn Money.fromText(text: string): Money?
+  local n = tonumber(text)
+  if n then return Money { cents = round(n * 100) } end
+  return nil
+end
+
+fn round(n: number): number return math.floor(n + 0.5) end
+
+fn Money:toText(): string return string.format("%.2f", self.cents / 100) end

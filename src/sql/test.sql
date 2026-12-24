@@ -27,3 +27,7 @@ UPDATE "Order" SET qty = 4 WHERE "group" = 'b';
 CREATE TABLE links (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'it''s done')), kind TEXT CHECK (kind IN ('page', 'video') AND length(kind) > 1), level INTEGER CHECK (level IN (1, 2)), loose TEXT COLLATE NOCASE CHECK (loose IN ('a')), looser TEXT CHECK (looser COLLATE NOCASE IN ('a')), other TEXT CHECK (other NOT IN ('a')), either TEXT, some TEXT CHECK (some IS NULL OR some IN ('x')), made TEXT GENERATED ALWAYS AS (status IN ('a', 'b')), CHECK (either IN ('l', 'r')));
 ALTER TABLE links ADD COLUMN later TEXT CHECK (later IN ('q'));
 INSERT INTO links (kind) VALUES ('page');
+
+-- Dates and times, which are text.
+CREATE TABLE bills (id INTEGER PRIMARY KEY, due DATE NOT NULL DEFAULT CURRENT_DATE, paid TIMESTAMP, made DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+INSERT INTO bills (due, paid) VALUES ('2026-12-24', '2026-12-24T21:31:52.000Z');

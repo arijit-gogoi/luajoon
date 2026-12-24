@@ -39,6 +39,7 @@ local function encodeTable(t, depth)
   if depth > MAX_DEPTH then error("this is nested too deeply for JSON, or contains itself", 0) end
   local out = {}
   local meta = getmetatable(t)
+  if meta and meta.__text then return quote(meta.__text(t)) end
   if meta and json.lists[meta] then
     t = json.lists[meta](t)
   elseif meta and json.objects[meta] then

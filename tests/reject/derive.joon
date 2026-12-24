@@ -12,7 +12,7 @@ record Bad derives Json, Xml { --! `Xml` can't be derived
   lost: Lost?, --! JSON has nothing like `Lost`
   byId: {[number]: string}, --! in JSON, names are text
 }
-record Row1 derives Row, Row { tags: string[] } --! `Row` is derived twice --! a column holds text, a number or a boolean, not `string[]`
+record Row1 derives Row, Row { tags: string[] } --! `Row` is derived twice --! a column holds text, a number, a boolean or a date, not `string[]`
 record Good derives Json { id: number }
 
 fn use(): string

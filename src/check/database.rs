@@ -16,8 +16,14 @@ use crate::types::*;
 /// Members that take SQL. They are part of the language, not functions.
 const CHECKED: [&str; 3] = ["query", "first", "execute"];
 
-fn lua_type(v: Value, schema: &Schema) -> Ty {
+fn lua_type(world: &Checker, v: Value, schema: &Schema) -> Ty {
+    let of_time = |name: &str| match world.modules.get("luajoon.time").and_then(|m| m.types.get(name)) {
+        Some(TypeDef::Record(id)) => Ty::Rec(*id, Vec::new()),
+        _ => Ty::Bad,
+    };
     let t = match v.kind {
+        Kind::Date => of_time("Date"),
+        Kind::Time => of_time("Time"),
         Kind::Str if v.texts.is_some() => {
             let texts = v.texts.and_then(|i| schema.choices.get(i as usize));
             Ty::Texts(texts.into_iter().flatten().cloned().collect())
@@ -101,7 +107,7 @@ impl Checker<'_> {
         let params = checked.as_ref().map(|c| c.params.clone()).unwrap_or_default();
         for (i, arg) in args.iter().enumerate().skip(1) {
             match params.get(i - 1) {
-                Some(p) => self.expect(arg, &lua_type(*p, &schema)),
+                Some(p) => self.expect(arg, &lua_type(self, *p, &schema)),
                 None => drop(self.check(arg, None)),
             }
         }
@@ -116,9 +122,17 @@ impl Checker<'_> {
             self.error(args[0].span, msg);
         }
         let rows = checked.rows.unwrap_or_default();
-        let booleans = rows.iter().filter(|(_, v)| v.kind == Kind::Bool).map(|(n, _)| n.clone()).collect();
-        self.notes.queries.insert(e.id, booleans);
+        let mut columns: Vec<String> = rows
+            .iter()
+            .filter_map(|(n, v)| match v.kind {
+                Kind::Bool => Some(format!("\"{n}\"")),
+                Kind::Date => Some(format!("[\"{n}\"] = \"date\"")),
+                Kind::Time => Some(format!("[\"{n}\"] = \"time\"")),
+                _ => None,
+            })
+            .collect();
         if member.s == "execute" {
+            self.notes.queries.insert(e.id, columns);
             return Some(vec![Ty::Num]);
         }
         let first = member.s == "first";
@@ -129,9 +143,13 @@ impl Checker<'_> {
             _ => None,
         };
         let row = match wanted {
-            Some(t @ Ty::Rec(..)) => self.row_as(&t, &rows, &schema, args[0].span),
-            _ => self.world.shape(rows.into_iter().map(|(n, v)| (n, lua_type(v, &schema))).collect()),
+            Some(t @ Ty::Rec(..)) => self.row_as(&t, &rows, &schema, args[0].span, &mut columns),
+            _ => {
+                let fields = rows.into_iter().map(|(n, v)| (n, lua_type(self, v, &schema))).collect();
+                self.world.shape(fields)
+            }
         };
+        self.notes.queries.insert(e.id, columns);
         Some(vec![if first { row.opt() } else { row.array() }])
     }
 
@@ -194,8 +212,8 @@ impl Checker<'_> {
         None
     }
 
-    /// Check that rows can be used as a record.
-    fn row_as(&mut self, t: &Ty, rows: &[(String, Value)], schema: &Schema, at: Span) -> Ty {
+    /// Check that rows can be used as a record. Adds what to convert to `columns`.
+    fn row_as(&mut self, t: &Ty, rows: &[(String, Value)], schema: &Schema, at: Span, columns: &mut Vec<String>) -> Ty {
         let Ty::Rec(id, args) = t else { return Ty::Bad };
         let decl = self.world.records[*id as usize].clone();
         let types = Subst::for_generics(&decl.generics, args);
@@ -208,8 +226,18 @@ impl Checker<'_> {
                 None if field.accepts_nil() => continue,
                 None => format!("`{}` needs the field `{name}`, and the rows have no such column", decl.name),
                 Some((_, v)) => {
-                    let got = lua_type(*v, schema);
+                    let got = lua_type(self, *v, schema);
                     if self.sub(&got, &field).is_ok() {
+                        continue;
+                    }
+                    // A text that the field's type can read.
+                    let inner = field.non_nil();
+                    let texts = matches!(&inner, Ty::Rec(id, _) if self.world.records[*id as usize].derives("Text"));
+                    if v.kind == Kind::Str
+                        && (texts || self.time_kind(&inner).is_some())
+                        && (!v.null || field.accepts_nil())
+                    {
+                        columns.push(format!("[\"{name}\"] = {}", self.describe_type(&inner)));
                         continue;
                     }
                     let (got, want) = (self.world.show(&got), self.world.show(&field));

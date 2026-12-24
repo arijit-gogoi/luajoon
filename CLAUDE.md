@@ -18,6 +18,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | `derives Json, Row` on records, beyond the spec | Done |
 | Rules on fields (`age: number with { min = 0 }`), beyond the spec | Done |
+| Records that are text outside (`derives Text`), beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
@@ -33,11 +34,12 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
-| Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
+| Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches (`luajoon.collections`) | Done |
+| Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 

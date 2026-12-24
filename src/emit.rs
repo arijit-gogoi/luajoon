@@ -692,9 +692,9 @@ impl Emitter<'_> {
                 self.put(", {");
                 self.list(&args[1..]);
                 self.put("}");
-                let booleans = &self.notes.queries[&e.id];
-                if !booleans.is_empty() {
-                    self.put(&format!(", {{ \"{}\" }}", booleans.join("\", \"")));
+                let columns = &self.notes.queries[&e.id];
+                if !columns.is_empty() {
+                    self.put(&format!(", {{ {} }}", columns.join(", ")));
                 }
                 self.put(")");
             }

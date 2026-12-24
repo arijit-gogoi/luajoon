@@ -1,6 +1,9 @@
 -- Cookies, forms and other things that web pages need, declared in
 -- lib/clients.d.joon.
 
+local Effect = require("luajoon.effect")
+local secret = require("luajoon.secret")
+
 local web = {}
 
 local function decode(text)
@@ -14,6 +17,63 @@ function web.form(request)
     if out[name] == nil then out[name] = decode(value) end
   end
   return out
+end
+
+---The kinds that a field of a form can hold.
+local KINDS = {
+  string = true, number = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
+}
+
+---What a record that derives `Form` gets. This also runs in the compiler.
+function web.Form(shape)
+  for _, field in ipairs(shape.fields) do
+    if not KINDS[field.kind] then
+      Effect.run(Effect.fail({
+        _tag = "luajoon.derive/DeriveError",
+        field = field.name,
+        message = "a form sends text, a number, a boolean, a choice or a date, not a " .. field.kind,
+      }))
+    end
+  end
+
+  local function read(field, text)
+    if field.kind == "secret" then return secret.make(text) end
+    if field.kind == "string" or field.kind == "choice" then return field.fromText(text) end
+    text = text:match("^%s*(.-)%s*$")
+    -- What a browser sends for a checkbox without a value.
+    if field.kind == "boolean" and text == "on" then return true end
+    return field.fromText(text)
+  end
+
+  return {
+    fromForm = function(sent)
+      local values, problems = {}, {}
+      for _, field in ipairs(shape.fields) do
+        local text, value, wrong = sent[field.outside], nil, nil
+        if text == nil and field.kind == "boolean" and not field.optional then
+          -- A browser leaves out a checkbox that isn't checked.
+          value = false
+        elseif text == nil or text == "" and (field.optional or field.kind ~= "string") then
+          -- A browser sends an empty text for a field that nobody filled in.
+          if not field.optional then wrong = "is missing" end
+        else
+          value = read(field, text)
+          if value == nil then wrong = "must be " .. field.wanted end
+        end
+        if value ~= nil then wrong = field.problem(value) end
+        values[field.name] = value
+        if wrong then problems[#problems + 1] = { path = field.outside, message = wrong } end
+      end
+      if not problems[1] then return values end
+      local all = {}
+      for i, problem in ipairs(problems) do all[i] = "`" .. problem.path .. "` " .. problem.message end
+      return Effect.run(Effect.fail({
+        _tag = "luajoon.web/FormError",
+        message = table.concat(all, "; "),
+        problems = problems,
+      }))
+    end,
+  }
 end
 
 function web.cookie(request, name)

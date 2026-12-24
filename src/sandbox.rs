@@ -311,6 +311,11 @@ impl Writer<'_> {
             return Ok(Err(format!("it is more than {MAX_DEPTH} levels deep")));
         }
         if let Some(meta) = t.metatable() {
+            if meta.raw_get::<Option<bool>>("__moment")?.unwrap_or(false) {
+                let text: mlua::LuaString = meta.raw_get::<Function>("__text")?.call(t)?;
+                self.out += &format!("{}.moment({})", self.rt, quoted(&text));
+                return Ok(Ok(1));
+            }
             if meta != self.html {
                 return Ok(Err(format!("`{shown}` has a metatable, and only data can be kept")));
             }

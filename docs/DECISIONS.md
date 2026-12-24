@@ -463,8 +463,43 @@ record Signup derives Json {
   error in each place. The compiler compares numbers and texts written out in the
   program with `min`, `max` and `whole`, and `Signup.problems(value)` checks everything.
   Its paths have the program's names for fields, not those written with `as`.
-- Still to do: conversions, such as a text that becomes a date, and a JSON Schema. Both
-  can start from the description that `derive.lua` gets.
+- Still to do: a JSON Schema. It can start from the description that `derive.lua` gets.
+
+## Dates and types that are text outside
+
+```
+record Money derives Text { cents: number }
+fn Money.fromText(text: string): Money? ... end
+fn Money:toText(): string ... end
+
+record Invoice derives Json, Row { issued: Date, paidAt: Time?, total: Money }
+```
+
+- Ari chose to say how a type converts on the type, not on each field. So nobody can forget
+  it on one field, and it also works in lists.
+- **`derives Text`** makes a record one text in JSON, rows, settings and forms. The two
+  functions can't fail or use services. The record can't derive `Json` or `Row` too, since
+  it would then have two forms. Its own rules apply after `fromText`.
+- An error says "must be a valid Money" and not what the text was, which may be private.
+  Settings show it, as they do for every wrong value that isn't a `Secret`.
+- **`Date` is a day** without a time or zone, and **`Time` a moment** without a zone. Nothing
+  turns one into the other, or a `Time` into text for people, without naming a zone. A
+  library with one type for both gives an invoice of the 24th the date of the 23rd as soon
+  as a server and a user are in different zones.
+- They are tables that `luajoon.time` keeps once for each value, so `==` and keys of maps
+  work. `date(2026, 2, 30)` is a defect, and `parseDate` gives nil. `addMonths` stays
+  in the month: 31 January and a month is the last of February.
+- A `Time` counts milliseconds, and its text always has as many digits, so that
+  sorting the texts sorts the times. A text without a zone isn't a `Time` in JSON. A row
+  may have one, because SQLite writes `2026-12-24 21:31:52` for UTC.
+- Zones come from the system's files, including the rule for years after their last entry.
+  `Date:at` counts on from before a change for a time that clocks skip, and takes the first
+  of one that comes twice, as JavaScript's Temporal does.
+- A page can show a `Date`, as `2026-12-24`, but not a `Time`, which needs `format` and a zone.
+- A `const` can hold both. `zone(...)` can't run while compiling, which has no files.
+- **`Form`** of `luajoon.web` is an ordinary derive, like `Config`. An empty field is missing,
+  except for a `string`, where `min = 1` asks for more. A checkbox that isn't there is false.
+- Descriptions from OpenAPI still give `string` for `format: date`.
 
 ## Checks on fields
 
@@ -566,7 +601,13 @@ end
 - A column can't be null where a `WHERE` or an inner join's `ON` rules it out, as
   with `email IS NOT NULL` or `age > ?`. An outer join makes a side optional.
 - `BOOLEAN` columns and conditions are booleans; the compiler tells the runtime
-  which columns to convert from 1 and 0. Dates have no type: use TEXT or INTEGER.
+  which columns to convert from 1 and 0.
+- `DATE` columns are `Date`, and `TIMESTAMP` and `DATETIME` are `Time`, both kept as text.
+  `date(...)` gives a `Date`. Comparing a `Time` with `datetime('now')`, or filling
+  it with `CURRENT_TIMESTAMP`, is an error: those have a space where the others have a `T`, so
+  they sort wrong within a day. `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` is fine.
+- Where a record is expected, a `TEXT` column can fill a field that is a date or derives
+  `Text`. A text that doesn't fit is a `SqliteError`.
 - The schema file is also the list of changes. Opening a file runs the statements
   that it hasn't had yet, in one transaction, and notes them in the table
   `luajoon_schema`. So a statement that has run can't be edited; a change goes at

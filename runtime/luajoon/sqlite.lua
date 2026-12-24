@@ -130,6 +130,8 @@ local function plain(values)
   for at, value in pairs(values or {}) do
     local kind = type(value)
     if value ~= NULL then
+      local meta = kind == "table" and getmetatable(value)
+      if meta and meta.__text then value, kind = meta.__text(value), "string" end
       if kind ~= "string" and kind ~= "number" and kind ~= "boolean" then error("SQLite can't hold a " .. kind, 0) end
       out[at] = value
     end

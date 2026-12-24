@@ -1,0 +1,38 @@
+-- Mistakes with dates, times and types that convert from text.
+
+import { date, Date, Time, Zone } from "luajoon.time"
+import { Html } from "luajoon.html"
+import { sleep } from "luajoon.std"
+
+record Bare derives Text { n: number } --! so it needs `fn Bare.fromText(text: string): Bare?` --! so it needs `fn Bare:toText(): string`
+record Odd derives Text { n: number }
+fn Odd.fromText(text: number): Odd? return nil end --! `fromText` has another type than `Text` needs
+fn Odd:toText(): string requires Fiber --! `toText` has another type than `Text` needs
+  sleep(1)
+  return ""
+end
+record Both derives Text, Json { n: number } --! can't derive `Json` too
+fn Both.fromText(text: string): Both? return nil end
+fn Both:toText(): string return "" end
+
+record Place derives Json {
+  zone: Zone, --! can't derive `Json` because of `zone`
+  at: Time with { format = "hours" }, --! `format` of a `Time` can be "seconds", "milliseconds"
+  on: Date with { min = 1 }, --! `min` is a rule for a number, a string, a list or a map, not for `Date`
+}
+fn page(at: Time): Html return <p>{at}</p> end --! write `format("%e %B %Y, %H:%M", zone)`
+
+fn main()
+  local day = date(2026, 1, 1)
+  day.year = 2027 --! year
+  local made: Date = {} --! a table can't be a `Date`
+  print("due " .. day) --! write `:text()` after it
+  local shown: string = day --! write `:text()` after it
+  local next: Date = "2026-01-02" --! `parseDate` reads it
+  local both: Both = "x" --! `Both.fromText` reads one
+  local text: string = Both { n = 1 } --! write `:toText()` after it
+  print(`due {day}`) --! write `:text()` after it
+  print(day + 1) --! dates have `addDays`
+  print(day < "2026-01-01") --! compares two numbers or two strings
+  print(day == "2026-01-01") --! are never equal
+end

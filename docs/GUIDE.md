@@ -489,6 +489,53 @@ fn main()
 end
 ```
 
+### Dates, and types of your own
+
+```joon
+import { JsonError } from "luajoon.json"
+import { date, Date, Time, today, zone } from "luajoon.time"
+
+-- `Money` is one text outside, such as "12.50". That needs these two functions.
+record Money derives Text { cents: number }
+
+fn Money.fromText(text: string): Money?          -- nil if the text doesn't fit
+  local n = tonumber(text)
+  if n == nil then return nil end
+  return Money { cents = math.floor(n * 100 + 0.5) }
+end
+
+fn Money:toText(): string return string.format("%.2f", self.cents / 100) end
+
+record Invoice derives Json {
+  issued: Date,                                  -- "2026-12-24", a day without a time
+  paidAt: Time?,                                 -- "2026-12-24T21:31:52Z", an exact moment
+  total: Money,
+}
+
+fn main()
+  local text = '{"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52Z","total":"12.50"}'
+  local invoice = Invoice.fromJson(text) catch JsonError e => error(e.message)
+  local india = zone("Asia/Kolkata")
+  local due = invoice.issued:addDays(30)
+  print(due, due < date(2027, 2, 1), invoice.total.cents) --> 2027-01-23	true	1250
+  if invoice.paidAt then print(invoice.paidAt:format("%e %B %Y, %H:%M", india)) end --> 25 December 2026, 03:01
+  if today(india) > due then print("late") end
+  print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52.000Z","total":"12.50"}
+  Invoice.fromJson('{"issued":"24.12.26","total":"a"}') catch JsonError e => print(e.message)
+  --> `issued` must be a date such as "2026-12-24", but is "24.12.26"; `total` must be a valid Money
+end
+```
+
+- The same works with `Row`, with `Config`, and with `Form` from `luajoon.web`, which reads
+  what a page's form sent: `Signup.fromForm(form(req))` fails with a `FormError`.
+- Use a `Date` for what is on a calendar, such as when an invoice is due, and a `Time` for
+  when something happened. Which day a `Time` is on depends on the zone, so `toDate`,
+  `format` and `today` take one. `luajoon doc luajoon.time` has everything.
+- For numbers since 1970, write `created: Time with { format = "seconds" }`.
+- In a database's schema, a `DATE` column holds a `Date` and a `TIMESTAMP` a `Time`. Pass
+  `now()` for a `?`; SQLite's `CURRENT_TIMESTAMP` is written in another way. A `Money` goes
+  into a `TEXT` column, with `total:toText()`.
+
 ## Calling Lua
 
 What LuaJoon can't express, or what a library already does, can stay in a Lua file. A

@@ -1,0 +1,64 @@
+-- Dates and types of the program in a real database.
+
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+import { date, Date, now, parseTime, Time, utc } from "luajoon.time"
+
+database Bills from "bills.sql"
+
+record Money derives Text { cents: number }
+fn Money.fromText(text: string): Money?
+  local n = tonumber(text)
+  if n then return Money { cents = n * 100 } end
+  return nil
+end
+fn Money:toText(): string return string.format("%.2f", self.cents / 100) end
+
+record Bill derives Row { id: number, due: Date, paid: Time?, total: Money, told: Date? }
+
+fn add(due: Date, paid: Time?, total: Money) fails SqliteError requires Bills
+  Bills.execute("INSERT INTO bills (due, paid, total) VALUES (?, ?, ?)", due, paid, total:toText())
+end
+
+fn demo() fails SqliteError requires Bills
+  add(date(2026, 12, 24), parseTime("2026-12-24T21:31:52Z"), Money { cents = 1250 })
+  add(date(2027, 1, 5), nil, Money { cents = 300 })
+  Bills.execute("UPDATE bills SET told = date('2026-12-30') WHERE id = 2")
+
+  local all: Bill[] = Bills.query("SELECT id, due, paid, total, told FROM bills ORDER BY due")
+  for _, b in ipairs(all) do print(b.id, b.due:addDays(1), b.paid, b.total.cents, b.told) end
+  --> 1	2026-12-25	2026-12-24T21:31:52.000Z	1250	nil
+  --> 2	2027-01-06	nil	300	2026-12-30
+
+  local late = Bills.first("SELECT count(*) AS n, max(due) AS last FROM bills WHERE due < ?", date(2027, 1, 1))
+  print(late and late.n, late and late.last) --> 1	2026-12-24
+  local made = Bills.first("SELECT made, date(made) AS day FROM bills WHERE made <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND made > ?", now():addSeconds(-60))
+  if made then print(made.day == made.made:toDate(utc)) end --> true
+
+  Bills.execute("UPDATE bills SET total = 'much'")
+  local wrong: Bill[] = Bills.query("SELECT id, due, total FROM bills WHERE id = 1") catch SqliteError e => failed(e)
+  print(#wrong) --> `total` must be a valid Money
+  --> 0
+end
+
+fn failed(e: SqliteError): Bill[]
+  print(e.message)
+  return {}
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Bills => Bills.open(":memory:") in demo() end
+  provide layer Sqlite => open(":memory:") in raw() end
+end
+
+fn main()
+  run() catch SqliteError e => print("failed: " .. e.message)
+end
+
+fn raw() fails SqliteError requires Sqlite & Fiber
+  -- What SQLite itself writes has no zone.
+  local rows = Sqlite.query("SELECT 1 AS id, ? AS due, '2026-12-24 21:31:52' AS paid, '5' AS total", { date(2026, 12, 24) })
+  local row = rows[1]
+  if not row then return end
+  local bill = Bill.fromRow(row)
+  print(bill.due, bill.paid, bill.total:toText()) --> 2026-12-24	2026-12-24T21:31:52.000Z	5.00
+end

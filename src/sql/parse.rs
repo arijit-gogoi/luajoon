@@ -257,6 +257,8 @@ pub struct ColumnDef {
     pub not_null: bool,
     pub key: bool,
     pub default: bool,
+    /// The default itself.
+    pub start: Option<Expr>,
     pub generated: bool,
     /// Whether it has a `COLLATE`, which may take "A" for "a".
     pub collated: bool,
@@ -422,6 +424,10 @@ fn column_kind(name: &str) -> Option<Kind> {
         Some(Kind::Str)
     } else if has(&["INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"]) {
         Some(Kind::Num)
+    } else if n == "DATE" {
+        Some(Kind::Date)
+    } else if n == "TIMESTAMP" || n == "DATETIME" {
+        Some(Kind::Time)
     } else {
         None
     }
@@ -996,9 +1002,13 @@ impl<'a> Parser<'a> {
             }
             Tok::Word(_) if self.eat("NULL") => ExprKind::Null,
             Tok::Word(_) if self.eat("TRUE") || self.eat("FALSE") => ExprKind::Bool,
-            Tok::Word(_) if self.eat("CURRENT_TIMESTAMP") || self.eat("CURRENT_DATE") || self.eat("CURRENT_TIME") => {
-                ExprKind::Str(None)
+            Tok::Word(_) if self.is("CURRENT_DATE") => {
+                self.bump();
+                let today = Expr { at: start, kind: ExprKind::Str(Some("now".into())) };
+                let name = Id { s: "date".into(), at: start };
+                ExprKind::Call(Call { name, args: vec![today], star: false, filter: None, over: None })
             }
+            Tok::Word(_) if self.eat("CURRENT_TIMESTAMP") || self.eat("CURRENT_TIME") => ExprKind::Str(None),
             Tok::Word(_) if self.eat("EXISTS") || self.eat("NOT EXISTS") => {
                 self.op("(")?;
                 let s = self.query()?;
@@ -1024,7 +1034,11 @@ impl<'a> Parser<'a> {
                 self.op("(")?;
                 let e = self.expr()?;
                 self.word("AS")?;
+                let at = self.at();
                 let (kind, _) = self.column_type()?;
+                if matches!(kind, Kind::Date | Kind::Time) {
+                    return problem(at, "SQLite would make this a number; write `date(...)` for a date");
+                }
                 self.op(")")?;
                 ExprKind::Cast(Box::new(e), kind)
             }
@@ -1213,7 +1227,7 @@ impl<'a> Parser<'a> {
             None => Err(Problem {
                 at: start.to(self.prev()),
                 msg: format!("what `{name}` holds isn't known"),
-                note: Some("use INTEGER, REAL, TEXT, BLOB or BOOLEAN".into()),
+                note: Some("use INTEGER, REAL, TEXT, BLOB, BOOLEAN, DATE or TIMESTAMP".into()),
                 unknown: false,
             }),
         }
@@ -1237,6 +1251,7 @@ impl<'a> Parser<'a> {
             not_null: false,
             key: false,
             default: false,
+            start: None,
             generated: false,
             collated: false,
         };
@@ -1261,7 +1276,8 @@ impl<'a> Parser<'a> {
                 checks.push(self.check()?);
             } else if self.eat("DEFAULT") {
                 c.default = !self.is("NULL");
-                self.unary()?;
+                let start = self.unary()?;
+                c.start = c.default.then_some(start);
             } else if self.eat("COLLATE") {
                 self.name("a collation")?;
                 c.collated = true;

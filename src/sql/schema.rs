@@ -80,6 +80,15 @@ pub fn find_column<'t>(t: &'t Table, name: &Id) -> Res<&'t Column> {
     }
 }
 
+/// A default is compared only for dates and times, where SQLite's own
+/// `CURRENT_TIMESTAMP` is written in another way.
+fn default(s: &Schema, c: &ColumnDef) -> Res<()> {
+    match &c.start {
+        Some(e) if matches!(c.kind, Kind::Date | Kind::Time) => Checker::new(s, 0).default(&column(c), e),
+        _ => Ok(()),
+    }
+}
+
 type References = Vec<(Id, Vec<Id>)>;
 
 pub fn read_schema(sql: &str) -> Res<Schema> {
@@ -196,6 +205,7 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             def.mentioned.iter().try_for_each(|c| find_column(&t, c).map(|_| ()))?;
             check_all(s, &t, def.checks.iter().map(|c| &c.e))?;
             choices(s, &mut t, &columns, &def.checks);
+            columns.iter().try_for_each(|c| default(s, c))?;
             references.extend(def.references);
             s.tables.push(t);
         }
@@ -226,6 +236,7 @@ fn apply(s: &mut Schema, statement: Statement, end: At, references: &mut Referen
             if c.key {
                 return problem(c.name.at, "a primary key can't be added later");
             }
+            default(s, &c)?;
             let mut t = s.tables[at].clone();
             t.columns.push(column(&c));
             check_all(s, &t, checks.iter().map(|c| &c.e))?;
@@ -275,6 +286,8 @@ impl Kind {
             Kind::Num => "holds numbers",
             Kind::Str => "holds text",
             Kind::Bool => "holds booleans",
+            Kind::Date => "holds dates",
+            Kind::Time => "holds times",
             Kind::Any | Kind::Null => "holds anything",
         }
     }

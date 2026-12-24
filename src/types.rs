@@ -291,6 +291,8 @@ pub struct Rules {
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub whole: bool,
+    /// "seconds" or "milliseconds" for a `Time` that is a number outside.
+    pub unit: Option<String>,
     /// All that were written, as a Lua table for `derive.lua`.
     pub lua: String,
 }

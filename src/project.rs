@@ -23,6 +23,7 @@ use crate::types::{Decl, World};
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 pub(crate) const JSON_LIB: &str = include_str!("../lib/json.d.joon");
+pub(crate) const TIME_LIB: &str = include_str!("../lib/time.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
@@ -70,6 +71,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/sqlite_native.lua", include_str!("../runtime/luajoon/sqlite_native.lua")),
     ("luajoon/styles.lua", include_str!("../runtime/luajoon/styles.lua")),
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
+    ("luajoon/time.lua", include_str!("../runtime/luajoon/time.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
     ("luajoon/scheduler/test.lua", include_str!("../runtime/luajoon/scheduler/test.lua")),
 ];
@@ -430,6 +432,7 @@ impl<'a> Loader<'a> {
             ("lua.d.joon", LUA_LIB),
             ("html.d.joon", HTML_LIB),
             ("json.d.joon", JSON_LIB),
+            ("time.d.joon", TIME_LIB),
             ("luajoon.d.joon", STD_LIB),
             ("observe.d.joon", OBSERVE_LIB),
             ("clients.d.joon", CLIENTS_LIB),

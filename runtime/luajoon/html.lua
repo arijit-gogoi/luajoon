@@ -27,7 +27,9 @@ function html.text(value)
   if kind == "string" then return escape(value) end
   if kind == "number" then return number(value) end
   if not value then return "" end
-  if getmetatable(value) == Html then return value[1] end
+  local meta = getmetatable(value)
+  if meta == Html then return value[1] end
+  if meta and meta.__text then return escape(meta.__text(value)) end
   if kind ~= "table" then error("HTML can't hold a " .. kind, 0) end
   local out = {}
   for i, item in ipairs(value) do out[i] = html.text(item) end
@@ -55,6 +57,7 @@ end
 ---A part of an address after its start, such as an id. It can't add a `/` or `?`.
 function html.addressPart(value)
   if type(value) == "number" then return number(value) end
+  if type(value) == "table" then value = value:text() end
   return (value:gsub("[^%w._~-]", function(c) return ("%%%02X"):format(c:byte()) end))
 end
 
@@ -62,6 +65,7 @@ end
 ---or become code.
 function html.scriptText(value)
   if type(value) == "number" then return number(value) end
+  if type(value) == "table" then value = value:text() end
   return (value:gsub("[%c\\'\"`$&<>{}]", function(c) return ("\\x%02x"):format(c:byte()) end))
 end
 

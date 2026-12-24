@@ -43,7 +43,7 @@ SELECT age + 1 AS a, age / 2 AS b, id / 0 AS c, id % 2 AS d, -id AS e, id * scor
 SELECT upper(name) AS u, length(email) AS l, substr(name, 1, ?) AS s, replace(name, 'a', ?) AS r FROM users
  = num, str | u str, l num?, s str, r str
 SELECT date(at, 'unixepoch') AS d, datetime('now') AS now, unixepoch() AS u FROM posts
- =  | d str?, now str, u num
+ =  | d date?, now str, u num
 SELECT CAST(name AS INTEGER) AS i, CAST(id AS TEXT) AS t, typeof(age) AS y, iif(admin, 'a', 'b') AS f FROM users
  =  | i num, t str, y str, f str
 SELECT DISTINCT author FROM posts ORDER BY author LIMIT ? OFFSET ?
@@ -182,3 +182,29 @@ SELECT status FROM links UNION SELECT kind FROM links
  =  | status str?
 WITH RECURSIVE w (a, b, c) AS (SELECT status, status, title FROM links, posts UNION ALL SELECT b, c, c FROM w) SELECT a, b FROM w
  =  | a str, b str
+SELECT * FROM bills WHERE due < ? AND paid IS NOT NULL
+ = date | id num, due date, paid time, made time
+SELECT max(due) AS d, min(paid) AS p, count(*) AS n FROM bills
+ =  | d date?, p time?, n num
+SELECT date(made) AS day, substr(due, 1, 7) AS month, strftime('%Y', due) AS year FROM bills WHERE due LIKE '2026-%' AND due >= date('now') AND due <> '2026-01-01'
+ =  | day date?, month str, year str?
+SELECT id FROM bills WHERE made > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') AND paid BETWEEN ? AND ?
+ = time, time | id num
+INSERT INTO bills (due, paid) VALUES (?, ?)
+ = date, time? |
+SELECT id FROM bills WHERE paid < datetime('now')
+ ! this compares a time with text [paid < datetime('now')]
+SELECT id FROM bills WHERE paid < date('now')
+ ! this compares a time with a date [paid < date('now')]
+SELECT id FROM bills WHERE due = '24.12.2026'
+ ! this text isn't a date ['24.12.2026']
+SELECT b.id, strftime('%Y-%m-%dT%H:%M:%fZ', b.made) AS t FROM bills b JOIN "Order" o ON date(b.made) = o.made AND o.made > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+ =  | id num, t str?
+UPDATE bills SET due = (SELECT name FROM users)
+ ! `due` holds dates, and this is text [(SELECT name FROM users)]
+UPDATE bills SET paid = CURRENT_TIMESTAMP
+ ! `paid` holds times, and this is text [CURRENT_TIMESTAMP]
+SELECT due + 1 AS d FROM bills
+ ! `+` needs a number, and this is a date [due]
+SELECT CAST(made AS DATE) AS d FROM bills
+ ! SQLite would make this a number; write `date(...)` for a date [DATE]

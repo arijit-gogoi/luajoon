@@ -166,6 +166,13 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    pub fn default(&mut self, c: &Column, e: &Expr) -> Res<()> {
+        self.scopes.push(Scope::default());
+        self.store(c, e)?;
+        self.scopes.pop();
+        Ok(())
+    }
+
     /// The columns of a view, and what it reads.
     pub fn view(mut self, s: &Select) -> Res<(Vec<Column>, BTreeSet<Use>)> {
         let cols = self.select(s)?;
@@ -265,8 +272,10 @@ impl<'a> Checker<'a> {
         if got.kind == Kind::Null && !c.value.null && !c.optional {
             return problem(at, format!("`{}` can't be null", c.name));
         }
-        if !got.kind.fits(c.value.kind) {
-            return problem(at, format!("`{}` {}, and this is {}", c.name, c.value.kind.holds(), got.kind.name()));
+        let text = got.kind == Kind::Str && c.value.kind == Kind::Date;
+        if !got.kind.fits(c.value.kind) || text {
+            let msg = format!("`{}` {}, and this is {}", c.name, c.value.kind.holds(), got.kind.name());
+            return Err(Problem { at, msg, note: about_times(c.value.kind, got.kind), unknown: false });
         }
         Ok(())
     }
@@ -682,11 +691,13 @@ impl<'a> Checker<'a> {
         if a.kind.fits(b.kind) {
             return Ok(());
         }
-        problem(at, format!("this compares {} with {}", a.kind.name(), b.kind.name()))
+        let msg = format!("this compares {} with {}", a.kind.name(), b.kind.name());
+        Err(Problem { at, msg, note: about_times(a.kind, b.kind), unknown: false })
     }
 
     fn need(&self, got: Value, kind: Kind, at: At, what: &str) -> Res<()> {
-        if got.kind.fits(kind) {
+        // To SQLite, dates and times are text.
+        if got.kind.fits(kind) || kind == Kind::Str && matches!(got.kind, Kind::Date | Kind::Time) {
             return Ok(());
         }
         problem(at, format!("{what} needs {}, and this is {}", kind.name(), got.kind.name()))
@@ -701,6 +712,10 @@ impl<'a> Checker<'a> {
             let y = self.value(b, None)?;
             return Ok((self.value(a, Some(as_want(y)))?, y));
         }
+        if matches!(a.kind, ExprKind::Str(_) | ExprKind::Call(_)) && matches!(b.kind, ExprKind::Col(..)) {
+            let y = self.value(b, None)?;
+            return Ok((self.value(a, Some(as_want(y)))?, y));
+        }
         let x = self.value(a, None)?;
         let want = (!is_param(a)).then(|| as_want(x));
         Ok((x, self.value(b, want)?))
@@ -712,7 +727,15 @@ impl<'a> Checker<'a> {
         Ok(match &e.kind {
             ExprKind::Null => Value::new(Kind::Null, true),
             ExprKind::Num(_) => Value::new(Kind::Num, false),
-            ExprKind::Str(_) => Value::new(Kind::Str, false),
+            ExprKind::Str(text) => {
+                let text = text.as_deref().unwrap_or_default();
+                let kind = want.map(|w| w.kind).filter(|k| match k {
+                    Kind::Date => looks_like(text, "0000-00-00"),
+                    Kind::Time => looks_like(text, "0000-00-00T00:00:00.000Z"),
+                    _ => false,
+                });
+                Value::new(kind.unwrap_or(Kind::Str), false)
+            }
             ExprKind::Bool => Value::new(Kind::Bool, false),
             ExprKind::Param(i) => {
                 let v = match want {
@@ -741,6 +764,7 @@ impl<'a> Checker<'a> {
             ExprKind::Binary("IS", a, b) => {
                 let (x, y) = self.pair(a, b, true)?;
                 self.comparable(x, y, e.at)?;
+                dated(x, b, y).and(dated(y, a, x))?;
                 Value::new(Kind::Bool, false)
             }
             ExprKind::Binary("=" | "==" | "<>" | "!=" | "<" | "<=" | ">" | ">=", a, b) => {
@@ -751,6 +775,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 self.comparable(x, y, e.at)?;
+                dated(x, b, y).and(dated(y, a, x))?;
                 Value::new(Kind::Bool, x.null || y.null)
             }
             ExprKind::Binary("LIKE" | "GLOB", a, b) => {
@@ -793,6 +818,7 @@ impl<'a> Checker<'a> {
                 for side in [low, high] {
                     let s = self.value(side, Some(v.compared()))?;
                     self.comparable(v, s, side.at)?;
+                    dated(v, side, s)?;
                     null |= s.null;
                 }
                 Value::new(Kind::Bool, null)
@@ -803,6 +829,7 @@ impl<'a> Checker<'a> {
                 for item in all {
                     let i = self.value(item, Some(v.compared()))?;
                     self.comparable(v, i, item.at)?;
+                    dated(v, item, i)?;
                     null |= i.null;
                 }
                 Value::new(Kind::Bool, null)
@@ -997,7 +1024,18 @@ impl<'a> Checker<'a> {
                 Value::new(Kind::Num, true)
             }
             "julianday" | "unixepoch" => Value::new(Kind::Num, !clock(c)),
-            "date" | "time" | "datetime" | "strftime" => Value::new(Kind::Str, !clock(c)),
+            "date" => Value::new(Kind::Date, !clock(c)),
+            "strftime" => {
+                let kind = match c.args.first().map(|a| &a.kind) {
+                    Some(ExprKind::Str(Some(f))) if f == "%Y-%m-%d" => Kind::Date,
+                    Some(ExprKind::Str(Some(f))) if f == TIME_FORMAT && want.is_some_and(|w| w.kind == Kind::Time) => {
+                        Kind::Time
+                    }
+                    _ => Kind::Str,
+                };
+                Value::new(kind, !clock(c))
+            }
+            "time" | "datetime" => Value::new(Kind::Str, !clock(c)),
             "like" | "glob" => Value::new(Kind::Bool, null),
             "typeof" | "quote" | "hex" | "char" | "printf" | "format" | "concat" | "sqlite_version" | "randomblob"
             | "zeroblob" => text,
@@ -1009,6 +1047,34 @@ impl<'a> Checker<'a> {
             _ => Value::new(Kind::Str, true),
         })
     }
+}
+
+/// How SQLite writes a `Time`.
+const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%fZ";
+
+/// Whether a text has digits where `form` has zeros, and is the same otherwise.
+fn looks_like(text: &str, form: &str) -> bool {
+    text.len() == form.len() && text.bytes().zip(form.bytes()).all(|(t, f)| t == f || f == b'0' && t.is_ascii_digit())
+}
+
+/// Complain about a text written next to a date that can't be one.
+fn dated(date: Value, text: &Expr, value: Value) -> Res<()> {
+    if date.kind != Kind::Date || value.kind != Kind::Str || !matches!(text.kind, ExprKind::Str(_)) {
+        return Ok(());
+    }
+    let msg = "this text isn't a date".to_string();
+    Err(Problem { at: text.at, msg, note: about_times(Kind::Date, Kind::Str), unknown: false })
+}
+
+/// What to write instead of a text next to a date or time.
+fn about_times(a: Kind, b: Kind) -> Option<String> {
+    let text = [a, b].contains(&Kind::Str);
+    let date = [a, b].contains(&Kind::Date);
+    if [a, b].contains(&Kind::Time) && (text || date) {
+        let help = format!("write a `?`, or `strftime('{TIME_FORMAT}', 'now')`, which sorts like the times here");
+        return Some(if date { format!("`date(...)` gives the day of a time, in UTC; or {help}") } else { help });
+    }
+    (text && date).then(|| "write a `?`, `date('now')`, or a text such as '2026-12-24'".into())
 }
 
 /// Whether a call such as `datetime('now')` has only fixed arguments. Others may

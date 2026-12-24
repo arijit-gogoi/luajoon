@@ -2,6 +2,7 @@
 -- compiler has checked the SQL, so this only gives it to SQLite, and brings a
 -- file's tables up to date when it opens it.
 
+local derive = require("luajoon.derive")
 local Effect = require("luajoon.effect")
 local sqlite = require("luajoon.sqlite")
 
@@ -44,15 +45,8 @@ local function update(db, name, path, statements)
   end)
 end
 
----SQLite keeps booleans as 1 and 0.
-local function convert(rows, booleans)
-  for _, name in ipairs(booleans or {}) do
-    for _, row in ipairs(rows) do
-      if row[name] ~= nil then row[name] = row[name] ~= 0 end
-    end
-  end
-  return rows
-end
+---See `derive.columns`.
+local function convert(rows, columns) return columns and derive.columns(rows, columns) or rows end
 
 ---@param holder table where to put `open`
 ---@param tag string such as `notes/Notes`
@@ -69,8 +63,8 @@ function database.define(holder, tag, statements)
       current[path] = rawget(_G, "ngx") and path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
     end
     return {
-      query = function(sql, values, booleans) return convert(db.query(sql, values), booleans) end,
-      first = function(sql, values, booleans) return convert(db.query(sql, values), booleans)[1] end,
+      query = function(sql, values, columns) return convert(db.query(sql, values), columns) end,
+      first = function(sql, values, columns) return convert(db.query(sql, values), columns)[1] end,
       execute = db.execute,
       transaction = db.transaction,
       unchecked = db.query,

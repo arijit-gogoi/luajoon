@@ -10,7 +10,7 @@ use crate::diag::Diag;
 use crate::emit::lua_string;
 use crate::types::*;
 
-pub(super) const KINDS: [&str; 2] = ["Json", "Row"];
+pub(super) const KINDS: [&str; 3] = ["Json", "Row", "Text"];
 
 /// Members by what derives them, for a hint when it is missing.
 const MEMBERS: [(&str, &str); 5] =
@@ -36,9 +36,9 @@ impl Checker<'_> {
                 out.push(name.s.clone());
             } else {
                 let d = Diag::new(name.span, format!("`{}` can't be derived", name.s));
-                self.report(
-                    d.note("a record can derive `Json`, `Row` and what a function imported from another module gives"),
-                );
+                self.report(d.note(
+                    "a record can derive `Json`, `Row`, `Text` and what a function imported from another module gives",
+                ));
             }
         }
         out
@@ -133,7 +133,13 @@ impl Checker<'_> {
             self.error(d.derives[0].span, "a record with type parameters can't derive anything yet");
             return;
         }
-        for kind in &decl.derives {
+        if let (true, Some(other)) =
+            (decl.derives("Text"), d.derives.iter().find(|n| matches!(n.s.as_str(), "Json" | "Row")))
+        {
+            let d = Diag::new(other.span, format!("a record that derives `Text` can't derive `{}` too", other.s));
+            self.report(d.note("it is one text in the JSON and rows of other records"));
+        }
+        for kind in decl.derives.iter().filter(|k| *k != "Text") {
             for (name, ty) in &decl.fields {
                 let Err(why) = self.convertible(ty, kind) else { continue };
                 let Some((at, _)) = written.iter().find(|(n, _)| n.s == *name) else { continue };
@@ -233,7 +239,8 @@ impl Checker<'_> {
                 true => Err("a `Secret` never leaves the program like this; use a string here, and `reveal`".into()),
                 false => Ok(()),
             },
-            _ if kind == "Row" => Err(format!("a column holds text, a number or a boolean, not `{}`", shown())),
+            Ty::Rec(id, _) if self.time_kind(t).is_some() || self.world.records[*id as usize].derives("Text") => Ok(()),
+            _ if kind == "Row" => Err(format!("a column holds text, a number, a boolean or a date, not `{}`", shown())),
             Ty::Read(t) | Ty::Array(t) => self.convertible(t, kind),
             Ty::Map(k, _) if !matches!(**k, Ty::Str | Ty::Texts(_)) => {
                 Err(format!("in JSON, names are text, but this is `{}`", shown()))
@@ -263,11 +270,15 @@ impl Checker<'_> {
         let outside = renamed.map_or(String::new(), |(_, s)| format!(", {}", lua_string(s)));
         let rules = self.world.rules.get(&(record, name.to_string())).filter(|r| !r.lua.is_empty());
         let rules = rules.map_or(String::new(), |r| format!(", rules = {{ {} }}", r.lua));
-        format!("{{ \"{name}\", {}{outside}{rules} }}", self.describe_type(t))
+        let mut kind = self.describe_type(t);
+        if let Some(unit) = self.world.rules.get(&(record, name.to_string())).and_then(|r| r.unit.as_ref()) {
+            kind = kind.replace("\"time\"", &lua_string(unit));
+        }
+        format!("{{ \"{name}\", {kind}{outside}{rules} }}")
     }
 
     /// A type as `runtime/luajoon/derive.lua` reads it.
-    fn describe_type(&self, t: &Ty) -> String {
+    pub(super) fn describe_type(&self, t: &Ty) -> String {
         match t {
             Ty::Bool => "\"boolean\"".into(),
             Ty::Num => "\"number\"".into(),
@@ -280,6 +291,10 @@ impl Checker<'_> {
                 _ => format!("{{ map = {} }}", self.describe_type(v)),
             },
             Ty::Rec(id, _) if self.is_secret(*id) => "\"secret\"".into(),
+            Ty::Rec(id, _) if self.world.records[*id as usize].derives("Text") => {
+                format!("{{ text = {}, name = \"{}\" }}", self.made_record(*id), self.world.records[*id as usize].name)
+            }
+            Ty::Rec(..) if self.time_kind(t).is_some() => lua_string(self.time_kind(t).unwrap_or_default()),
             Ty::Rec(id, _) => format!("{{ record = {} }}", self.made_record(*id)),
             Ty::Texts(all) => format!("{{ choice = {} }}", text_list(all)),
             Ty::Union(all) => {
@@ -290,6 +305,52 @@ impl Checker<'_> {
                 format!("{{ union = {{ {} }}, tag = \"{tag}\" }}", all.join(", "))
             }
             _ => "\"unknown\"".into(),
+        }
+    }
+
+    /// Check that records which derive `Text` have the two functions for it, once their
+    /// types are known.
+    pub(super) fn check_texts(&mut self, ast: &Module) {
+        for d in &ast.types {
+            let Some(at) = d.derives.iter().find(|n| n.s == "Text").map(|n| n.span) else { continue };
+            let Some(TypeDef::Record(id)) = self.types.get(&d.name.s).cloned() else { continue };
+            let (decl, rec) = (self.world.records[id as usize].clone(), Ty::Rec(id, Vec::new()));
+            if !decl.derives("Text") || !decl.generics.is_empty() {
+                continue;
+            }
+            let name = &decl.name;
+            let from = decl.statics.iter().find(|(n, _)| n == "fromText").map(|(_, t)| t.clone());
+            let to = decl.method("toText").cloned().map(|f| Ty::Fn(Rc::new(f)));
+            let write = Ty::Fn(Rc::new(FnTy {
+                generics: Vec::new(),
+                params: Vec::new(),
+                variadic: None,
+                rets: vec![Ty::Str],
+                eff: Eff::default(),
+            }));
+            for (member, have, want, sample) in [
+                (
+                    "fromText",
+                    from,
+                    function(Ty::Str, rec.opt(), None),
+                    format!("fn {name}.fromText(text: string): {name}?"),
+                ),
+                ("toText", to, write, format!("fn {name}:toText(): string")),
+            ] {
+                let Some(have) = have else {
+                    let msg = format!("`{name}` derives `Text`, so it needs `{sample}`");
+                    self.error(at, msg);
+                    continue;
+                };
+                if self.sub(&have, &want).is_err() {
+                    let place = decl.places.get(member).copied().unwrap_or(at);
+                    let d = Diag::new(place, format!("`{member}` has another type than `Text` needs"));
+                    let d = d.note(format!("write `{sample}`"));
+                    self.report(
+                        d.note("it can't fail, wait or use services; `fromText` gives nil for a text that doesn't fit"),
+                    );
+                }
+            }
         }
     }
 

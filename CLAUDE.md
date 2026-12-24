@@ -81,8 +81,6 @@ luajit /usr/bin/busted          # runtime tests; run with both Luas
 lua5.4 /usr/bin/busted
 ```
 
-CI also runs the compiler's tests and the web examples on Windows (`tests/windows.sh`).
-
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 `tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without

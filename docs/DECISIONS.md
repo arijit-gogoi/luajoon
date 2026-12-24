@@ -778,7 +778,8 @@ it returns become members, such as `Signup.fromForm`.
 
 - `examples/start.nu` starts a web example. It writes an `nginx.conf` of its own,
   because OpenResty has no threads there and doesn't find its Lua libraries.
-- `tests/windows.sh` starts the examples in CI with OpenResty's own package.
+- CI doesn't run on Windows; Ari had that job removed. In its last runs the compiler's tests
+  passed and the bookmark manager worked, but the poll didn't answer, for a reason not found.
   `tests/openresty.rs` and the test of Ctrl+C run only on Unix.
 - The task runner in `examples/tasks` needs `/bin/sh`, so it doesn't run there.
 - Paths in messages have the kind of slash that the entry file was given with.

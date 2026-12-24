@@ -83,6 +83,8 @@ impl Checker<'_> {
             ExprKind::Fail(value) => self.fail(e, value),
             ExprKind::Cast(inner, ty) => self.cast(inner, ty),
             ExprKind::Fn(def) => self.lambda(e.id, def, want),
+            ExprKind::Layer(name, def) => self.layer(e.id, name, def),
+            ExprKind::Layers(all) => self.layers(e.id, all),
             ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) => {
                 let mut all = self.check_multi(e, want);
                 if all.is_empty() {
@@ -143,16 +145,17 @@ impl Checker<'_> {
         let (g, w) = (self.world.show(got), self.world.show(want));
         if let Mismatch::Effects(e) = m {
             let only_fiber = Eff { fiber: true, ..Eff::default() };
+            let what = if matches!(got, Ty::Layer(_)) { "layer" } else { "function" };
             let why = if *e == only_fiber {
                 "this function needs `Fiber`, which isn't allowed here".to_string()
             } else if !e.errs.is_empty() || !e.err_vars.is_empty() {
                 let e = Eff { errs: e.errs.clone(), err_vars: e.err_vars.clone(), ..Eff::default() };
                 let list = self.world.show_eff(&e);
-                format!("this function can fail with `{}`, which isn't allowed here", list.trim_start_matches(" ! "))
+                format!("this {what} can fail with `{}`, which isn't allowed here", list.trim_start_matches(" ! "))
             } else {
                 let e = Eff { fiber: false, ..e.clone() };
                 let list = self.world.show_eff(&e);
-                format!("this function needs `{}`, which isn't allowed here", list.trim_start_matches(" uses "))
+                format!("this {what} needs `{}`, which isn't allowed here", list.trim_start_matches(" uses "))
             };
             return Diag::new(span, why).note(format!("expected `{w}`, found `{g}`"));
         }

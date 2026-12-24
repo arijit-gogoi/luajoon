@@ -7,7 +7,7 @@ use super::{Checker, TypeDef};
 use crate::ast::*;
 use crate::types::*;
 
-const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber"];
+const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber", "layer"];
 
 impl Checker<'_> {
     /// Declare every type first, then resolve the fields, so declarations can
@@ -178,8 +178,29 @@ impl Checker<'_> {
                 self.check_effect_params(&f.generics, &generics, &params);
                 Ty::Fn(Rc::new(FnTy { generics, params, variadic, rets, eff }))
             }
+            TypeKind::Layer(names, sig) => {
+                let gives: Set = names.iter().filter_map(|n| self.service(n)).collect();
+                if gives.is_empty() {
+                    return Ty::Bad;
+                }
+                let (_, eff) = self.signature(sig);
+                Ty::Layer(Rc::new(LayerTy { gives, eff: Eff { fiber: true, ..eff } }))
+            }
             TypeKind::Name(name, args) => self.resolve_name(name, args),
         }
+    }
+
+    /// The service that `name` provides, or an error.
+    pub(super) fn service(&mut self, name: &Name) -> Option<u32> {
+        match self.find_type(&name.s) {
+            Some(TypeDef::Service(id)) => return Some(id),
+            Some(TypeDef::Alias(_, Ty::Bad)) => {}
+            _ if name.s == "Fiber" => {
+                self.error(name.span, "`Fiber` can't be provided; only running the program does that");
+            }
+            _ => self.error(name.span, format!("there is no service `{}`", name.s)),
+        }
+        None
     }
 
     fn resolve_name(&mut self, name: &Name, args: &[Type]) -> Ty {
@@ -324,16 +345,19 @@ impl Checker<'_> {
         FnTy { generics, params, variadic: None, rets, eff }
     }
 
-    /// An error or service parameter is worked out from a callback, so at least
-    /// one callback has to mention it.
+    /// An error or service parameter is worked out from a callback or a layer, so
+    /// at least one parameter of that kind has to mention it.
     fn check_effect_params(&mut self, written: &[GenericName], generics: &[Generic], params: &[Ty]) {
         for (w, g) in written.iter().zip(generics) {
             let mut found = g.kind == GenericKind::Type;
             for p in params {
                 let mut leaf = |t: &Ty| {
-                    if let Ty::Fn(f) = t {
-                        found |= f.eff.err_vars.contains(&g.id) || f.eff.svc_vars.contains(&g.id);
-                    }
+                    let eff = match t {
+                        Ty::Fn(f) => &f.eff,
+                        Ty::Layer(l) => &l.eff,
+                        _ => return None,
+                    };
+                    found |= eff.err_vars.contains(&g.id) || eff.svc_vars.contains(&g.id);
                     None
                 };
                 map_ty(p, &mut leaf, &Eff::clone);
@@ -341,7 +365,10 @@ impl Checker<'_> {
             if !found {
                 self.error(
                     w.name.span,
-                    format!("nothing determines `{}`; it must appear in the type of a callback parameter", g.name),
+                    format!(
+                        "nothing determines `{}`; it must appear in the type of a callback or layer parameter",
+                        g.name
+                    ),
                 );
             }
         }

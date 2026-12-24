@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Checker, Origin, Returns, State, TypeDef, VarKind};
+use super::{Checker, Origin, Returns, State, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
@@ -81,7 +81,7 @@ impl Checker<'_> {
                 self.for_body(&vars, body);
             }
             StatKind::Fn(def) => self.nested_function(def),
-            StatKind::Provide(name, value, body) => self.provide(st.span, name, value, body, tail),
+            StatKind::Provide(given, body) => self.provide(st.span, given, body, tail),
             StatKind::Return(value) => self.return_stat(st.span, value.as_ref()),
             StatKind::Break => {
                 if self.ctx.loops == 0 {
@@ -373,48 +373,5 @@ impl Checker<'_> {
             },
         }
         self.state.reachable = false;
-    }
-
-    fn provide(&mut self, span: Span, name: &Name, value: &Expr, body: &Block, tail: bool) {
-        let id = match self.find_type(&name.s) {
-            Some(TypeDef::Service(id)) => Some(id),
-            Some(TypeDef::Alias(_, Ty::Bad)) => None,
-            _ => {
-                let msg = match name.s.as_str() {
-                    "Fiber" => "`Fiber` can't be provided; only running the program does that".to_string(),
-                    n => format!("there is no service `{n}`"),
-                };
-                self.error(name.span, msg);
-                None
-            }
-        };
-        match id {
-            Some(id) => {
-                self.notes.provides.insert(name.span.start, self.world.services[id as usize].tag());
-                self.expect(value, &Ty::Svc(id));
-            }
-            None => {
-                self.check(value, None);
-            }
-        }
-
-        let outer = std::mem::take(&mut self.acc);
-        let loops = std::mem::replace(&mut self.ctx.loops, 0);
-        let blocked = self.ctx.return_blocked;
-        let nested = std::mem::replace(&mut self.ctx.in_provide, true);
-        self.ctx.return_blocked = blocked || !tail;
-        self.block(body, tail);
-        self.ctx.return_blocked = blocked;
-        self.ctx.in_provide = nested;
-        self.ctx.loops = loops;
-
-        let mut inner = std::mem::replace(&mut self.acc, outer);
-        if let Some(id) = id {
-            inner.svcs.remove(&id);
-        }
-        inner.fiber = None;
-        self.acc.merge(inner);
-        let origin = Origin { span: Span { end: name.span.end, ..span }, callee: None };
-        self.acc.fiber.get_or_insert(origin);
     }
 }

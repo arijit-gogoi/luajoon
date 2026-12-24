@@ -396,6 +396,11 @@ impl Parser {
                 self.bump();
                 TypeKind::Nil
             }
+            Tok::Name(n) if n == "layer" => {
+                self.bump();
+                let names = self.names("&", "a service")?;
+                TypeKind::Layer(names, Box::new(self.effects(None)?))
+            }
             Tok::Name(_) => {
                 let name = self.name("a type")?;
                 let mut args = Vec::new();
@@ -476,10 +481,13 @@ impl Parser {
     }
 
     fn signature(&mut self) -> Res<Sig> {
-        let mut sig = Sig::default();
-        if self.eat_op(":") {
-            sig.ret = Some(self.return_type()?);
-        }
+        let ret = if self.eat_op(":") { Some(self.return_type()?) } else { None };
+        self.effects(ret)
+    }
+
+    /// The part of a signature after the result type.
+    fn effects(&mut self, ret: Option<Type>) -> Res<Sig> {
+        let mut sig = Sig { ret, ..Sig::default() };
         if self.eat_op("!") {
             sig.errors = Some(self.names("|", "an error")?);
         }
@@ -545,13 +553,23 @@ impl Parser {
             Tok::Kw("goto") => return Err(Diag::new(start, "LuaJoon has no `goto`")),
             Tok::Kw("provide") => {
                 self.bump();
-                let name = self.name("a service")?;
-                self.op("=")?;
-                let value = self.expr()?;
+                let mut given = Vec::new();
+                while given.is_empty() || !self.is_kw("in") {
+                    given.push(if matches!((self.tok(), self.ahead(1)), (Tok::Name(_), Tok::Op("="))) {
+                        let name = self.name("a service")?;
+                        self.bump();
+                        Given::Value(name, self.expr()?)
+                    } else {
+                        Given::Layer(self.expr()?)
+                    });
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
                 self.kw("in")?;
                 let body = self.block()?;
                 self.close("end", start, "`provide`")?;
-                StatKind::Provide(name, value, body)
+                StatKind::Provide(given, body)
             }
             Tok::Kw("do") => {
                 self.bump();
@@ -857,11 +875,54 @@ impl Parser {
                 let span = start.to(self.prev());
                 return Ok(self.expr_node(span, ExprKind::Table(items)));
             }
+            Tok::Name(_) if self.at_layer() => return self.layer(),
             _ => return self.suffixed(),
         };
         self.bump();
         let e = self.expr_node(start, kind);
         self.cast(e)
+    }
+
+    /// `layer` is an ordinary name unless a service or `{` follows it.
+    fn at_layer(&self) -> bool {
+        self.is_word("layer")
+            && self.toks[(self.pos + 1).min(self.toks.len() - 1)].span.line == self.span().line
+            && match self.ahead(1) {
+                Tok::Name(n) => n != "as",
+                t => *t == Tok::Op("{"),
+            }
+    }
+
+    fn layer(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        if self.is_op("{") {
+            let open = self.bump();
+            let mut all = Vec::new();
+            while !self.is_op("}") {
+                all.push(self.expr()?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.close("}", open, "list of layers")?;
+            if all.is_empty() {
+                return Err(Diag::new(open, "`layer { }` needs at least one layer"));
+            }
+            return Ok(self.expr_node(start.to(self.prev()), ExprKind::Layers(all)));
+        }
+        let name = self.name("a service")?;
+        self.op("=>")?;
+        let body = self.deeper(|p| p.expr_inheriting())?;
+        let span = start.to(self.prev());
+        let def = FnDef {
+            span,
+            name: None,
+            generics: Vec::new(),
+            params: Vec::new(),
+            sig: Sig::default(),
+            body: FnBody::Expr(body),
+        };
+        Ok(self.expr_node(span, ExprKind::Layer(name, Box::new(def))))
     }
 
     fn cast(&mut self, mut e: Expr) -> Res<Expr> {

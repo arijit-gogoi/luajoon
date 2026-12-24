@@ -54,9 +54,43 @@ The spec leaves these open. Each can still change.
   script's name. `main` itself still takes no parameters.
 - `luajoon.fs` has `readFile`, `writeFile` and `appendFile`. For anything else,
   `async` in `luajoon.std` turns a callback into an ordinary call.
-- **Layers and fiber references are for plain Lua code.** LuaJoon programs use
-  `provide`; the type system has no way to describe a layer yet.
-- Merged layers are built in order, where Effect builds them at the same time.
+- Fiber references are for plain Lua code. LuaJoon has no way to use them yet.
+
+## Layers
+
+A layer is a recipe for building services. The spec doesn't have them.
+
+```
+local database = layer Db => openDb()          -- layer Db ! Refused uses Config
+local storage: layer Db ! Refused = layer { database, config }
+
+provide database, config, Clock = fakeClock in
+  ...
+end
+```
+
+- **`layer S => expr`** runs `expr` each time the layer is built, not before. Its
+  errors and services are worked out, like those of a short function.
+- **Resources:** `expr` can use `Scope`. What it acquires is released when the
+  `provide` ends, last first.
+- **`provide` takes a list** of layers and `Service = value` entries. Each layer
+  gets what it needs from the others, in any order, and the compiler sorts them.
+  What none of them provides must come from outside. Effect has `provide`,
+  `provideMerge` and `mergeAll` for this, which leave the order to the programmer.
+- **`layer { a, b }`** wires layers in the same way and gives one layer.
+- Two entries that provide the same service, and layers that need each other, are
+  compile errors.
+- **Hiding:** a layer fits a type that lists fewer services. The others are
+  still built, but aren't provided.
+- A layer that needs the service it provides gets it from outside. This is how
+  one `Log` can add to another.
+- `Service = value` entries are evaluated before any layer is built, so they
+  can't use the services of the same `provide`.
+- A layer that appears twice in one `provide`, inside other layers, is built once.
+  A layer is the same when it is the same value: calling a function that returns
+  `layer S => ...` twice gives two. Each `provide` builds its layers anew.
+- Layers are built one after another, where Effect builds them at the same time.
+- `layer` is a keyword only before a service or `{`, and as the start of a type.
 
 ## Lua output
 

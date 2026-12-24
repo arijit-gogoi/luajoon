@@ -309,14 +309,18 @@ impl Emitter<'_> {
                 self.put(&format!("function {}", name.s));
                 self.function(def);
             }
-            StatKind::Provide(name, value, body) => {
+            StatKind::Provide(given, body) => {
                 if crate::scan::Scan::block(body).returns {
                     self.put("return ");
                 }
-                self.runtime("provide");
-                let id = self.notes.provides.get(&name.span.start).cloned().unwrap_or_default();
-                self.put(&format!("\"{id}\", "));
-                self.expr(value);
+                if let [Given::Value(name, value)] = given.as_slice() {
+                    self.runtime("provide");
+                    self.put(&format!("\"{}\", ", self.notes.provides[&name.span.start]));
+                    self.expr(value);
+                } else {
+                    self.runtime("provideAll");
+                    self.sources(given[0].expr().id, given);
+                }
                 self.put(", function()");
                 self.open_frame(st.span);
                 self.block(body);
@@ -458,8 +462,45 @@ impl Emitter<'_> {
                 self.put("function");
                 self.function(def);
             }
+            ExprKind::Layer(name, def) => {
+                self.runtime("layer");
+                self.put(&format!("\"{}\", function", self.notes.provides[&name.span.start]));
+                self.function(def);
+                self.put(")");
+            }
+            ExprKind::Layers(all) => {
+                self.runtime("layers");
+                let given: Vec<Given> = all.iter().cloned().map(Given::Layer).collect();
+                self.sources(all[0].id, &given);
+                self.put(")");
+            }
             ExprKind::Catch(body, arms) => self.catch(e, body, arms),
         }
+    }
+
+    /// The order in which to build a group of layers and services, then the group.
+    fn sources(&mut self, first: ExprId, given: &[Given]) {
+        let order: Vec<String> = self.notes.order[&first].iter().map(|i| (i + 1).to_string()).collect();
+        self.put(&format!("{{ {} }}, {{ ", order.join(", ")));
+        for (i, g) in given.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            match g {
+                Given::Value(name, value) => {
+                    self.sync(name.span);
+                    self.put(&format!("{{ \"{}\", value = ", self.notes.provides[&name.span.start]));
+                    self.expr(value);
+                }
+                Given::Layer(e) => {
+                    self.sync(e.span);
+                    self.put(&format!("{{ \"{}\", layer = ", self.notes.gives[&e.id].join("\", \"")));
+                    self.expr(e);
+                }
+            }
+            self.put(" }");
+        }
+        self.put(" }");
     }
 
     /// An index or key. `[[` would start a long string.

@@ -53,6 +53,27 @@ function Layer.mergeAll(layers)
   end)
 end
 
+---Services from several places, in the order to build them. An entry has a
+---`layer` or a `value`, and lists the ids of the services to take from it; what
+---else its layer builds stays hidden. Each layer gets the services of the
+---entries before it.
+function Layer.wire(entries)
+  return make(function(memo, scope)
+    return Effect.withFiber(function(fiber)
+      local context, out = fiber.context, {}
+      return Effect.forEach(entries, function(entry)
+        if not entry.layer then
+          out[entry[1]] = entry.value
+          return Effect.void
+        end
+        return buildOnce(entry.layer, memo, scope):provideContext(merge(context, out)):map(function(services)
+          for _, id in ipairs(entry) do out[id] = services[id] end
+        end)
+      end):map(function() return out end)
+    end)
+  end)
+end
+
 local function provideWith(self, deps, combine)
   return make(function(memo, scope)
     return buildOnce(deps, memo, scope):flatMap(function(given)

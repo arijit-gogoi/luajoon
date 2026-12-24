@@ -8,6 +8,7 @@
 mod decls;
 mod expr;
 mod graph;
+mod layers;
 mod relate;
 mod stat;
 
@@ -55,8 +56,14 @@ pub struct Notes {
     pub truncate: HashSet<ExprId>,
     /// The tag each handler catches, by the id of the handler's expression.
     pub arms: HashMap<ExprId, String>,
-    /// The service each `provide` sets, by the start of its name.
+    /// The service set by `Db = value` in a `provide`, or built by a
+    /// `layer Db => ...`, by the start of its name.
     pub provides: HashMap<u32, String>,
+    /// The services to take from each layer in a `provide` or `layer { }`. A
+    /// layer may build more than its type shows.
+    pub gives: HashMap<ExprId, Vec<String>>,
+    /// The order in which to build a group, by the id of its first expression.
+    pub order: HashMap<ExprId, Vec<usize>>,
     /// Functions used before the line that defines them.
     pub forward: BTreeSet<String>,
     /// Imported names that exist at runtime.

@@ -41,18 +41,20 @@ end
 
 -- Plans and runs a task file, and gives one line per task.
 fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string uses Fiber
-  provide Shell = fakeShell(calls) in
-  provide Files = { read = fn(path) => files[path] } in
-  provide Cache = cache in
-  provide Log = quiet in
-  provide Clock = frozen in
+  provide
+    Shell = fakeShell(calls),
+    Files = { read = fn(path) => files[path] },
+    Cache = cache,
+    Log = quiet,
+    Clock = frozen,
+  in
     return table.concat(map(runAll(plan(parse(text), {}), 2, fn(r) end), describe), ", ") catch {
       SyntaxError e => "line " .. e.line .. ": " .. e.message,
       UnknownTask e => "unknown " .. e.name,
       DuplicateTask e => "duplicate " .. e.name,
       Cycle e => "cycle " .. table.concat(e.path, ">"),
     }
-  end end end end end
+  end
 end
 
 fn simple(text: string): string uses Fiber

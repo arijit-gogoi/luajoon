@@ -106,8 +106,8 @@ impl Scan {
                 self.visit_loop(b);
             }
             StatKind::Fn(f) => self.visit_fn(f),
-            StatKind::Provide(_, v, b) => {
-                self.visit_expr(v);
+            StatKind::Provide(given, b) => {
+                given.iter().for_each(|g| self.visit_expr(g.expr()));
                 self.visit_block(b);
             }
             StatKind::Return(v) => {
@@ -154,7 +154,8 @@ impl Scan {
                 self.visit_expr(body);
                 arms.iter().for_each(|a| self.visit_expr(&a.body));
             }
-            ExprKind::Fn(f) => self.visit_fn(f),
+            ExprKind::Fn(f) | ExprKind::Layer(_, f) => self.visit_fn(f),
+            ExprKind::Layers(all) => all.iter().for_each(|e| self.visit_expr(e)),
         }
     }
 }

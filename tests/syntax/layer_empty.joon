@@ -1,0 +1,3 @@
+fn f()
+  provide layer { } in end --! `layer { }` needs at least one layer
+end

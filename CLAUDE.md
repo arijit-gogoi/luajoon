@@ -12,6 +12,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Part | State |
 |---|---|
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
+| Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.

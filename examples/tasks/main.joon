@@ -9,7 +9,7 @@ import { args, scoped } from "luajoon.std"
 import { Cycle, DuplicateTask, plan, UnknownTask } from "plan"
 import { failures, Result, runAll } from "runner"
 import { Cache, Clock, Files, LockHeld, Log, Shell } from "services"
-import { clock, console, files, lock, openCache, shell } from "system"
+import { fileCache, lock, system } from "system"
 import { parse, SyntaxError } from "taskfile"
 
 local marks: {[string]: string} = { ok = "+", cached = "=", failed = "x", skipped = "-" }
@@ -52,11 +52,7 @@ fn main()
   end
 
   local failed = 0
-  provide Shell = shell in
-  provide Files = files in
-  provide Log = console in
-  provide Clock = clock in
-  provide Cache = openCache(path .. ".cache") in
+  provide system, fileCache(path .. ".cache") in
     failed = build(path, goals) catch {
       FsError e => problem(e.message),
       SyntaxError e => problem(path .. ":" .. e.line .. ": " .. e.message),
@@ -65,6 +61,6 @@ fn main()
       Cycle e => problem("tasks need each other: " .. table.concat(e.path, " -> ")),
       LockHeld e => problem("another run is busy here (remove `" .. e.path .. "` if not)"),
     }
-  end end end end end
+  end
   if failed > 0 then os.exit(1) end
 end

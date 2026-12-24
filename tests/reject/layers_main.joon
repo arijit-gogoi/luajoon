@@ -1,0 +1,11 @@
+service A get: fn(): string end
+service B get: fn(): string end
+fn makeA(): A uses B
+  return { get = B.get }
+end
+
+fn main()
+  provide layer A => makeA() in --! `main` needs the service `B`, which nothing provides
+    A.get()
+  end
+end

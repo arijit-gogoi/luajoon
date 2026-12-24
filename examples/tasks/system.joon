@@ -55,13 +55,19 @@ fn run(command: string): Output ! SpawnFailed
   return spawned.output or fail SpawnFailed { reason = spawned.problem or "unknown" }
 end
 
-export local shell: Shell = { run = run }
-export local files: Files = { read = fn(path) => readFile(path) catch FsError => nil }
-export local console: Log = { line = fn(text) print(text) end }
-export local clock: Clock = { now = fn() => math.floor(hrtime() / 1000000) }
+export local system = layer {
+  layer Shell => { run = run },
+  layer Files => { read = fn(path) => readFile(path) catch FsError => nil },
+  layer Log => { line = fn(text) print(text) end },
+  layer Clock => { now = fn() => math.floor(hrtime() / 1000000) },
+}
 
 -- A cache kept in one small file, rewritten after every success.
-export fn openCache(path: string): Cache uses Fiber
+export fn fileCache(path: string): layer Cache
+  return layer Cache => openCache(path)
+end
+
+fn openCache(path: string): Cache uses Fiber
   local known: {[string]: string} = {}
   for _, line in ipairs(lines(readFile(path) catch FsError => "")) do
     local task, print = line:match("^(%S+) (%S+)$")

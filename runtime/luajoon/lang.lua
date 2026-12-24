@@ -3,6 +3,7 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
+local Layer = require("luajoon.layer")
 
 local gen, run = Effect.gen, Effect.run
 
@@ -29,6 +30,22 @@ end
 ---Run `body` with `impl` available as service `id`.
 function rt.provide(id, impl, body)
   return run(gen(body):provideService(id, impl))
+end
+
+---A layer that builds service `id` with `body`.
+function rt.layer(id, body) return Layer.effect(id, gen(body)) end
+
+---One layer from several. `order` lists the entries in the order to build them;
+---see `Layer.wire`.
+function rt.layers(order, entries)
+  local sorted = {}
+  for i, at in ipairs(order) do sorted[i] = entries[at] end
+  return Layer.wire(sorted)
+end
+
+---Run `body` with everything `entries` provide, and release it afterwards.
+function rt.provideAll(order, entries, body)
+  return run(gen(body):provide(rt.layers(order, entries)))
 end
 
 local function newScheduler()

@@ -40,6 +40,10 @@ pub enum ExprKind {
     Cast(Box<Expr>, Type),
     Catch(Box<Expr>, Vec<Arm>),
     Fn(Box<FnDef>),
+    /// `layer Db => expr`. The function has no parameters and gives the service.
+    Layer(Name, Box<FnDef>),
+    /// `layer { a, b }`
+    Layers(Vec<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +126,8 @@ pub enum TypeKind {
     /// Several return values, or none for `()`.
     Tuple(Vec<Type>),
     Fn(Box<FnType>),
+    /// `layer Db & Log ! E uses S`. The signature has no result type.
+    Layer(Vec<Name>, Box<Sig>),
 }
 
 #[derive(Clone, Debug)]
@@ -158,9 +164,24 @@ pub enum StatKind {
     NumFor(Name, Vec<Expr>, Block),
     GenFor(Vec<Name>, Expr, Block),
     Fn(FnDef),
-    Provide(Name, Expr, Block),
+    Provide(Vec<Given>, Block),
     Return(Option<Expr>),
     Break,
+}
+
+/// One entry of a `provide`.
+#[derive(Clone, Debug)]
+pub enum Given {
+    /// `Db = expr`
+    Value(Name, Expr),
+    Layer(Expr),
+}
+
+impl Given {
+    pub fn expr(&self) -> &Expr {
+        let (Given::Value(_, e) | Given::Layer(e)) = self;
+        e
+    }
 }
 
 #[derive(Clone, Debug)]

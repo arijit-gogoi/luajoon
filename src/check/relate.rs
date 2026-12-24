@@ -172,6 +172,8 @@ impl Checker<'_> {
             (Ty::Rec(i, xs), Ty::Rec(j, ys)) if i == j => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
             (Ty::Errs(x), Ty::Errs(y)) if x.is_subset(y) => Ok(()),
             (Ty::Fn(f), Ty::Fn(g)) => self.sub_fn(f, g),
+            // Services left out of the type stay hidden: see `Notes::gives`.
+            (Ty::Layer(l), Ty::Layer(m)) if m.gives.is_subset(&l.gives) => self.sub_eff(&l.eff, &m.eff),
             _ if a == b => Ok(()),
             _ => Err(Mismatch::Type),
         }
@@ -269,15 +271,14 @@ impl Checker<'_> {
                 if f.params != g.params || f.variadic != g.variadic || f.rets != g.rets {
                     return None;
                 }
-                let (x, y) = (&f.eff, &g.eff);
-                let eff = Eff {
-                    errs: x.errs.union(&y.errs).copied().collect(),
-                    err_vars: x.err_vars.union(&y.err_vars).copied().collect(),
-                    svcs: x.svcs.union(&y.svcs).copied().collect(),
-                    svc_vars: x.svc_vars.union(&y.svc_vars).copied().collect(),
-                    fiber: x.fiber || y.fiber,
-                };
-                Ty::Fn(Rc::new(FnTy { eff, ..(**f).clone() }))
+                Ty::Fn(Rc::new(FnTy { eff: f.eff.union(&g.eff), ..(**f).clone() }))
+            }
+            (Ty::Layer(l), Ty::Layer(m)) => {
+                let gives: Set = l.gives.intersection(&m.gives).copied().collect();
+                if gives.is_empty() {
+                    return None;
+                }
+                Ty::Layer(Rc::new(LayerTy { gives, eff: l.eff.union(&m.eff) }))
             }
             _ => return None,
         })

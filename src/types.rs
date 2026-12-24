@@ -30,6 +30,8 @@ pub enum Ty {
     /// An implementation of a service.
     Svc(u32),
     Fn(Rc<FnTy>),
+    /// A recipe for building services.
+    Layer(Rc<LayerTy>),
     /// A type parameter.
     Var(u32),
     /// A type parameter of the function being called, still being worked out.
@@ -91,6 +93,17 @@ impl Eff {
         self
     }
 
+    pub fn union(&self, other: &Eff) -> Eff {
+        let join = |a: &Set, b: &Set| a.union(b).copied().collect();
+        Eff {
+            errs: join(&self.errs, &other.errs),
+            err_vars: join(&self.err_vars, &other.err_vars),
+            svcs: join(&self.svcs, &other.svcs),
+            svc_vars: join(&self.svc_vars, &other.svc_vars),
+            fiber: self.fiber || other.fiber,
+        }
+    }
+
     pub fn is_pure(&self) -> bool {
         *self == Eff::default()
     }
@@ -110,6 +123,14 @@ pub struct FnTy {
     pub variadic: Option<Ty>,
     /// Result types; empty when nothing is returned.
     pub rets: Vec<Ty>,
+    pub eff: Eff,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerTy {
+    /// The services it provides.
+    pub gives: Set,
+    /// What building it can do. Always includes `fiber`.
     pub eff: Eff,
 }
 
@@ -195,13 +216,17 @@ impl World {
             Ty::Svc(id) => self.services[*id as usize].name.clone(),
             Ty::Var(id) => self.param_names[*id as usize].clone(),
             Ty::Fn(f) => self.show_fn(f),
+            Ty::Layer(l) => {
+                let eff = self.show_eff(&Eff { fiber: false, ..l.eff.clone() });
+                format!("layer {}{eff}", self.list(&l.gives, &self.services, &Set::new(), " & "))
+            }
         }
     }
 
     fn show_atom(&self, t: &Ty) -> String {
         let s = self.show(t);
         match t {
-            Ty::Fn(_) => format!("({s})"),
+            Ty::Fn(_) | Ty::Layer(_) => format!("({s})"),
             Ty::Errs(set) if set.len() > 1 => format!("({s})"),
             _ => s,
         }
@@ -291,6 +316,7 @@ pub fn map_ty(t: &Ty, leaf: &mut dyn FnMut(&Ty) -> Option<Ty>, eff: &dyn Fn(&Eff
             rets: f.rets.iter().map(|r| map_ty(r, leaf, eff)).collect(),
             eff: eff(&f.eff),
         })),
+        Ty::Layer(l) => Ty::Layer(Rc::new(LayerTy { gives: l.gives.clone(), eff: eff(&l.eff) })),
         other => other.clone(),
     }
 }

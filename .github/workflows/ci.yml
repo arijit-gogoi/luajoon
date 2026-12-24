@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-ci]
   pull_request:
 
 permissions:
@@ -32,3 +32,21 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server libsqlite3-0 openssl
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --test openresty
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-{luajit,lua54,sqlite3,openssl}
+          ls /c/msys64/ucrt64/bin | grep -iE "lua|sqlite|crypto"
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+      - run: cargo test --no-fail-fast --lib --test lsp --test programs
+      - if: always()
+        run: |
+          curl -sSfL -o o.zip https://openresty.org/download/openresty-1.27.1.2-win64.zip
+          unzip -q o.zip && ls openresty-*/ && ./openresty-*/nginx.exe -V
+          file $(git ls-files | head -5); git config core.autocrlf

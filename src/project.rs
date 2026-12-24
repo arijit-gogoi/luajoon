@@ -13,6 +13,7 @@ use crate::types::World;
 
 const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
+const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
@@ -26,11 +27,15 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/layer.lua", include_str!("../runtime/luajoon/layer.lua")),
     ("luajoon/scheduler/luv.lua", include_str!("../runtime/luajoon/scheduler/luv.lua")),
     ("luajoon/scheduler/openresty.lua", include_str!("../runtime/luajoon/scheduler/openresty.lua")),
+    ("luajoon/http.lua", include_str!("../runtime/luajoon/http.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
     ("luajoon/openresty.lua", include_str!("../runtime/luajoon/openresty.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
+    ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
     ("luajoon/scope.lua", include_str!("../runtime/luajoon/scope.lua")),
+    ("luajoon/socket.lua", include_str!("../runtime/luajoon/socket.lua")),
+    ("luajoon/sqlite.lua", include_str!("../runtime/luajoon/sqlite.lua")),
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
     ("luajoon/scheduler/test.lua", include_str!("../runtime/luajoon/scheduler/test.lua")),
@@ -169,7 +174,7 @@ impl<'a> Loader<'a> {
             sources: HashMap::new(),
             problems: Vec::new(),
         };
-        for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB)] {
+        for (file, text) in [("lua.d.joon", LUA_LIB), ("luajoon.d.joon", STD_LIB), ("clients.d.joon", CLIENTS_LIB)] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
         }
         l

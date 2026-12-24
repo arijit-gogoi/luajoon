@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 lua-busted lua-luv
+      - run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 lua-busted lua-luv libsqlite3-0
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -29,6 +29,6 @@ jobs:
       CI_OPENRESTY: 1
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core
+      - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server libsqlite3-0 openssl
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --test openresty

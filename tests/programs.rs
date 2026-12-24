@@ -5,6 +5,7 @@
 //! - `syntax/*.joon` do the same for syntax errors, one per file.
 //! - `run/*.joon` and `modules/*/main.joon` must compile and print the lines
 //!   given in comments starting with `--> `, on both LuaJIT and Lua 5.4.
+//! - `luajit/*.joon` do the same on LuaJIT only.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,10 @@ fn write(dir: &Path, path: &str, text: &str) {
 
 /// Compile, then run on every target and compare what is printed.
 fn run_program(entry: &Path, name: &str) {
+    run_program_on(&TARGETS, entry, name);
+}
+
+fn run_program_on(targets: &[&str], entry: &Path, name: &str) {
     let expected: Vec<String> = read(entry)
         .expect("source")
         .lines()
@@ -62,7 +67,7 @@ fn run_program(entry: &Path, name: &str) {
     }
     let main = format!("{}.lua", entry.file_stem().and_then(|s| s.to_str()).expect("a name"));
     // Without luv, programs fall back to a scheduler in plain Lua.
-    for (lua, luv) in TARGETS.iter().flat_map(|t| [(t, true), (t, false)]) {
+    for (lua, luv) in targets.iter().flat_map(|t| [(t, true), (t, false)]) {
         // Tests may add Lua modules of their own next to the program.
         let path = format!("./?.lua;./?/init.lua;{}/?.lua", entry.parent().expect("a parent").display());
         let mut command = Command::new(lua);
@@ -122,6 +127,14 @@ fn runs_programs() {
     for f in joon_files("run") {
         let stem = f.file_stem().and_then(|s| s.to_str()).expect("a name").to_string();
         run_program(&f, &stem);
+    }
+}
+
+#[test]
+fn runs_luajit_programs() {
+    for f in joon_files("luajit") {
+        let stem = f.file_stem().and_then(|s| s.to_str()).expect("a name").to_string();
+        run_program_on(&["luajit"], &f, &stem);
     }
 }
 

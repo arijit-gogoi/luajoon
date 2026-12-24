@@ -3,15 +3,17 @@
 error NotFound { what: string }
 error BadRequest { message: string }
 error Taken { code: string }
+-- The links can't be reached now.
+error Unavailable { message: string }
 
 record Link { code: string, url: string, visits: number }
 
 service Links
-  find: fn(code: string): Link?
-  all: fn(): Link[]
+  find: fn(code: string): Link? fails Unavailable requires Fiber
+  all: fn(): Link[] fails Unavailable requires Fiber
   -- Fails if another link has the code.
-  add: fn(link: Link) fails Taken
-  visit: fn(code: string)
+  add: fn(link: Link) fails Taken | Unavailable requires Fiber
+  visit: fn(code: string) fails Unavailable requires Fiber
 end
 
 service Web

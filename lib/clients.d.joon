@@ -1,0 +1,71 @@
+-- Clients for other servers and databases, which come with the LuaJoon runtime.
+
+import { Scope } from "luajoon.std"
+
+-- Asking other servers, from inside OpenResty.
+extern module "luajoon.http"
+  -- There was no answer, or not a complete one. An answer such as 404 or 500 is
+  -- not an error.
+  error HttpError { url: string, message: string }
+  record Options { method: string?, headers: {[string]: string}?, body: string? }
+  -- The names of the headers are in lower case.
+  record Answer { status: number, headers: {[string]: string}, body: string }
+  -- Sends a request, `GET` unless `options` says otherwise. Redirects are
+  -- answers like any other. For a deadline, put it inside `timeout`.
+  fetch: fn(url: string, options: Options?): Answer fails HttpError requires Fiber
+  -- Makes any text fit in an address, as in `"/search?q=" .. escape(words)`.
+  escape: fn(text: string): string
+end
+
+-- Redis, from inside OpenResty.
+extern module "luajoon.redis"
+  error RedisError { message: string }
+  record Options {
+    -- 127.0.0.1 and 6379 unless given.
+    host: string?, port: number?,
+    username: string?, password: string?,
+    database: number?,
+    tls: boolean?,
+  }
+  service Redis
+    get: fn(key: string): string? fails RedisError requires Fiber
+    -- With `seconds`, the key is gone after that time.
+    set: fn(key: string, value: string, seconds: number?) fails RedisError requires Fiber
+    -- Whether there was such a key.
+    delete: fn(key: string): boolean fails RedisError requires Fiber
+    -- Adds `by`, or 1, and gives the new number. A missing key counts as 0.
+    increment: fn(key: string, by: number?): number fails RedisError requires Fiber
+    -- Any other command, as in `Redis.call({ "HGET", "user:1", "name" })`. The
+    -- functions of `luajoon.json`, such as `asString`, check the reply.
+    call: fn(command: string[]): unknown fails RedisError requires Fiber
+    -- Sends several commands at once and gives their replies in order. If any
+    -- fails, so does this, but the others have still run.
+    pipeline: fn(commands: string[][]): unknown[] fails RedisError requires Fiber
+  end
+  -- Doesn't connect until it is used. Connections are kept and shared.
+  connect: fn(options: Options?): Redis
+end
+
+-- SQLite, on LuaJIT and in OpenResty. It needs the SQLite library, which most
+-- systems have. While a statement runs, nothing else in the process does.
+extern module "luajoon.sqlite"
+  error SqliteError { message: string }
+  service Sqlite
+    -- Runs one statement and gives its rows, by the names of the columns. Each `?`
+    -- stands for the next of `values`: text, a number, a boolean, which is kept
+    -- as 1 or 0, or nil. The functions of `luajoon.json`, such as `asString`,
+    -- check what a row holds.
+    query: fn(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError requires Fiber
+    -- Runs one statement and gives how many rows it changed.
+    execute: fn(sql: string, values: unknown[]?): number fails SqliteError requires Fiber
+    -- Runs any number of statements, separated by `;`.
+    script: fn(sql: string) fails SqliteError requires Fiber
+    -- Keeps what `body` changes only if it succeeds. Other fibers and programs
+    -- can't write meanwhile. Inside another transaction, it undoes only its own
+    -- part.
+    transaction: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | SqliteError requires r & Fiber
+  end
+  -- Opens a file, or creates it. `":memory:"` is a new database that is gone
+  -- afterwards.
+  open: fn(path: string): Sqlite fails SqliteError requires Scope
+end

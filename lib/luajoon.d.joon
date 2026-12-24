@@ -1,4 +1,4 @@
--- What comes with the LuaJoon runtime.
+-- What comes with the LuaJoon runtime. The clients are in clients.d.joon.
 
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.

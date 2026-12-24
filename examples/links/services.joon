@@ -1,0 +1,67 @@
+-- The app's services: links are kept in Redis, and the web is the real one.
+
+import { Link, Links, Taken, Unavailable, Web } from "links"
+import { fetch, HttpError } from "luajoon.http"
+import { asList, asString } from "luajoon.json"
+import { connect, Redis, RedisError } from "luajoon.redis"
+
+-- Two hashes: the address for each code, and the visits.
+local urls = "links:urls"
+local visits = "links:visits"
+
+-- `call` runs one Redis command.
+fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fiber): Links
+  -- The rest of the app needn't know that Redis exists.
+  fn ask(command: string[]): unknown fails Unavailable requires Fiber
+    return call(command) catch RedisError e => fail Unavailable { message = e.message }
+  end
+
+  -- Redis gives a hash as one list: a name, its value, the next name, and so on.
+  fn readHash(key: string): {[string]: string} fails Unavailable requires Fiber
+    local out: {[string]: string} = {}
+    local all = asList(ask({ "HGETALL", key })) or {}
+    for i = 1, #all, 2 do
+      local name, value = asString(all[i]), asString(all[i + 1])
+      if name and value then out[name] = value end
+    end
+    return out
+  end
+
+  return {
+    find = fn(code)
+      local url = asString(ask({ "HGET", urls, code }))
+      if url == nil then return nil end
+      local count = tonumber(asString(ask({ "HGET", visits, code })) or "0") or 0
+      return Link { code = code, url = url, visits = count }
+    end,
+    all = fn()
+      local counts = readHash(visits)
+      local out: Link[] = {}
+      for code, url in pairs(readHash(urls)) do
+        table.insert(out, Link { code = code, url = url, visits = tonumber(counts[code] or "0") or 0 })
+      end
+      table.sort(out, fn(a, b) => a.code < b.code)
+      return out
+    end,
+    -- Redis sets the field only if it is missing, so two requests can't both win.
+    add = fn(link)
+      if ask({ "HSETNX", urls, link.code, link.url }) ~= 1 then fail Taken { code = link.code } end
+    end,
+    visit = fn(code) ask({ "HINCRBY", visits, code, "1" }) end,
+  }
+end
+
+-- Any answer will do, even an error.
+fn reachable(url: string): boolean requires Fiber
+  return fetch(url, { method = "HEAD" }).status > 0 catch HttpError => false
+end
+
+export local services = layer {
+  layer Redis => connect({
+    host = os.getenv("REDIS_HOST"),
+    port = tonumber(os.getenv("REDIS_PORT") or ""),
+    password = os.getenv("REDIS_PASSWORD"),
+  }),
+  layer Links => redisLinks(Redis.call),
+  layer Web => { reachable = reachable },
+}

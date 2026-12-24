@@ -135,6 +135,48 @@ end
   Responses can't be streamed. `luajoon.fs` holds up the whole worker, because
   nginx has no other way to read files from Lua. Only the content phase works.
 
+## Clients
+
+`luajoon.http` and `luajoon.redis` work only inside OpenResty, on its sockets.
+They are written here because OpenResty has no HTTP client of its own.
+
+- They run on `blocking`, so other fibers go on. An interrupt or a `timeout`
+  drops the connection. Others go back to nginx's pool, which requests share.
+- **`fetch` is a function and not a service.** An app usually has its own service
+  for what it asks of others, such as `Web` in the links example.
+- An answer with any status is a success. Redirects aren't followed.
+- A request is sent again only if a kept connection turns out closed, and only
+  for methods that may be repeated. Redis commands are never sent again.
+- Certificates are always checked. nginx.conf must name the trusted ones
+  (`lua_ssl_trusted_certificate`), and usually needs `lua_ssl_verify_depth 5`.
+- nginx looks up names only through its `resolver`, not in /etc/hosts. `localhost`
+  is an exception made here.
+- **`Redis` is a service.** Commands without a function of their own go through
+  `call`. Every call may use another connection, so a transaction is one
+  `pipeline` from `MULTI` to `EXEC`. After a command such as `SELECT` or
+  `SUBSCRIBE`, the connection is closed instead of kept.
+- **Limits:** no HTTP/2, no compression, and answers of any size are read into
+  memory. Redis can't push messages, as with `SUBSCRIBE`.
+
+## SQLite
+
+- It calls the C library through LuaJIT's FFI, so nothing has to be compiled.
+  Plain Lua 5.4 would need a C module, and there `open` fails with `SqliteError`.
+  This is the only part of the runtime that doesn't run on both.
+- A statement holds up the whole process, or nginx worker, until it is done.
+  Waiting for another connection's transaction doesn't.
+- After 5 seconds of waiting for a lock, a statement fails with "database is
+  locked".
+- `open` turns on foreign keys and the write-ahead log, which adds two files next
+  to the database. nginx's worker, often a user of its own, must be allowed to
+  write to that directory.
+- **Transactions belong to fibers.** Those started inside take part, and others
+  with the same connection wait. Inside another, a transaction is a savepoint.
+  `BEGIN` written by hand would let other fibers in.
+- A row is a map, since the compiler doesn't read SQL. Whole numbers above 2^53
+  lose their last digits.
+- An nginx worker keeps up to 8 unused connections to each file.
+
 ## JSON
 
 - `decode` gives `unknown`. `asString`, `asMap` and the others check a value when

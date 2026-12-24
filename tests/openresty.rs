@@ -3,6 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -36,6 +37,12 @@ fn nginx() -> Option<(&'static str, String)> {
 impl App {
     /// Build a program and serve it with the links example's configuration.
     fn start(name: &str, main: &str) -> Option<App> {
+        App::start_with(name, main, |conf, _| conf)
+    }
+
+    /// The same, after `change` has edited the configuration. It also gets the
+    /// directory that nginx runs in.
+    fn start_with(name: &str, main: &str, change: impl Fn(String, &Path) -> String) -> Option<App> {
         let (command, load) = nginx()?;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let entry = root.join(main);
@@ -61,8 +68,10 @@ impl App {
         let conf = std::fs::read_to_string(root.join("examples/links/nginx.conf")).expect("nginx.conf");
         let conf = conf
             .replace("127.0.0.1:8080", &format!("127.0.0.1:{port}"))
+            .replace("build/main.lua", &format!("build/{}.lua", entry.file_stem().expect("a name").to_string_lossy()))
             .replace("error_log stderr", "error_log errors.log notice")
             .replace("http {\n", &format!("http {{\n{temp}"));
+        let conf = change(conf, &dir);
         std::fs::write(dir.join("nginx.conf"), load + &conf).expect("write file");
         let server = Command::new(command)
             .args(["-e", "errors.log", "-c", "nginx.conf", "-p"])
@@ -178,9 +187,211 @@ fn survives_bugs_and_clients_that_leave() {
     app.expect("GET", "/hello", "", 200, "hello");
 }
 
+/// A server that gives each connection the next of `answers`, whatever it is
+/// asked, and then the requests it got.
+fn canned(answers: Vec<&'static str>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = listener.local_addr().expect("an address").port();
+    let serve = move || {
+        let answer = |text: &str| {
+            let mut s = listener.accept().expect("a client").0;
+            let mut buffer = [0; 4096];
+            let n = s.read(&mut buffer).expect("a request");
+            s.write_all(text.as_bytes()).expect("answer");
+            String::from_utf8_lossy(&buffer[..n]).into_owned()
+        };
+        answers.into_iter().map(answer).collect()
+    };
+    (port, std::thread::spawn(serve))
+}
+
+#[test]
+fn asks_other_servers() {
+    let Some(app) = App::start("fetch", "tests/openresty/clients.joon") else { return };
+    let Some(other) = App::start("fetched", "tests/openresty/main.joon") else { return };
+    let to = other.port;
+    app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/hello"), "", 200, "\r\n\r\nhello");
+    app.expect("GET", &format!("/twice?url=http://localhost:{to}/hello%23part"), "", 200, "\r\n\r\nhello");
+    app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/none"), "", 404, "no such path");
+    app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/empty"), "", 204, "x-kind: none");
+    app.expect("GET", &format!("/get?method=HEAD&url=http://127.0.0.1:{to}/hello"), "", 200, "");
+    app.expect(
+        "GET",
+        &format!("/get?method=POST&body=12345&url=http://127.0.0.1:{to}/echo/a%2520b%3Fx=1"),
+        "",
+        200,
+        r#"{"header":"yes","method":"POST","path":"/echo/a b","query":{"x":"1"},"size":5}"#,
+    );
+    app.expect("GET", "/escape", "", 200, "a%20b%26c%2F%C3%A9~");
+
+    app.expect("GET", "/get?url=http://127.0.0.1:1/", "", 502, "can't connect to 127.0.0.1:1: connection refused");
+    app.expect("GET", "/get?url=ftp://x/", "", 502, "isn't an http or https address");
+    app.expect("GET", "/get?url=http://x/a%20b", "", 502, "can't have spaces");
+    app.expect("GET", "/get?url=http://me@x/", "", 502, "can't have a user name");
+    app.expect("GET", "/get?url=http://x:99999/", "", 502, "`x:99999` isn't a host");
+    app.expect("GET", "/get?url=http://x/&header=a%0d%0ab:c", "", 502, "`X-Test` has a line break");
+    app.expect("GET", "/get?url=http://x/&method=G%20T", "", 502, "`G T` isn't a method");
+}
+
+#[test]
+fn reads_unusual_answers() {
+    let Some(app) = App::start("answers", "tests/openresty/clients.joon") else { return };
+    let ask = |path: &str, answers: Vec<&'static str>, status: u16, wanted: &str| {
+        let (port, server) = canned(answers);
+        let answer = app.expect("GET", &format!("{path}url=http://127.0.0.1:{port}"), "", status, wanted);
+        (answer, server.join().expect("a server"))
+    };
+    let chunks =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\nA\r\n, world!!!\r\n0\r\nT: 1\r\n\r\n";
+    let (_, got) = ask("/get?", vec![chunks], 200, "\r\n\r\nhello, world!!!");
+    assert!(got[0].starts_with("GET / HTTP/1.1\r\n") && got[0].contains("\r\nx-test: yes\r\n"), "{}", got[0]);
+    assert!(got[0].contains("\r\nhost: 127.0.0.1:") && !got[0].contains("ignored"), "{}", got[0]);
+    ask("/get?", vec!["HTTP/1.0 200 OK\r\n\r\nuntil the end"], 200, "\r\n\r\nuntil the end");
+    let hints = "HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\nHTTP/1.1 201 Made\r\nContent-Length: 2\r\nX-A: 1\r\nx-a: 2\r\n\r\nok";
+    ask("/get?", vec![hints], 201, "x-a: 1, 2\r\n");
+    ask("/get?", vec!["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"], 502, "closed");
+    ask("/get?", vec!["HTTP/1.1 200 OK\r\nContent-Length: 1x\r\n\r\nshort"], 502, "broken length");
+    ask("/get?", vec!["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"], 502, "broken chunk");
+    ask("/get?", vec!["SSH-2.0\r\n"], 502, "isn't HTTP");
+    ask("/get?", vec![""], 502, "closed");
+    // The server closes an idle connection, so the second request needs a new one.
+    let one = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1";
+    let two = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n2";
+    ask("/twice?", vec![one, two], 200, "\r\n\r\n2");
+
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = silent.local_addr().expect("an address").port();
+    app.expect("GET", &format!("/late?url=http://127.0.0.1:{port}/"), "", 504, "late");
+}
+
+#[test]
+fn checks_certificates() {
+    let https = |name: &'static str, trusted: bool| {
+        App::start_with(&format!("tls-{name}-{trusted}"), "tests/openresty/clients.joon", move |conf, dir| {
+            let made = Command::new("openssl")
+                .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem"])
+                .args(["-subj", "/CN=x", "-addext", &format!("subjectAltName=DNS:{name}")])
+                .current_dir(dir)
+                .stderr(Stdio::null())
+                .status();
+            assert!(made.expect("openssl").success());
+            let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
+            std::fs::write(dir.join("port"), port.to_string()).expect("write file");
+            let server = format!(
+                "server {{ listen 127.0.0.1:{port} ssl; ssl_certificate cert.pem; ssl_certificate_key key.pem;
+                 location / {{ return 200 secure; }} }}\n"
+            );
+            let own =
+                conf.lines().filter(|l| !l.contains("lua_ssl_trusted_certificate")).collect::<Vec<_>>().join("\n");
+            let trust = if trusted { "lua_ssl_trusted_certificate cert.pem;\n" } else { "" };
+            own.replace("http {\n", &format!("http {{\n{trust}{server}"))
+        })
+    };
+    let ask = |app: &App, path: &str, status, wanted: &str| {
+        let port = std::fs::read_to_string(app.dir.join("port")).expect("a port");
+        app.expect("GET", &format!("/{path}?url=https://127.0.0.1:{port}/"), "", status, wanted);
+    };
+    let Some(good) = https("127.0.0.1", true) else { return };
+    ask(&good, "twice", 200, "\r\n\r\nsecure");
+    ask(&https("127.0.0.1", false).expect("nginx"), "get", 502, "no secure connection to 127.0.0.1");
+    ask(&https("other.example", true).expect("nginx"), "get", 502, "certificate host mismatch");
+}
+
+struct Redis {
+    server: Child,
+    port: u16,
+}
+
+impl Redis {
+    fn start() -> Option<Redis> {
+        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
+        let server = Command::new("redis-server")
+            .args(["--port", &port.to_string(), "--bind", "127.0.0.1", "--save", "", "--requirepass", "secret"])
+            .stdout(Stdio::null())
+            .spawn();
+        let Ok(server) = server else {
+            assert!(std::env::var_os("CI_OPENRESTY").is_none(), "redis-server isn't installed");
+            eprintln!("skipped: redis-server isn't installed");
+            return None;
+        };
+        let redis = Redis { server, port };
+        let begin = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(begin.elapsed() < Duration::from_secs(10), "redis-server didn't start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Some(redis)
+    }
+}
+
+impl Drop for Redis {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+#[test]
+fn talks_to_redis() {
+    let Some(redis) = Redis::start() else { return };
+    let Some(app) = App::start("redis", "tests/openresty/clients.joon") else { return };
+    let port = redis.port;
+    let wrong = "ERR value is not an integer or out of range";
+    app.expect(
+        "GET",
+        &format!("/redis?port={port}&password=secret"),
+        "",
+        200,
+        &format!(
+            r#"["null","16","1","42","40","true","false","true","[\"x\",null,\"x\"]","null","[2,[\"a\",\"b\"],[]]","[\"OK\",\"QUEUED\",\"QUEUED\",[1,2]]","[]","\"{wrong}\"","\"{wrong}\"","\"2\"","\"2\"","\"2\"","\"late\"","\"2\"","8","\"8\""]"#
+        ),
+    );
+    app.expect("GET", &format!("/redis?port={port}"), "", 503, "NOAUTH");
+    app.expect("GET", &format!("/redis?port={port}&password=no"), "", 503, "WRONGPASS");
+    app.expect("GET", "/redis?port=1", "", 503, "can't connect to 127.0.0.1:1: connection refused");
+    // Connections are kept between requests.
+    let count = || {
+        let answer = app.expect("GET", &format!("/connections?port={port}&password=secret"), "", 200, "");
+        let line = answer.lines().find_map(|l| l.strip_prefix("total_connections_received:")).expect("a count");
+        line.trim().parse::<u32>().expect("a number")
+    };
+    let before = count();
+    assert_eq!((count(), count()), (before, before));
+}
+
+#[test]
+fn shares_a_sqlite_file() {
+    let Some(app) = App::start("sqlite", "tests/openresty/clients.joon") else { return };
+    // The worker may run as another user, who also needs to add files next to it.
+    let data = app.dir.join("data");
+    std::fs::create_dir(&data).expect("create directory");
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+    let path = format!("/count?file={}", data.join("counts.db").display());
+    app.expect("GET", &path, "", 200, "\r\n\r\n1");
+    // Transactions of different requests wait for each other, but nginx doesn't.
+    std::thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| app.expect("GET", &path, "", 200, ""));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        let begin = Instant::now();
+        app.expect("GET", "/escape", "", 200, "a%20b");
+        assert!(begin.elapsed().as_millis() < 100);
+    });
+    app.expect("GET", &path, "", 200, "\r\n\r\n22");
+    app.expect("GET", "/count?file=/none/x.db", "", 500, "can't open /none/x.db: unable to open database file");
+}
+
 #[test]
 fn links_example() {
-    let Some(app) = App::start("links", "examples/links/main.joon") else { return };
+    let Some(redis) = Redis::start() else { return };
+    let start = |name, port: u16| {
+        App::start_with(name, "examples/links/main.joon", |conf, _| {
+            conf.replace("env REDIS_PORT;", &format!("env REDIS_PORT={port};"))
+                .replace("env REDIS_PASSWORD;", "env REDIS_PASSWORD=secret;")
+        })
+    };
+    let Some(app) = start("links", redis.port) else { return };
     let here = format!("http://127.0.0.1:{}/", app.port);
     app.expect("POST", "/links", &format!("{{\"url\":\"{here}\",\"code\":\"up\"}}"), 201, "\"visits\":0");
     // Nothing listens on port 1.
@@ -190,4 +401,5 @@ fn links_example() {
     app.expect("GET", "/check", "", 200, r#"[{"code":"gone","status":"down"},{"code":"up","status":"up"}]"#);
     app.expect("POST", "/links", r#"{"url":"http://lua.org","code":"up"}"#, 409, "`up` is taken");
     app.expect("POST", "/links", "oops", 400, "expected a value at character 1");
+    start("links-down", 1).expect("nginx").expect("GET", "/links", "", 503, "try again later");
 }

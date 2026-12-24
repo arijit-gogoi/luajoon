@@ -65,8 +65,44 @@ location / { content_by_lua_file build/main.lua; }
 ```
 
 An error that no handler answers doesn't compile. [examples/links](examples/links)
-is a link shortener with a JSON API, its `nginx.conf`, and tests that run without
-nginx.
+is a link shortener with a JSON API that keeps its links in Redis, its
+`nginx.conf`, and tests that run without either.
+
+`fetch` asks other servers, and Redis and SQLite are services, so tests can
+replace them:
+
+```
+import { fetch, HttpError } from "luajoon.http"
+import { connect, Redis, RedisError } from "luajoon.redis"
+import { timeout, Timeout } from "luajoon.std"
+
+fn page(url: string): string fails HttpError | RedisError | Timeout requires Redis
+  local known = Redis.get(url)
+  if known then return known end
+  local answer = timeout(2000, fn() => fetch(url))
+  Redis.set(url, answer.body, 60)
+  return answer.body
+end
+
+local cache = layer Redis => connect({ host = "10.0.0.5" })
+```
+
+SQLite also works outside nginx, on LuaJIT:
+
+```
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+
+fn rename(id: number, name: string) fails SqliteError requires Sqlite
+  Sqlite.transaction(fn()
+    Sqlite.execute("UPDATE users SET name = ? WHERE id = ?", { name, id })
+    Sqlite.execute("INSERT INTO changes (user) VALUES (?)", { id })
+  end)
+end
+
+local database = layer Sqlite => open("/var/lib/app/app.db")
+```
+
+[lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
 ## Editors
 

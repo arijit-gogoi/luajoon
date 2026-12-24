@@ -2,8 +2,8 @@
 
 import { handle } from "api"
 import { serve } from "luajoon.openresty"
-import { nginx } from "nginx"
+import { services } from "services"
 
 fn main()
-  provide nginx in serve(handle) end
+  provide services in serve(handle) end
 end

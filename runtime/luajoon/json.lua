@@ -9,6 +9,7 @@ local json = {}
 
 -- Stands for `null` in a list, where nil would end the list.
 local NULL = setmetatable({}, { __tostring = function() return "null" end })
+json.NULL = NULL -- for redis.lua, whose lists have the same gap
 
 -- Encoding --------------------------------------------------------------------------
 

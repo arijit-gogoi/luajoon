@@ -19,5 +19,5 @@ fn main()
   local jobs = newPriorityQueue(sooner) --! this function can fail with `Late`
   local cache: Cache<string, number> = newCache(10)
   cache:set("a", "b") --! expected `number`, found `string`
-  print(cache:peek("a")) --! `Cache<string, number>` has no field `peek`
+  print(cache:peek("a")) --! `Cache<string, number>` has no method `peek`
 end

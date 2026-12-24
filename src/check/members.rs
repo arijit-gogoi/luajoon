@@ -270,11 +270,11 @@ impl Checker<'_> {
             let d = decl(c, id);
             d.field(&name.s).is_none() && d.method(&name.s).is_none()
         };
-        let Some((id, _)) = all.iter().find(|(id, _)| lacks(self, *id)) else { return false };
+        let Some((id, args)) = all.iter().find(|(id, _)| lacks(self, *id)) else { return false };
         if name.s == super::PLACEHOLDER {
             return false;
         }
-        let of = decl(self, *id).name;
+        let of = self.world.show(&Ty::Rec(*id, args.clone()));
         let msg = match all.len() {
             1 => format!("`{of}` has no method `{}`", name.s),
             _ => format!("this may be a `{of}`, which has no method `{}`", name.s),

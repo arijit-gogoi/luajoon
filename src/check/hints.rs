@@ -168,7 +168,9 @@ impl Checker<'_> {
                 .or_else(|| Some("a list has no fields; read it with `list[1]` or `ipairs`".into()));
         }
         let (fields, methods) = (self.fields_of(of), self.methods_of(of));
-        self.hint_member(name, fields.iter().map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
+        // Nothing can be done with a field that has no values, such as `opaque`.
+        let useful = fields.iter().filter(|(_, t)| *t != Ty::Never);
+        self.hint_member(name, useful.map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
     }
 
     /// For something that a module lacks.

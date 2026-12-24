@@ -167,6 +167,23 @@ fn runs_programs_with_several_modules() {
     }
 }
 
+/// Every example in the guide compiles, and prints what its comments say.
+#[test]
+fn guide_examples() {
+    let guide = read(&root().join("docs/GUIDE.md")).expect("guide");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide-source");
+    let blocks: Vec<&str> =
+        guide.split("```joon\n").skip(1).map(|b| b.split("```\n").next().expect("a block")).collect();
+    assert!(blocks.len() >= 8);
+    for (i, block) in blocks.iter().enumerate() {
+        let named = block.strip_prefix("-- file: ").and_then(|b| b.lines().next());
+        write(&dir, named.unwrap_or("only.joon"), block);
+        if block.contains("fn main()") {
+            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
+        }
+    }
+}
+
 /// The example from the spec compiles to exactly the Lua shown there.
 #[test]
 fn spec_example() {

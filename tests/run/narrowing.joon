@@ -136,10 +136,56 @@ fn fields()
   print(needed(ann) catch Missing => "missing", needed(bob) catch Missing => "missing") --> missing	Ann
 end
 
+-- Entries -----------------------------------------------------------------------
+
+type Groups = {[string]: string[]}
+
+fn add(groups: Groups, name: string, user: User)
+  if not groups[name] then groups[name] = {} end
+  table.insert(groups[name], user.name)
+  table.insert(groups[name], user.name:upper())
+end
+
+fn addAll(groups: Groups, users: User[])
+  for _, user in ipairs(users) do
+    if groups[user.name] == nil then groups[user.name] = {} end
+    table.insert(groups[user.name], "x")
+  end
+end
+
+fn firstOf(users: User[], i: number): string
+  if users[i] and users[1] then return users[i].name .. users[1].name end
+  return users[1] and users[1].name or "nobody"
+end
+
+fn entries()
+  local ann, bob = User { name = "Ann" }, User { name = "Bob" }
+  local groups: Groups = {}
+  add(groups, "a", ann)
+  add(groups, "a", bob)
+  addAll(groups, { ann, bob, ann })
+  if groups["a"] then print(table.concat(groups["a"], " "), #groups.a) end --> Ann ANN Bob BOB	4
+  if groups.Ann and groups.Bob then print(#groups.Ann, #groups.Bob) end --> 2	1
+  print(firstOf({ ann, bob }, 2), firstOf({ ann }, 5), firstOf({}, 1)) --> BobAnn	Ann	nobody
+end
+
+-- Only assignments in the same function matter to a check on a local.
+fn other(u: User?): User?
+  u = nil
+  return u
+end
+
+fn inside(u: User?): fn(): string
+  if u == nil then return fn() => "" end
+  return fn() => u.name
+end
+
 fn main()
   fields()
+  entries()
   local ann = User { name = "Ann" }
   local bob = User { name = "Bob", boss = ann }
+  print(inside(other(ann))(), inside(ann)()) --> 	Ann
   print(name(nil), name(ann)) --> none	Ann
   print(both(ann, bob), both(ann, nil)) --> AnnBob	one
   print(orElse(nil), orElse(bob)) --> nobody	Bob

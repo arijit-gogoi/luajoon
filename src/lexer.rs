@@ -44,21 +44,50 @@ const OPS: &[&str] = &[
     "[", "]", ";", ":", ",", ".", "!", "?", "|", "&",
 ];
 
+/// Stands for characters that were skipped after a mistake.
+const NOTHING: Tok = Tok::Op("");
+
 pub struct Lexer<'a> {
     pub text: &'a str,
     pub bytes: &'a [u8],
     pub pos: usize,
     pub line: u32,
+    problems: Vec<Diag>,
+    guessed: bool,
+}
+
+/// Everything in a file, also when there are mistakes in it.
+pub struct Lexed {
+    /// `None` if the rest of the file couldn't be read after a mistake.
+    pub toks: Option<Vec<Token>>,
+    pub problems: Vec<Diag>,
+    /// Whether some tokens are missing or stand for something unknown. Otherwise
+    /// every mistake has only one possible meaning, such as `!=` for `~=`.
+    pub guessed: bool,
 }
 
 pub fn lex(text: &str) -> Result<Vec<Token>, Diag> {
-    let mut lx = Lexer { text, bytes: text.as_bytes(), pos: 0, line: 1 };
+    let mut all = lex_all(text);
+    match all.toks {
+        Some(toks) if all.problems.is_empty() => Ok(toks),
+        _ => Err(all.problems.remove(0)),
+    }
+}
+
+pub fn lex_all(text: &str) -> Lexed {
+    let mut lx = Lexer { text, bytes: text.as_bytes(), pos: 0, line: 1, problems: Vec::new(), guessed: false };
     if text.starts_with("#!") {
         lx.skip_line();
     }
     let mut out = Vec::new();
-    lx.tokens(&mut out, None)?;
-    Ok(out)
+    let toks = match lx.tokens(&mut out, None) {
+        Ok(()) => Some(out),
+        Err(d) => {
+            lx.problems.push(d);
+            None
+        }
+    };
+    Lexed { toks, problems: lx.problems, guessed: lx.guessed }
 }
 
 /// Whether a value can follow, so that `<` starts HTML instead of comparing.
@@ -77,12 +106,18 @@ impl Lexer<'_> {
         let mut depth = 0;
         loop {
             self.skip_blank()?;
+            if self.foreign_comment(out.last())? {
+                continue;
+            }
             if self.at_markup() && before_operand(out.last()) {
                 out.append(&mut self.markup()?);
                 continue;
             }
             let (start, line) = (self.pos, self.line);
             let tok = self.next()?;
+            if tok == NOTHING {
+                continue;
+            }
             let done = match (&tok, open) {
                 (Tok::Eof, None) => true,
                 (Tok::Eof, Some(open)) => return Err(Diag::new(open, "this `{` is never closed")),
@@ -99,6 +134,28 @@ impl Lexer<'_> {
                 return Ok(());
             }
         }
+    }
+
+    /// Skip a comment written as in another language, where it can't be anything else.
+    fn foreign_comment(&mut self, last: Option<&Token>) -> Result<bool, Diag> {
+        let rest = &self.text[self.pos..];
+        let first_on_line = last.is_none_or(|t| t.span.line < self.line);
+        let block = rest.starts_with("/*");
+        let line = first_on_line && (rest.starts_with("//") || rest.starts_with("# ") && !before_operand(last));
+        if !block && !line {
+            return Ok(false);
+        }
+        let help = if block { "a comment is written `--[[ ... ]]`" } else { "a comment starts with `--`" };
+        let open = self.here(if rest.starts_with('#') { 1 } else { 2 });
+        self.problems.push(Diag::new(open, help));
+        if block {
+            let Some(len) = rest.find("*/") else { return Err(Diag::new(open, "this comment is never closed")) };
+            self.line += rest[..len].matches('\n').count() as u32;
+            self.pos += len + 2;
+        } else {
+            self.skip_line();
+        }
+        Ok(true)
     }
 
     pub fn peek(&self, ahead: usize) -> u8 {
@@ -189,17 +246,41 @@ impl Lexer<'_> {
             return Ok(Tok::Str(self.text[start..self.pos].to_string()));
         }
         let rest = &self.text[self.pos..];
-        for (bad, help) in [("!=", "write `~=`"), ("//", "write `math.floor(a / b)`"), ("::", "there is no `goto`")] {
+        for (bad, help, meant) in [
+            ("!=", "write `~=`", Tok::Op("~=")),
+            ("&&", "write `and`", Tok::Kw("and")),
+            ("||", "write `or`", Tok::Kw("or")),
+            ("//", "write `math.floor(a / b)`, or `--` for a comment", Tok::Op("/")),
+        ] {
             if rest.starts_with(bad) {
-                return Err(Diag::new(self.here(2), format!("LuaJoon has no `{bad}`; {help}")));
+                self.problems.push(Diag::new(self.here(2), format!("LuaJoon has no `{bad}`; {help}")));
+                self.pos += 2;
+                return Ok(meant);
             }
+        }
+        if rest.starts_with("::") {
+            return Err(Diag::new(self.here(2), "LuaJoon has no `::`; there is no `goto`"));
+        }
+        if let Some(len) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
+            let d = Diag::new(self.here(1), "a string is written with quotes, as in `\"text\"`");
+            self.problems.push(
+                d.note("put values in it with `..`, as in `\"Hello \" .. name`; `[[ ... ]]` can hold several lines"),
+            );
+            self.line += rest[..len + 2].matches('\n').count() as u32;
+            self.pos += len + 2;
+            return Ok(Tok::Str("\"\"".into()));
         }
         if let Some(op) = OPS.iter().find(|op| rest.starts_with(**op)) {
             self.pos += op.len();
             return Ok(Tok::Op(op));
         }
         let ch = rest.chars().next().unwrap_or(' ');
-        Err(Diag::new(self.here(ch.len_utf8()), format!("unexpected character `{ch}`")))
+        self.problems.push(Diag::new(self.here(ch.len_utf8()), format!("unexpected character `{ch}`")));
+        self.guessed = true;
+        // A run of them is one mistake.
+        let known = |c: char| c.is_ascii() && !matches!(c, '@' | '$' | '`' | '\\' | '~' | '\0');
+        self.pos += rest.char_indices().skip(1).find(|(_, c)| known(*c)).map_or(rest.len(), |(i, _)| i);
+        Ok(NOTHING)
     }
 
     fn number(&mut self) -> Result<Tok, Diag> {
@@ -250,9 +331,10 @@ impl Lexer<'_> {
                     return Ok(Tok::Str(self.text[start..self.pos].to_string()));
                 }
                 b'\\' => self.escape()?,
-                b'\n' => return Err(Diag::new(open, "this string is never closed")),
-                _ if self.pos >= self.bytes.len() => {
-                    return Err(Diag::new(open, "this string is never closed"));
+                c if c == b'\n' || self.pos >= self.bytes.len() => {
+                    self.problems.push(Diag::new(open, "this string is never closed"));
+                    self.guessed = true;
+                    return Ok(Tok::Str("\"\"".into()));
                 }
                 _ => self.pos += 1,
             }

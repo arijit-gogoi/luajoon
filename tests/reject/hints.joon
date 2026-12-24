@@ -1,0 +1,46 @@
+import { redFile } from "luajoon.fs" --! did you mean `readFile`?
+
+record Note { id: number, title: string }
+error Missing { id: number }
+service Notes
+  get: fn(id: number): Note?,
+  put: fn(note: Note),
+end
+
+fn note(): Note
+  return Note { id = 1, titel = "x", title = "" } --! did you mean `title`?
+end
+
+fn names(xs: string[], n: Note) requires Notes
+  local a = null --! write `nil`
+  sleep(5) --! add `import { sleep } from "luajoon.std"`
+  notee() --! did you mean `note`?
+  print(n.Title) --! did you mean `title`?
+  print(n.weight) --! it has `id`, `title`
+  Notes.add(n) --! it has `get`, `put`
+  Notes.put() --! its type is `fn(Note)`
+  Notes.put(n, 1) --! its type is `fn(Note)`
+  print(xs.length) --! write `#list`
+  xs:push("a") --! write `table.insert(list, value)`
+  print(xs[0]) --! a list starts at 1
+  print(("x"):uper()) --! did you mean `upper`?
+  print(math.flor(1)) --! did you mean `floor`?
+  table.insert(xs, "a", 1) --! expected `number`, found `string` --! expected `string`, found `number`
+  local b = n.id == 1 and 1 or "none" --! this can be `number` or `string`
+  fail Mising { id = 1 } --! did you mean `Missing`?
+end
+
+fn types(
+  a: int, --! write `number`
+  b: Array<string>, --! write `T[]`
+  c: Map<string, number>, --! write `{[string]: T}`
+  d: any, --! write `unknown`
+  e: Noted --! did you mean `Note`?
+) fails Timeout --! add `import { Timeout } from "luajoon.std"`
+end
+
+fn risky() fails Missing fail Missing { id = 1 } end
+
+fn handlers() requires Fiber
+  risky() catch e => print("x") --! write `catch _ e => ...` --! can fail with `Missing`
+end

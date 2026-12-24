@@ -2,6 +2,8 @@
 
 use std::fmt::Write;
 
+use crate::json::{object, Json};
+
 /// A range of bytes in one source file, with the line it starts on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Span {
@@ -67,8 +69,44 @@ impl Source {
         self.text[begin..start].chars().count() + 1
     }
 
-    pub fn render(&self, d: &Diag) -> String {
-        self.render_as("error", d)
+    /// The line and column just after a range.
+    fn end(&self, span: Span) -> (usize, usize) {
+        let end = (span.end as usize).clamp(span.start as usize, self.text.len().max(span.start as usize));
+        let inside = self.text.get(span.start as usize..end).unwrap_or("");
+        match inside.rfind('\n') {
+            Some(i) => (span.line as usize + inside.matches('\n').count(), inside[i + 1..].chars().count() + 1),
+            None => (span.line as usize, self.column(span) + inside.chars().count()),
+        }
+    }
+
+    /// The same as [`Source::render_as`], for programs that read it.
+    pub fn json(&self, kind: &str, d: &Diag) -> Json {
+        let place = |span: Span| {
+            let (line, column) = self.end(span);
+            object! {
+                "file" => self.path.as_str(),
+                "line" => span.line,
+                "column" => self.column(span) as u32,
+                "endLine" => line as u32,
+                "endColumn" => column as u32,
+            }
+        };
+        let note = |(span, msg): &(Option<Span>, String)| {
+            let mut all = vec![("message".to_string(), Json::from(msg.as_str()))];
+            if let Some(Json::Obj(at)) = span.map(place) {
+                all.extend(at);
+            }
+            Json::Obj(all)
+        };
+        let mut all = vec![
+            ("severity".to_string(), Json::from(kind)),
+            ("message".to_string(), Json::from(d.msg.as_str())),
+            ("notes".to_string(), Json::Arr(d.notes.iter().map(note).collect())),
+        ];
+        if let Json::Obj(at) = place(d.span) {
+            all.extend(at);
+        }
+        Json::Obj(all)
     }
 
     /// `kind` is "error" or "warning".

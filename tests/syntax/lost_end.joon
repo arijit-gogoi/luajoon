@@ -1,0 +1,13 @@
+fn first(xs: string[])
+  for _, x in ipairs(xs) do
+    if x == "a" then
+      print(x)
+  end
+end
+
+export fn second() --! the `end` missing is probably that of this `if`
+end
+
+fn third()
+  local x = = 1 --! expected an expression, found `=`
+end

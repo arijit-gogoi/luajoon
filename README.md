@@ -56,7 +56,11 @@ fills in. Texts work too, as in `type Status = "unread" | "done"`.
 
 ```sh
 cargo install --path .
+luajoon guide                            # how to write LuaJoon
 luajoon check examples/users/main.joon   # report errors
+luajoon run examples/users/main.joon     # compile and run
+luajoon test examples                    # run every test.joon and ..._test.joon
+luajoon doc luajoon.std                  # what a module offers
 luajoon build examples/users/main.joon   # write Lua and the runtime to build/
 cd build && luajit main.lua
 ```
@@ -306,6 +310,7 @@ fakes for the shell, the files and the clock.
 
 ## Read more
 
+- [docs/GUIDE.md](docs/GUIDE.md): how to write programs, for people and coding agents
 - [docs/SPEC.md](docs/SPEC.md): the language and the build order
 - [docs/DECISIONS.md](docs/DECISIONS.md): choices the spec leaves open
 - [docs/DESIGN-fibers.md](docs/DESIGN-fibers.md): how the runtime works

@@ -1,0 +1,132 @@
+//! Runs the `luajoon` command as a person or an agent would.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+/// A directory of its own, with these files in it.
+fn dir(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cli-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create directory");
+        std::fs::write(path, text).expect("write file");
+    }
+    dir
+}
+
+fn luajoon(dir: &PathBuf, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_luajoon")).args(args).current_dir(dir).output().expect("run luajoon")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).to_string()
+}
+
+const MAIN: &str = "import { args } from \"luajoon.std\"
+import { twice } from \"lib.numbers\"
+fn main()
+  for _, a in ipairs(args()) do print(a) end
+  print(twice(4))
+  if #args() == 0 then error(\"no arguments\") end
+end
+";
+const LIB: &str = "export fn twice(n: number): number\n  if n < 0 then error(\"negative\") end\n  return n * 2\nend\n";
+
+#[test]
+fn runs_a_program() {
+    let dir = dir("run", &[("app/main.joon", MAIN), ("app/lib/numbers.joon", LIB)]);
+    for lua in ["luajit", "lua5.4"] {
+        let out = luajoon(&dir, &["run", "--lua", lua, "app/main.joon", "one", "--json", "--lua"]);
+        assert_eq!(text(&out.stdout), "one\n--json\n--lua\n8\n", "{}", text(&out.stderr));
+        assert!(out.status.success());
+        // Bugs name the source file.
+        let out = luajoon(&dir, &["run", "--lua", lua, "app/main.joon"]);
+        let err = text(&out.stderr);
+        assert!(err.starts_with("luajoon: app/main.joon:6: no arguments"), "{err}");
+        assert_eq!(out.status.code(), Some(1));
+    }
+    let out = luajoon(&dir, &["run", "app/lib/numbers.joon"]);
+    assert!(text(&out.stderr).contains("has no `fn main()` to run"));
+    assert_eq!(out.status.code(), Some(1));
+    let out = luajoon(&dir, &["run", "--lua", "no-such-lua", "app/main.joon"]);
+    assert!(text(&out.stderr).contains("can't run `no-such-lua`"));
+    // Nothing is left next to the program.
+    assert_eq!(std::fs::read_dir(&dir).expect("the directory").count(), 1);
+}
+
+#[test]
+fn runs_tests() {
+    let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";
+    let files = [
+        ("test.joon", good),
+        ("a/list_test.joon", "fn main()\n  assert(1 + 1 == 2)\n  print(\"anything\")\nend\n"),
+        ("a/main.joon", "fn main() error(\"not a test\") end\n"),
+        ("build/test.joon", "not even LuaJoon"),
+    ];
+    let here = dir("tests-pass", &files);
+    let out = luajoon(&here, &["test"]);
+    assert_eq!(text(&out.stdout), "ok      a/list_test.joon\nok      test.joon\n2 passed, 0 failed\n");
+    assert!(out.status.success());
+
+    let files = [
+        ("wrong_test.joon", "fn main()\n  print(1) --> 1\n  print(2) --> 3\nend\n"),
+        ("short_test.joon", "fn main()\n  print(1) --> 1\n  --> 2\nend\n"),
+        ("long_test.joon", "fn main()\n  print(1) --> 1\n  print(2)\nend\n"),
+        ("bug_test.joon", "fn main()\n  print(1) --> 1\n  error(\"boom\")\nend\n"),
+        ("type_test.joon", "fn main()\n  local a: string = 1\nend\n"),
+    ];
+    let here = dir("tests-fail", &files);
+    for (file, expected) in [
+        ("wrong_test.joon", "wrong_test.joon:3: expected: 3\n  wrong_test.joon:3:  printed: 2"),
+        ("short_test.joon", "short_test.joon:3: expected: 2\n  short_test.joon:3: nothing more was printed"),
+        ("long_test.joon", "long_test.joon: printed more than expected: 2"),
+        ("bug_test.joon", "bug_test.joon:3: boom"),
+        ("type_test.joon", "type_test.joon:2:21: error: expected `string`, found `number`"),
+    ] {
+        let out = luajoon(&here, &["test", file]);
+        let shown = text(&out.stdout);
+        assert!(shown.starts_with(&format!("FAILED  {file}\n")) && shown.contains(expected), "{shown}");
+        assert!(shown.ends_with("0 passed, 1 failed\n"), "{shown}");
+        assert_eq!(out.status.code(), Some(1));
+    }
+    let out = luajoon(&dir("tests-none", &[("main.joon", "")]), &["test"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn writes_errors_as_json() {
+    let bad = "fn f(x: string)\n  f(\n    1)\n  g(x)\nend\n";
+    let here = dir("json", &[("bad.joon", bad), ("good.joon", "fn main() end\n")]);
+    let out = luajoon(&here, &["check", "--json", "bad.joon"]);
+    let expected = concat!(
+        r#"{"ok":false,"problems":["#,
+        r#"{"severity":"error","message":"expected `string`, found `number`","notes":[],"#,
+        r#""file":"bad.joon","line":3,"column":5,"endLine":3,"endColumn":6},"#,
+        r#"{"severity":"error","message":"`g` isn't defined","notes":[],"#,
+        r#""file":"bad.joon","line":4,"column":3,"endLine":4,"endColumn":4}]}"#,
+        "\n"
+    );
+    assert_eq!(text(&out.stdout), expected);
+    assert_eq!((text(&out.stderr).as_str(), out.status.code()), ("", Some(1)));
+    let out = luajoon(&here, &["check", "good.joon", "--json"]);
+    assert_eq!(text(&out.stdout), "{\"ok\":true,\"problems\":[]}\n");
+    let out = luajoon(&here, &["check", "--json", "missing.joon"]);
+    assert!(text(&out.stdout).contains("can't read `missing.joon`"));
+    // Several files at once, with one count.
+    let out = luajoon(&here, &["check", "good.joon", "bad.joon", "bad.joon"]);
+    assert!(text(&out.stderr).ends_with("2 errors\n"));
+    let many = dir("many", &[("many.joon", &format!("fn f()\n{}end\n", "  g()\n".repeat(60)))]);
+    let err = text(&luajoon(&many, &["check", "many.joon"]).stderr);
+    assert!(err.ends_with("60 errors, of which the first 50 are shown\n") && !err.contains("many.joon:52:"), "{err}");
+}
+
+#[test]
+fn explains_itself() {
+    let here = dir("doc", &[("x", "")]);
+    assert!(text(&luajoon(&here, &["guide"]).stdout).starts_with("# Writing LuaJoon"));
+    assert!(text(&luajoon(&here, &["doc"]).stdout).contains("luajoon.fs: FsError, readFile"));
+    assert!(text(&luajoon(&here, &["doc", "readFile"]).stdout).contains("import { readFile } from \"luajoon.fs\""));
+    assert_eq!(luajoon(&here, &["doc", "nothing"]).status.code(), Some(1));
+    assert_eq!(luajoon(&here, &["compile"]).status.code(), Some(2));
+}

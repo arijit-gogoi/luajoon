@@ -1,0 +1,8 @@
+fn f(a: number)
+  if a == 1 then
+    print(1)
+  else if a == 2 then
+    print(2)
+  end
+end
+--! `else if` opens another `if`, which needs an `end` of its own; write `elseif`

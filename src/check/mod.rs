@@ -12,6 +12,7 @@ mod derive;
 mod expr;
 mod facts;
 mod graph;
+mod hints;
 mod html;
 mod layers;
 mod matching;
@@ -254,6 +255,8 @@ pub struct Checker<'a> {
     scopes: Vec<HashMap<String, usize>>,
     /// Names assigned anywhere in the module.
     assigned: HashSet<String>,
+    /// The same for each module-level statement.
+    assigned_in: Vec<HashSet<String>>,
     exported_fns: HashSet<Span>,
     state: State,
     /// Fields inside maps, which any key may change.
@@ -277,6 +280,8 @@ pub struct Checker<'a> {
     /// Effects of function expressions, to explain a rejected callback.
     lambda_effects: HashMap<ExprId, Acc>,
     muted: u32,
+    /// The types that an `and` or `or` couldn't combine, for its message.
+    unmixed: Option<(Ty, Ty)>,
     diags: Vec<Diag>,
     notes: Notes,
     /// Which module-level statements each one uses.
@@ -354,6 +359,7 @@ impl<'a> Checker<'a> {
             vars: Vec::new(),
             scopes: vec![HashMap::new()],
             assigned: HashSet::new(),
+            assigned_in: Vec::new(),
             exported_fns: HashSet::new(),
             state: State::start(),
             map_fields: HashSet::new(),
@@ -370,6 +376,7 @@ impl<'a> Checker<'a> {
             flex_svcs: HashMap::new(),
             lambda_effects: HashMap::new(),
             muted: 0,
+            unmixed: None,
             diags: Vec::new(),
             notes: Notes::default(),
             uses: BTreeMap::new(),
@@ -436,12 +443,13 @@ impl<'a> Checker<'a> {
                     self.places.insert(n.s.clone(), (imp.from.clone(), *at));
                 }
                 if value.is_none() && ty.is_none() {
-                    let msg = if info.private.contains(&n.s) {
-                        format!("`{}` isn't exported from `{}`; add `export` to it there", n.s, imp.from)
+                    let (msg, hint) = if info.private.contains(&n.s) {
+                        (format!("`{}` isn't exported from `{}`; add `export` to it there", n.s, imp.from), None)
                     } else {
-                        format!("module `{}` has no `{}`", imp.from, n.s)
+                        let hint = self.hint_in_module(&n.s, &imp.from);
+                        (format!("module `{}` has no `{}`", imp.from, n.s), hint)
                     };
-                    self.error(n.span, msg);
+                    self.error_hint(n.span, msg, hint);
                     // Avoid a second error for every use.
                     self.add_var(n, Ty::Bad, VarKind::Import, None);
                     self.types.insert(n.s.clone(), TypeDef::Alias(Vec::new(), Ty::Bad));
@@ -482,7 +490,8 @@ impl<'a> Checker<'a> {
         let stats = &ast.stats;
         for top in stats {
             let scan = Scan::stat(&top.stat);
-            self.assigned.extend(scan.assigned);
+            self.assigned.extend(scan.assigned.iter().cloned());
+            self.assigned_in.push(scan.assigned);
         }
         self.define_top_level(stats);
         self.infer_top_level(stats);

@@ -1,0 +1,71 @@
+-- One mistake in each declaration, where what was meant isn't clear.
+fn ternary(a: boolean): number
+  return a ? 1 : 2 --! LuaJoon has no `? :`
+end
+
+fn chain(p: P): string
+  return p?.name --! LuaJoon has no `?.`
+end
+
+fn arrow()
+  local f = (x) => x --! a short function is written `fn(x) => x + 1`
+end
+
+fn noArguments()
+  local f = () => 1 --! a short function is written `fn() => 1`
+end
+
+fn bars()
+  local f = |x| x --! a short function is written `fn(x) => x + 1`
+end
+
+fn tries()
+  try risky() end --! LuaJoon has no `try`
+end
+
+fn braces() { --! a function's body has no braces
+}
+
+fn condition(a: number)
+  if a == 1 { return } --! a block has no braces
+end
+
+fn default(a: number = 1) --! a parameter can't have a default value
+end
+
+fn handler()
+  local a = risky() catch (e) => 1 --! or `catch _ e => ...` for every error
+end
+
+fn block()
+  risky() catch Bad e do return end --! a handler is one expression
+end
+
+fn numbers(a: number): string
+  return match a { 1 => "x", _ => "y" } --! can't look for numbers or booleans
+end
+
+fn bits(a: number): number
+  return a & 1 --! no bitwise operators
+end
+
+fn attribute()
+  local a <const> = 1 --! can't have attributes
+end
+
+fn typed(f: (x: number) => number) --! a function's type is written
+end
+
+fn quote()
+  print("never closed) --! this string is never closed
+end
+
+fn sign()
+  local a = @b --! unexpected character `@`
+end
+
+class Dog { } --! LuaJoon has no classes
+
+fn extra()
+end
+end --! this `end` closes nothing

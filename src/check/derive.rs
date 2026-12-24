@@ -297,7 +297,8 @@ impl Checker<'_> {
         if decl.statics.is_empty() {
             return None;
         }
-        self.error(name.span, format!("the type `{}` has no `{}`", decl.name, name.s));
+        let hint = self.hint_member(&name.s, decl.statics.iter().map(|(n, _)| n));
+        self.error_hint(name.span, format!("the type `{}` has no `{}`", decl.name, name.s), hint);
         Some(Ty::Bad)
     }
 }

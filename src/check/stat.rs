@@ -269,7 +269,13 @@ impl Checker<'_> {
         }
         for t in targets {
             match &t.kind {
-                ExprKind::Field(_, name) => self.field_set(&name.s, t.span),
+                ExprKind::Field(base, name) => {
+                    let base = self.known_ty(base);
+                    match self.shallow(&base) {
+                        Ty::Map(..) => self.named_entry_set(&name.s, t.span),
+                        _ => self.field_set(&name.s, t.span),
+                    }
+                }
                 ExprKind::Index(..) => self.entry_set(t.span),
                 _ => {}
             }
@@ -287,6 +293,11 @@ impl Checker<'_> {
                         self.assigned_value(path, declared, v);
                     }
                 }
+                ExprKind::Index(..) if targets.len() == 1 => {
+                    if let Some(path) = self.path(t) {
+                        self.assigned_value(path, &declared.clone().opt(), v);
+                    }
+                }
                 _ => {}
             }
         }
@@ -298,7 +309,11 @@ impl Checker<'_> {
             ExprKind::Name(n) => {
                 let Some(id) = self.find_var(n) else {
                     let d = Diag::new(e.span, format!("`{n}` isn't defined"));
-                    self.report(d.note(format!("to create a variable, write `local {n} = ...`")));
+                    let d = d.note(format!("to create a variable, write `local {n} = ...`"));
+                    self.report(match self.hint_name(n) {
+                        Some(h) if h.starts_with("did") => d.note(h),
+                        _ => d,
+                    });
                     return Ty::Bad;
                 };
                 if self.use_var(e, id) == Ty::Bad {
@@ -345,6 +360,9 @@ impl Checker<'_> {
             ExprKind::Index(base, index) => {
                 let t = self.check(base, None);
                 let removable = matches!(self.shallow(&t), Ty::Map(..));
+                if removable {
+                    self.in_map(e);
+                }
                 match self.element(&t, base, index) {
                     // Storing nil in a map removes the entry.
                     Some(v) if removable => v.opt(),

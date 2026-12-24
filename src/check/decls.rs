@@ -289,7 +289,7 @@ impl Checker<'_> {
             _ if name.s == "Fiber" => {
                 self.error(name.span, "`Fiber` can't be provided; only running the program does that");
             }
-            _ => self.error(name.span, format!("there is no service `{}`", name.s)),
+            _ => self.error_hint(name.span, format!("there is no service `{}`", name.s), self.hint_type(&name.s)),
         }
         None
     }
@@ -358,14 +358,14 @@ impl Checker<'_> {
                 Subst::for_generics(&generics, &args_ty).ty(&ty)
             }
             None => {
-                let msg = if self.resolving.contains(&name.s) {
-                    format!("the type `{}` refers to itself; use a `record` for that", name.s)
+                let (msg, hint) = if self.resolving.contains(&name.s) {
+                    (format!("the type `{}` refers to itself; use a `record` for that", name.s), None)
                 } else if name.s == "Fiber" {
-                    "`Fiber` can only follow `requires`".to_string()
+                    ("`Fiber` can only follow `requires`".to_string(), None)
                 } else {
-                    format!("there is no type `{}`", name.s)
+                    (format!("there is no type `{}`", name.s), self.hint_type(&name.s))
                 };
-                self.error(name.span, msg);
+                self.error_hint(name.span, msg, hint);
                 Ty::Bad
             }
         }
@@ -398,7 +398,7 @@ impl Checker<'_> {
                 Some(TypeDef::Alias(_, Ty::Errs(set, _))) => eff.errs.extend(set),
                 Some(TypeDef::Alias(_, Ty::Bad)) => {}
                 Some(_) => self.error(name.span, format!("`{}` isn't an error", name.s)),
-                None => self.error(name.span, format!("there is no error `{}`", name.s)),
+                None => self.error_hint(name.span, format!("there is no error `{}`", name.s), self.hint_type(&name.s)),
             }
         }
         for name in sig.services.iter().flatten() {
@@ -423,7 +423,9 @@ impl Checker<'_> {
                 }
                 Some(TypeDef::Alias(_, Ty::Bad)) => {}
                 Some(_) => self.error(name.span, format!("`{}` isn't a service", name.s)),
-                None => self.error(name.span, format!("there is no service `{}`", name.s)),
+                None => {
+                    self.error_hint(name.span, format!("there is no service `{}`", name.s), self.hint_type(&name.s))
+                }
             }
         }
         (rets, eff.normal())

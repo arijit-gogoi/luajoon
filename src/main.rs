@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use luajoon::project::{compile_messages, describe, json_report, Message, RUNTIME};
 use luajoon::run::count;
-use luajoon::{doc, impact, run};
+use luajoon::{bench, doc, impact, run};
 
 const USAGE: &str = "\
 Usage:
@@ -15,6 +15,7 @@ Usage:
   luajoon check [--json] <file.joon>...  Report errors
   luajoon run <file.joon> [<args>...]    Compile and run a program
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
+  luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
   luajoon impact [--json] <name> [<path>] What a change to it would reach, before you make it
   luajoon map [--json] [<path>]          The modules of a program, with what each offers
@@ -29,6 +30,9 @@ every step with its time to stderr, when the program ends.
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
 table. It and `map` look at every program in a directory (default: here). A
 file narrows the question down to what is in it.
+
+`bench` runs on both LuaJIT and Lua 5.4, unless `--lua <command>` names one. `--save`
+keeps the results, and later runs say what got faster or slower. It takes `--json` too.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
 With `--strict`, `build` and `check` treat warnings as errors: they fail, and `build` writes
@@ -76,6 +80,13 @@ fn main() -> ExitCode {
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
+        ["bench", rest @ ..] => match bench::Options::read(rest) {
+            Some(options) => bench::bench(&options),
+            None => {
+                eprint!("{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         ["impact", name] => ask(impact::impact(name, Path::new("."), json)),
         ["impact", name, path] => ask(impact::impact(name, Path::new(path), json)),
         ["map"] => ask(impact::map(Path::new("."), json)),

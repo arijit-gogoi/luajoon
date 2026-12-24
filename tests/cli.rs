@@ -133,6 +133,67 @@ fn runs_tests() {
 }
 
 #[test]
+fn measures_and_compares() {
+    let program = |n: u32| {
+        format!(
+            "import {{ bench }} from \"luajoon.bench\"
+fn main()
+  local xs: string[] = {{}}
+  for i = 1, {n} do table.insert(xs, tostring(i)) end
+  print(\"not shown\")
+  bench(\"join\", fn() => table.concat(xs, \",\"))
+end
+"
+        )
+    };
+    let here = dir("bench", &[("a/join_bench.joon", &program(2000)), ("main.joon", "fn main() end\n")]);
+    let out = luajoon(&here, &["bench", "--save"]);
+    let shown = text(&out.stdout);
+    assert!(out.status.success(), "{shown}");
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "a/join_bench.joon");
+    assert!(lines[1].starts_with("  join  luajit  ") && lines[1].contains("s ±"), "{shown}");
+    assert!(lines[2].starts_with("        lua5.4  ") && !shown.contains("not shown"), "{shown}");
+    let saved = || std::fs::read_to_string(here.join("a/join_bench.saved.json")).expect("saved results");
+    let first = saved();
+
+    // Ten times less work, which no noise can hide.
+    std::fs::write(here.join("a/join_bench.joon"), program(200)).expect("write file");
+    let out = luajoon(&here, &["bench", "--lua", "luajit", "--json", "--save", "a/join_bench.joon"]);
+    let json = text(&out.stdout);
+    assert!(json.starts_with("{\"ok\":true,\"results\":[{\"file\":\"a/join_bench.joon\",\"name\":\"join\""), "{json}");
+    assert!(json.ends_with("\"change\":\"faster\"}],\"problems\":[]}\n"), "{json}");
+    // Only LuaJIT was measured again.
+    let other = |all: &str| all.lines().find(|l| l.contains("lua5.4")).map(|l| l.trim_end_matches(',').to_string());
+    assert!(saved() != first && other(&saved()).is_some() && other(&saved()) == other(&first));
+}
+
+#[test]
+fn explains_failed_benchmarks() {
+    let files = [
+        ("bug_bench.joon", "fn main()\n  error(\"boom\")\nend\n"),
+        ("none_bench.joon", "fn main() end\n"),
+        ("old_bench.joon", "fn main() end\n"),
+        ("old_bench.saved.json", "{}{"),
+        ("type_bench.joon", "fn main()\n  local a: string = 1\nend\n"),
+    ];
+    let here = dir("bench-fail", &files);
+    for (file, expected) in [
+        ("bug_bench.joon", "bug_bench.joon:2: boom"),
+        ("none_bench.joon", "it measures nothing; call `bench` from \"luajoon.bench\""),
+        ("old_bench.joon", "`old_bench.saved.json` isn't something that `luajoon bench --save` wrote"),
+        ("type_bench.joon", "type_bench.joon:2:21: error: expected `string`, found `number`"),
+    ] {
+        let out = luajoon(&here, &["bench", file]);
+        let shown = text(&out.stdout);
+        assert!(shown.starts_with(&format!("FAILED  {file}\n")) && shown.contains(expected), "{shown}");
+        assert_eq!(out.status.code(), Some(1));
+    }
+    assert_eq!(luajoon(&dir("bench-none", &[("main.joon", "")]), &["bench"]).status.code(), Some(2));
+    assert_eq!(luajoon(&here, &["bench", "--fast"]).status.code(), Some(2));
+}
+
+#[test]
 fn writes_errors_as_json() {
     let bad = "fn f(x: string)\n  f(\n    1)\n  g(x)\nend\n";
     let here = dir("json", &[("bad.joon", bad), ("good.joon", "fn main() end\n")]);

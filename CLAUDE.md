@@ -29,6 +29,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` ``, beyond the spec | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
+| Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
@@ -60,6 +61,7 @@ src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
 src/check/probe.rs                checks a program as if a function had a new error or service
+src/bench.rs                      `luajoon bench`, which measures with runtime/luajoon/bench.lua
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules

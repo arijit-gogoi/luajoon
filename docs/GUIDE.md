@@ -17,6 +17,7 @@ luajoon run app.joon one two    # compile and run, with arguments
 luajoon run --trace app.joon    # also show every step, its time and how it failed
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
+luajoon bench                   # measure every bench.joon and ..._bench.joon
 luajoon doc                     # every module that comes with LuaJoon
 luajoon doc luajoon.std         # one module, with types and comments
 luajoon doc fetch               # one name, and the import it needs
@@ -608,6 +609,38 @@ luajoon test
 
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
+
+## Benchmarks
+
+Measure before you say that something is faster. A benchmark is a program called
+`bench.joon` or `something_bench.joon`:
+
+```joon
+import { bench } from "luajoon.bench"
+
+fn main()
+  local numbers: number[] = {}
+  for i = 1, 1000 do table.insert(numbers, i * 7919 % 1009) end
+  bench("copy and sort 1000 numbers", fn()
+    local copy: number[] = {}
+    for _, n in ipairs(numbers) do table.insert(copy, n) end
+    table.sort(copy)
+    return copy
+  end)
+end
+```
+
+1. `luajoon bench --save` before the change keeps the results in `something_bench.saved.json`.
+2. `luajoon bench` after it says what got faster or slower, on LuaJIT and on Lua 5.4.
+   Code that is fast on one can be slow on the other.
+
+- "no clear change" means less than 10%, or that it could be chance. Don't run it again
+  until it says "faster".
+- Return the result, and take the input from a variable, as above. LuaJIT may leave out
+  work that nobody uses.
+- Only the time that the processor works counts, not waiting. `provide` a service that
+  answers at once in place of the network.
+- Saved results only mean something on the machine that made them, so don't commit them.
 
 ## Changing a program
 

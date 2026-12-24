@@ -6,10 +6,7 @@ The spec leaves these open. Each can still change.
 
 - **Statements:** a `catch` around a call can be a statement, as in
   `save(x) catch Failed => print("not saved")`. Its results are dropped.
-- **Several variables:** `local a, b = f()` and `a, b = b, a` work, because
-  declared Lua functions can return several values. LuaJoon functions return at
-  most one.
-- **Extra results are cut off.** A declared function with several results gives
+- **Extra results are cut off.** A function with several results gives
   only the first wherever one value is wanted. So
   `table.insert(xs, s:gsub("a", "b"))` inserts a string, where plain Lua would
   pass a third argument.
@@ -21,6 +18,77 @@ The spec leaves these open. Each can still change.
 - **Map entries** can be set to nil, which removes them. List entries can't.
 - **Comparing with `==`** is an error when the two types have no value in common.
 - **Ternaries:** `a and b or c` has the type of `b` or `c`, not of `a`.
+
+- **Compound assignment:** `x += 1`, and the same with `-`, `*`, `/`, `%`, `^` and `..`, is
+  a statement. `f().x += 1` is an error, because it would call `f` twice. There is no `++`.
+- **`continue`** becomes a `goto`, with the body in a block of its own. In a `repeat`,
+  `until` can't use a variable of a body that has a `continue`, which may have skipped
+  it. Like `break`, it can't leave a `provide`.
+- **Text with values:** `` `Hi {name}` `` takes strings and numbers only, so that nothing
+  is printed as `table: 0x...`. It can span lines. `\{` is a brace, and `${` is reported.
+
+## Functions with several results, defaults and any number of arguments
+
+- `fn divide(a: number, b: number): (number, number)` ends with `return x, y`. Without a
+  written signature, a `return` with commas gives as many results, but `return f()` gives
+  only the first of `f`, so that a function doesn't get more results by accident.
+- A function with more results than a function type asks for doesn't fit it. The extra
+  ones would show up where Lua takes every result, as in `table.insert(xs, f())`.
+- `catch` and `provide` pass several results on. A handler gives the first one, and the
+  others are nil, or it is a call that gives all of them.
+- `n: number = 1` can be left out by callers, or be nil; inside it is a `number`. The
+  default is worked out at each call, and may use the parameters before it.
+- `...parts: string` is a list inside the function, made at each call. It can't hold nil,
+  because a list with gaps has no length.
+- `f(...list)` works only as the last argument and only where `f` takes any number, so
+  the compiler can still count the others.
+
+## Fields and lists that stay as they are
+
+- `read id: number` is set when the record is made. TypeScript has the same as `readonly`.
+  `read` is still a name elsewhere, also of a field.
+- A check on such a field of a record lasts through calls and in nested functions. In an
+  interface, `read` only says that it can't be changed from there, so the check ends.
+- `read T[]` and `read {[K]: V}` are types of lists and maps that can't be changed through
+  this name. Any `T[]` fits, and a `Page[]` fits `read Link[]`, because nothing can add a
+  `Video` to it. Nothing is copied or frozen when the program runs.
+
+## Methods
+
+- `fn User:greet()` is a function at the top level of the module that declares `User`,
+  with the record as `self`. Elsewhere it is an error, so that a method never depends on
+  which modules are loaded. `fn User.new()` is one without `self`.
+- Records stay plain tables, without a metatable. `user:greet(a)` becomes
+  `User.greet(user, a)`, so records from JSON, SQL and Lua have their methods.
+- Signatures are written out, because another module can call every method.
+- A method can't have the name of a field. `User.greet` as a value takes the record first.
+- A union has the methods that all its records have with the same parameters. The
+  program looks at the field that tells them apart to find the right one.
+- `fn Box<T>:map<U>(f: fn(T): U): Box<U>` names the type parameters of the record first.
+- An `extern module` declares methods inside the record, as `fn has(value: T): boolean`.
+  Lua finds those itself, by a metatable or a field. Such a record can't be made from a
+  table. A field such as `has: fn(self: Set<T>, value: T): boolean` still works too.
+
+## Interfaces
+
+- `interface Named { read name: string, fn show(): string }` is met by every record, or
+  union, that has all of it. Nothing has to be declared, as in TypeScript and Go.
+- A field without `read` can be assigned, so the record's must have exactly the same type
+  and not be `read`.
+- Where a record becomes an interface with methods, it gets a metatable that finds them.
+  This happens to the value itself, so it is still the same table, and `==` works.
+- That can't happen to what is inside another value, so a `User[]` isn't a `Named[]`, and
+  a function that returns a `User` doesn't fit one that returns a `Named` with methods.
+- A union can't contain an interface, `match` can't take one apart, and it derives nothing.
+
+## Operators of records
+
+- `fn Vec:__add(other: Vec): Vec` makes `a + b` work. The names are Lua's. The compiler
+  picks the function, so an operator can fail or use a service like any call.
+- The left side decides, so there is no `2 * v`. `a > b` is `b < a`.
+- Without `__eq`, `==` compares tables, as in Lua. With it, nil is equal only to nil.
+- There is no `__index`, `__call` or `__tostring`: a method says more.
+- If any record has operators, a check on a field ends at each operator on a record.
 
 ## Modules and declarations
 
@@ -353,6 +421,7 @@ end
 - TypeScript keeps the check after a call, which is wrong when the call changes the
   field. Here the error points to the call, and copying the field to a local solves it.
 - In a nested function no check on a field from outside counts, since it may run later.
+- A field declared with `read` can't change, so neither of these ends a check on it.
 
 - **Entries** count like fields: `if not groups[name] then groups[name] = {} end` makes
   `groups[name]` a list afterwards. The key can be a variable, a field, or a literal. Two
@@ -389,7 +458,7 @@ end
 - Fields that all records have can be read without a `match`, and written if they
   have the same type in each.
 - A union is never guessed. `Page or Video` without an expected type is an error.
-  `Page[]` isn't a `Link[]`, because one could then add a `Video` to it.
+  `Page[]` isn't a `Link[]`, because one could then add a `Video` to it. It is a `read Link[]`.
 - `if link.kind == "page"` narrows a local, like a check for nil. Comparing with a
   text that isn't possible is an error, which catches misspelled ones.
 - `match` works on unions, choices, texts, and errors, as in

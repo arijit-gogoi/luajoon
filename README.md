@@ -52,6 +52,19 @@ end
 `Page { title = "Lua" }` is a plain table with `kind = "page"`, which the compiler
 fills in. Texts work too, as in `type Status = "unread" | "done"`.
 
+Records can have methods and operators, and an interface takes every record that has what
+it names:
+
+```
+record User { read id: number, name: string }
+fn User:greet(greeting: string = "Hello"): string return `{greeting} {self.name}` end
+
+interface Greeter { fn greet(greeting: string?): string }
+fn welcome(...all: Greeter)
+  for _, one in ipairs(all) do print(one:greet()) end
+end
+```
+
 ## Use
 
 ```sh

@@ -27,8 +27,8 @@ LuaJoon is a typed Lua dialect. Its compiler infers which errors a function can 
 
 **Not in the first version**
 
-- Language server, formatter, classes, metatables and operator overloading
-- User-defined varargs, custom iterators and `goto`
+- Formatter, classes and metatables
+- Custom iterators and `goto`
 - `catch` around a block of statements
 - Concurrency syntax; `timeout` and `all` are declared as ordinary functions once the runtime has fibers
 
@@ -126,28 +126,40 @@ module    = { import } { decl | stat }
 import    = "import" "{" Name { "," Name } "}" "from" String
 decl      = [ "export" ] ( function | record | error | service | alias | const )
 
-function  = "fn" Name [ generics ] "(" [ params ] ")" [ signature ] block "end"
+          | interface
+
+function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" [ signature ] block "end"
 generics  = "<" generic { "," generic } ">"
 generic   = Name | "fails" Name | "requires" Name
-params    = Name ":" type { "," Name ":" type }
-signature = [ ":" type ] [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
+params    = param { "," param } [ "," rest ] | rest
+param     = Name ":" type [ "=" expr ]
+rest      = "..." Name ":" type
+signature = [ ":" result ] [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
+
+result    = type | "(" type "," type { "," type } ")"
 
 record    = "record" Name [ generics ] "{" fields "}"
+interface = "interface" Name [ generics ] "{" member { "," member } [ "," ] "}"
+member    = field | "fn" Name [ generics ] "(" [ tparams ] ")" [ signature ]
 error     = "error" Name "{" [ fields ] "}"
 service   = "service" Name { Name ":" type [ "," ] } "end"
 alias     = "type" Name [ generics ] [ "derives" Name { "," Name } ] "=" type
 const     = "local" Name [ ":" type ] "=" expr
-fields    = Name ":" type { "," Name ":" type } [ "," ]
+fields    = field { "," field } [ "," ]
+field     = [ "read" ] Name ":" type
 
 stat      = Lua statements, without goto
           | "local" Name [ ":" type ] [ "=" expr ]
           | function
+          | target ( "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "..=" ) expr
+          | "continue"
           | "fail" expr
           | "provide" Name "=" expr "in" block "end"
 
 expr      = operand { "catch" ( arm | "{" arm { "," arm } [ "," ] "}" ) }
 arm       = ( Name | "_" ) [ Name ] "=>" operand
-operand   = Lua expressions
+operand   = Lua expressions, where the last argument of a call can be "..." expr
+          | "`" { text | "{" expr "}" } "`"
           | "fail" operand
           | operand "as" type
           | "fn" "(" [ lparams ] ")" ( "=>" expr | [ signature ] block "end" )
@@ -155,16 +167,16 @@ operand   = Lua expressions
           | "match" expr "{" case { "," case } [ "," ] "}"
 case      = pattern [ Name ] "=>" ( expr | "do" block "end" )
 pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
-lparams   = Name [ ":" type ] { "," Name [ ":" type ] }
+lparams   = like params, where each type can be left out
 
 type      = opt { "|" opt }
-opt       = prim { "[" "]" | "?" }
+opt       = [ "read" ] prim { "[" "]" | "?" }
 prim      = Name [ "<" type { "," type } ">" ]
           | String
           | "{" "[" type "]" ":" type "}"
           | "fn" "(" [ tparams ] ")" signature
           | "(" type ")"
-tparams   = [ Name ":" ] type { "," [ Name ":" ] type }
+tparams   = [ Name ":" ] type { "," [ Name ":" ] type } [ "," "..." type ]
 ```
 
 **Rules the grammar can't show**
@@ -184,11 +196,13 @@ Checking is local and predictable: parameters are annotated, expected types flow
 
 - **Basic types:** `nil`, `boolean`, `number`, `string`, `unknown` and `never`. There is one `number` type, because LuaJIT has no separate integer.
 - **Named types:** records, errors and services are nominal. A table literal is accepted where one is expected if its fields match.
-- **Collections:** `T[]` and `{[K]: V}`. Indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Both are invariant, because they can be written to.
+- **Collections:** `T[]` and `{[K]: V}`. Indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Both are invariant, because they can be written to. `read T[]` and `read {[K]: V}` can't be, and take any that fits.
 - **Optional:** `T?` means `T | nil`. It is narrowed by `== nil`, `~= nil`, truthiness, `and`, `or`, `not`, and by a branch that returns or fails. This works on locals, unless a nested function assigns to them, and on fields such as `p.owner`, until the field may have changed. [DECISIONS.md](DECISIONS.md) says when, under "Checks on fields".
 - **Unions:** besides `T?`, a union joins errors, texts such as `"unread" | "done"`, or records that a field tells apart. [DECISIONS.md](DECISIONS.md) has the rules, under "Unions and match".
 - **Casts:** `x as T` is allowed only from `unknown`, and isn’t checked at runtime.
 - **Inference:** a non-exported function with no return type and no effects written is inferred. If any part of the signature is written, all of it is checked. Exported functions are always checked, so an exported function with nothing written returns nothing and has no effects.
+
+- **Methods, interfaces and operators:** a record can have functions, and an interface is met by every record that has what it names. [DECISIONS.md](DECISIONS.md) has the rules.
 
 ## Effects
 
@@ -243,7 +257,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the effect forms ca
 
 - **Names:** `mod` is the module that declares the error or service, so two modules can each have a `NotFound`.
 - **Line numbers:** every statement is emitted on its source line. Lua’s own error messages then point to the right place without source maps.
-- **Leaving a `provide` block:** `return` is allowed only when `provide` is the last statement of its function, and compiles to `return rt.provide(...)`. `break` can’t cross the block’s edge.
+- **Leaving a `provide` block:** `return` is allowed only when `provide` is the last statement of its function, and compiles to `return rt.provide(...)`. `break` and `continue` can’t cross the block’s edge.
 - **Services aren’t values:** only `Db.member` is allowed, so a service can’t outlive its `provide` block.
 - **Lua limits:** exceeding 200 locals in a function, or 60 captured variables on LuaJIT, is reported as a compile error.
 

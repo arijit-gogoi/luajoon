@@ -77,8 +77,8 @@ fn modules() -> Vec<Module> {
                 } else if first {
                     let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
                     let word = words.next().unwrap_or("");
-                    let named =
-                        matches!(word, "record" | "error" | "service" | "type") && !text[word.len()..].starts_with(':');
+                    let named = matches!(word, "record" | "interface" | "error" | "service" | "type")
+                        && !text[word.len()..].starts_with(':');
                     let name = if named { words.next().unwrap_or("") } else { word };
                     let mut lines = std::mem::take(&mut above);
                     lines.push(text);

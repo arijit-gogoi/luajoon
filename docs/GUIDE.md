@@ -84,12 +84,11 @@ come from `args()` in `luajoon.std`.
 | `function f() end`, `local function` | `fn f() end` |
 | `function(x) return x + 1 end`, `(x) => x + 1` | `fn(x) => x + 1` |
 | `!=`, `&&`, `\|\|`, `!x` | `~=`, `and`, `or`, `not x` |
-| `x += 1`, `x++` | `x = x + 1` |
+| `x++` | `x += 1`; also `-=`, `*=`, `/=`, `%=`, `^=` and `..=` |
 | `c ? a : b` | `c and a or b`, if `a` is never nil or false |
 | `a ?? b` | `a or b` |
 | `a?.b` | `a and a.b` |
-| `` `Hi ${name}` `` | `"Hi " .. name` |
-| `continue` | an `if` around the rest of the body |
+| `` `Hi ${name}` `` | `` `Hi {name}` ``, for strings and numbers |
 | `else if` | `elseif` |
 | `try { f() } catch (e) { g() }` | `f() catch _ e => g()` |
 | `throw`, `error("...")` for expected failures | `fail NotFound { id = id }` |
@@ -98,12 +97,14 @@ come from `args()` in `luajoon.std`.
 | `xs.length`, `xs.push(x)`, `xs.join(",")` | `#xs`, `table.insert(xs, x)`, `table.concat(xs, ",")` |
 | `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
 | `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
-| classes, methods, metatables | records, and functions that take them |
+| `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
+| `extends`, metatables | an `interface`, or a union of records |
+| `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
+| `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
 
-Lists start at 1. There are no default parameters, no functions with any number of
-arguments, no bitwise operators and no `goto`. A function returns at most one value;
-return a record for more.
+Lists start at 1. There are no bitwise operators and no `goto`. `continue` and `break` work
+in every loop.
 
 ## Types
 
@@ -170,6 +171,83 @@ end
 - `unknown` is for values from outside. Better than casting with `as`: `derives Json`,
   below.
 
+### Functions
+
+```joon
+-- `sep` can be left out. `words` takes any number of arguments, and is a list here.
+fn join(first: string, sep: string = " ", ...words: string): string
+  local out = first
+  for _, word in ipairs(words) do out ..= sep .. word end
+  return out
+end
+
+-- Two results.
+fn divide(a: number, b: number): (number, number)
+  return math.floor(a / b), a % b
+end
+
+fn main()
+  print(join("a"), join("a", "-", "b", "c")) --> a	a-b-c
+  local list = { "x", "y" }
+  print(join("a", nil, ...list)) --> a x y
+  local whole, rest = divide(7, 2)
+  print(`7 is 2 * {whole} + {rest}`) --> 7 is 2 * 3 + 1
+end
+```
+
+- `...list` passes a list on, as the last argument, to a function that takes any number.
+- A call in the middle of an expression or a list of values counts as its first result.
+
+### Methods, interfaces and operators
+
+```joon
+-- `read` fields are set when the record is made, and never again.
+record User { read id: number, name: string, read tags: read string[] }
+
+-- `self` is the record. Without `self`, write a dot.
+fn User:greet(greeting: string = "Hello"): string
+  return `{greeting} {self.name}`
+end
+
+fn User.new(name: string): User
+  return User { id = 1, name = name, tags = {} }
+end
+
+-- Any record with these fields and methods is a `Greeter`, without saying so.
+interface Greeter { read name: string, fn greet(greeting: string?): string }
+
+fn welcome(all: Greeter[])
+  for _, one in ipairs(all) do print(one.name, one:greet("Hi")) end
+end
+
+record Vec { x: number, y: number }
+fn Vec:__add(other: Vec): Vec return Vec { x = self.x + other.x, y = self.y + other.y } end
+fn Vec:__eq(other: Vec): boolean return self.x == other.x and self.y == other.y end
+
+fn main()
+  local ann = User.new("Ann")
+  print(ann:greet()) --> Hello Ann
+  welcome({ ann }) --> Ann	Hi Ann
+  local sum = Vec { x = 1, y = 2 } + Vec { x = 3, y = 4 }
+  sum += Vec { x = 1, y = 1 }
+  print(sum.x, sum == Vec { x = 5, y = 7 }) --> 5	true
+end
+```
+
+- Methods go at the top level of the module that declares the record. Their signatures are
+  complete, as for exported functions: result, `fails` and `requires`. Whoever has the
+  record can call them, without an import.
+- A record stays a plain table, so one that came from JSON or SQL has its methods too.
+- If every record of a union has a method, the union has it.
+- An interface field without `read` can be assigned, so the record's field must have
+  exactly that type and not be `read`. A list of records isn't a list of an interface:
+  give the list its type where you make it, as in `welcome({ ann })`.
+- `read T[]` and `read {[K]: V}` can't be changed through that name. Every list fits
+  `read T[]`, so it is the best type for a parameter that is only looked at.
+- Operators are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`,
+  `__lt`, `__le`, `__unm` and `__len`. The record comes first: `v * 2`, not `2 * v`.
+  Without `__eq`, `==` asks whether both are the same table.
+
 ### Nil
 
 `list[i]` and `map[key]` may always be nil, and so may a field like `age: number?`. Check
@@ -195,7 +273,8 @@ end
 ```
 
 A check on a field, such as `user.email`, holds until the program calls one of its own
-functions or assigns to a field with that name. Copy the field to a `local` to keep it.
+functions or assigns to a field with that name. Copy the field to a `local` to keep it, or
+declare it with `read`: a check on such a field lasts.
 
 ## Errors
 
@@ -511,7 +590,7 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 ```
 
 - The name can be a function, a type, a field or a member of a service (`User.name`,
-  `Links.find`), a route (`"GET /users/:id"`), an SQL table or column (`users.name`), or
+  `Links.find`), a method (`User:greet`), a route (`"GET /users/:id"`), an SQL table or column (`users.name`), or
   a place (`store.joon:12`).
 - Use it instead of searching for the name. The compiler knows which `find` is meant, and
   follows it through services, routes and SQL, which a search can't.

@@ -25,6 +25,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Unions of records and texts, and `match`, beyond the spec | Done |
+| Methods, interfaces, operators, `read` fields and lists, beyond the spec | Done |
+| Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` ``, beyond the spec | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
@@ -39,14 +41,14 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 That completes the build order in the spec. What comes next is undecided.
 
 Not planned for the first version: formatter, classes and
-metatables, varargs, `catch` around a block, concurrency syntax.
+metatables, `catch` around a block, concurrency syntax.
 
 ## Layout
 
 ```
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
-src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`
+src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals

@@ -12,8 +12,10 @@ or to supply a service doesn't compile. It becomes plain Lua for LuaJIT and Lua 
 ```sh
 luajoon check app.joon          # every error at once; silent when there are none
 luajoon check --json app.joon   # the same as JSON
+luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
 luajoon test                    # run every test.joon and ..._test.joon below here
+luajoon impact find             # what a change to `find` would reach
 luajoon doc                     # every module that comes with LuaJoon
 luajoon doc luajoon.std         # one module, with types and comments
 luajoon doc fetch               # one name, and the import it needs
@@ -24,6 +26,8 @@ luajoon doc fetch               # one name, and the import it needs
 - Read the notes under an error. They name what was probably meant, the import that is
   missing, or the block that lacks its `end`.
 - Don't guess what a module offers: ask `luajoon doc`.
+- Before you change something that other code uses, run `luajoon impact` on it; see
+  [below](#changing-a-program).
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 
@@ -300,7 +304,40 @@ end
 ```
 
 Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
-`scoped` and `acquireRelease` close things whatever happens.
+
+Each of these runs in a *fiber*, a task that can wait without stopping the others. There
+are no coroutines in LuaJoon, and nothing to create, resume or yield. If only a coroutine
+will do, put it in [a Lua file](#calling-lua).
+
+| To | Use |
+|---|---|
+| wait for something, one after the other | an ordinary call, as in `slow(1)` |
+| do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
+| do a few different things at once, with one type of result | `all({ f, g })` |
+| go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
+| give up after a while, or try again | `timeout`, `retry` |
+| close something whatever happens | `acquireRelease` in a `scoped` |
+| give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
+
+```joon
+import { scoped, sleep, start } from "luajoon.std"
+
+fn slow(n: number): number requires Fiber
+  sleep(n)
+  return n * 2
+end
+
+fn main()
+  local sum = scoped(fn()
+    local later = start(fn() => slow(2))
+    local now = slow(1)     -- `later` runs in the meantime
+    return now + later()    -- waits for it
+  end)
+  print(sum) --> 6
+end
+```
+
+When a `scoped` ends, it stops what `start` left running in it.
 
 ## Data from outside
 
@@ -320,6 +357,49 @@ fn main()
 end
 ```
 
+## Calling Lua
+
+What LuaJoon can't express, or what a library already does, can stay in a Lua file. A
+`.d.joon` file with the same name says what is in it:
+
+```lua
+-- file: words.lua
+local M = {}
+
+function M.each(text)
+  return coroutine.wrap(function()
+    for word in text:gmatch("%a+") do coroutine.yield(word) end
+  end)
+end
+
+return M
+```
+
+```joon
+-- file: words.d.joon
+extern module "words"
+  each: fn(text: string): (fn(): string?)
+end
+```
+
+```joon
+-- file: letters.joon
+import { each } from "words"
+
+fn main()
+  local next = each("one two")
+  print(next() or "", next() or "") --> one	two
+  print(next() == nil) --> true
+end
+```
+
+- The compiler believes the declaration, so check it against the Lua. `unknown` is right
+  for what isn't certain.
+- Such a file can't call `sleep`, `fetch` or anything else that needs `Fiber`, and a
+  coroutine must not be left waiting for one.
+- `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
+  to the other files in `build`.
+
 ## Tests
 
 A test is a program called `test.joon` or `something_test.joon`. Write what a line should
@@ -327,8 +407,55 @@ print in a comment after `-->`, as in the examples above. `luajoon test` compare
 printed line in order, and also fails if the program stops with an error. Without such
 comments, only the latter counts, so `assert(x == 1)` works too.
 
+A project's checks, in CI or before a commit, are both of these:
+
+```sh
+luajoon check --strict main.joon   # also fails for warnings, such as CSS that nothing uses
+luajoon test
+```
+
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
+
+## Changing a program
+
+`luajoon impact <name>` shows, before you make a change, what it would reach:
+
+```
+$ luajoon impact find
+fn find(id: string): User fails NotFound requires Db
+  store.joon:12
+
+Used in 1 place:
+  app.joon:30  show  local user = find(id)
+
+Through them it reaches:
+  app.joon: answer
+  main.joon: main
+
+Routes: GET /users/:id
+
+Tables behind it: reads users
+
+If it can fail with a new error, or needs a new service:
+ add it to `fails` or `requires` of
+  app.joon: show, answer
+ or catch or provide it before it gets to
+  main.joon:7  serve(answer)
+
+Tests that reach it: luajoon test app_test.joon  (2 uses in them)
+```
+
+- The name can be a function, a type, a field or a member of a service (`User.name`,
+  `Links.find`), a route (`"GET /users/:id"`), an SQL table or column (`users.name`), or
+  a place (`store.joon:12`).
+- Use it instead of searching for the name. The compiler knows which `find` is meant, and
+  follows it through services, routes and SQL, which a search can't.
+- The part about a new error is not a guess: the compiler checks the program as if the
+  change were made. Edit the signatures listed there in one go.
+- It doesn't see addresses in links and forms, or code that isn't LuaJoon.
+- `luajoon map` is an overview of a program you don't know: each file with what it
+  offers, its routes and tables. `--json` works with both.
 
 ## Web apps
 
@@ -388,5 +515,6 @@ end
 
 Put this in that project's CLAUDE.md or AGENTS.md:
 
-> The code is in LuaJoon. Run `luajoon guide` before writing any. Use `luajoon check` after
-> each change, `luajoon test` before finishing, and `luajoon doc <name>` instead of guessing.
+> The code is in LuaJoon. Run `luajoon guide` before writing any. Run `luajoon impact
+> <name>` before changing anything that other code uses, `luajoon check` after each change,
+> and `luajoon check --strict main.joon` and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.

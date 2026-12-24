@@ -6,7 +6,7 @@ use super::decls::plural;
 use super::members::Operation;
 use super::narrow::{Lost, State};
 use super::relate::Mismatch;
-use super::{Acc, Checker, FnCtx, Origin, Returns, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
+use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, VarKind, What, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::unquote;
@@ -34,6 +34,12 @@ pub(super) enum Value {
 
 fn truthy(t: &Ty) -> Ty {
     t.non_nil()
+}
+
+/// Where the field that each item sets is declared.
+fn places(decl: &Decl, items: &[Item]) -> Vec<Option<(String, Span)>> {
+    let place = |name: &Name| decl.places.get(&name.s).map(|at| (decl.module.clone(), *at));
+    items.iter().map(|i| if let Item::Named(name, _) = i { place(name) } else { None }).collect()
 }
 
 /// How a call's target is named in messages.
@@ -636,8 +642,8 @@ impl Checker<'_> {
                 let decl = &self.world.records[*id as usize];
                 let s = Subst::for_generics(&decl.generics, args);
                 let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
-                let name = decl.name.clone();
-                self.table_fields(e, &name, &fields, items);
+                let (name, places) = (decl.name.clone(), places(decl, items));
+                self.table_fields(e, &name, &fields, items, places);
                 t.clone()
             }
             Some(t @ Ty::Svc(id)) => {
@@ -650,14 +656,23 @@ impl Checker<'_> {
                     self.report(d.note(hint));
                     return t.clone();
                 }
-                self.table_fields(e, &decl.name, &decl.fields, items);
+                let places = places(&decl, items);
+                if self.muted == 0 {
+                    for (item, place) in items.iter().zip(&places) {
+                        if let (Item::Named(name, v), Some(place)) = (item, place) {
+                            let give = GiveFact { name: name.span, body: v.span, member: place.clone() };
+                            self.facts.gives.push(give);
+                        }
+                    }
+                }
+                self.table_fields(e, &decl.name, &decl.fields, items, places);
                 t.clone()
             }
             Some(t @ Ty::Errs(set, vars)) if set.len() == 1 && vars.is_empty() => {
                 let id = *set.first().expect("one error");
                 let decl = self.world.errors[id as usize].clone();
                 self.notes.error_tags.insert(e.id, decl.tag());
-                self.table_fields(e, &decl.name, &decl.fields, items);
+                self.table_fields(e, &decl.name, &decl.fields, items, places(&decl, items));
                 t.clone()
             }
             _ => self.untyped_table(e, items),
@@ -726,9 +741,17 @@ impl Checker<'_> {
         decl.has_own_methods() || decl.native && decl.fields.iter().any(|(_, t)| *t == Ty::Never)
     }
 
-    fn table_fields(&mut self, e: &Expr, owner: &str, fields: &[(String, Ty)], items: &[Item]) {
+    /// `places` says where the field of each item is declared.
+    fn table_fields(
+        &mut self,
+        e: &Expr,
+        owner: &str,
+        fields: &[(String, Ty)],
+        items: &[Item],
+        places: Vec<Option<(String, Span)>>,
+    ) {
         let mut seen: Vec<&str> = Vec::new();
-        for item in items {
+        for (item, place) in items.iter().zip(places) {
             match item {
                 Item::Named(name, v) => {
                     if seen.contains(&name.s.as_str()) {
@@ -737,7 +760,7 @@ impl Checker<'_> {
                     seen.push(&name.s);
                     match fields.iter().find(|(n, _)| *n == name.s) {
                         Some((_, t)) => {
-                            self.mark_field(name, t);
+                            self.mark(name, What::Field(t.clone()), place);
                             self.expect(v, t);
                         }
                         None => {

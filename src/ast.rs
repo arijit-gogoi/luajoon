@@ -289,7 +289,7 @@ pub enum StatKind {
     If(Vec<(Expr, Block)>, Option<Block>),
     NumFor(Name, Vec<Expr>, Block),
     GenFor(Vec<Name>, Expr, Block),
-    Fn(FnDef),
+    Fn(Box<FnDef>),
     Provide(Vec<Given>, Block),
     Return(Vec<Expr>),
     Break,

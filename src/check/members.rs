@@ -242,16 +242,24 @@ impl Checker<'_> {
                 return Some(Ty::Bad);
             }
         }
-        let decl = &self.world.records[*first as usize];
-        let def = decl.places.get(&name.s).map(|at| (decl.module.clone(), *at));
-        let own = all.len() == 1 && decl.has_own_methods();
-        self.mark(name, super::What::Function(f.clone()), def);
+        let own = all.len() == 1 && self.world.records[*first as usize].has_own_methods();
+        // An editor goes by the last mark, which is the first record's.
+        for (id, _) in all.iter().rev() {
+            let def = self.place_in(*id, &name.s);
+            self.mark(name, super::What::Function(f.clone()), def);
+        }
         if self.muted == 0 && !own {
             if let Some(view) = self.view_of(recv) {
                 self.notes.sends.insert(e.id, view);
             }
         }
         Some(f)
+    }
+
+    /// The module and place that declare a field or method of a record.
+    fn place_in(&self, record: u32, name: &str) -> Option<(String, Span)> {
+        let decl = &self.world.records[record as usize];
+        decl.places.get(name).map(|at| (decl.module.clone(), *at))
     }
 
     /// Report that a record has no such method, unless a field of that name may do.
@@ -331,6 +339,14 @@ impl Checker<'_> {
             return Some(Ty::Bad);
         }
         let shown = format!("{}:{name}", self.world.records[id as usize].name);
+        // What stands between the two sides, or before the only one.
+        let at = match o.right {
+            Some((right, _)) => Span { start: o.left.0.span.end, end: right.span.start, ..o.span },
+            None => Span { end: o.left.0.span.start, ..o.span },
+        };
+        let place = self.place_in(id, name);
+        let what = super::What::Function(Ty::Fn(std::rc::Rc::new(f.clone())));
+        self.mark(&Name { s: name.to_string(), span: at }, what, place);
         self.acc.add(&f.eff, &Origin { span: o.span, callee: Some(shown) });
         if self.muted == 0 {
             if let Some(view) = self.view_of(&own.1.non_nil()) {
@@ -369,7 +385,11 @@ impl Checker<'_> {
 
     /// Note that `e`, which is a `got`, becomes a `want` here.
     pub(super) fn note_view(&mut self, e: &Expr, got: &Ty, want: &Ty) {
-        if self.muted > 0 || !self.needs_view(got, want) {
+        if self.muted > 0 {
+            return;
+        }
+        self.see_view(e, got, want);
+        if !self.needs_view(got, want) {
             return;
         }
         let got = self.apply(got).non_nil();
@@ -381,6 +401,19 @@ impl Checker<'_> {
         }
         if let Some(view) = self.view_of(&got) {
             self.notes.views.insert(e.id, view);
+        }
+    }
+
+    /// Note what `impact` has to know: `got` needs all that the interface `want` names.
+    fn see_view(&mut self, e: &Expr, got: &Ty, want: &Ty) {
+        let (got, want) = (self.apply(got).non_nil(), self.apply(want).non_nil());
+        let Some(decl) = self.interface(&want).filter(|_| got != want) else { return };
+        let names = decl.fields.iter().map(|(n, _)| n).chain(decl.methods.iter().map(|(n, _)| n));
+        let names: Vec<String> = names.cloned().collect();
+        for (id, _) in got.members() {
+            let places = names.iter().filter_map(|n| self.place_in(id, n));
+            let views: Vec<_> = places.map(|p| (e.span, p)).collect();
+            self.facts.views.extend(views);
         }
     }
 

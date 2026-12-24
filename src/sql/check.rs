@@ -1,5 +1,7 @@
 //! Typing queries.
 
+use std::collections::BTreeSet;
+
 use super::parse::*;
 use super::schema::{find_column, Column, Schema, Table};
 use super::{problem, unknown, At, Kind, Problem, Res, Value};
@@ -11,6 +13,16 @@ pub struct Checked {
     pub params: Vec<Value>,
     /// The columns of its rows. `None` for a change without `RETURNING`.
     pub rows: Option<Vec<(String, Value)>>,
+    pub uses: BTreeSet<Use>,
+}
+
+/// A table that a query reads or changes, and which column, unless it is only the
+/// table that matters.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Use {
+    pub table: String,
+    pub column: Option<String>,
+    pub changes: bool,
 }
 
 pub fn check(schema: &Schema, sql: &str) -> Res<Checked> {
@@ -36,7 +48,18 @@ pub fn check(schema: &Schema, sql: &str) -> Res<Checked> {
         }
     }
     let any = Value::new(Kind::Any, true);
+    let mut uses = std::mem::take(&mut c.uses);
+    // What a view reads, its queries read too. Views can use other views.
+    let mut open: Vec<Use> = uses.iter().cloned().collect();
+    while let Some(u) = open.pop() {
+        for behind in schema.table(&u.table).iter().flat_map(|t| &t.reads) {
+            if uses.insert(behind.clone()) {
+                open.push(behind.clone());
+            }
+        }
+    }
     Ok(Checked {
+        uses,
         params: c.params.iter().map(|p| p.unwrap_or(any)).collect(),
         rows: rows.map(|all| all.into_iter().map(|c| (c.name, c.value)).collect()),
     })
@@ -54,6 +77,8 @@ pub struct Out {
 #[derive(Clone)]
 struct Visible {
     name: String,
+    /// The table of the schema that it is, if it is one.
+    table: Option<String>,
     columns: Vec<(String, Value)>,
     /// Columns that a `USING` joined to an earlier table.
     merged: Vec<String>,
@@ -77,11 +102,12 @@ pub struct Checker<'a> {
     with: Vec<(String, Vec<(String, Value)>)>,
     scopes: Vec<Scope>,
     params: Vec<Option<Value>>,
+    uses: BTreeSet<Use>,
 }
 
 fn visible(t: &Table, name: &str) -> Visible {
     let columns = t.columns.iter().map(|c| (c.name.clone(), c.value)).collect();
-    Visible { name: name.to_string(), columns, merged: Vec::new(), rowid: t.rowid }
+    Visible { name: name.to_string(), table: Some(t.name.clone()), columns, merged: Vec::new(), rowid: t.rowid }
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -121,7 +147,11 @@ fn proven<'e>(e: &'e Expr, out: &mut Vec<(Option<&'e Id>, &'e Id)>) {
 
 impl<'a> Checker<'a> {
     pub fn new(schema: &'a Schema, params: usize) -> Checker<'a> {
-        Checker { schema, with: Vec::new(), scopes: Vec::new(), params: vec![None; params] }
+        Checker { schema, with: Vec::new(), scopes: Vec::new(), params: vec![None; params], uses: BTreeSet::new() }
+    }
+
+    fn used(&mut self, table: &str, column: Option<&str>, changes: bool) {
+        self.uses.insert(Use { table: table.to_string(), column: column.map(str::to_string), changes });
     }
 
     fn scope(&mut self) -> &mut Scope {
@@ -136,9 +166,11 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    pub fn view(&mut self, s: &Select) -> Res<Vec<Column>> {
+    /// The columns of a view, and what it reads.
+    pub fn view(mut self, s: &Select) -> Res<(Vec<Column>, BTreeSet<Use>)> {
         let cols = self.select(s)?;
-        Ok(cols.into_iter().map(|c| Column { name: c.name, value: c.value, optional: true, generated: true }).collect())
+        let column = |c: Out| Column { name: c.name, value: c.value, optional: true, generated: true };
+        Ok((cols.into_iter().map(column).collect(), self.uses))
     }
 
     /// The columns of the rows it gives, if any.
@@ -199,11 +231,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn changeable(&self, name: &Id) -> Res<&'a Table> {
+    fn changeable(&mut self, name: &Id) -> Res<&'a Table> {
         let t = self.schema.find(name)?;
         if t.view {
             return problem(name.at, format!("`{}` is a view, so it can't be changed", t.name));
         }
+        self.used(&t.name, None, true);
         Ok(t)
     }
 
@@ -241,6 +274,7 @@ impl<'a> Checker<'a> {
     fn sets(&mut self, t: &Table, sets: &[(Id, Expr)]) -> Res<()> {
         for (i, (name, e)) in sets.iter().enumerate() {
             let c = find_column(t, name)?;
+            self.used(&t.name, Some(&c.name), true);
             if sets[..i].iter().any(|(n, _)| n.is(&name.s)) {
                 return problem(name.at, format!("`{}` is set twice", name.s));
             }
@@ -262,6 +296,9 @@ impl<'a> Checker<'a> {
             None if matches!(rows, Rows::Default) => Vec::new(),
             None => t.columns.iter().filter(|c| !c.generated).collect(),
         };
+        for c in &targets {
+            self.used(&t.name, Some(&c.name), true);
+        }
         let missing: Vec<String> = t
             .columns
             .iter()
@@ -438,10 +475,18 @@ impl<'a> Checker<'a> {
                 From::Table(name) => {
                     let label = src.alias.as_ref().unwrap_or(name).s.clone();
                     match self.with.iter().rev().find(|(n, _)| name.is(n)) {
-                        Some((_, cols)) => {
-                            Visible { name: label, columns: cols.clone(), merged: Vec::new(), rowid: false }
+                        Some((_, cols)) => Visible {
+                            name: label,
+                            table: None,
+                            columns: cols.clone(),
+                            merged: Vec::new(),
+                            rowid: false,
+                        },
+                        None => {
+                            let t = self.schema.find(name)?;
+                            self.used(&t.name, None, false);
+                            visible(t, &label)
                         }
-                        None => visible(self.schema.find(name)?, &label),
                     }
                 }
                 From::Select(s) => {
@@ -451,7 +496,7 @@ impl<'a> Checker<'a> {
                     self.scopes.push(own);
                     let columns = cols.into_iter().map(|c| (c.name, c.value)).collect();
                     let name = src.alias.as_ref().map_or(String::new(), |a| a.s.clone());
-                    Visible { name, columns, merged: Vec::new(), rowid: false }
+                    Visible { name, table: None, columns, merged: Vec::new(), rowid: false }
                 }
             };
             if let Some(old) = self.scope().tables.iter().find(|o| !o.name.is_empty() && same(&o.name, &t.name)) {
@@ -518,6 +563,7 @@ impl<'a> Checker<'a> {
 
     fn columns_for(&mut self, cols: &[Col], wants: &[Value]) -> Res<Vec<Out>> {
         let mut out = Vec::new();
+        let mut read = Vec::new();
         for c in cols {
             match c {
                 Col::Star(table, at) => {
@@ -528,6 +574,9 @@ impl<'a> Checker<'a> {
                         }
                         found = true;
                         let shown = |n: &str| table.is_some() || !t.merged.iter().any(|m| same(m, n));
+                        if let Some(source) = &t.table {
+                            read.extend(t.columns.iter().map(|(n, _)| (source.clone(), n.clone())));
+                        }
                         out.extend(t.columns.iter().filter(|(n, _)| shown(n)).map(|(n, v)| Out {
                             name: n.clone(),
                             value: *v,
@@ -552,6 +601,9 @@ impl<'a> Checker<'a> {
                     out.push(Out { name, value, at: e.at });
                 }
             }
+        }
+        for (table, column) in read {
+            self.used(&table, Some(&column), false);
         }
         // Without a group there is one row, even when nothing matched.
         let scope = self.scope();
@@ -583,7 +635,7 @@ impl<'a> Checker<'a> {
     fn column(&mut self, table: Option<&Id>, name: &Id) -> Res<Value> {
         let mut seen_table = false;
         for scope in self.scopes.iter().rev() {
-            let mut found: Vec<(&str, Value)> = Vec::new();
+            let mut found: Vec<(&str, Value, Option<Use>)> = Vec::new();
             for t in &scope.tables {
                 if table.is_some_and(|n| !n.is(&t.name)) {
                     continue;
@@ -593,17 +645,24 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 match t.columns.iter().find(|(n, _)| name.is(n)) {
-                    Some((_, v)) => found.push((&t.name, *v)),
+                    Some((n, v)) => {
+                        let used = |t: &String| Use { table: t.clone(), column: Some(n.clone()), changes: false };
+                        found.push((&t.name, *v, t.table.as_ref().map(used)));
+                    }
                     None if t.rowid && ["rowid", "_rowid_", "oid"].iter().any(|r| name.is(r)) => {
-                        found.push((&t.name, Value::new(Kind::Num, false)));
+                        found.push((&t.name, Value::new(Kind::Num, false), None));
                     }
                     None => {}
                 }
             }
             match found.as_slice() {
-                [(_, v)] => return Ok(*v),
+                [(_, v, used)] => {
+                    let (v, used) = (*v, used.clone());
+                    self.uses.extend(used);
+                    return Ok(v);
+                }
                 [] => {}
-                [(a, _), (b, _), ..] => {
+                [(a, ..), (b, ..), ..] => {
                     let msg = format!("both `{a}` and `{b}` have a column `{}`; write which one", name.s);
                     return problem(name.at, msg);
                 }

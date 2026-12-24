@@ -586,6 +586,11 @@ pub struct Notes {
     pub reads: Vec<Read>,
 }
 
+/// Whether a line of a `route` takes what an attribute asks for.
+pub fn takes(method: &str, path: &str, ask: &Ask) -> bool {
+    method == ask.method && Pattern { method: method.into(), path: path.into() }.takes(ask)
+}
+
 struct Pattern {
     method: String,
     path: String,

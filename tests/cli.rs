@@ -136,3 +136,27 @@ fn explains_itself() {
     assert_eq!(luajoon(&here, &["doc", "nothing"]).status.code(), Some(1));
     assert_eq!(luajoon(&here, &["compile"]).status.code(), Some(2));
 }
+
+#[test]
+fn strict_fails_for_warnings() {
+    let app = "import { Html } from \"luajoon.html\"\nstyles Card from \"card.css\"\n\
+        fn page(): Html return <p class={Card.box}>a</p> end\nfn main() print(page()) end\n";
+    let here = dir("strict", &[("main.joon", app), ("card.css", ".box { color: red }\n.old { color: blue }\n")]);
+    let out = luajoon(&here, &["check", "main.joon"]);
+    let shown = text(&out.stderr);
+    assert!(out.status.success() && shown.contains("card.css:2:2: warning: nothing uses the class `old`"), "{shown}");
+
+    let out = luajoon(&here, &["check", "--strict", "main.joon"]);
+    let shown = text(&out.stderr);
+    assert!(shown.ends_with("\n1 warning, which `--strict` treats as errors\n"), "{shown}");
+    assert_eq!(out.status.code(), Some(1));
+    let out = luajoon(&here, &["check", "--strict", "--json", "main.joon"]);
+    assert!(text(&out.stdout).starts_with(r#"{"ok":false,"problems":[{"severity":"warning""#));
+
+    assert_eq!(luajoon(&here, &["build", "main.joon", "--strict"]).status.code(), Some(1));
+    assert!(!here.join("build").exists());
+    std::fs::write(here.join("card.css"), ".box { color: red }\n").expect("write file");
+    assert!(luajoon(&here, &["check", "--strict", "main.joon"]).status.success());
+    assert!(luajoon(&here, &["build", "--strict", "main.joon"]).status.success());
+    assert!(here.join("build/main.lua").exists());
+}

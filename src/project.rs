@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Module, StatKind, TypeDeclKind};
-use crate::check::{check_externs, check_module, Facts, Modules, Notes};
+use crate::check::{check_externs, check_module, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
@@ -18,7 +18,7 @@ use crate::parser::{parse, parse_all};
 use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
 use crate::sql::read_schema;
-use crate::types::World;
+use crate::types::{Decl, World};
 
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
@@ -199,6 +199,43 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
         None => {}
     }
     Analysis { problems: l.problems, module: unit.map(|u| (u.ast, u.facts)), sources: l.sources, world: l.world }
+}
+
+/// A whole program with what the checker found out about it, even if it has errors.
+pub(crate) struct Survey {
+    pub modules: Vec<Surveyed>,
+    pub sources: HashMap<String, Rc<Source>>,
+    pub world: World,
+    pub problems: Vec<(Rc<Source>, Diag)>,
+}
+
+pub(crate) struct Surveyed {
+    pub name: String,
+    pub source: Rc<Source>,
+    pub ast: Module,
+    pub facts: Facts,
+    pub generated: bool,
+}
+
+/// Check the program that starts with the module `name`. Needs a large stack.
+pub(crate) fn survey(root: &Path, name: &str, source: Source, read: Reader, probe: Option<Probe>) -> Survey {
+    let mut l = Loader::new(root.to_path_buf(), read);
+    l.world.probe = probe.map(|p| {
+        // Nothing in a program can have this name.
+        let made_up = Decl { name: "?".into(), ..Decl::default() };
+        let all = if p.effect == Effect::Error { &mut l.world.errors } else { &mut l.world.services };
+        all.push(made_up);
+        Probe { id: all.len() as u32 - 1, ..p }
+    });
+    l.source_module(name, Rc::new(source), true);
+    let modules = l.units.into_iter().map(|u| Surveyed {
+        name: u.name,
+        source: u.source,
+        ast: u.ast,
+        facts: u.facts,
+        generated: u.generated,
+    });
+    Survey { modules: modules.collect(), sources: l.sources, world: l.world, problems: l.problems }
 }
 
 /// Check the program that starts at `entry` and compile it to Lua.
@@ -616,6 +653,9 @@ impl<'a> Loader<'a> {
             return Err(Some(d.note("most converters can do that, such as `yq -o json`")));
         }
         let d = Diag::new(span, format!("module `{name}` can't be found"));
+        if name == "coroutine" {
+            return Err(Some(d.note(COROUTINES)));
+        }
         Err(Some(d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()))))
     }
 }

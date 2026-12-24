@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// Lua's coroutines would get in the way of fibers, which are coroutines too.
+pub(crate) const COROUTINES: &str = "LuaJoon has fibers instead: a call waits by itself, and `all`, `forEach` \
+    and `start` in `luajoon.std` run things side by side; `luajoon guide` says which to use, \
+    and how to call a Lua file if only a coroutine will do";
+
 /// Names from other languages, and what to write here.
 const NAMES: &[(&str, &str)] = &[
     ("null", "write `nil`"),
@@ -26,7 +31,7 @@ const NAMES: &[(&str, &str)] = &[
     ("self", "only a method has it, as in `fn User:greet() ... end`, with a colon"),
     ("this", "write `self`, in a method such as `fn User:greet() ... end`"),
     ("xpcall", "write `pcall`, which catches bugs; for expected errors, write `fail` and `catch`"),
-    ("coroutine", "`start`, `all` and `forEach` in `luajoon.std` run things side by side"),
+    ("coroutine", COROUTINES),
     ("debug", "print what you want to know; an error in the program names its line"),
     ("JSON", "derive it, as in `record Note derives Json`, or import `encode` from `luajoon.json`"),
 ];

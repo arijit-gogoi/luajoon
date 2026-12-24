@@ -19,16 +19,18 @@ mod layers;
 mod matching;
 mod members;
 mod narrow;
+mod probe;
 mod relate;
 mod route;
 mod stat;
 mod styles;
 
-pub(crate) use self::hints::closest;
+pub(crate) use self::hints::{closest, COROUTINES};
+pub use self::probe::{Effect, Probe};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-pub use facts::{Facts, Found, Mark, What, PLACEHOLDER};
+pub use facts::{Facts, Found, GiveFact, Mark, QueryFact, RouteFact, What, PLACEHOLDER};
 
 use self::narrow::{Lost, Path, State};
 use crate::ast::*;
@@ -334,6 +336,8 @@ pub struct Checker<'a> {
     /// The next call sets signals of a page.
     sends: bool,
     facts: Facts,
+    /// A message has said how to see what a new error reaches.
+    asked: bool,
 }
 
 pub struct Checked {
@@ -430,6 +434,7 @@ impl<'a> Checker<'a> {
             places: HashMap::new(),
             unions: Vec::new(),
             sends: false,
+            asked: false,
             facts: Facts::default(),
         }
     }
@@ -622,11 +627,15 @@ impl<'a> Checker<'a> {
                 if def.owner.is_some() {
                     self.exported_fns.insert(def.span);
                 }
-                let sig = self.signature_of(def);
+                let mut sig = self.signature_of(def);
+                let name = &def.name.as_ref().expect("a named function").s;
+                if let Some(more) = self.probed(name) {
+                    sig.eff = sig.eff.union(&more);
+                }
                 if let Some(owner) = &def.owner {
                     self.declare_member(owner, &sig);
                 }
-                let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
+                let id = self.find_var(name).expect("defined");
                 self.vars[id].ty = Ty::Fn(Rc::new(sig));
             }
         }
@@ -688,9 +697,13 @@ impl<'a> Checker<'a> {
         // Exported functions are always checked, even with nothing written.
         let inferred = def.sig.is_empty() && !self.exported_fns.contains(&def.span);
         let (rets, acc) = self.function_body(def, &sig, inferred.then_some(None));
+        let place = if self.vars[id].order.is_some() { self.vars[id].name.clone() } else { probe::nested(def) };
         if inferred {
-            let done = FnTy { rets, eff: acc.eff(), ..(*sig).clone() };
+            let more = self.probed(&place).unwrap_or_default();
+            let done = FnTy { rets, eff: acc.eff().union(&more), ..(*sig).clone() };
             self.vars[id].ty = Ty::Fn(Rc::new(done));
+        } else if let Some(eff) = self.grow(&place, &acc, &sig.eff) {
+            self.vars[id].ty = Ty::Fn(Rc::new(FnTy { eff, ..(*sig).clone() }));
         } else {
             let name = def.name.as_ref().map_or("this function".to_string(), |n| format!("`{}`", n.s));
             self.check_declared(&name, &acc, &sig.eff);
@@ -731,6 +744,15 @@ impl<'a> Checker<'a> {
         if let (Some(o), false, true) = (&acc.fiber, declared.fiber, out.is_empty()) {
             let d = Diag::new(o.span, format!("{name} must run inside a fiber, {missing}"));
             out.push(d.note("add `requires Fiber` to the signature"));
+        }
+        // The next errors would come one signature at a time.
+        if let (Some(d), false, Some(name)) = (out.first_mut(), self.asked, name.strip_prefix('`')) {
+            let name = name.trim_end_matches('`');
+            if self.find_var(name).is_some_and(|id| self.vars[id].order.is_some()) {
+                self.asked = self.muted == 0;
+                let note = format!("`luajoon impact {name}` lists every signature that a new error or service reaches");
+                d.notes.push((None, note));
+            }
         }
         out.into_iter().for_each(|d| self.report(d));
     }

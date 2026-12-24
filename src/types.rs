@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ast::GenericKind;
+use crate::check::Probe;
 use crate::diag::Span;
 use crate::sql::Schema;
 
@@ -277,6 +278,8 @@ pub struct World {
     pub param_names: Vec<String>,
     /// Members of the name of a union, such as `Link.fromJson`, by its module and name.
     pub unions: HashMap<(String, String), Vec<(String, Ty)>>,
+    /// Set while the compiler finds out what a change would do.
+    pub probe: Option<Probe>,
 }
 
 impl World {

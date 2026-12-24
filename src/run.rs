@@ -127,8 +127,13 @@ pub fn run(entry: &Path, lua: Option<&str>, args: &[&str]) -> ExitCode {
 
 // Tests -------------------------------------------------------------------------------
 
-/// Programs named `test.joon` or `..._test.joon` in a directory, in order.
-fn find(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Whether a file is a test, going by its name.
+pub(crate) fn is_test(name: &str) -> bool {
+    name == "test.joon" || name.ends_with("_test.joon")
+}
+
+/// The files in a directory whose names `pick` takes, in order.
+pub(crate) fn find(dir: &Path, pick: fn(&str) -> bool, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut all: Vec<_> = entries.flatten().collect();
     all.sort_by_key(|e| e.file_name());
@@ -138,9 +143,9 @@ fn find(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(kind) = e.file_type() else { continue };
         if kind.is_dir() {
             if !name.starts_with('.') && !matches!(name.as_str(), "build" | "target" | "node_modules") {
-                find(&path, out);
+                find(&path, pick, out);
             }
-        } else if name == "test.joon" || name.ends_with("_test.joon") {
+        } else if pick(&name) {
             out.push(path);
         }
     }
@@ -248,7 +253,7 @@ pub fn test(paths: &[&str], lua: Option<&str>) -> ExitCode {
     for path in paths {
         let path = Path::new(path);
         if path.is_dir() {
-            find(path, &mut files);
+            find(path, is_test, &mut files);
         } else {
             files.push(path.to_path_buf());
         }

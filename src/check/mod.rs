@@ -7,6 +7,7 @@
 
 mod consts;
 mod database;
+mod datastar;
 mod decls;
 mod derive;
 mod expr;
@@ -22,6 +23,7 @@ mod route;
 mod stat;
 mod styles;
 
+pub(crate) use self::hints::closest;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -111,6 +113,7 @@ pub struct Notes {
     /// The Lua for each constant, by its statement. Filled in by `project.rs`.
     pub values: HashMap<usize, String>,
     pub has_main: bool,
+    pub datastar: crate::datastar::Notes,
 }
 
 /// How to tell the cases of a `match` apart.
@@ -290,6 +293,8 @@ pub struct Checker<'a> {
     places: HashMap<String, (String, Span)>,
     /// Unions that are written, to be checked once every record has its fields.
     unions: Vec<(Span, Ty)>,
+    /// The next call sets signals of a page.
+    sends: bool,
     facts: Facts,
 }
 
@@ -382,6 +387,7 @@ impl<'a> Checker<'a> {
             uses: BTreeMap::new(),
             places: HashMap::new(),
             unions: Vec::new(),
+            sends: false,
             facts: Facts::default(),
         }
     }

@@ -1,0 +1,61 @@
+-- Attributes for Datastar: what goes into their JavaScript, and what the compiler
+-- accepts. tests/reject/datastar.joon has what it doesn't.
+
+import { live, signals } from "luajoon.datastar"
+import { Html, render } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+import { json, Request, Response, text } from "luajoon.openresty"
+
+record Filter { word: string, tags: string[] }
+record Search derives Json { filter: Word, onlyNew as "only-new": boolean, page: number? }
+record Word derives Json { word: string }
+record Progress { done: number }
+
+fn answer(req: Request): Response fails JsonError requires Fiber
+  return route req {
+    GET "/notes/:id(number)" => text(200, "" .. id),
+    DELETE "/notes/:id(number)" => text(200, "" .. id),
+    POST "/files/*path" => text(200, path),
+    GET "/search" => json(200, Search.fromJson(signals(req)).filter.word),
+    GET "/work" => live(fn(page) page.signals(Progress { done = 1 }) end),
+  }
+end
+
+fn show(html: Html) print(render(html)) end
+
+fn main()
+  local evil = "'); alert(\"1\") //</p>\n$x`{}\\"
+  local id = 7
+  -- A value in a text can't end it, and one in an address can't add to it.
+  show(<b data-show="$open && $name == '{evil}'"/>)
+  --> <b data-show="$open &amp;&amp; $name == '\x27); alert(\x221\x22) //\x3c/p\x3e\x0a\x24x\x60\x7b\x7d\x5c'"></b>
+  show(<b data-on:click="@post('/files/{evil}')"/>)
+  --> <b data-on:click="@post('/files/%27%29%3B%20alert%28%221%22%29%20%2F%2F%3C%2Fp%3E%0A%24x%60%7B%7D%5C')"></b>
+  show(<b data-on:click__once="@delete('/notes/{id}', {headers: {'X-A': 'b'}}); $open = false"/>)
+  --> <b data-on:click__once="@delete('/notes/7', {headers: {'X-A': 'b'}}); $open = false"></b>
+
+  -- A whole value becomes one in JavaScript.
+  local none: string? = nil
+  show(<b data-text={evil} data-show={id == 7} data-attr:title={none} data-class:big={id}/>)
+  --> <b data-text="&quot;&#39;); alert(\&quot;1\&quot;) //&lt;/p&gt;\n$x`{}\\&quot;" data-show="true" data-class:big="7"></b>
+  show(<b data-signals={Filter { word = "a", tags = { "b" } }}/>)
+  --> <b data-signals="{&quot;tags&quot;:[&quot;b&quot;],&quot;word&quot;:&quot;a&quot;}"></b>
+  show(<b data-class="{big: $open, 'x-y': !$open}" data-n={1} data-style-guide="{id}"/>)
+  --> <b data-class="{big: $open, 'x-y': !$open}" data-n="1" data-style-guide="7"></b>
+
+  -- Every way to make a signal, and to use one.
+  show(<b data-signals="{open: false, filter: {word: 'x', deep: {a: [1, {b: 2}]}}, 'only-new': $open ? 1 : 2, last: {}}"
+    data-signals:max-count="1" data-signals:one__case.kebab="1" data-signals:a-b__case.snake="1"/>)
+  --> <b data-signals="{open: false, filter: {word: 'x', deep: {a: [1, {b: 2}]}}, 'only-new': $open ? 1 : 2, last: {}}" data-signals:max-count="1" data-signals:one__case.kebab="1" data-signals:a-b__case.snake="1"></b>
+  show(<p>
+    <input data-bind:first-name><input data-bind="name"><b data-ref:box data-indicator="busy"/>
+    <b data-computed:full="$firstName + ' ' + $name" data-computed="{twice: () => $maxCount * 2}"/>
+  </p>)
+  --> <p><input data-bind:first-name><input data-bind="name"><b data-ref:box data-indicator="busy"></b> <b data-computed:full="$firstName + ' ' + $name" data-computed="{twice: () =&gt; $maxCount * 2}"></b></p>
+  show(<b data-text="$full.trim() + $twice + $filter.word.length + $last.any + $filter.deep.a[0] + $a_b + $only-new"
+    data-effect="$box.focus(); $busy ? 'costs $nothing' : `${$done} of ${$maxCount} $here`"/>)
+  --> <b data-text="$full.trim() + $twice + $filter.word.length + $last.any + $filter.deep.a[0] + $a_b + $only-new" data-effect="$box.focus(); $busy ? 'costs $nothing' : `${$done} of ${$maxCount} $here`"></b>
+  show(<b data-on:keydown__window="/^[/'{]$/.test(evt.key) && @get(`/notes/${$one}?x={id}`)"
+    data-init="@get('/search'); @get('https://a.example/x'); @get($name); @get('/' + $name)"/>)
+  --> <b data-on:keydown__window="/^[/'{]$/.test(evt.key) &amp;&amp; @get(`/notes/${$one}?x=7`)" data-init="@get('/search'); @get('https://a.example/x'); @get($name); @get('/' + $name)"></b>
+end

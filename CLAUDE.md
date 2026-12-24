@@ -29,6 +29,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
+| Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -45,6 +46,7 @@ src/html.rs                       the part of the lexer that reads HTML in code,
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
+src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
@@ -56,7 +58,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs runs the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
 ```
 
 ## Commands

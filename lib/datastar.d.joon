@@ -1,0 +1,44 @@
+-- Pages that the server changes while they are open. The browser needs Datastar, a
+-- script that `script()` serves; see https://data-star.dev.
+
+import { Html } from "luajoon.html"
+import { Request, Response } from "luajoon.openresty"
+
+extern module "luajoon.datastar"
+  -- Where `place` puts something: around, inside or next to what the selector finds.
+  -- "outer" and "inner" change only what differs, and "replace" doesn't look.
+  type Place = "outer" | "inner" | "replace" | "prepend" | "append" | "before" | "after"
+  record PatchOptions {
+    -- Lets the browser animate the change.
+    viewTransition: boolean?,
+  }
+  -- A page that is open in a browser.
+  record Page {
+    -- Puts elements in place of those with the same ids. Datastar changes only what
+    -- differs, so what the visitor has typed or selected stays.
+    -- To change a drawing, send its whole `<svg>`.
+    patch: fn(elements: Html, options: PatchOptions?) requires Fiber,
+    -- `selector` is as in CSS, such as "#log". Every element it finds is changed.
+    place: fn(where: Place, selector: string, elements: Html, options: PatchOptions?) requires Fiber,
+    remove: fn(selector: string, options: PatchOptions?) requires Fiber,
+    -- Sets the page's signals to the fields of a record or map. Others stay.
+    signals: fn(values: unknown) requires Fiber,
+    -- The same, but only for signals that the page doesn't have yet.
+    defaults: fn(values: unknown) requires Fiber,
+  }
+  -- Answers a request that Datastar made, such as `@get('/feed')`, and can go on
+  -- changing the page until `body` ends or the visitor leaves. See `stream` in
+  -- `luajoon.openresty`. For a single change, `html(200, elements)` and
+  -- `json(200, signals)` do as well.
+  live: fn<requires r>(body: fn(page: Page) requires r): Response requires r & Fiber
+  -- The signals that Datastar sent, as JSON. A record that derives `Json` reads
+  -- them: `Vote.fromJson(signals(req))`.
+  signals: fn(request: Request): string
+  -- Whether Datastar made the request, rather than a link or an ordinary form.
+  isDatastar: fn(request: Request): boolean
+  -- The script itself, version 1.0.5, for a route such as `GET "/datastar.js"`.
+  script: fn(): Response
+  -- What loads it, for the page's `<head>`: `{scriptTag("/datastar.js")}`. Browsers
+  -- keep the script until its version changes.
+  scriptTag: fn(path: string): Html
+end

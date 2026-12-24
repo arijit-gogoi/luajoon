@@ -1,0 +1,12 @@
+-- A poll that everyone sees change. nginx runs `main` for every request; see nginx.conf.
+
+import { handle } from "app"
+import { serve } from "luajoon.openresty"
+import { dictionary } from "luajoon.shared"
+import { Poll, pollIn } from "poll"
+
+fn main()
+  provide Poll = pollIn(dictionary("poll"), { "A chat", "A game", "A calendar" }) in
+    serve(handle)
+  end
+end

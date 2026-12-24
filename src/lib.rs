@@ -4,6 +4,7 @@
 mod ast;
 mod check;
 mod css;
+mod datastar;
 mod diag;
 pub mod doc;
 mod emit;

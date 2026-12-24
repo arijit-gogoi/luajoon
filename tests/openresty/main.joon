@@ -1,6 +1,7 @@
 -- One program for tests/openresty.rs, which asks for each path.
 
-import { blocking, html, json, Request, Response, serve, text } from "luajoon.openresty"
+import { live, script } from "luajoon.datastar"
+import { blocking, html, json, Request, Response, serve, stream, text } from "luajoon.openresty"
 import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
 import { nginxSleep } from "native"
 
@@ -49,7 +50,52 @@ fn handle(req: Request): Response requires Fiber
       sleep(10000)
     end)
   end
-  return text(404, "no such path")
+  return streams(req)
+end
+
+fn streams(req: Request): Response requires Fiber
+  return route req {
+    GET "/datastar.js" => script(),
+    -- Says each number as soon as it knows it.
+    GET "/numbers" => stream(200, "text/plain", fn(send)
+      for i = 1, 3 do
+        send(i .. "\n")
+        sleep(200)
+      end
+    end),
+    -- More than the connection holds, next to a fiber that counts meanwhile.
+    GET "/large" => stream(200, "text/plain", fn(send)
+      forEach({ 1, 2 }, fn(which)
+        for _ = 1, 20 do
+          if which == 1 then send(string.rep("~", 1000000)) else sleep(10) end
+        end
+        if which == 2 then print("counted to the end") end
+      end)
+      print("sent everything")
+    end),
+    GET "/live" => live(fn(page)
+      scoped(fn()
+        acquireRelease(fn() => 1, fn(_) print("live ended") end)
+        page.patch(<p id="now">here</p>)
+        sleep(60000)
+      end)
+    end),
+    -- Never waits for anything but its client.
+    GET "/chatty" => stream(200, "text/plain", fn(send)
+      scoped(fn()
+        acquireRelease(fn() => 1, fn(_) print("chatty ended") end)
+        while true do
+          send("more\n")
+          sleep(5)
+        end
+      end)
+    end),
+    GET "/breaks" => stream(200, "text/plain", fn(send)
+      send("some")
+      error("a bug in a stream")
+    end),
+    _ => text(404, "no such path"),
+  }
 end
 
 fn main()

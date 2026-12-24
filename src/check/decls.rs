@@ -32,6 +32,7 @@ impl Checker<'_> {
                 generics: self.make_generics(&d.generics),
                 fields: Vec::new(),
                 derives: self.derives(d),
+                renamed: d.renamed.iter().map(|(n, outside)| (n.s.clone(), outside.clone())).collect(),
                 statics: Vec::new(),
                 places: match &d.kind {
                     TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {

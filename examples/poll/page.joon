@@ -1,0 +1,56 @@
+-- What the page looks like.
+
+import { scriptTag } from "luajoon.datastar"
+import { each, Html } from "luajoon.html"
+import { stylesheetUrl } from "luajoon.openresty"
+import { Option } from "poll"
+
+styles Poll from "poll.css"
+
+export fn layout(results: Html): Html
+  return <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Live poll</title>
+      <link rel="stylesheet" href={stylesheetUrl("/app.css")}>
+      {scriptTag("/datastar.js")}
+    </head>
+    <body data-init="@get('/live', {retryMaxCount: Infinity})">
+      <main class={Poll.poll}>
+        <h1 class={Poll.question}>What should we build next?</h1>
+        {results}
+        <form class={Poll.suggest} data-signals:problem="''" data-on:submit="@post('/options')">
+          <input class={Poll.input} data-bind:suggestion maxlength="60" placeholder="Something else" aria-label="Something else">
+          <button class={Poll.button}>Suggest</button>
+        </form>
+        <p class={Poll.problem} role="status" data-text="$problem"></p>
+      </main>
+    </body>
+  </html>
+end
+
+fn count(n: number, one: string, many: string): string
+  return string.format("%d", n) .. " " .. (n == 1 and one or many)
+end
+
+fn bar(option: Option, total: number, chosen: boolean): Html
+  local percent = total > 0 and math.floor(option.votes / total * 100 + 0.5) or 0
+  return <li>
+    <button class={Poll.option} aria-pressed={chosen and "true" or "false"} data-on:click="@post('/votes/{option.id}')">
+      <span class={Poll.bar} style="width: {percent}%"></span>
+      <span class={Poll.name}>{option.name}</span>
+      <span class={Poll.votes}>{option.votes}</span>
+    </button>
+  </li>
+end
+
+-- The part that changes. Datastar finds it by its id.
+export fn results(options: Option[], watching: number, choice: number?): Html
+  local total = 0
+  for _, option in ipairs(options) do total = total + option.votes end
+  return <section id="results">
+    <ul class={Poll.options}>{each(options, fn(o) => bar(o, total, o.id == choice))}</ul>
+    <p class={Poll.about}>{count(total, "vote", "votes")}, {count(watching, "person", "people")} looking now</p>
+  </section>
+end

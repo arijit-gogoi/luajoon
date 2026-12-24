@@ -105,7 +105,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 /// The name that was probably meant, if one is close enough.
-fn closest<'n>(name: &str, all: impl IntoIterator<Item = &'n String>) -> Option<&'n String> {
+pub(crate) fn closest<'n>(name: &str, all: impl IntoIterator<Item = &'n String>) -> Option<&'n String> {
     let plain = |s: &str| s.replace('_', "").to_lowercase();
     let far = |n: &&String| if plain(n) == plain(name) { 0 } else { distance(name, n) };
     // Short names are all alike.

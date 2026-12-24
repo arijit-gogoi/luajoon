@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::css::{prefix, read_css, Sheet};
+use crate::datastar::Program;
 use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, runtime_name, Want};
 use crate::json::{object, Json};
@@ -23,6 +24,7 @@ pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
+pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
@@ -33,6 +35,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
+    ("luajoon/datastar.lua", include_str!("../runtime/luajoon/datastar.lua")),
+    ("luajoon/datastar_js.lua", include_str!("../runtime/luajoon/datastar_js.lua")),
     ("luajoon/derive.lua", include_str!("../runtime/luajoon/derive.lua")),
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
     ("luajoon/exit.lua", include_str!("../runtime/luajoon/exit.lua")),
@@ -216,6 +220,10 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
+    l.check_pages();
+    if !l.problems.is_empty() {
+        return Err(l.rendered());
+    }
     prune(&mut l.units);
     let mut out = Vec::new();
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
@@ -360,6 +368,7 @@ impl<'a> Loader<'a> {
             ("html.d.joon", HTML_LIB),
             ("luajoon.d.joon", STD_LIB),
             ("clients.d.joon", CLIENTS_LIB),
+            ("datastar.d.joon", DATASTAR_LIB),
         ] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
         }
@@ -464,6 +473,20 @@ impl<'a> Loader<'a> {
                 }
             }
             self.sheets.push((path, file, styles.sheet.clone()));
+        }
+    }
+
+    /// Compare what the pages ask for with the routes and signals of the program.
+    fn check_pages(&mut self) {
+        let mut all = Program::default();
+        for u in &self.units {
+            all.routes(u.notes.routes.values());
+            all.signals(&u.ast.datastar, &u.notes.datastar);
+        }
+        let check = |u: &Unit| (u.source.clone(), all.check(&u.ast.datastar, &u.notes.datastar));
+        let found: Vec<_> = self.units.iter().map(check).collect();
+        for (source, diags) in found {
+            self.report(&source, diags);
         }
     }
 

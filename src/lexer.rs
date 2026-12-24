@@ -1,6 +1,7 @@
 //! Turns source text into tokens. Comments are dropped; literals keep their
 //! source text, because Lua reads them the same way.
 
+use crate::datastar::Claims;
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 
@@ -19,6 +20,8 @@ pub enum Tok {
     HtmlStart,
     Html(String),
     HtmlHole(Hole),
+    /// What one of Datastar's attributes says; it adds nothing to the HTML.
+    Datastar(Claims),
     HtmlEnd,
     Eof,
 }

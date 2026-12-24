@@ -1,7 +1,7 @@
 //! `luajoon doc`: what the modules that come with LuaJoon offer. It shows the
 //! declarations in `lib/` as they are written, with their comments.
 
-use crate::project::{CLIENTS_LIB, HTML_LIB, LUA_LIB, STD_LIB};
+use crate::project::{CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, LUA_LIB, STD_LIB};
 
 /// How to write programs, for someone who has never seen LuaJoon.
 pub const GUIDE: &str = include_str!("../docs/GUIDE.md");
@@ -25,7 +25,7 @@ fn comment(line: &str) -> bool {
 
 fn modules() -> Vec<Module> {
     let mut out: Vec<Module> = Vec::new();
-    for file in [LUA_LIB, STD_LIB, CLIENTS_LIB, HTML_LIB] {
+    for file in [LUA_LIB, STD_LIB, CLIENTS_LIB, HTML_LIB, DATASTAR_LIB] {
         // Comments that wait for what they are about.
         let mut above: Vec<&'static str> = Vec::new();
         let mut inside = false;

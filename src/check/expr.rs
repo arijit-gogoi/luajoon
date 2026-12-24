@@ -1286,10 +1286,12 @@ impl Checker<'_> {
                     at.params.insert(1, Ty::Num);
                     t = Ty::Fn(Rc::new(at));
                 }
+                self.sends = self.sets_signals(f, &t);
                 self.call(&t, &describe(f), f.span, e.span, None, args, want)
             }
         };
         self.called(f, None, e.span);
+        self.signals_read(f, args, &rets);
         rets
     }
 
@@ -1338,6 +1340,7 @@ impl Checker<'_> {
         args: &[Expr],
         want: Option<&Ty>,
     ) -> Vec<Ty> {
+        let sends = std::mem::take(&mut self.sends);
         let callee = self.shallow(callee);
         let f = match &callee {
             Ty::Fn(f) => self.instantiate(f),
@@ -1404,12 +1407,18 @@ impl Checker<'_> {
                 let spreads = i + 1 == args.len() && matches!(arg.kind, ExprKind::Call(..) | ExprKind::Method(..));
                 if !spreads {
                     let got = self.check(arg, Some(p));
+                    if sends {
+                        self.signals_made(&got);
+                    }
                     if self.fit(arg, &got, p) {
                         fitted.push((arg, got, p.clone()));
                     }
                     continue;
                 }
                 let got = self.check_multi(arg, Some(p));
+                if let (true, Some(t)) = (sends, got.first()) {
+                    self.signals_made(t);
+                }
                 if got.is_empty() {
                     self.error(arg.span, "this returns nothing, so it can't be used as a value");
                 }

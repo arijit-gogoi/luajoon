@@ -6,6 +6,7 @@
 //! the next declaration that starts a line.
 
 use crate::ast::*;
+use crate::datastar::Claims;
 use crate::diag::{Diag, Span};
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
 
@@ -27,6 +28,7 @@ struct Parser<'a> {
     match_stat: bool,
     depth: u32,
     problems: Vec<Diag>,
+    datastar: Vec<Claims>,
     /// The first block whose `end` stands further left than its start: the block,
     /// what it is, and the `end`. If the file ends too early, that is where to look.
     crooked: Option<(Span, String, Span)>,
@@ -59,6 +61,7 @@ pub fn parse_all(text: &str, declarations: bool) -> Parsed {
         match_stat: false,
         depth: 0,
         problems: Vec::new(),
+        datastar: Vec::new(),
         crooked: None,
         else_if: None,
     };
@@ -89,7 +92,7 @@ fn show(tok: &Tok) -> String {
         Tok::Name(s) | Tok::Num(s) => format!("`{s}`"),
         Tok::Kw(s) | Tok::Op(s) => format!("`{s}`"),
         Tok::Str(_) => "a string".into(),
-        Tok::HtmlStart | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
+        Tok::HtmlStart | Tok::Datastar(_) | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
         Tok::Eof => "the end of the file".into(),
     }
 }
@@ -381,6 +384,7 @@ impl Parser<'_> {
             }
         }
         m.end = self.span();
+        m.datastar = std::mem::take(&mut self.datastar);
         m
     }
 
@@ -1535,6 +1539,7 @@ impl Parser<'_> {
             let at = self.bump();
             match self.toks[self.pos - 1].tok.clone() {
                 Tok::Html(text) => parts.push(Part::Ready(text)),
+                Tok::Datastar(claims) => self.datastar.push(claims),
                 Tok::HtmlHole(kind) => {
                     parts.push(Part::Hole(kind, self.expr()?));
                     self.close("}", at, "place for a value")?;

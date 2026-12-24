@@ -5,6 +5,7 @@
 //! that is ready to be sent. A mistake that a browser would silently repair, such
 //! as a `<div>` inside a `<p>`, is an error.
 
+use crate::datastar::Attribute;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 
@@ -28,6 +29,13 @@ pub enum Hole {
     AddressPart,
     /// Part of a `style`.
     Number,
+    /// The whole value of an attribute that holds JavaScript, where it becomes a value
+    /// of that language: `data-show={open}`.
+    Json(String),
+    /// The same for `data-signals={record}`, whose fields become signals.
+    Signals(String),
+    /// Part of a text in JavaScript: `data-show="$choice == '{name}'"`.
+    ScriptText,
 }
 
 const VOID: &[&str] =
@@ -444,10 +452,10 @@ struct Open {
 }
 
 /// HTML that is being read.
-struct Markup {
-    out: Vec<Token>,
+pub struct Markup {
+    pub out: Vec<Token>,
     /// HTML since the last hole, and where it began.
-    ready: String,
+    pub ready: String,
     began: Span,
     /// The elements around the current place. `""` is `<>`.
     open: Vec<Open>,
@@ -456,7 +464,7 @@ struct Markup {
 }
 
 impl Markup {
-    fn flush(&mut self, now: Span) {
+    pub fn flush(&mut self, now: Span) {
         if !self.ready.is_empty() {
             let text = std::mem::take(&mut self.ready);
             self.out.push(Token { tok: Tok::Html(text), span: self.began });
@@ -599,7 +607,7 @@ impl Lexer<'_> {
     }
 
     /// Add text from the source, which may already contain entities.
-    fn ready_text(&self, m: &mut Markup, text: &str) {
+    pub fn ready_text(&self, m: &mut Markup, text: &str) {
         for (i, c) in text.char_indices() {
             match c {
                 '&' => {
@@ -619,7 +627,7 @@ impl Lexer<'_> {
     }
 
     /// Read `{ ... }`. The tokens inside are LuaJoon.
-    fn hole(&mut self, kind: Hole, m: &mut Markup) -> Result<(), Diag> {
+    pub fn hole(&mut self, kind: Hole, m: &mut Markup) -> Result<(), Diag> {
         let open = self.here(1);
         self.pos += 1;
         self.skip_blank()?;
@@ -752,6 +760,9 @@ impl Lexer<'_> {
     }
 
     fn attribute(&mut self, m: &mut Markup, element: &str, name: &str, at: Span, custom: bool) -> Result<(), Diag> {
+        if let Some(datastar) = Attribute::read(name, at)? {
+            return self.datastar(m, name, at, &datastar);
+        }
         let code = is_code(name);
         let own = find(OWN, element).unwrap_or(&[]);
         if !custom && !GLOBAL.contains(&name) && !own.contains(&name) && !name.contains('-') && !name.starts_with("on")

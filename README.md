@@ -182,6 +182,29 @@ refuses two routes that match the same address.
 checked SQL, HTML, CSS and routes, and runs on your own computer. Its
 [README](examples/bookmarks/README.md) says how.
 
+## Pages that change while they are open
+
+`stream` answers bit by bit, and whoever closes the page stops it, cleanup included.
+On top of it, `luajoon.datastar` works with [Datastar](https://data-star.dev), a small
+script in the browser that puts in what the server sends:
+
+```
+import { live, scriptTag } from "luajoon.datastar"
+
+return <button data-on:click="@post('/votes/{option.id}')">Vote</button>
+
+GET "/live" => live(fn(page)
+  while true do
+    page.patch(<p id="count">{Poll.count()} votes</p>)
+    sleep(1000)
+  end
+end),
+```
+
+An `@post` that no route takes doesn't compile, and neither does a misspelled signal,
+which is what Datastar calls a variable of the page. [examples/poll](examples/poll) is
+a poll that everyone sees change.
+
 ## Clients for other APIs
 
 Many services describe their API in an OpenAPI file. Put it next to your program as

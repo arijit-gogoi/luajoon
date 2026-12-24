@@ -158,6 +158,12 @@ fn bookmarks_example() {
     run_program_on(&["luajit"], &root().join("examples/bookmarks/test.joon"), "example-bookmarks");
 }
 
+/// The poll's tests keep it in a table.
+#[test]
+fn poll_example() {
+    run_program_on(&["luajit"], &root().join("examples/poll/test.joon"), "example-poll");
+}
+
 #[test]
 fn runs_programs_with_several_modules() {
     for dir in fs::read_dir(root().join("tests/modules")).expect("modules") {
@@ -338,6 +344,29 @@ fn reports_mistakes_in_html() {
         ("<p>a < b</p>", "a tag needs a name"),
         ("<!DOCTYPE html><html></html>", "leave this out"),
         ("<p><!-- x</p>", "this comment is never closed"),
+        ("<p data-on-click=\"$a = 1\"/>", "write `data-on:click`"),
+        ("<p data-on-load=\"$a = 1\"/>", "write `data-init`"),
+        ("<p data-signals-a=\"1\"/>", "write `data-signals:a`"),
+        ("<p data-bind:firstName/>", "write `data-bind:first-name`, which makes `$firstName`"),
+        ("<p data-on:myEvent=\"1\"/>", "write `data-on:my-event`"),
+        ("<p data-bind=\"$a\"/>", "write it without `$`"),
+        ("<p data-bind=\"a b\"/>", "only the name of a signal"),
+        ("<p data-on:click={x}/>", "`data-on:click` holds code"),
+        ("<p data-on:click=go/>", "put the value in quotes"),
+        ("<p data-on:click=\"{x}\"/>", "a value can be inside a text"),
+        ("<p data-on:click=\"$a = {x}\"/>", "a value can be inside a text"),
+        ("<p data-class=\"{x}\"/>", "write `data-class={value}`"),
+        ("<p data-text=\"$a + {x.y}\"/>", "these braces are JavaScript's"),
+        ("<p data-text=\"{x}\"/>", "write `data-text={value}`"),
+        ("<p data-text=\"'a\"/>", "this text is never closed"),
+        ("<p data-text=\"`${$a\"/>", "this text is never closed"),
+        ("<p data-text=\"a", "this value is never closed"),
+        ("<p data-text=\"/a\"/>", "this regular expression is never closed"),
+        ("<p data-init=\"@gte('/')\"/>", "did you mean `@get`?"),
+        ("<p data-init=\"@get\"/>", "an action is called"),
+        ("<p data-init=\"@get('{x}')\"/>", "which server to ask can't come from a value"),
+        ("<p data-init=\"@get('/a')\" data-signals={x}/>", "signals come from the fields of a record"),
+        ("<p data-show={print}/>", "this becomes a value in JavaScript"),
     ] {
         let source = format!("fn page(x: string): unknown\n  return {html}\nend\n");
         let got = compile(Path::new("main.joon"), &|_| Some(source.clone())).err().map(|e| e.join("\n"));

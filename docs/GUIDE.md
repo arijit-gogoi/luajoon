@@ -371,6 +371,11 @@ end
 ```
 
 - A real app has `serve(answer)` in `main`.
+- For a page that changes while it is open, use `live` from `luajoon.datastar` and
+  Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
+  A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
+  checks such addresses against the routes, and every `$signal`. `examples/poll` is a
+  whole app.
 - `database Notes from "schema.sql"` reads the tables from a file, and then
   `Notes.query("SELECT id, title FROM notes WHERE done = ?", false)` has typed rows. A
   wrong column doesn't compile.

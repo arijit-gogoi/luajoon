@@ -1,0 +1,29 @@
+import { Page, signals } from "luajoon.datastar"
+import { Html } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+import { Request, Response, text } from "luajoon.openresty"
+
+record Vote derives Json { choice: string, chioce: string, about: Name, _secret: number, extra: string? }
+record Name derives Json { frist: string }
+
+fn vote(req: Request): Response fails JsonError
+  local v = Vote.fromJson(signals(req)) --! no page has a signal `$chioce`, which `Vote` needs --! there is `$about.first` --! doesn't send `$_secret`
+  return route req {
+    GET "/votes" => text(200, v.choice),
+    POST "/votes/:id(number)" => text(200, "" .. id),
+  }
+end
+
+fn page(id: number, name: string): Html
+  return <div data-signals="{choice: 'a', about: {first: ''}, _secret: 1, count: 1}">
+    <b data-text="$choise"/> --! did you mean `$choice`?
+    <b data-text="$about.last"/> --! no page has a signal `$about.last`
+    <b data-text="$other"/> --! `data-signals:other="..."` or `data-bind` makes one
+    <b data-text="$count-1"/> --! to subtract, write `$count - ...`
+    <b data-text="`${$conut}`"/> --! did you mean `$count`?
+    <b data-on:click="@post('/votes/{id}')"/>
+    <b data-on:click="@get('/votes/{id}')"/> --! there is `POST "/votes/:id(number)"`, so write `@post(...)`
+    <b data-on:click="@get('/vots')"/> --! did you mean `/votes`?
+    <b data-on:click="@post('/votes/all', {})"/> --! the program's routes for POST are `/votes/:id(number)`
+  </div>
+end

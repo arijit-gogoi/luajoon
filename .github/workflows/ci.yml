@@ -52,4 +52,4 @@ jobs:
           /c/Windows/System32/tar.exe -xf o.zip
           npm install --global --no-audit --no-fund nushell@0.118.0
           mv openresty-*/ openresty
-          bash tests/windows.sh
+          PATH="$PWD/target/debug:$PATH" bash tests/windows.sh

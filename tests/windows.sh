@@ -5,6 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bin='C:\msys64\ucrt64\bin'
 
+show() {
+  for log in "$1.log" "examples/$1/logs/error.log"; do
+    if [ -e "$log" ]; then echo "-- $log"; tail -n 30 "$log"; fi
+  done
+}
+
 start() {
   nu examples/start.nu "$1" --port "$2" --openresty "$PWD/openresty" --sqlite "$bin\\libsqlite3-0.dll" \
     --crypto "$(ls /c/msys64/ucrt64/bin/libcrypto-*-x64.dll | head -1 | cygpath -w -f -)" \
@@ -13,7 +19,7 @@ start() {
     if curl -s -o page.html "http://127.0.0.1:$2/"; then return; fi
     sleep 0.5
   done
-  echo "$1 doesn't start"; tail -30 "$1.log" "examples/$1/logs/error.log"; exit 1
+  echo "$1 doesn't start"; show "$1"; exit 1
 }
 
 # Expects `$2` in the answer to a request that the rest describes.
@@ -21,7 +27,7 @@ ask() {
   local app=$1 expected=$2; shift 2
   local answer; answer=$(curl -s -i -b cookies -c cookies "$@")
   if ! grep -qF -- "$expected" <<<"$answer"; then
-    echo "$app: expected $expected in:"; head -c 2000 <<<"$answer"; tail -30 "$app.log" "examples/$app/logs/error.log"; exit 1
+    echo "$app: expected $expected in:"; head -c 2000 <<<"$answer"; show "$app"; exit 1
   fi
 }
 

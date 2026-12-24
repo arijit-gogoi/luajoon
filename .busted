@@ -1,0 +1,4 @@
+return {
+  _all = { lpath = "runtime/?.lua;runtime/?/init.lua;spec/?.lua" },
+  default = { ROOT = { "spec" }, pattern = "_spec" },
+}

@@ -26,6 +26,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Unions of records and texts, and `match`, beyond the spec | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
+| Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
@@ -52,6 +53,7 @@ src/openapi.rs                    turns an OpenAPI description into LuaJoon sour
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
+src/bench.rs                      `luajoon bench`, which measures with runtime/luajoon/bench.lua
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules

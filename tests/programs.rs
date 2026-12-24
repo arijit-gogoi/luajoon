@@ -185,7 +185,10 @@ fn guide_examples() {
     for (i, block) in blocks.iter().enumerate() {
         let named = block.strip_prefix("-- file: ").and_then(|b| b.lines().next());
         write(&dir, named.unwrap_or("only.joon"), block);
-        if block.contains("fn main()") {
+        if block.contains("luajoon.bench") {
+            // It prints how long something took.
+            compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        } else if block.contains("fn main()") {
             run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
         }
     }

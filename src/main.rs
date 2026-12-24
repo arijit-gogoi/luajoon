@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use luajoon::project::{compile_messages, describe, json_report, Message, RUNTIME};
 use luajoon::run::count;
-use luajoon::{doc, run};
+use luajoon::{bench, doc, run};
 
 const USAGE: &str = "\
 Usage:
@@ -15,6 +15,7 @@ Usage:
   luajoon check [--json] <file.joon>...  Report errors
   luajoon run <file.joon> [<args>...]    Compile and run a program
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
+  luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
   luajoon client <file.openapi.json>     Show what importing an API's description gives
   luajoon lsp                            Serve an editor over stdin and stdout
@@ -22,6 +23,9 @@ Usage:
 The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
 Lua 5.4; `--lua <command>` right after them names another.
+
+`bench` runs on both LuaJIT and Lua 5.4, unless `--lua <command>` names one. `--save`
+keeps the results, and later runs say what got faster or slower. It takes `--json` too.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
 `build` and `check` take `--json`, which prints one object on stdout:
@@ -54,6 +58,13 @@ fn main() -> ExitCode {
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
+        ["bench", rest @ ..] => match bench::Options::read(rest) {
+            Some(options) => bench::bench(&options),
+            None => {
+                eprint!("{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         ["guide"] => show(doc::GUIDE),
         ["doc"] => show(&doc::list()),
         ["doc", name] => match doc::find(name) {

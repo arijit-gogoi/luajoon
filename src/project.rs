@@ -24,6 +24,7 @@ pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
+pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
@@ -32,6 +33,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/auth_native.lua", include_str!("../runtime/luajoon/auth_native.lua")),
     ("luajoon/web.lua", include_str!("../runtime/luajoon/web.lua")),
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
+    ("luajoon/bench.lua", include_str!("../runtime/luajoon/bench.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
@@ -385,6 +387,7 @@ impl<'a> Loader<'a> {
             ("html.d.joon", HTML_LIB),
             ("luajoon.d.joon", STD_LIB),
             ("clients.d.joon", CLIENTS_LIB),
+            ("bench.d.joon", BENCH_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
         ] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));

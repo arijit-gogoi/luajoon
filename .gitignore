@@ -1,5 +1,6 @@
 /target
 /build
+*.saved.json
 /examples/tasks/demo/*.cache
 /examples/links/build/
 /examples/links/nginx.pid

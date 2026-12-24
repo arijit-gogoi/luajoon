@@ -1,0 +1,106 @@
+-- The scheduler for web apps in OpenResty. Each request has its own, and runs
+-- its fibers on the request's Lua thread. When there is nothing to run, that
+-- thread waits and nginx serves other requests.
+
+local captureDefect = require("luajoon.base").captureDefect
+local Cause = require("luajoon.cause")
+local Fiber = require("luajoon.fiber")
+local TestScheduler = require("luajoon.scheduler.test")
+
+---How long fibers can compute before nginx gets a turn, in milliseconds.
+local MAX_BUSY = 10
+---How long to wait at a time for something without a deadline, in milliseconds.
+local MAX_WAIT = 60000
+
+---@class OpenRestyScheduler: TestScheduler
+---@field pending integer how many calls of `spawn` are still running
+local OpenRestyScheduler = setmetatable({}, { __index = TestScheduler })
+OpenRestyScheduler.__index = OpenRestyScheduler
+
+function OpenRestyScheduler.new(ngx)
+  local self = setmetatable(TestScheduler.new(), OpenRestyScheduler)
+  self.ngx = ngx
+  self.wakeup = require("ngx.semaphore").new(0)
+  self.waiting = false
+  self.pending = 0
+  return self
+end
+
+function OpenRestyScheduler:now()
+  self.ngx.update_time() -- nginx's clock stands still while Lua runs
+  return self.ngx.now() * 1000
+end
+
+function OpenRestyScheduler:schedule(task)
+  TestScheduler.schedule(self, task)
+  if self.waiting then
+    self.waiting = false
+    self.wakeup:post(1)
+  end
+end
+
+---Run plain Lua code on an nginx thread of its own, and then call
+---`onDone(ok, result)`. Returns a function that stops it.
+function OpenRestyScheduler:spawn(body, onDone)
+  local running = true
+  self.pending = self.pending + 1
+  local function finish()
+    running = false
+    self.pending = self.pending - 1
+  end
+  local thread = self.ngx.thread.spawn(function()
+    local ok, result = xpcall(body, captureDefect)
+    finish()
+    onDone(ok, result)
+  end)
+  return function()
+    if not running then return end
+    finish()
+    self.ngx.thread.kill(thread)
+  end
+end
+
+---Run until `done()` is true or nothing is left to wait for.
+function OpenRestyScheduler:runUntil(done)
+  local since = self:now()
+  while not done() do
+    -- Only what is queued now, so that a busy fiber can't hold up timers.
+    for _ = self.head, self.tail do self:runTask() end
+    while self.timers[1] and self:now() >= self.timers[1].due do table.remove(self.timers, 1).task() end
+    local timer = self.timers[1]
+    if self.head <= self.tail then
+      if self:now() - since > MAX_BUSY then
+        self.ngx.sleep(0)
+        since = self:now()
+      end
+    elseif not done() then
+      if not timer and self.pending == 0 then return end
+      self.waiting = true
+      local ms = timer and timer.due - self:now() or MAX_WAIT
+      self.wakeup:wait(math.max(ms, 1) / 1000)
+      self.waiting = false
+      since = self:now()
+    end
+  end
+end
+
+---Run a program's `main` for one request. A failure is logged and answered with
+---status 500. If nginx watches for clients that leave
+---(`lua_check_client_abort on`), that interrupts `main`.
+function OpenRestyScheduler:runMain(eff)
+  local ngx = self.ngx
+  local fiber = Fiber.fork(self, eff)
+  local left = false
+  ngx.on_abort(function()
+    left = true
+    fiber:interruptUnsafe()
+  end)
+  self:runUntil(function() return fiber.exit ~= nil end)
+  if fiber.exit and fiber.exit._op == "Success" then return end
+  if left and fiber.exit and Cause.hasInterruptsOnly(fiber.exit.cause) then return ngx.exit(499) end
+  local problem = fiber.exit and Cause.pretty(fiber.exit.cause) or "main is waiting for something that never happens"
+  ngx.log(ngx.ERR, "luajoon: ", problem)
+  if not ngx.headers_sent then return ngx.exit(500) end
+end
+
+return OpenRestyScheduler

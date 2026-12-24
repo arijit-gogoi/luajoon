@@ -14,6 +14,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
+| OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.
@@ -33,7 +34,7 @@ lib/*.d.joon                      declarations for Lua and luajoon.std
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty
 ```
 
 ## Commands
@@ -47,6 +48,10 @@ lua5.4 /usr/bin/busted
 ```
 
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
+
+`tests/openresty.rs` is skipped without nginx. To run it as well, install
+`luajit2 nginx libnginx-mod-http-lua lua-resty-core`. `luajit2` is OpenResty's
+LuaJIT: it replaces `luajit`, and everything else runs on it too.
 
 ## Compiler rules
 

@@ -20,3 +20,15 @@ jobs:
       - run: cargo test
       - run: luajit /usr/bin/busted
       - run: lua5.4 /usr/bin/busted
+
+  # nginx's Lua module needs OpenResty's LuaJIT, which can't be installed next to
+  # the usual one.
+  openresty:
+    runs-on: ubuntu-24.04
+    env:
+      CI_OPENRESTY: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --test openresty

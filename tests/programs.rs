@@ -133,6 +133,12 @@ fn task_runner_example() {
     compile(&dir.join("main.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }
 
+/// The web app's tests call it without nginx; `openresty.rs` runs the rest.
+#[test]
+fn links_example() {
+    run_program(&root().join("examples/links/test.joon"), "example-links");
+}
+
 #[test]
 fn runs_programs_with_several_modules() {
     for dir in fs::read_dir(root().join("tests/modules")).expect("modules") {

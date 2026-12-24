@@ -1,0 +1,20 @@
+-- The app's own words: links, what can go wrong, and what it needs.
+
+error NotFound { what: string }
+error BadRequest { message: string }
+error Taken { code: string }
+
+record Link { code: string, url: string, visits: number }
+
+service Links
+  find: fn(code: string): Link?
+  all: fn(): Link[]
+  -- Fails if another link has the code.
+  add: fn(link: Link) ! Taken
+  visit: fn(code: string)
+end
+
+service Web
+  -- Whether something answers at an address.
+  reachable: fn(url: string): boolean uses Fiber
+end

@@ -1,4 +1,8 @@
 /target
 /build
 /examples/tasks/demo/*.cache
+/examples/links/build/
+/examples/links/nginx.pid
+/examples/links/logs/
+/examples/links/*_temp/
 *.rock

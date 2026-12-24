@@ -54,8 +54,11 @@ local function newScheduler()
 end
 
 ---Run a program's `main` and exit with status 1 if it fails. With luv, Ctrl+C
----interrupts `main` and waits for its cleanup; a second one stops at once.
+---interrupts `main` and waits for its cleanup; a second one stops at once. In
+---OpenResty, `main` runs once for each request.
 function rt.main(main)
+  local ngx = rawget(_G, "ngx")
+  if ngx and ngx.thread then return require("luajoon.scheduler.openresty").new(ngx):runMain(gen(main)) end
   local scheduler = newScheduler()
   local fiber = Effect.runFork(gen(main), scheduler)
   local status

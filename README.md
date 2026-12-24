@@ -47,6 +47,27 @@ Install the [luv](https://github.com/luvit/luv) module for real timers, files an
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
 
+## Web apps on OpenResty
+
+nginx runs `main` once for each request, and `serve` answers it:
+
+```
+import { serve, text } from "luajoon.openresty"
+
+fn main()
+  serve(fn(req) => text(200, "You asked for " .. req.path))
+end
+```
+
+```nginx
+lua_package_path "$prefix/build/?.lua;$prefix/build/?/init.lua;;";
+location / { content_by_lua_file build/main.lua; }
+```
+
+An error that no handler answers doesn't compile. [examples/links](examples/links)
+is a link shortener with a JSON API, its `nginx.conf`, and tests that run without
+nginx.
+
 ## Editors
 
 `luajoon lsp` is a language server: it speaks the Language Server Protocol over

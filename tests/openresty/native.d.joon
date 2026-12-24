@@ -1,0 +1,4 @@
+extern module "native"
+  -- Waits with `ngx.sleep`, then gives `value`.
+  nginxSleep: fn(seconds: number, value: number): number
+end

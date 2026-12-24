@@ -1,0 +1,82 @@
+-- What the app answers. Nothing here knows about nginx, so the tests call it
+-- directly.
+
+import { BadRequest, Link, Links, NotFound, Taken, Web } from "links"
+import { asMap, asString, decode, JsonError } from "luajoon.json"
+import { json, Request, Response, text } from "luajoon.openresty"
+import { forEach, timeout, Timeout } from "luajoon.std"
+
+record Status { code: string, status: string }
+record Problem { error: string }
+
+-- Codes are made from the address, so adding it again gives the same one.
+export fn codeFor(url: string): string
+  local letters = "abcdefghijkmnpqrstuvwxyz23456789"
+  local hash = 7
+  for i = 1, #url do
+    hash = (hash * 31 + (url:byte(i) or 0)) % 1073741824
+  end
+  local code = ""
+  for _ = 1, 6 do
+    local at = hash % #letters + 1
+    code = code .. letters:sub(at, at)
+    hash = math.floor(hash / #letters)
+  end
+  return code
+end
+
+fn create(req: Request): Response ! BadRequest | Taken uses Links
+  local value = decode(req.body) catch JsonError e => fail BadRequest { message = e.message }
+  local body = asMap(value) or fail BadRequest { message = "expected an object" }
+  local url = asString(body.url) or fail BadRequest { message = "`url` must be a text" }
+  if not url:match("^https?://[%w.-]+[^%s%c]*$") then
+    fail BadRequest { message = "`url` must be an http or https address" }
+  end
+  local code = asString(body.code) or codeFor(url)
+  if not code:match("^[%w-]+$") then
+    fail BadRequest { message = "`code` can have only letters, digits and dashes" }
+  end
+
+  if code == "links" or code == "check" then fail Taken { code = code } end
+
+  local old = Links.find(code)
+  if old and old.url == url then return json(200, old) end
+  local link = Link { code = code, url = url, visits = 0 }
+  Links.add(link)
+  return json(201, link)
+end
+
+fn follow(code: string): Response ! NotFound uses Links
+  local link = Links.find(code) or fail NotFound { what = "link `" .. code .. "`" }
+  Links.visit(code)
+  return Response { status = 302, headers = { Location = link.url }, body = "" }
+end
+
+-- Asks every address at the same time, and gives each one second. On a public
+-- server this would let strangers probe your network, so keep it private.
+fn check(): Response uses Links & Web
+  local results = forEach(Links.all(), fn(link)
+    local up = timeout(1000, fn() => Web.reachable(link.url)) catch Timeout => false
+    return Status { code = link.code, status = up and "up" or "down" }
+  end, 20)
+  return json(200, results)
+end
+
+fn route(req: Request): Response ! BadRequest | NotFound | Taken uses Links & Web
+  local at = req.method .. " " .. req.path
+  if at == "GET /" then return text(200, "POST /links with a url, then GET /its-code\n") end
+  if at == "GET /links" then return json(200, Links.all()) end
+  if at == "POST /links" then return create(req) end
+  if at == "GET /check" then return check() end
+  local code = at:match("^GET /([%w-]+)$") or fail NotFound { what = at }
+  return follow(code)
+end
+
+-- Every error has an answer. Leaving one out doesn't compile.
+export fn handle(req: Request): Response uses Links & Web
+  return route(req) catch {
+    BadRequest e => json(400, Problem { error = e.message }),
+    NotFound e => json(404, Problem { error = "there is no " .. e.what }),
+    Taken e => json(409, Problem { error = "`" .. e.code .. "` is taken" }),
+  }
+end

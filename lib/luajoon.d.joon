@@ -45,3 +45,41 @@ extern module "luajoon.fs"
   writeFile: fn(path: string, text: string) ! FsError
   appendFile: fn(path: string, text: string) ! FsError
 end
+
+extern module "luajoon.json"
+  error JsonError { message: string }
+  -- A table without entries becomes `[]`. What JSON can't hold, such as a
+  -- function, is a defect.
+  encode: fn(value: unknown): string
+  -- `null` in an object is the same as leaving the name out.
+  decode: fn(text: string): unknown ! JsonError
+  -- These check what a decoded value is, and give nil if it is something else.
+  asString: fn(value: unknown): string?
+  asNumber: fn(value: unknown): number?
+  asBoolean: fn(value: unknown): boolean?
+  asList: fn(value: unknown): unknown[]?
+  asMap: fn(value: unknown): {[string]: unknown}?
+end
+
+-- Web apps. nginx runs the program's `main` once for each request.
+extern module "luajoon.openresty"
+  record Request {
+    method: string,
+    -- Decoded, and without the query.
+    path: string,
+    -- For a parameter sent more than once, the first value.
+    query: {[string]: string},
+    -- The names are in lower case.
+    headers: {[string]: string},
+    body: string,
+  }
+  record Response { status: number, headers: {[string]: string}, body: string }
+  -- Answers the current request with what `handler` gives.
+  serve: fn<!e, uses r>(handler: fn(Request): Response ! e uses r) ! e uses r & Fiber
+  text: fn(status: number, body: string): Response
+  -- `value` is written as JSON.
+  json: fn(status: number, value: unknown): Response
+  -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
+  -- lets other tasks of the same request go on meanwhile.
+  blocking: fn<T>(body: fn(): T): T uses Fiber
+end

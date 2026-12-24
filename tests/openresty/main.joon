@@ -1,0 +1,53 @@
+-- One program for tests/openresty.rs, which asks for each path.
+
+import { blocking, json, Request, Response, serve, text } from "luajoon.openresty"
+import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
+import { nginxSleep } from "native"
+
+record Echo {
+  method: string, path: string, query: {[string]: string}, header: string?, size: number,
+}
+
+fn handle(req: Request): Response uses Fiber
+  if req.path == "/hello" then return text(200, "hello") end
+  if req.path == "/echo/a b" then
+    return json(200, Echo {
+      method = req.method, path = req.path, query = req.query, header = req.headers["x-test"], size = #req.body,
+    })
+  end
+  if req.path == "/empty" then return Response { status = 204, headers = { ["X-Kind"] = "none" }, body = "" } end
+  -- Three waits of 100 ms at the same time, on nginx's threads and on timers.
+  if req.path == "/together" then
+    local out = forEach({ 1, 2, 3 }, fn(n) => blocking(fn() => nginxSleep(0.1, n)))
+    forEach({ 1, 2, 3 }, fn(n) sleep(100) end)
+    return text(200, table.concat(forEach(out, fn(n) => "" .. n), " "))
+  end
+  if req.path == "/late" then
+    return timeout(50, fn() => text(200, blocking(fn() => "" .. nginxSleep(5, 1)))) catch Timeout => text(504, "late")
+  end
+  -- Lua code that waits without `blocking` works too, one thing at a time.
+  if req.path == "/direct" then return text(200, "" .. nginxSleep(0.02, 7)) end
+  if req.path == "/busy" then
+    local n = 0
+    forEach({ 1, 2 }, fn(_)
+      for _ = 1, 3000 do
+        sleep(0)
+        n = n + 1
+      end
+    end)
+    return text(200, "" .. n)
+  end
+  if req.path == "/broken" then error("a bug") end
+  if req.path == "/broken-inside" then return text(200, blocking(fn(): string error("a hidden bug") end)) end
+  if req.path == "/abandoned" then
+    scoped(fn()
+      acquireRelease(fn() => 1, fn(_) print("cleaned up") end)
+      sleep(10000)
+    end)
+  end
+  return text(404, "no such path")
+end
+
+fn main()
+  serve(handle)
+end

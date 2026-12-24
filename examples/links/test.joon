@@ -1,0 +1,57 @@
+-- Tests the app without nginx, with links in a table and a pretend web.
+
+import { handle } from "api"
+import { Link, Links, Taken, Web } from "links"
+import { Request } from "luajoon.openresty"
+import { sleep } from "luajoon.std"
+
+fn memoryLinks(): Links
+  local links: Link[] = {}
+  fn find(code: string): Link?
+    for _, link in ipairs(links) do
+      if link.code == code then return link end
+    end
+    return nil
+  end
+  return {
+    find = find,
+    all = fn() => links,
+    add = fn(link)
+      if find(link.code) then fail Taken { code = link.code } end
+      table.insert(links, link)
+    end,
+    visit = fn(code)
+      local link = find(code)
+      if link then link.visits = link.visits + 1 end
+    end,
+  }
+end
+
+-- Addresses with "slow" in them take too long to answer.
+fn pretend(url: string): boolean uses Fiber
+  if url:find("slow", 1, true) then sleep(5000) end
+  return url:find("gone", 1, true) == nil
+end
+
+fn send(method: string, path: string, body: string): string uses Links & Web
+  local res = handle(Request { method = method, path = path, query = {}, headers = {}, body = body })
+  return res.status .. " " .. (res.headers.Location or res.body)
+end
+
+fn main()
+  provide Links = memoryLinks(), Web = { reachable = pretend } in
+    print(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}')) --> 201 {"code":"lua","url":"https://lua.org","visits":0}
+    print(send("GET", "/lua", "")) --> 302 https://lua.org
+    print(send("GET", "/links", "")) --> 200 [{"code":"lua","url":"https://lua.org","visits":1}]
+    print(send("POST", "/links", '{"url":"https://gone.org"}')) --> 201 {"code":"mzmqja","url":"https://gone.org","visits":0}
+    print(send("POST", "/links", '{"url":"https://slow.org","code":"slow"}')) --> 201 {"code":"slow","url":"https://slow.org","visits":0}
+    print(send("GET", "/check", "")) --> 200 [{"code":"lua","status":"up"},{"code":"mzmqja","status":"down"},{"code":"slow","status":"down"}]
+
+    print(send("POST", "/links", '{"url":"https://other.org","code":"lua"}')) --> 409 {"error":"`lua` is taken"}
+    print(send("POST", "/links", '{"url":"https://other.org","code":"check"}')) --> 409 {"error":"`check` is taken"}
+    print(send("POST", "/links", '{"url":5}')) --> 400 {"error":"`url` must be a text"}
+    print(send("POST", "/links", '{"url"}')) --> 400 {"error":"expected `:` at character 7"}
+    print(send("GET", "/nope", "")) --> 404 {"error":"there is no link `nope`"}
+    print(send("DELETE", "/lua", "")) --> 404 {"error":"there is no DELETE /lua"}
+  end
+end

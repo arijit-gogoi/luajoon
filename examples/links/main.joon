@@ -1,0 +1,9 @@
+-- A link shortener. nginx runs `main` for every request; see nginx.conf.
+
+import { handle } from "api"
+import { serve } from "luajoon.openresty"
+import { nginx } from "nginx"
+
+fn main()
+  provide nginx in serve(handle) end
+end

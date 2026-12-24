@@ -1,0 +1,51 @@
+-- The app's services, on OpenResty.
+
+import { Link, Links, Taken, Web } from "links"
+import { asString } from "luajoon.json"
+import { blocking } from "luajoon.openresty"
+import { shared, socket, Dict } from "ngx"
+
+fn dict(name: string): Dict
+  return assert(shared[name], "nginx.conf needs `lua_shared_dict " .. name .. "`")
+end
+
+fn sharedLinks(): Links
+  local urls, visits = dict("links"), dict("visits")
+  fn find(code: string): Link?
+    local url = asString((urls:get(code)))
+    if url == nil then return nil end
+    return Link { code = code, url = url, visits = visits:get(code) as number? or 0 }
+  end
+  return {
+    find = find,
+    all = fn()
+      local out: Link[] = {}
+      for _, code in ipairs(urls:get_keys(1000)) do
+        local link = find(code)
+        if link then table.insert(out, link) end
+      end
+      table.sort(out, fn(a, b) => a.code < b.code)
+      return out
+    end,
+    add = fn(link)
+      local ok, problem = urls:add(link.code, link.url)
+      if problem == "exists" then fail Taken { code = link.code } end
+      assert(ok, problem)
+    end,
+    visit = fn(code) visits:incr(code, 1, 0) end,
+  }
+end
+
+-- Opens a connection, and nothing more.
+fn connects(url: string): boolean
+  local scheme, host, port = url:match("^(https?)://([%w.-]+):?(%d*)")
+  local tcp = socket.tcp()
+  local ok = tcp:connect(host or "", tonumber(port or "") or (scheme == "https" and 443 or 80))
+  tcp:close()
+  return ok ~= nil
+end
+
+export local nginx = layer {
+  layer Links => sharedLinks(),
+  layer Web => { reachable = fn(url) => blocking(fn() => connects(url)) },
+}

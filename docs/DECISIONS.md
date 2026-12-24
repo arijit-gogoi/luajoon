@@ -110,6 +110,42 @@ end
 - Layers are built one after another, where Effect builds them at the same time.
 - `layer` is a keyword only before a service or `{`, and as the start of a type.
 
+## OpenResty
+
+- **`main` runs once for each request**, through `content_by_lua_file`. This way
+  the usual check of `main` covers a web app: every error has an answer, and
+  every service is provided. `serve(handler)` reads the request, calls the
+  handler and writes the response.
+- Layers are built for each request too. What must last longer goes in a shared
+  dictionary, in a module-level variable (one for each nginx worker), or in a
+  cosocket's connection pool.
+- Each request has a scheduler of its own. It runs fibers on the request's Lua
+  thread and waits on an `ngx.semaphore` when none can go on, so other requests
+  are served meanwhile.
+- **`blocking(f)`** runs `f` on an nginx thread of its own. Without it, code that
+  waits, such as a `resty.redis` call, still works and lets other requests go on,
+  but holds up the other fibers of its own request.
+- A bug in a request is logged and answered with status 500. With
+  `lua_check_client_abort on`, a client that leaves interrupts `main`, and
+  cleanup runs.
+- `ngx.exit` and `ngx.redirect` end the request without any cleanup. Return a
+  response instead.
+- `print` writes to nginx's error log.
+- **Limits:** a header can be sent only once, so there can be one `Set-Cookie`.
+  Responses can't be streamed. `luajoon.fs` holds up the whole worker, because
+  nginx has no other way to read files from Lua. Only the content phase works.
+
+## JSON
+
+- `decode` gives `unknown`. `asString`, `asMap` and the others check a value when
+  the program runs, unlike `as`.
+- An empty table is written as `[]`, because Lua can't tell an empty list from an
+  empty map and the types are gone by then.
+- `null` in an object is left out. In a list it keeps its place, and every `as...`
+  function gives nil for it.
+- It is written in Lua instead of using `cjson`, so that results are the same
+  everywhere.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

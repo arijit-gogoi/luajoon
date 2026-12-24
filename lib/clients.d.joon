@@ -4,6 +4,7 @@ import { Request, Response } from "luajoon.openresty"
 import { Scope } from "luajoon.std"
 
 -- Asking other servers, from inside OpenResty.
+-- Stability: unstable
 extern module "luajoon.http"
   -- There was no answer, or not a complete one. An answer such as 404 or 500 is
   -- not an error.
@@ -20,12 +21,14 @@ extern module "luajoon.http"
 end
 
 -- What the code made from an OpenAPI description uses.
+-- Stability: unstable
 extern module "luajoon.client"
   address: fn(template: string, values: unknown[], query: unknown[][]): string
   headerList: fn(list: unknown[][]): {[string]: string}
 end
 
 -- Redis, from inside OpenResty.
+-- Stability: unstable
 extern module "luajoon.redis"
   error RedisError { message: string }
   record Options {
@@ -58,6 +61,7 @@ end
 -- systems have. In nginx, statements run on threads if nginx.conf has
 -- `thread_pool luajoon threads=8;` at the top. Otherwise nothing else in the
 -- process runs until a statement is done.
+-- Stability: unstable
 extern module "luajoon.sqlite"
   error SqliteError { message: string }
   service Sqlite
@@ -82,6 +86,7 @@ end
 
 -- Memory that nginx's workers share, from inside OpenResty. It lasts until nginx
 -- stops, and is much faster than Redis.
+-- Stability: unstable
 extern module "luajoon.shared"
   -- There is no room, even after dropping what was used least recently.
   error SharedFull { dictionary: string }
@@ -109,6 +114,7 @@ extern module "luajoon.shared"
 end
 
 -- What web pages need besides HTML.
+-- Stability: unstable
 extern module "luajoon.web"
   -- The fields that a page's form sent. For one sent more than once, the first.
   form: fn(request: Request): {[string]: string}
@@ -132,6 +138,7 @@ end
 -- Passwords and tokens, on LuaJIT and in OpenResty. It needs OpenSSL, which nginx
 -- has. In nginx, passwords are worked out on threads if nginx.conf has
 -- `thread_pool luajoon threads=8;` at the top.
+-- Stability: unstable
 extern module "luajoon.auth"
   -- What to keep instead of the password. Slow on purpose, about 0.1 seconds.
   hashPassword: fn(password: string): string requires Fiber

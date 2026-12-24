@@ -52,6 +52,19 @@ end
 `Page { title = "Lua" }` is a plain table with `kind = "page"`, which the compiler
 fills in. Texts work too, as in `type Status = "unread" | "done"`.
 
+Records can have methods and operators, and an interface takes every record that has what
+it names:
+
+```
+record User { read id: number, name: string }
+fn User:greet(greeting: string = "Hello"): string return `{greeting} {self.name}` end
+
+interface Greeter { fn greet(greeting: string?): string }
+fn welcome(...all: Greeter)
+  for _, one in ipairs(all) do print(one:greet()) end
+end
+```
+
 ## Use
 
 ```sh
@@ -59,6 +72,7 @@ cargo install --path .
 luajoon guide                            # how to write LuaJoon
 luajoon check examples/users/main.joon   # report errors
 luajoon run examples/users/main.joon     # compile and run
+luajoon run --trace examples/users/main.joon   # the same, and show each step with its time
 luajoon test examples                    # run every test.joon and ..._test.joon
 luajoon doc luajoon.std                  # what a module offers
 luajoon build examples/users/main.joon   # write Lua and the runtime to build/

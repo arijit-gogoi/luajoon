@@ -1,0 +1,5 @@
+import { Config } from "luajoon.config"
+
+record Settings derives Config {
+  port: number with { default = 0, min = 1 }, --! the default must be at least 1, but is 0
+}

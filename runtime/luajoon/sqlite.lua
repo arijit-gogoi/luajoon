@@ -4,6 +4,7 @@
 
 local Effect = require("luajoon.effect")
 local FiberRef = require("luajoon.fiber_ref")
+local log = require("luajoon.log")
 local native = require("luajoon.sqlite_native")
 local NULL = require("luajoon.json").NULL
 require("luajoon.scope") -- adds acquireRelease
@@ -140,6 +141,15 @@ local function execute(db, sql, values)
   return request(db, nil, identity, "execute", db.address, sql, plain(values))
 end
 
+---The same as a step in the trace, which has the statement but never the values.
+local function traced(db, sql, values)
+  return log.step(function() return (sql:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end, function()
+    local result = execute(db, sql, values)
+    log.annotate({ rows = #result.rows > 0 and #result.rows or nil, changed = result.changed > 0 and result.changed or nil })
+    return result
+  end)
+end
+
 -- Transactions --------------------------------------------------------------------------
 
 local function enter(db, wait)
@@ -256,12 +266,14 @@ function sqlite.open(path)
     return gen(function() release(db) end)
   end))
   return {
-    query = function(sql, values) return execute(db, sql, values).rows end,
-    execute = function(sql, values) return execute(db, sql, values).changed end,
+    query = function(sql, values) return traced(db, sql, values).rows end,
+    execute = function(sql, values) return traced(db, sql, values).changed end,
     script = function(sql)
       while sql:find("%S") do sql = request(db, nil, identity, "first", db.address, sql).rest end
     end,
-    transaction = function(body) return run(transaction(db, body)) end,
+    transaction = function(body)
+      return log.step("transaction", function() return run(transaction(db, body)) end)
+    end,
   }
 end
 

@@ -17,6 +17,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | `derives Json, Row` on records, beyond the spec | Done |
+| Rules on fields (`age: number with { min = 0 }`), beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
@@ -25,25 +26,31 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
 | Unions of records and texts, and `match`, beyond the spec | Done |
+| Methods, interfaces, operators, `read` fields and lists, beyond the spec | Done |
+| Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` ``, beyond the spec | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
+| What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms, cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
+| Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
+| A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
+| Sets, ordered maps, queues, priority queues and caches (`luajoon.collections`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.
 
 Not planned for the first version: formatter, classes and
-metatables, varargs, `catch` around a block, concurrency syntax.
+metatables, `catch` around a block, concurrency syntax.
 
 ## Layout
 
 ```
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
-src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`
+src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
@@ -52,12 +59,15 @@ src/openapi.rs                    turns an OpenAPI description into LuaJoon sour
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
+src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
+src/check/probe.rs                checks a program as if a function had a new error or service
+src/check/rules.rs                rules on fields; runtime/luajoon/rules.lua applies them
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs runs the command
+tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
 examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
 ```
 
@@ -112,4 +122,9 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
 - The runtime never throws into user code. On failure or interrupt, the `gen`
   coroutine is abandoned.
 - Follow `docs/DESIGN-fibers.md`. Change the document before deviating in code.
+- Whatever writes to a log, or shows an error, passes it through `secret.hide`. A client
+  for another server is a `log.step`, whose name and fields never hold values.
+- Everything in `lib/` is stable, unstable or deprecated: `-- Stability: ...` above the
+  module, or above one name in it. New things start as unstable. Nothing is stable
+  yet. What becomes so also goes in `tests/stable.txt`, and a test fails when it changes.
 - Annotate public functions with LuaLS `---@` types.

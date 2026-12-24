@@ -1,7 +1,7 @@
 -- What records get from `derives`. The compiler describes each field as
 -- `{ name, type, nameOutside, rules = { ... } }`, with the last two only if there are
 -- any. rules.lua explains the rules. A type is "string",
--- "number", "boolean", "unknown", or a table with `optional`, `list`, `map` or
+-- "number", "boolean", "unknown", "secret", or a table with `optional`, `list`, `map` or
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
 -- the records that have such a text in that field.
@@ -10,6 +10,7 @@ local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local json = require("luajoon.json")
 local rules = require("luajoon.rules")
+local secret = require("luajoon.secret")
 
 local derive = {}
 
@@ -240,6 +241,11 @@ end
 ---Check a value that a program made, without copying it.
 local function check(found, kind, value, path)
   if kind == "unknown" then return end
+  if kind == "secret" then
+    -- Say nothing about what it is, in case it is the text of one.
+    if not secret.is(value) then add(found, path, "must be a secret") end
+    return
+  end
   if type(kind) == "string" then
     if type(value) ~= kind then mismatch(found, value, path, "a " .. kind) end
     return

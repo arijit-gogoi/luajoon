@@ -111,6 +111,7 @@ impl Checker<'_> {
                 (TypeDeclKind::Service(fields), TypeDef::Service(id)) => {
                     let fields = self.fields(fields);
                     self.world.services[id as usize].fields = fields;
+                    self.probe_members(id);
                 }
                 (TypeDeclKind::Database(db), TypeDef::Service(id)) => self.declare_database(id, db),
                 (_, TypeDef::Styles(Some(sheet))) => self.declare_styles(&d.name, &sheet),

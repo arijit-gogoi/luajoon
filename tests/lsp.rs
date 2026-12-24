@@ -259,6 +259,23 @@ fn completes_unfinished_code() {
 }
 
 #[test]
+fn knows_methods() {
+    let mut e = Editor::new("methods");
+    let program = |body: &str| {
+        let methods = "-- Says hello.\nfn User:greet(to: string): string return to end\nfn User.new(): User return User { id = 1 } end\n";
+        format!("record User {{ read id: number }}\n{methods}fn main()\n  local u = User.new()\n  {body}\nend\n")
+    };
+    assert_eq!(e.complete(&program("print(u:|)")), ["greet", "id"]);
+    assert!(e.complete(&program("print(User.|)")).contains(&"new".to_string()));
+    let answer = e.at("hover", &program("print(u:gr|eet(\"a\"))"));
+    assert!(answer.contains("fn greet(string): string") && answer.contains("Says hello."), "{answer}");
+    let answer = e.at("definition", &program("print(u:gr|eet(\"a\"))"));
+    assert!(answer.contains("\"start\":{\"line\":2,\"character\":8}"), "{answer}");
+    let answer = e.at("documentSymbol", &program("|"));
+    assert!(answer.contains("\"name\":\"User:greet\"") && answer.contains("\"name\":\"User.new\""), "{answer}");
+}
+
+#[test]
 fn outlines_a_file_and_stops() {
     let mut e = Editor::new("symbols");
     let answer = e.at("documentSymbol", &format!("|{SHAPES}"));

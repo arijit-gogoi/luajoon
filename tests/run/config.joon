@@ -1,0 +1,36 @@
+-- Settings and secrets.
+
+import { Config, ConfigError, reveal, secret, Secret } from "luajoon.config"
+import { encode } from "luajoon.json"
+
+record Settings derives Config {
+  port: number with { default = 8080, min = 1, max = 65535, whole = true },
+  redisPassword: Secret with { check = isLong },
+  region as "AWS_REGION": string?,
+  mode: "dev" | "live" with { default = "dev" },
+  verbose: boolean with { default = false },
+}
+
+fn isLong(password: Secret): string?
+  if #reveal(password) == 5 then return "is too short" end
+  return nil
+end
+
+fn read(values: {[string]: string}): string requires Fiber
+  local s = Settings.fromMap(values) catch ConfigError e => error(e.message)
+  return table.concat({ tostring(s.port), tostring(s.redisPassword), s.region or "nowhere", s.mode, tostring(s.verbose) }, " ")
+end
+
+fn main()
+  print(read({ REDIS_PASSWORD = "hunter22" })) --> 8080 <secret> nowhere dev false
+  print(read({ REDIS_PASSWORD = "x", PORT = "1", AWS_REGION = "eu", MODE = "live", VERBOSE = "1" })) --> 1 <secret> eu live true
+  -- Everything that is wrong, at once.
+  Settings.fromMap({ PORT = "80a", MODE = "test", REDIS_PASSWORD = "" }) catch ConfigError e => print(e.message)
+  --> `PORT` must be a number, but is "80a"; `REDIS_PASSWORD` is missing; `MODE` must be one of "dev", "live", but is "test"
+  Settings.fromMap({ PORT = "0", REDIS_PASSWORD = "short" }) catch ConfigError e => print(e.message)
+  --> `PORT` must be at least 1, but is 0; `REDIS_PASSWORD` is too short
+  Settings.fromEnv() catch ConfigError e => print(e.message) --> `REDIS_PASSWORD` is missing
+
+  local s = secret("hunter22")
+  print(s, encode({ s }), #reveal(s), s == secret("hunter22"), s == secret("other")) --> <secret>	["<secret>"]	8	true	false
+end

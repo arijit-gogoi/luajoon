@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// Lua's coroutines would get in the way of fibers, which are coroutines too.
+pub(crate) const COROUTINES: &str = "LuaJoon has fibers instead: a call waits by itself, and `all`, `forEach` \
+    and `start` in `luajoon.std` run things side by side; `luajoon guide` says which to use, \
+    and how to call a Lua file if only a coroutine will do";
+
 /// Names from other languages, and what to write here.
 const NAMES: &[(&str, &str)] = &[
     ("null", "write `nil`"),
@@ -26,7 +31,7 @@ const NAMES: &[(&str, &str)] = &[
     ("self", "only a method has it, as in `fn User:greet() ... end`, with a colon"),
     ("this", "write `self`, in a method such as `fn User:greet() ... end`"),
     ("xpcall", "write `pcall`, which catches bugs; for expected errors, write `fail` and `catch`"),
-    ("coroutine", "`start`, `all` and `forEach` in `luajoon.std` run things side by side"),
+    ("coroutine", COROUTINES),
     ("debug", "print what you want to know; an error in the program names its line"),
     ("JSON", "derive it, as in `record Note derives Json`, or import `encode` from `luajoon.json`"),
 ];
@@ -163,7 +168,9 @@ impl Checker<'_> {
                 .or_else(|| Some("a list has no fields; read it with `list[1]` or `ipairs`".into()));
         }
         let (fields, methods) = (self.fields_of(of), self.methods_of(of));
-        self.hint_member(name, fields.iter().map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
+        // Nothing can be done with a field that has no values, such as `opaque`.
+        let useful = fields.iter().filter(|(_, t)| *t != Ty::Never);
+        self.hint_member(name, useful.map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
     }
 
     /// For something that a module lacks.

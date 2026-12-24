@@ -377,7 +377,7 @@ fn repaired(before: &str, after: &str) -> Option<String> {
 
 // Showing things ------------------------------------------------------------------------
 
-fn describe(world: &World, name: &str, what: &What) -> String {
+pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
     match what {
         What::Function(t @ Ty::Fn(f)) => {
             let shown = world.show(t);
@@ -431,7 +431,7 @@ fn declaration(world: &World, word: &str, d: &Decl) -> String {
 }
 
 /// The comment in the lines right above a definition.
-fn comment_above(text: &str, at: Span) -> String {
+pub(crate) fn comment_above(text: &str, at: Span) -> String {
     let lines: Vec<&str> = text.lines().take((at.line as usize).saturating_sub(1)).collect();
     let mut out: Vec<&str> = lines.iter().rev().map_while(|l| l.trim_start().strip_prefix("--")).collect();
     out.reverse();

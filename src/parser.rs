@@ -940,7 +940,8 @@ impl Parser<'_> {
                     return Err(p.blame(if lost { d.note("is an `end` missing above this?") } else { d }));
                 }
                 let stat = p.stat()?;
-                if let StatKind::Fn(FnDef { owner: Some(o), .. }) = &stat.kind {
+                let owner = if let StatKind::Fn(def) = &stat.kind { def.owner.as_ref() } else { None };
+                if let Some(o) = owner {
                     return Err(Diag::new(o.name.span, "the functions of a record go at the top level of a module"));
                 }
                 let last = matches!(stat.kind, StatKind::Return(_) | StatKind::Break | StatKind::Continue);
@@ -968,7 +969,7 @@ impl Parser<'_> {
                 let name = self.name("a function name")?;
                 let mut generics = self.generics()?;
                 if !self.is_op(":") && !self.is_op(".") {
-                    return Ok(self.fn_stat(start, name, None, generics)?);
+                    return self.fn_stat(start, name, None, generics);
                 }
                 let method = self.is_op(":");
                 self.bump();
@@ -978,7 +979,7 @@ impl Parser<'_> {
                 let full = format!("{}{}{}", name.s, if method { ":" } else { "." }, member.s);
                 let full = Name { s: full, span: member.span };
                 let owner = Owner { name, generics: count, member, method };
-                return Ok(self.fn_stat(start, full, Some(owner), generics)?);
+                return self.fn_stat(start, full, Some(owner), generics);
             }
             Tok::Kw("goto") => return Err(Diag::new(start, "LuaJoon has no `goto`")),
             Tok::Kw("provide") => {
@@ -1057,7 +1058,7 @@ impl Parser<'_> {
             def.params.insert(0, Param { name, ty: Some(ty), default: None });
         }
         def.owner = owner;
-        Ok(Stat { span: start.to(self.prev()), kind: StatKind::Fn(def) })
+        Ok(Stat { span: start.to(self.prev()), kind: StatKind::Fn(Box::new(def)) })
     }
 
     /// `continue`, or a statement as in another language, where nothing else can be meant.

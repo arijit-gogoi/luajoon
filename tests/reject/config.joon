@@ -1,0 +1,15 @@
+import { Config, Secret } from "luajoon.config"
+import { Html } from "luajoon.html"
+
+record Wrong derives Json {
+  password: Secret, --! `reveal`
+}
+
+fn page(password: Secret): Html
+  return <p>{password}</p> --! a page can't show a secret
+end
+
+fn text(password: Secret): string
+  local other: Secret = {} --! a table can't be a `Secret`
+  return "x" .. password --! Secret
+end

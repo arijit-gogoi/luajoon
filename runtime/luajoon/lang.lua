@@ -5,6 +5,7 @@ local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local html = require("luajoon.html")
 local Layer = require("luajoon.layer")
+local secret = require("luajoon.secret")
 
 local gen, run = Effect.gen, Effect.run
 
@@ -151,6 +152,11 @@ end
 function rt.main(main)
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.thread then return require("luajoon.scheduler.openresty").new(ngx):runMain(gen(main)) end
+  local log = require("luajoon.log")
+  if log.tracing() then
+    local body = main
+    main = function() log.within("main", body) end
+  end
   local scheduler = newScheduler()
   local fiber = Effect.runFork(gen(main), scheduler)
   local status
@@ -171,7 +177,7 @@ function rt.main(main)
     problem = Cause.pretty(fiber.exit.cause)
   end
   if problem then
-    io.stderr:write("luajoon: ", problem, "\n")
+    io.stderr:write("luajoon: ", secret.hide(problem), "\n")
     os.exit(1)
   end
 end

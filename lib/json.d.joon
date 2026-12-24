@@ -1,5 +1,6 @@
 -- JSON, and what is wrong with data. luajoon.d.joon uses it.
 
+-- Stability: unstable
 extern module "luajoon.json"
   -- Something wrong with a value: where, such as `items[2].price`, and what, such as
   -- "must be a number, but is a string". `path` is empty for the whole value.

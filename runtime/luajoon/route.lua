@@ -2,6 +2,8 @@
 -- as `2 GET /notes/:id(number)`, the most specific first, with the position of each
 -- one's function.
 
+local log = require("luajoon.log")
+
 local route = {}
 
 ---What each list means, since most programs have only one.
@@ -19,7 +21,7 @@ local function parse(routes)
     if method == "_" then
       out.rest = tonumber(at)
     else
-      local one = { at = tonumber(at), method = method }
+      local one = { at = tonumber(at), method = method, path = path }
       for i, part in ipairs(split(path)) do
         local kind = part:sub(1, 1)
         if kind == "*" then
@@ -76,7 +78,10 @@ function route.run(request, routes, bodies)
   for _, one in ipairs(all) do
     if one.method == method then
       local values = match(one, parts, plain)
-      if values then return (bodies[one.at](unpack(values))) end
+      if values then
+        log.nameRequest(request.method .. " " .. one.path)
+        return (bodies[one.at](unpack(values)))
+      end
     elseif not all.rest and not others[one.method] and match(one, parts, plain) then
       others[one.method] = true
       others[#others + 1] = one.method

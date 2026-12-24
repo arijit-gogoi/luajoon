@@ -2,9 +2,10 @@
 //! Names aren't resolved, so shadowed variables are counted together. Every use
 //! stays correct when a fact is too broad.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::ast::*;
+use crate::diag::Span;
 
 #[derive(Default)]
 pub struct Scan {
@@ -20,6 +21,14 @@ pub struct Scan {
     pub breaks: bool,
     /// Names that a `match` gives to values.
     pub bound: HashSet<String>,
+    /// Names that this code gives to values and functions.
+    pub declared: HashSet<String>,
+    /// Calls, as `print`, `table.insert` or `:upper`, or empty for others.
+    pub calls: BTreeMap<String, Span>,
+    /// Names of fields that are assigned to.
+    pub fields_set: BTreeMap<String, Span>,
+    /// An assignment such as `t[k] = v`.
+    pub entry_set: Option<Span>,
     fn_depth: u32,
     loop_depth: u32,
 }
@@ -52,6 +61,24 @@ impl Scan {
         s
     }
 
+    /// With the condition of a loop.
+    pub fn and(mut self, e: &Expr) -> Scan {
+        self.visit_expr(e);
+        self
+    }
+
+    /// With what a `for` loop goes over, which it may call each time.
+    pub fn iterating(mut self, e: &Expr) -> Scan {
+        if !matches!(e.kind, ExprKind::Call(..) | ExprKind::Method(..)) {
+            self.calls.insert(String::new(), e.span);
+        }
+        self.and(e)
+    }
+
+    fn declare(&mut self, name: &Name) {
+        self.declared.insert(name.s.clone());
+    }
+
     fn visit_block(&mut self, b: &Block) {
         for st in &b.stats {
             self.visit_stat(st);
@@ -66,6 +93,7 @@ impl Scan {
 
     fn visit_fn(&mut self, f: &FnDef) {
         self.fn_depth += 1;
+        f.name.iter().chain(f.params.iter().map(|(n, _)| n)).for_each(|n| self.declare(n));
         match &f.body {
             FnBody::Block(b) => self.visit_block(b),
             FnBody::Expr(e) => self.visit_expr(e),
@@ -75,7 +103,10 @@ impl Scan {
 
     fn visit_stat(&mut self, st: &Stat) {
         match &st.kind {
-            StatKind::Local(_, values) => values.iter().for_each(|e| self.visit_expr(e)),
+            StatKind::Local(names, values) => {
+                names.iter().for_each(|(n, _)| self.declare(n));
+                values.iter().for_each(|e| self.visit_expr(e));
+            }
             StatKind::Assign(targets, values) => {
                 for t in targets {
                     if let ExprKind::Name(n) = &t.kind {
@@ -83,6 +114,11 @@ impl Scan {
                         if self.fn_depth > 0 {
                             self.assigned_in_fn.insert(n.clone());
                         }
+                    }
+                    match &t.kind {
+                        ExprKind::Field(_, name) => drop(self.fields_set.insert(name.s.clone(), t.span)),
+                        ExprKind::Index(..) => self.entry_set = Some(t.span),
+                        _ => {}
                     }
                     self.visit_expr(t);
                 }
@@ -105,16 +141,24 @@ impl Scan {
                 }
                 other.iter().for_each(|b| self.visit_block(b));
             }
-            StatKind::NumFor(_, bounds, b) => {
+            StatKind::NumFor(name, bounds, b) => {
+                self.declare(name);
                 bounds.iter().for_each(|e| self.visit_expr(e));
                 self.visit_loop(b);
             }
-            StatKind::GenFor(_, iter, b) => {
+            StatKind::GenFor(names, iter, b) => {
+                names.iter().for_each(|n| self.declare(n));
+                if !matches!(iter.kind, ExprKind::Call(..) | ExprKind::Method(..)) {
+                    self.calls.insert(String::new(), iter.span);
+                }
                 self.visit_expr(iter);
                 self.visit_loop(b);
             }
             StatKind::Fn(f) => self.visit_fn(f),
             StatKind::Provide(given, b) => {
+                if given.iter().any(|g| matches!(g, Given::Layer(_))) {
+                    self.calls.insert(String::new(), st.span);
+                }
                 given.iter().for_each(|g| self.visit_expr(g.expr()));
                 self.visit_block(b);
             }
@@ -144,6 +188,16 @@ impl Scan {
                 self.visit_expr(b);
             }
             ExprKind::Call(f, args) | ExprKind::Method(f, _, args) => {
+                let name = match (&e.kind, &f.kind) {
+                    (ExprKind::Method(_, name, _), _) => format!(":{}", name.s),
+                    (_, ExprKind::Name(n)) => n.clone(),
+                    (_, ExprKind::Field(base, name)) => match &base.kind {
+                        ExprKind::Name(n) => format!("{n}.{}", name.s),
+                        _ => String::new(),
+                    },
+                    _ => String::new(),
+                };
+                self.calls.entry(name).or_insert(e.span);
                 self.visit_expr(f);
                 args.iter().for_each(|a| self.visit_expr(a));
             }
@@ -161,6 +215,7 @@ impl Scan {
             ExprKind::Match(subject, cases) => {
                 self.visit_expr(subject);
                 for c in cases {
+                    c.binding.iter().for_each(|b| self.declare(b));
                     self.bound.extend(c.binding.iter().map(|b| b.s.clone()));
                     match &c.body {
                         CaseBody::Expr(e) => self.visit_expr(e),
@@ -181,7 +236,10 @@ impl Scan {
             }
             ExprKind::Catch(body, arms) => {
                 self.visit_expr(body);
-                arms.iter().for_each(|a| self.visit_expr(&a.body));
+                for arm in arms {
+                    arm.binding.iter().for_each(|b| self.declare(b));
+                    self.visit_expr(&arm.body);
+                }
             }
             ExprKind::Fn(f) | ExprKind::Layer(_, f) => self.visit_fn(f),
             ExprKind::Layers(all) => all.iter().for_each(|e| self.visit_expr(e)),

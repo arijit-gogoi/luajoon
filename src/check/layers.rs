@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::narrow::Lost;
 use super::{Acc, Checker, Origin};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -53,6 +54,11 @@ impl Checker<'_> {
         }
         self.acc.merge(building);
 
+        // Building a layer runs its code, and so does closing it.
+        let layer = given.iter().any(|g| matches!(g, Given::Layer(_)));
+        if layer {
+            self.forget_fields(Lost::Changed(span));
+        }
         let outer = std::mem::take(&mut self.acc);
         let loops = std::mem::replace(&mut self.ctx.loops, 0);
         let blocked = self.ctx.return_blocked;
@@ -62,6 +68,9 @@ impl Checker<'_> {
         self.ctx.return_blocked = blocked;
         self.ctx.in_provide = nested;
         self.ctx.loops = loops;
+        if layer {
+            self.forget_fields(Lost::Changed(span));
+        }
 
         let mut inner = std::mem::replace(&mut self.acc, outer);
         inner.svcs.retain(|id, _| !unknown && !gives.contains(id));

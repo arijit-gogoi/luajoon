@@ -15,6 +15,7 @@ mod graph;
 mod html;
 mod layers;
 mod matching;
+mod narrow;
 mod relate;
 mod route;
 mod stat;
@@ -25,6 +26,7 @@ use std::rc::Rc;
 
 pub use facts::{Facts, Found, Mark, What, PLACEHOLDER};
 
+use self::narrow::{Lost, Path, State};
 use crate::ast::*;
 use crate::css::Sheet;
 use crate::diag::{Diag, Span};
@@ -158,14 +160,6 @@ struct Var {
     order: Option<usize>,
 }
 
-/// What is known at a point in the code.
-#[derive(Clone, Debug)]
-struct State {
-    /// Variables whose type is currently narrower than declared.
-    narrow: BTreeMap<usize, Ty>,
-    reachable: bool,
-}
-
 /// The place that introduced an effect.
 #[derive(Clone, Debug, PartialEq)]
 struct Origin {
@@ -262,6 +256,10 @@ pub struct Checker<'a> {
     assigned: HashSet<String>,
     exported_fns: HashSet<Span>,
     state: State,
+    /// Fields inside maps, which any key may change.
+    map_fields: HashSet<Path>,
+    /// Where a check on a field no longer counted, for a note if that matters.
+    lost_at: HashMap<Span, Lost>,
     acc: Acc,
     ctx: FnCtx,
     fn_depth: u32,
@@ -357,7 +355,9 @@ impl<'a> Checker<'a> {
             scopes: vec![HashMap::new()],
             assigned: HashSet::new(),
             exported_fns: HashSet::new(),
-            state: State { narrow: BTreeMap::new(), reachable: true },
+            state: State::start(),
+            map_fields: HashSet::new(),
+            lost_at: HashMap::new(),
             acc: Acc::default(),
             ctx: FnCtx { returns: Returns::Known(Vec::new()), loops: 0, return_blocked: false, in_provide: false },
             fn_depth: 0,
@@ -383,7 +383,21 @@ impl<'a> Checker<'a> {
         self.report(Diag::new(span, msg));
     }
 
-    fn report(&mut self, d: Diag) {
+    fn report(&mut self, mut d: Diag) {
+        let about_nil = d.msg.contains("nil") || d.msg.contains("?`") || d.notes.iter().any(|(_, n)| n.contains("nil"));
+        match self.lost_at.get(&d.span).filter(|_| about_nil) {
+            Some(Lost::Changed(at)) => {
+                d = d.note_at(
+                    *at,
+                    "this may have changed it since it was checked; copy it to a local, and check that instead",
+                );
+            }
+            Some(Lost::Later(at)) => {
+                let why = "this function may run after it has changed; copy it to a local, and check that instead";
+                d = d.note_at(*at, why);
+            }
+            None => {}
+        }
         if self.muted == 0 && !self.diags.contains(&d) {
             self.diags.push(d);
         }
@@ -403,54 +417,6 @@ impl<'a> Checker<'a> {
 
     fn find_var(&self, name: &str) -> Option<usize> {
         self.scopes.iter().rev().find_map(|s| s.get(name)).copied()
-    }
-
-    /// The variable's type here, taking earlier checks into account.
-    fn var_ty(&self, id: usize) -> Ty {
-        self.state.narrow.get(&id).unwrap_or(&self.vars[id].ty).clone()
-    }
-
-    fn narrow(&mut self, id: usize, ty: Ty) {
-        if self.vars[id].no_narrow || self.vars[id].ty == ty {
-            self.state.narrow.remove(&id);
-        } else {
-            self.state.narrow.insert(id, ty);
-        }
-    }
-
-    fn merge_states(&self, a: State, b: State) -> State {
-        if !a.reachable {
-            return b;
-        }
-        if !b.reachable {
-            return a;
-        }
-        let mut narrow = BTreeMap::new();
-        for (id, t) in &a.narrow {
-            let joined = b.narrow.get(id).and_then(|u| self.unite(t, u));
-            if let Some(j) = joined.filter(|j| *j != self.vars[*id].ty) {
-                narrow.insert(*id, j);
-            }
-        }
-        State { narrow, reachable: true }
-    }
-
-    fn forget(&mut self, names: &HashSet<String>) {
-        for n in names {
-            if let Some(id) = self.find_var(n) {
-                self.state.narrow.remove(&id);
-            }
-        }
-    }
-
-    /// Variables that a nested function assigns to are never narrowed again.
-    fn captured(&mut self, names: &HashSet<String>) {
-        for n in names {
-            if let Some(id) = self.find_var(n) {
-                self.vars[id].no_narrow = true;
-                self.state.narrow.remove(&id);
-            }
-        }
     }
 
     // Module level ----------------------------------------------------------------
@@ -638,7 +604,7 @@ impl<'a> Checker<'a> {
                 }
             }
             self.muted -= 1;
-            self.state = State { narrow: BTreeMap::new(), reachable: true };
+            self.state = State::start();
             if !stable {
                 for &i in &open {
                     let name = top_names(&stats[i].stat)[0];

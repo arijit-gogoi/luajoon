@@ -185,7 +185,7 @@ Checking is local and predictable: parameters are annotated, expected types flow
 - **Basic types:** `nil`, `boolean`, `number`, `string`, `unknown` and `never`. There is one `number` type, because LuaJIT has no separate integer.
 - **Named types:** records, errors and services are nominal. A table literal is accepted where one is expected if its fields match.
 - **Collections:** `T[]` and `{[K]: V}`. Indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Both are invariant, because they can be written to.
-- **Optional:** `T?` means `T | nil`. It is narrowed by `== nil`, `~= nil`, truthiness, `and`, `or`, `not`, and by a branch that returns or fails. Only locals are narrowed, and not after a nested function assigns to them.
+- **Optional:** `T?` means `T | nil`. It is narrowed by `== nil`, `~= nil`, truthiness, `and`, `or`, `not`, and by a branch that returns or fails. This works on locals, unless a nested function assigns to them, and on fields such as `p.owner`, until the field may have changed. [DECISIONS.md](DECISIONS.md) says when, under "Checks on fields".
 - **Unions:** besides `T?`, a union joins errors, texts such as `"unread" | "done"`, or records that a field tells apart. [DECISIONS.md](DECISIONS.md) has the rules, under "Unions and match".
 - **Casts:** `x as T` is allowed only from `unknown`, and isn’t checked at runtime.
 - **Inference:** a non-exported function with no return type and no effects written is inferred. If any part of the signature is written, all of it is checked. Exported functions are always checked, so an exported function with nothing written returns nothing and has no effects.

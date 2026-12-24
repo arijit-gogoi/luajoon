@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use super::decls::plural;
+use super::narrow::{Lost, State};
 use super::relate::Mismatch;
-use super::{Acc, Checker, FnCtx, Origin, Returns, State, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
+use super::{Acc, Checker, FnCtx, Origin, Returns, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::unquote;
@@ -75,7 +76,7 @@ impl Checker<'_> {
             ExprKind::Str(raw) => self.text(raw, want),
             ExprKind::Name(n) => self.name(e, n),
             ExprKind::Paren(inner) => self.check(inner, want),
-            ExprKind::Field(base, name) => self.field(base, name),
+            ExprKind::Field(base, name) => self.field(e, base, name),
             ExprKind::Index(base, index) => self.index(base, index),
             ExprKind::Table(items) => self.table(e, items, want),
             ExprKind::Construct(name, items) => self.construct(e, name, items, want),
@@ -329,12 +330,17 @@ impl Checker<'_> {
         }
     }
 
-    fn field(&mut self, base: &Expr, name: &Name) -> Ty {
+    fn field(&mut self, e: &Expr, base: &Expr, name: &Name) -> Ty {
         if let Some(t) = self.static_member(base, name) {
             return t;
         }
         let t = self.check(base, None);
-        self.field_of(&t, base, name)
+        let found = self.field_of(&t, base, name);
+        if found == Ty::Bad {
+            return found;
+        }
+        let in_map = matches!(self.shallow(&t), Ty::Map(..));
+        self.field_ty(e, in_map, found)
     }
 
     pub(super) fn field_of(&mut self, base_ty: &Ty, base: &Expr, name: &Name) -> Ty {
@@ -830,9 +836,9 @@ impl Checker<'_> {
                 let x = if matches!(unwrap_parens(b).kind, ExprKind::Nil) { a } else { b };
                 let t = self.check(x, None);
                 let (mut is_nil, mut not_nil) = (self.state.clone(), self.state.clone());
-                if let (Some(id), true) = (self.narrowable(x), t.accepts_nil()) {
-                    is_nil = self.with_narrowed(id, Ty::Nil);
-                    not_nil = self.with_narrowed(id, t.non_nil());
+                if let (Some(path), true) = (self.path(x), t.accepts_nil()) {
+                    is_nil = self.with_narrowed(path.clone(), Ty::Nil);
+                    not_nil = self.with_narrowed(path, t.non_nil());
                     if t == Ty::Nil {
                         not_nil.reachable = false;
                     }
@@ -862,10 +868,10 @@ impl Checker<'_> {
                 let t = self.check(e, want);
                 let t = self.apply(&t);
                 let (mut on_true, mut on_false) = (self.state.clone(), self.state.clone());
-                if let Some(id) = self.narrowable(e) {
-                    on_true = self.with_narrowed(id, truthy(&t));
+                if let Some(path) = self.path(e) {
+                    on_true = self.with_narrowed(path.clone(), truthy(&t));
                     if t.falsy() != Ty::Never {
-                        on_false = self.with_narrowed(id, t.falsy());
+                        on_false = self.with_narrowed(path, t.falsy());
                     }
                 }
                 Logic { truthy: Some(truthy(&t)), full: Some(t), on_true, on_false }
@@ -876,13 +882,18 @@ impl Checker<'_> {
     /// What is known when `x` is this text, and when it isn't.
     fn compared(&mut self, x: &Expr, text: &str) -> (State, State) {
         let nothing = (self.state.clone(), self.state.clone());
-        let found = match &unwrap_parens(x).kind {
-            ExprKind::Name(_) => self.narrowable(x).map(|id| (id, None)),
-            ExprKind::Field(base, name) => self.narrowable(base).map(|id| (id, Some(&name.s))),
-            _ => None,
+        let x = unwrap_parens(x);
+        let own = self.path(x).map(|path| (path, self.known_ty(x), None));
+        let found = match (&x.kind, own) {
+            // The field may tell which record of a union this is.
+            (ExprKind::Field(base, name), Some(own)) => match self.path(base).map(|path| (path, self.known_ty(base))) {
+                Some((path, t)) if matches!(t.non_nil(), Ty::Union(_)) => (path, t, Some(&name.s)),
+                _ => own,
+            },
+            (_, Some(own)) => own,
+            _ => return nothing,
         };
-        let Some((id, field)) = found else { return nothing };
-        let ty = self.var_ty(id);
+        let (path, ty, field) = found;
         let (is, isnt) = match (ty.non_nil(), field) {
             (Ty::Texts(all), None) if all.contains(text) => {
                 let rest: std::collections::BTreeSet<String> = all.into_iter().filter(|t| t != text).collect();
@@ -900,25 +911,11 @@ impl Checker<'_> {
         };
         let isnt = if ty.accepts_nil() { isnt.opt() } else { isnt };
         let mut state = |t: Ty| {
-            let mut state = self.with_narrowed(id, t.clone());
+            let mut state = self.with_narrowed(path.clone(), t.clone());
             state.reachable &= t != Ty::Never;
             state
         };
         (state(is), state(isnt))
-    }
-
-    /// The variable an expression names, if checks on it can be remembered.
-    pub(super) fn narrowable(&self, e: &Expr) -> Option<usize> {
-        match &unwrap_parens(e).kind {
-            ExprKind::Name(n) => self.find_var(n),
-            _ => None,
-        }
-    }
-
-    fn with_narrowed(&mut self, id: usize, ty: Ty) -> State {
-        let before = self.state.clone();
-        self.narrow(id, ty);
-        std::mem::replace(&mut self.state, before)
     }
 
     fn cast(&mut self, inner: &Expr, ty: &Type) -> Ty {
@@ -952,7 +949,10 @@ impl Checker<'_> {
     fn catch(&mut self, e: &Expr, body: &Expr, arms: &[Arm], want: Option<&Ty>) -> Vec<Ty> {
         let discard = std::mem::replace(&mut self.discard, false);
         let outer = std::mem::take(&mut self.acc);
-        let before = self.state.clone();
+        let start = self.state.clone();
+        // An arm runs after some of the body.
+        self.forget_changes(&Scan::expr(body));
+        let before = std::mem::replace(&mut self.state, start);
         let body_rets = self.check_multi(body, want);
         let mut left = std::mem::replace(&mut self.acc, outer);
         let mut after = self.state.clone();
@@ -1118,7 +1118,8 @@ impl Checker<'_> {
 
         // The function may run later, when assigned variables have changed.
         let assigned = std::mem::take(&mut self.assigned);
-        self.forget(&assigned);
+        self.forget_vars(&assigned);
+        self.forget_fields(Lost::Later(def.span));
         self.assigned = assigned;
         self.state.reachable = true;
         self.fn_depth += 1;
@@ -1230,11 +1231,15 @@ impl Checker<'_> {
     // Calls -------------------------------------------------------------------------------------
 
     fn call_expr(&mut self, e: &Expr, f: &Expr, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
-        if let Some(rets) = self.database_call(e, f, args, want) {
-            return rets;
-        }
-        let t = self.check(f, None);
-        self.call(&t, &describe(f), f.span, e.span, None, args, want)
+        let rets = match self.database_call(e, f, args, want) {
+            Some(rets) => rets,
+            None => {
+                let t = self.check(f, None);
+                self.call(&t, &describe(f), f.span, e.span, None, args, want)
+            }
+        };
+        self.called(f, None, e.span);
+        rets
     }
 
     fn method(&mut self, e: &Expr, base: &Expr, name: &Name, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
@@ -1265,7 +1270,9 @@ impl Checker<'_> {
             self.field_of(&recv, base, name)
         };
         let label = format!("{}:{}", describe(base).replace("this function", "..."), name.s);
-        self.call(&f, &label, name.span, e.span, Some((recv, base.span)), args, want)
+        let rets = self.call(&f, &label, name.span, e.span, Some((recv.clone(), base.span)), args, want);
+        self.called(base, Some((&recv, name)), e.span);
+        rets
     }
 
     #[allow(clippy::too_many_arguments)]

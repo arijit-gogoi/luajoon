@@ -45,7 +45,99 @@ fn required(u: User?): string fails Missing
   return v.name .. u.name
 end
 
+-- Fields ------------------------------------------------------------------------
+
+type Status = "open" | "done"
+record Page { kind: "page", title: string, about: string? }
+record Video { kind: "video", title: string, minutes: number? }
+type Link = Page | Video
+record Card { link: Link?, status: Status, tags: {[string]: string}, next: Card?, count: number?, done: fn(string): string? }
+
+fn bossOf(u: User): string
+  if u.boss ~= nil then return u.boss.name end
+  return "-"
+end
+
+fn top(u: User): string
+  if u.boss and u.boss.boss then return u.boss.boss.name end
+  if not u.boss then return "no boss" end
+  return u.boss.name
+end
+
+fn about(c: Card): string
+  if c.link == nil then return "empty" end
+  local title = c.link.title
+  if c.link.kind == "page" then
+    -- Lua's own functions change nothing here.
+    print(title:upper())
+    return c.link.about or "nothing"
+  end
+  return "" .. (c.link.minutes or 0)
+end
+
+fn count(c: Card): number
+  if c.count == nil then c.count = 1 end
+  c.count = c.count + 1
+  local start = c.count
+  local n = 0
+  for _, word in ipairs({ "a", "b" }) do
+    n = n + #word + c.count
+  end
+  c.count = nil
+  return start + n
+end
+
+fn tag(c: Card): string
+  if c.tags.color then
+    local parts: string[] = {}
+    table.insert(parts, c.tags.color)
+    for i = 1, 2 do table.insert(parts, c.tags.color .. i) end
+    while #parts < 4 do table.insert(parts, c.tags.color) end
+    return table.concat(parts, " ")
+  end
+  c.tags.color = "red"
+  return c.tags.color
+end
+
+fn state(c: Card): string
+  if c.status == "open" then c.status = "done" return c.status end
+  return match c.link {
+    Page => c.link.about or "page",
+    Video v => v.title .. c.link.title,
+    nil => "none",
+  }
+end
+
+fn called(c: Card): string
+  return c.done and c.done("x") or "no"
+end
+
+fn needed(u: User): string fails Missing
+  local boss = u.boss or fail Missing {}
+  if u.boss.name == boss.name then return (u.boss).name end
+  return ""
+end
+
+fn fields()
+  local ann = User { name = "Ann" }
+  local bob = User { name = "Bob", boss = ann }
+  local cy = User { name = "Cy", boss = bob }
+  print(bossOf(ann), bossOf(bob), top(ann), top(bob), top(cy)) --> -	Ann	no boss	Ann	Ann
+  local card = Card { status = "open", tags = {}, done = fn(s) => s .. "!" }
+  print(about(card), count(card), tag(card), tag(card)) --> empty	8	red	red red1 red2 red
+  print(state(card), state(card), called(card)) --> done	none	x!
+  card.link = Page { title = "Lua" }
+  print(about(card))
+  --> LUA
+  --> nothing
+  print(state(card)) --> page
+  card.link = Video { title = "V", minutes = 3 }
+  print(about(card), state(card)) --> 3	VV
+  print(needed(ann) catch Missing => "missing", needed(bob) catch Missing => "missing") --> missing	Ann
+end
+
 fn main()
+  fields()
   local ann = User { name = "Ann" }
   local bob = User { name = "Bob", boss = ann }
   print(name(nil), name(ann)) --> none	Ann

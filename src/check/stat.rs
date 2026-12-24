@@ -2,7 +2,8 @@
 
 use std::rc::Rc;
 
-use super::{Checker, Origin, Returns, State, VarKind};
+use super::narrow::State;
+use super::{Checker, Origin, Returns, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
@@ -33,14 +34,14 @@ impl Checker<'_> {
             }
             StatKind::Do(b) => self.block(b, false),
             StatKind::While(cond, body) => {
-                let entry = self.enter_loop(Scan::block(body));
+                let entry = self.enter_loop(&Scan::block(body).and(cond));
                 let (yes, no) = self.condition(cond);
                 self.state = yes;
                 self.loop_body(body);
                 self.state = if Scan::block(body).breaks { entry } else { no };
             }
             StatKind::Repeat(body, cond) => {
-                let entry = self.enter_loop(Scan::block(body));
+                let entry = self.enter_loop(&Scan::block(body).and(cond));
                 self.ctx.loops += 1;
                 self.scopes.push(Default::default());
                 self.stats(body, false);
@@ -72,13 +73,13 @@ impl Checker<'_> {
             }
             StatKind::NumFor(name, bounds, body) => {
                 bounds.iter().for_each(|b| self.expect(b, &Ty::Num));
-                self.for_body(&[(name, Ty::Num)], body);
+                self.for_body(&[(name, Ty::Num)], &Scan::block(body), body);
             }
             StatKind::GenFor(names, iter, body) => {
                 let types = self.iterator(iter, names.len());
                 let vars: Vec<(&Name, Ty)> =
                     names.iter().enumerate().map(|(i, n)| (n, types.get(i).cloned().unwrap_or(Ty::Bad))).collect();
-                self.for_body(&vars, body);
+                self.for_body(&vars, &Scan::block(body).iterating(iter), body);
             }
             StatKind::Fn(def) => self.nested_function(def),
             StatKind::Provide(given, body) => self.provide(st.span, given, body, tail),
@@ -99,11 +100,10 @@ impl Checker<'_> {
 
     // Loops ------------------------------------------------------------------------
 
-    /// Prepare for code that repeats: anything it assigns to may have changed
+    /// Prepare for code that repeats: anything it changes may have changed
     /// already. Returns the state to use after a `break`.
-    fn enter_loop(&mut self, body: Scan) -> State {
-        self.captured(&body.assigned_in_fn);
-        self.forget(&body.assigned);
+    fn enter_loop(&mut self, code: &Scan) -> State {
+        self.forget_changes(code);
         self.state.clone()
     }
 
@@ -113,8 +113,8 @@ impl Checker<'_> {
         self.ctx.loops -= 1;
     }
 
-    fn for_body(&mut self, vars: &[(&Name, Ty)], body: &Block) {
-        let entry = self.enter_loop(Scan::block(body));
+    fn for_body(&mut self, vars: &[(&Name, Ty)], code: &Scan, body: &Block) {
+        let entry = self.enter_loop(code);
         self.scopes.push(Default::default());
         for (name, ty) in vars {
             self.add_var(name, ty.clone(), VarKind::Local, None);
@@ -232,7 +232,7 @@ impl Checker<'_> {
             };
             let id = self.bind_local(name, declared);
             if let Some(t) = got.or(written.map(|_| Ty::Nil)) {
-                self.assigned_value(id, &t);
+                self.assigned_var(id, &t);
             }
         }
     }
@@ -246,17 +246,6 @@ impl Checker<'_> {
             }
         }
         self.add_var(name, ty, VarKind::Local, None)
-    }
-
-    /// Note what an optional variable holds now.
-    fn assigned_value(&mut self, id: usize, value: &Ty) {
-        let declared = self.vars[id].ty.clone();
-        let now = match (&declared, value) {
-            (Ty::Opt(_), Ty::Nil) => Ty::Nil,
-            (Ty::Opt(t), v) if !v.accepts_nil() => (**t).clone(),
-            _ => declared,
-        };
-        self.narrow(id, now);
     }
 
     fn assign(&mut self, targets: &[Expr], values: &[Expr]) {
@@ -278,11 +267,27 @@ impl Checker<'_> {
         if got.len() < targets.len() {
             self.error(targets[got.len()].span, "there is no value for this");
         }
-        for (t, v) in targets.iter().zip(&got) {
-            if let ExprKind::Name(n) = &t.kind {
-                if let Some(id) = self.find_var(n) {
-                    self.assigned_value(id, v);
+        for t in targets {
+            match &t.kind {
+                ExprKind::Field(_, name) => self.field_set(&name.s, t.span),
+                ExprKind::Index(..) => self.entry_set(t.span),
+                _ => {}
+            }
+        }
+        for ((t, v), declared) in targets.iter().zip(&got).zip(&types) {
+            match &t.kind {
+                ExprKind::Name(n) => {
+                    if let Some(id) = self.find_var(n) {
+                        self.assigned_var(id, v);
+                    }
                 }
+                // Two fields that are set together may be the same one.
+                ExprKind::Field(..) if targets.len() == 1 => {
+                    if let Some(path) = self.path(t) {
+                        self.assigned_value(path, declared, v);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -312,7 +317,10 @@ impl Checker<'_> {
             ExprKind::Field(base, name) => {
                 let t = self.check(base, None);
                 match self.shallow(&t) {
-                    Ty::Map(k, v) if !matches!(&*k, Ty::Texts(all) if !all.contains(&name.s)) => (*v).clone().opt(),
+                    Ty::Map(k, v) if !matches!(&*k, Ty::Texts(all) if !all.contains(&name.s)) => {
+                        self.in_map(e);
+                        (*v).clone().opt()
+                    }
                     Ty::Svc(_) => {
                         self.error(e.span, "a service's functions can't be replaced");
                         Ty::Bad

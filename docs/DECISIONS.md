@@ -230,6 +230,25 @@ Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
 - Records with type parameters can't derive anything.
 - `url as "html_url": string` is a field that JSON, or a table, calls `html_url`.
 
+## Checks on fields
+
+```
+if user.boss ~= nil then
+  print(user.boss.name)      -- fine
+  promote(user)
+  print(user.boss.name)      -- error: `promote` may have changed it
+end
+```
+
+- A check on a field, or on one inside it such as `a.b.c`, counts like one on a local.
+  So does setting it, and an entry of a map written like a field, `tags.color`.
+- It ends when something may have changed the field: an assignment to a field of the
+  same name in any table, because two names can stand for one table, or a call. Lua's
+  own functions that take no function, such as `print` and `table.insert`, don't count.
+- TypeScript keeps the check after a call, which is wrong when the call changes the
+  field. Here the error points to the call, and copying the field to a local solves it.
+- In a nested function no check on a field from outside counts, since it may run later.
+
 ## Unions and match
 
 ```
@@ -493,8 +512,7 @@ it returns become members, such as `Signup.fromForm`.
   `number` type, so the compiler can't tell them apart.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
-- Only locals are narrowed, so `e.name and f(e.name)` needs a copy or a helper.
-  `match` with a name for the case gives such a copy.
+- Entries read with brackets, such as `t[k]`, aren't narrowed. Copy them to a local.
 - Something started in an outer scope can outlive a `provide` it was started in,
   and use a service whose layer has already been released.
 - The parser stops at the first syntax error in each file.

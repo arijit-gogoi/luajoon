@@ -42,3 +42,107 @@ fn eitherSide(a: User?, b: User?)
   end
   if a and b then print(a.name, b.name) end
 end
+
+-- Fields ------------------------------------------------------------------------
+
+record Box { user: User?, name: string?, other: Box?, tags: {[string]: string} }
+
+fn change(b: Box)
+  b.user = nil
+end
+
+fn afterCall(b: Box)
+  if b.user ~= nil then
+    print(b.user.name)
+    change(b)
+    print(b.user.name) --! `b.user` may be nil here
+  end
+  if b.name and b.other then
+    print(#b.name)
+    change(b.other)
+    print(#b.name) --! this may have changed it since it was checked
+  end
+end
+
+fn alias(a: Box, b: Box)
+  if a.name == nil or a.user == nil then return end
+  b.name = nil
+  print(a.user.name)
+  print(#a.name) --! found `string?`
+end
+
+fn whole(a: Box, b: Box)
+  local c = a
+  if c.user == nil then return end
+  c = b
+  print(c.user.name) --! `c.user` may be nil here
+end
+
+fn chain(a: Box)
+  if a.other and a.other.user then
+    print(a.other.user.name)
+    a.other = Box { tags = {} }
+    print(a.other.tags)
+    print(a.other.user.name) --! `a.other.user` may be nil here
+  end
+end
+
+fn inFunction(a: Box): fn(): string
+  if a.user == nil then return fn() => "" end
+  return fn() => a.user.name --! this function may run after it has changed
+end
+
+fn inLoops(a: Box, others: Box[], next: fn(): Box?)
+  if a.name == nil then return end
+  for _, o in ipairs(others) do
+    print(#a.name) --! found `string?`
+    o.name = nil
+  end
+  if a.name == nil then return end
+  for _ in ipairs(others) do
+    print(#a.name) --! found `string?`
+    change(a)
+  end
+  if a.name == nil then return end
+  for o in next do
+    print(#a.name) --! found `string?`
+  end
+  if a.name == nil then return end
+  while next() do
+    print(#a.name) --! found `string?`
+  end
+  if a.name == nil then return end
+  for _, print in ipairs({ change }) do
+    print(a)
+    print(a.name) --! expected `Box`, found `string?`
+  end
+end
+
+fn entries(a: Box, key: string, all: {[string]: string})
+  if a.tags.color == nil then return end
+  print(#a.tags.color)
+  all[key] = "x"
+  print(#a.tags.color) --! found `string?`
+end
+
+fn inCatch(a: Box): string requires Fiber
+  if a.name == nil then return "" end
+  return risky(a) catch _ => a.name --! expected `string`, found `string?`
+end
+
+error Bad {}
+fn risky(a: Box): string fails Bad
+  a.name = nil
+  fail Bad {}
+end
+
+fn both(a: Box, b: Box)
+  a.name, b.name = "x", nil
+  print(#a.name) --! found `string?`
+end
+
+fn sorted(a: Box, xs: User[])
+  if a.name == nil then return end
+  table.sort(xs, fn(x, y) a.name = nil return x.name < y.name end)
+  print(#a.name) --! found `string?`
+end

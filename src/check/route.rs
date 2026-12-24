@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::{Checker, State, TypeDef, VarKind};
+use super::{Checker, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::types::*;
@@ -87,7 +87,7 @@ impl Checker<'_> {
         self.notes.routes.insert(e.id, lines.join("\n"));
 
         let before = self.state.clone();
-        let mut after = State { reachable: false, ..before.clone() };
+        let mut after = before.unreached();
         let mut results = Vec::new();
         for (i, arm) in arms.iter().enumerate() {
             if arm.route.is_none() && i + 1 < arms.len() {

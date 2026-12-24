@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Checker, MatchNote, State, Test, TypeDef, VarKind};
+use super::{Checker, MatchNote, Test, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::types::*;
@@ -61,7 +61,7 @@ impl Checker<'_> {
         let known = match &inner {
             Ty::Union(_) | Ty::Texts(_) | Ty::Errs(..) | Ty::Str => true,
             // A single record needs no telling apart, only a check for nil.
-            Ty::Rec(..) => left.nil || self.narrowed(subject),
+            Ty::Rec(..) => left.nil || self.is_narrowed(subject),
             Ty::Bad => false,
             _ => {
                 let d =
@@ -79,9 +79,9 @@ impl Checker<'_> {
             Ty::Errs(..) => Some("_tag".to_string()),
             _ => None,
         };
-        let var = self.narrowable(subject);
+        let path = self.path(subject);
         let before = self.state.clone();
-        let mut after = State { reachable: false, ..before.clone() };
+        let mut after = before.unreached();
         let (mut tests, mut results) = (Vec::new(), Vec::new());
         let mut used: Vec<String> = Vec::new();
         for (i, case) in cases.iter().enumerate() {
@@ -95,8 +95,8 @@ impl Checker<'_> {
             };
             tests.push(test);
             self.state = before.clone();
-            if let (Some(id), true) = (var, ty != Ty::Bad) {
-                self.narrow(id, ty.clone());
+            if let (Some(path), true) = (&path, ty != Ty::Bad) {
+                self.narrow(path.clone(), ty.clone());
             }
             self.scopes.push(Default::default());
             if let Some(b) = &case.binding {
@@ -119,7 +119,9 @@ impl Checker<'_> {
         }
         if known && left.ty() != Ty::Never {
             // What is missing gets one error, and none about the code after it.
-            after = State { reachable: after.reachable, ..self.merge_states(after, before) };
+            let reachable = after.reachable;
+            after = self.merge_states(after, before);
+            after.reachable = reachable;
         }
         self.state = after;
         self.notes.matches.insert(e.id, MatchNote { field, may_be_nil: t.accepts_nil(), tests });
@@ -133,11 +135,6 @@ impl Checker<'_> {
             Some(t) => vec![t],
             None => Vec::new(),
         }
-    }
-
-    /// Whether checks before this one made the type of a variable narrower.
-    fn narrowed(&self, e: &Expr) -> bool {
-        self.narrowable(e).is_some_and(|id| self.state.narrow.contains_key(&id))
     }
 
     /// Take what a case matches out of `left`. Returns how to notice such a value,

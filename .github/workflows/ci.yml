@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, windows-ci]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -33,6 +33,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --test openresty
 
+  # The libraries come from MSYS2, which the machine already has.
   windows:
     runs-on: windows-2022
     defaults:

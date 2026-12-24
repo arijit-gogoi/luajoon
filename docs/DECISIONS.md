@@ -567,6 +567,15 @@ it returns become members, such as `Signup.fromForm`.
 - **`luajoon doc`** shows the declarations in `lib/`, so it can't be out of date. The
   examples in `docs/GUIDE.md`, which `luajoon guide` prints, are run by the tests.
 
+## Windows
+
+- `examples/start.nu` starts a web example. It writes an `nginx.conf` of its own,
+  because OpenResty has no threads there and doesn't find its Lua libraries.
+- `tests/windows.sh` starts the examples in CI with OpenResty's own package.
+  `tests/openresty.rs` and the test of Ctrl+C run only on Unix.
+- The task runner in `examples/tasks` needs `/bin/sh`, so it doesn't run there.
+- Paths in messages have the kind of slash that the entry file was given with.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

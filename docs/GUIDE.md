@@ -12,6 +12,7 @@ or to supply a service doesn't compile. It becomes plain Lua for LuaJIT and Lua 
 ```sh
 luajoon check app.joon          # every error at once; silent when there are none
 luajoon check --json app.joon   # the same as JSON
+luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
@@ -305,7 +306,8 @@ end
 Pass a function, as `timeout` takes: `timeout(5, slow(5000))` would run `slow` first.
 
 Each of these runs in a *fiber*, a task that can wait without stopping the others. There
-are no coroutines in LuaJoon, and nothing to create, resume or yield:
+are no coroutines in LuaJoon, and nothing to create, resume or yield. If only a coroutine
+will do, put it in [a Lua file](#calling-lua).
 
 | To | Use |
 |---|---|
@@ -355,12 +357,62 @@ fn main()
 end
 ```
 
+## Calling Lua
+
+What LuaJoon can't express, or what a library already does, can stay in a Lua file. A
+`.d.joon` file with the same name says what is in it:
+
+```lua
+-- file: words.lua
+local M = {}
+
+function M.each(text)
+  return coroutine.wrap(function()
+    for word in text:gmatch("%a+") do coroutine.yield(word) end
+  end)
+end
+
+return M
+```
+
+```joon
+-- file: words.d.joon
+extern module "words"
+  each: fn(text: string): (fn(): string?)
+end
+```
+
+```joon
+-- file: letters.joon
+import { each } from "words"
+
+fn main()
+  local next = each("one two")
+  print(next() or "", next() or "") --> one	two
+  print(next() == nil) --> true
+end
+```
+
+- The compiler believes the declaration, so check it against the Lua. `unknown` is right
+  for what isn't certain.
+- Such a file can't call `sleep`, `fetch` or anything else that needs `Fiber`, and a
+  coroutine must not be left waiting for one.
+- `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
+  to the other files in `build`.
+
 ## Tests
 
 A test is a program called `test.joon` or `something_test.joon`. Write what a line should
 print in a comment after `-->`, as in the examples above. `luajoon test` compares every
 printed line in order, and also fails if the program stops with an error. Without such
 comments, only the latter counts, so `assert(x == 1)` works too.
+
+A project's checks, in CI or before a commit, are both of these:
+
+```sh
+luajoon check --strict main.joon   # also fails for warnings, such as CSS that nothing uses
+luajoon test
+```
 
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
@@ -464,5 +516,5 @@ end
 Put this in that project's CLAUDE.md or AGENTS.md:
 
 > The code is in LuaJoon. Run `luajoon guide` before writing any. Run `luajoon impact
-> <name>` before changing anything that other code uses, `luajoon check` after each change
-> and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.
+> <name>` before changing anything that other code uses, `luajoon check` after each change,
+> and `luajoon check --strict main.joon` and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.

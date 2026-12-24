@@ -581,8 +581,13 @@ it returns become members, such as `Signup.fromForm`.
   hardly with finding things.
 
 - `coroutine` is refused, with what to use instead. Fibers are coroutines underneath, so
-  a `yield` of the program's own would reach the runtime. A Lua library can still use
-  coroutines inside, behind a declaration file.
+  a `yield` of the program's own would reach the runtime. It is an error and not a
+  warning for that reason. A Lua file with a declaration can still use them inside.
+- **`--strict`** makes `check` and `build` fail for warnings. It is a flag and not a
+  setting, since there is no project file, and whoever writes the command decides. A
+  warning is only for what works but is probably a leftover; what can't work is an error.
+- `test` has no `--strict`, because a test can load a part of a program, whose CSS then
+  looks unused.
 
 ## Windows
 

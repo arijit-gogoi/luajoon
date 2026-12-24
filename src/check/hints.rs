@@ -5,7 +5,8 @@ use super::*;
 
 /// Lua's coroutines would get in the way of fibers, which are coroutines too.
 pub(crate) const COROUTINES: &str = "LuaJoon has fibers instead: a call waits by itself, and `all`, `forEach` \
-    and `start` in `luajoon.std` run things side by side; `luajoon guide` says which to use";
+    and `start` in `luajoon.std` run things side by side; `luajoon guide` says which to use, \
+    and how to call a Lua file if only a coroutine will do";
 
 /// Names from other languages, and what to write here.
 const NAMES: &[(&str, &str)] = &[

@@ -30,7 +30,8 @@ table. It and `map` look at every program in a directory (default: here). A
 file narrows the question down to what is in it.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
-`build` and `check` take `--json`, which prints one object on stdout:
+With `--strict`, `build` and `check` treat warnings as errors: they fail, and `build` writes
+nothing. Both take `--json`, which prints one object on stdout:
 {\"ok\": false, \"problems\": [{\"severity\", \"message\", \"notes\", \"file\", \"line\", \"column\", ...}]}
 ";
 
@@ -46,6 +47,11 @@ fn main() -> ExitCode {
     if json {
         args.retain(|a| *a != "--json");
     }
+    let strict = args[..own.min(args.len())].contains(&"--strict") && matches!(args[0], "check" | "build");
+    if strict {
+        args.retain(|a| *a != "--strict");
+    }
+    let how = How { json, strict };
     let mut lua = None;
     if let (Some("run" | "test"), Some(at)) = (args.first().copied(), args.iter().position(|a| *a == "--lua")) {
         if at + 1 < args.len() && (at == 1 || args[0] == "test") {
@@ -54,9 +60,9 @@ fn main() -> ExitCode {
         }
     }
     match args.as_slice() {
-        ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, json),
-        ["build", file] => build(file, Path::new("build"), json),
-        ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), json),
+        ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, how),
+        ["build", file] => build(file, Path::new("build"), how),
+        ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
@@ -110,20 +116,28 @@ fn ask(answer: Result<String, String>) -> ExitCode {
     }
 }
 
-/// Print what the compiler said, and turn it into an exit code.
-fn report(ok: bool, messages: &[Message], json: bool) -> ExitCode {
-    if json {
+/// How to report what the compiler said.
+#[derive(Clone, Copy)]
+struct How {
+    json: bool,
+    /// Warnings count as errors.
+    strict: bool,
+}
+
+/// Print what the compiler said, and turn it into an exit code. Without errors, the
+/// messages are warnings.
+fn report(errors: bool, messages: &[Message], how: How) -> ExitCode {
+    let ok = !errors && (messages.is_empty() || !how.strict);
+    if how.json {
         println!("{}", json_report(ok, messages));
-    } else {
-        let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
-        if !ok {
-            let total = count(texts.len(), "error");
-            let more =
-                if texts.len() > SHOWN { format!(", of which the first {SHOWN} are shown") } else { String::new() };
-            eprintln!("{}\n{total}{more}", texts[..texts.len().min(SHOWN)].join("\n"));
-        } else if !texts.is_empty() {
-            eprintln!("{}", texts.join("\n"));
-        }
+    } else if !messages.is_empty() {
+        let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).take(SHOWN).collect();
+        let all = count(messages.len(), if errors { "error" } else { "warning" });
+        let more =
+            if messages.len() > SHOWN { format!(", of which the first {SHOWN} are shown") } else { String::new() };
+        let why = if errors || ok { "" } else { ", which `--strict` treats as errors" };
+        let total = if ok { String::new() } else { format!("\n{all}{why}{more}") };
+        eprintln!("{}{total}", texts.join("\n"));
     }
     if ok {
         ExitCode::SUCCESS
@@ -132,7 +146,7 @@ fn report(ok: bool, messages: &[Message], json: bool) -> ExitCode {
     }
 }
 
-fn check(files: &[&str], json: bool) -> ExitCode {
+fn check(files: &[&str], how: How) -> ExitCode {
     let (mut errors, mut warnings): (Vec<Message>, Vec<Message>) = (Vec::new(), Vec::new());
     for file in files {
         let (all, new) = match compile_messages(Path::new(file), &read) {
@@ -147,17 +161,20 @@ fn check(files: &[&str], json: bool) -> ExitCode {
         }
     }
     if errors.is_empty() {
-        report(true, &warnings, json)
+        report(false, &warnings, how)
     } else {
-        report(false, &errors, json)
+        report(true, &errors, how)
     }
 }
 
-fn build(file: &str, dir: &Path, json: bool) -> ExitCode {
+fn build(file: &str, dir: &Path, how: How) -> ExitCode {
     let (modules, warnings) = match compile_messages(Path::new(file), &read) {
         Ok(done) => done,
-        Err(errors) => return report(false, &errors, json),
+        Err(errors) => return report(true, &errors, how),
     };
+    if how.strict && !warnings.is_empty() {
+        return report(false, &warnings, how);
+    }
     let files = modules.iter().map(|m| (m.path.as_str(), m.lua.as_str())).chain(RUNTIME.iter().copied());
     for (path, text) in files {
         let path = dir.join(path);
@@ -167,5 +184,5 @@ fn build(file: &str, dir: &Path, json: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    report(true, &warnings, json)
+    report(false, &warnings, how)
 }

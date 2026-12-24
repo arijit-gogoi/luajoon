@@ -259,10 +259,9 @@ They are written here because OpenResty has no HTTP client of its own.
 
 - A comment, `-- Stability: stable`, `unstable` or `deprecated`, above a module in `lib/`
   counts for everything in it. One above a single name counts for that.
-- What is stable is listed in `tests/stable.txt`. A test fails if a declaration there
+- Everything is unstable for now. Ari thinks it is too early to call anything stable.
+- What becomes stable goes in `tests/stable.txt`. A test then fails if a declaration there
   changes or goes, and says how to add one.
-- Lua's own functions, `std`, `fs`, `json`, `html`, `web` and most of `openresty` start as
-  stable, because every example uses them. The rest is unstable.
 
 ## Shared dictionaries
 

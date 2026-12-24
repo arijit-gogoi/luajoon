@@ -117,6 +117,6 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
 - Whatever writes to a log, or shows an error, passes it through `secret.hide`. A client
   for another server is a `log.step`, whose name and fields never hold values.
 - Everything in `lib/` is stable, unstable or deprecated: `-- Stability: ...` above the
-  module, or above one name in it. New things start as unstable. What is stable is also in
-  `tests/stable.txt`, and a test fails when it changes.
+  module, or above one name in it. New things start as unstable. Nothing is stable
+  yet. What becomes so also goes in `tests/stable.txt`, and a test fails when it changes.
 - Annotate public functions with LuaLS `---@` types.

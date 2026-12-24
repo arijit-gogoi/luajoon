@@ -16,6 +16,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | `derives Json, Row` on records, beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
+| Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |

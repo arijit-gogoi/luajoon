@@ -1,0 +1,73 @@
+-- Finding what answers a request.
+
+import { Request, Response, text } from "luajoon.openresty"
+import { sleep } from "luajoon.std"
+
+error NotFound { what: string }
+
+fn show(id: number): Response fails NotFound
+  if id == 404 then fail NotFound { what = "note" } end
+  return text(200, "note " .. id + 1)
+end
+
+fn made(): Response requires Fiber
+  sleep(1)
+  return text(201, "made")
+end
+
+fn answer(req: Request): Response fails NotFound requires Fiber
+  local seen = #req.path
+  return route req {
+    GET "/" => text(200, "home"),
+    -- The order doesn't matter: what is more specific wins.
+    GET "/*rest" => text(200, "rest " .. rest),
+    GET "/notes/:id(number)" => show(id),
+    GET "/notes/:name" => text(200, "named " .. name),
+    GET "/notes/new" => text(200, "new " .. seen),
+    GET "/notes/:id(number)/tags/:tag" => text(200, id .. ":" .. tag),
+    POST "/notes" => made(),
+    DELETE "/notes/:id" => text(200, "gone " .. id),
+    PUT "/files/*path" => text(200, path),
+  }
+end
+
+fn request(method: string, path: string, rawPath: string?): Request
+  return { method = method, path = path, rawPath = rawPath, query = {}, headers = {}, body = "" }
+end
+
+fn try(method: string, path: string, rawPath: string?) requires Fiber
+  local res = answer(request(method, path, rawPath)) catch NotFound e => text(404, "no " .. e.what)
+  print(res.status, (res.body:gsub("\n", "")), res.headers.Allow or "-")
+end
+
+-- Any type can come out, and the paths can be asked for more than once.
+fn section(req: Request): string
+  local other: string? = req.query.section
+  local name = route req {
+    GET "/a/:x" => x,
+    _ => other,
+  }
+  return name or "none"
+end
+
+fn main()
+  try("GET", "/") --> 200	home	-
+  try("GET", "/notes/12") --> 200	note 13	-
+  try("GET", "/notes/404") --> 404	no note	-
+  try("GET", "/notes/1x") --> 200	named 1x	-
+  try("GET", "/notes/new") --> 200	new 10	-
+  try("HEAD", "/notes/new") --> 200	new 10	-
+  try("GET", "/notes/-1.5/tags/a b") --> 200	-1.5:a b	-
+  try("GET", "/notes/") --> 200	rest notes/	-
+  try("GET", "/x/y") --> 200	rest x/y	-
+  try("POST", "/notes") --> 201	made	-
+  try("POST", "/notes/1") --> 405	this address doesn't take POST	DELETE, GET
+  try("PUT", "/files/a/b.txt") --> 200	a/b.txt	-
+  try("PUT", "/files") --> 405	this address doesn't take PUT	GET
+  try("DELETE", "/notes/") --> 405	this address doesn't take DELETE	GET
+  -- The raw path keeps an encoded slash apart from the others.
+  try("GET", "/notes/1/tags/a/b", "/notes/1/tags/a%2Fb") --> 200	1:a/b	-
+  try("GET", "/notes/new", "/n%6Ftes/new") --> 200	new 10	-
+  try("DELETE", "/notes/100%", "/notes/100%25") --> 200	gone 100%	-
+  print(section(request("GET", "/a/b")), section(request("GET", "/"))) --> b	none
+end

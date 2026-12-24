@@ -14,6 +14,7 @@ mod graph;
 mod html;
 mod layers;
 mod relate;
+mod route;
 mod stat;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -81,6 +82,8 @@ pub struct Notes {
     pub made: Vec<(String, &'static str, String)>,
     /// For each call that runs checked SQL, which columns are booleans.
     pub queries: HashMap<ExprId, Vec<String>>,
+    /// What each `route` matches, by the id of the expression; see route.lua.
+    pub routes: HashMap<ExprId, String>,
     pub has_main: bool,
 }
 

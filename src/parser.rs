@@ -34,6 +34,57 @@ fn show(tok: &Tok) -> String {
     }
 }
 
+/// What a `route` can match. `GET` also answers `HEAD`.
+const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+/// The parts of a path such as `/notes/:id(number)`.
+fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
+    let mut out: Vec<Segment> = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    let Some(rest) = path.strip_prefix('/') else { return Err(Diag::new(span, "a path starts with `/`")) };
+    // The quote and the first slash come before the first part.
+    let mut at = span.start + 2;
+    for part in rest.split('/') {
+        let here = Span { start: at, end: at + part.len() as u32, line: span.line };
+        at = here.end + 1;
+        if let Some(Segment::Rest(_)) = out.last() {
+            return Err(Diag::new(here, "nothing can follow a part with `*`, which takes the rest of the path"));
+        }
+        let (kind, name) = match (part.strip_prefix(':'), part.strip_prefix('*')) {
+            (Some(name), _) => (':', name),
+            (_, Some(name)) => ('*', name),
+            _ => {
+                if let Some(bad) = part.chars().find(|c| matches!(c, ':' | '*' | '?' | '#' | '%' | '{' | '}' | ' ')) {
+                    let d = Diag::new(here, format!("a path can't have `{bad}` here"));
+                    return Err(d.note("a value takes a whole part, as in `/notes/:id`"));
+                }
+                out.push(Segment::Text(part.to_string()));
+                continue;
+            }
+        };
+        let (name, number) = match name.split_once('(') {
+            Some((name, "number)")) if kind == ':' => (name, true),
+            Some(_) => return Err(Diag::new(here, "a value in a path is text, or a number with `:id(number)`")),
+            None => (name, false),
+        };
+        let word = matches!(lex(name).as_deref(), Ok([Token { tok: Tok::Name(_), .. }, _]));
+        if !word {
+            return Err(Diag::new(here, format!("`{kind}` needs a name after it, as in `/notes/:id`")));
+        }
+        if names.contains(&name) {
+            return Err(Diag::new(here, format!("`{name}` is in this path twice")));
+        }
+        names.push(name);
+        let name = Name { s: name.to_string(), span: here };
+        out.push(match (kind, number) {
+            ('*', _) => Segment::Rest(name),
+            (_, true) => Segment::Number(name),
+            _ => Segment::Any(name),
+        });
+    }
+    Ok(out)
+}
+
 impl Parser {
     // Tokens ------------------------------------------------------------------
 
@@ -905,11 +956,48 @@ impl Parser {
             }
             Tok::HtmlStart => return self.html(),
             Tok::Name(_) if self.at_layer() => return self.layer(),
+            Tok::Name(n) if n == "route" && matches!(self.ahead(1), Tok::Name(n) if n != "as") => return self.route(),
             _ => return self.suffixed(),
         };
         self.bump();
         let e = self.expr_node(start, kind);
         self.cast(e)
+    }
+
+    /// `route req { GET "/notes/:id" => show(id), ... }`
+    fn route(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        let first = self.name("the request")?;
+        let mut req = self.expr_node(first.span, ExprKind::Name(first.s));
+        while self.eat_op(".") {
+            let field = self.field_name()?;
+            req = self.expr_node(req.span.to(field.span), ExprKind::Field(Box::new(req), field));
+        }
+        let open = self.op("{")?;
+        let mut arms = Vec::new();
+        while !self.is_op("}") {
+            let method = self.name("a method such as `GET`, or `_`")?;
+            let route = if method.s == "_" {
+                None
+            } else {
+                if !METHODS.contains(&method.s.as_str()) {
+                    let all = METHODS.join("`, `");
+                    return Err(Diag::new(method.span, format!("expected a method: `{all}`, or `_` for the rest")));
+                }
+                let (path, path_span) = self.string("the path")?;
+                Some(Route { method: method.s, segments: segments(&path, path_span)?, path, path_span })
+            };
+            self.op("=>")?;
+            arms.push(RouteArm { route, body: self.expr()? });
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.close("}", open, "list of routes")?;
+        if arms.is_empty() {
+            return Err(Diag::new(open, "`route` needs at least one path"));
+        }
+        Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
     }
 
     /// The lexer has checked everything but the expressions.

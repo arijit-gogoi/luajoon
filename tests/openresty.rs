@@ -144,6 +144,10 @@ fn serves_requests() {
     app.expect("POST", "/echo/a%20b", &"x".repeat(200_000), 200, "\"size\":200000");
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "Content-Type: text/html; charset=utf-8\r\n");
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "<p>Hi &lt;b&gt;</p>");
+    app.expect("GET", "/tags/a%2Fb%3F?x=/y", "", 200, "\r\n\r\ntag a/b?");
+    app.expect("GET", "/tags/12", "", 200, "\r\n\r\n12");
+    app.expect("DELETE", "/tags/12", "", 405, "Allow: GET\r\n");
+    app.expect("GET", "/tags/", "", 404, "not found");
     app.expect("GET", "/empty", "", 204, "X-Kind: none\r\n");
     app.expect("GET", "/other", "", 404, "no such path");
 }

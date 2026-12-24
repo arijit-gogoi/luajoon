@@ -48,6 +48,8 @@ pub enum ExprKind {
     Layer(Name, Box<FnDef>),
     /// `<p>{text}</p>`
     Html(Vec<Part>),
+    /// `route req { GET "/" => home(), _ => other() }`
+    Route(Box<Expr>, Vec<RouteArm>),
     /// `layer { a, b }`
     Layers(Vec<Expr>),
 }
@@ -76,6 +78,44 @@ pub struct Arm {
     pub body: Expr,
     /// Whether the handler mentions a variable called `e`.
     pub mentions_e: bool,
+}
+
+/// One line of a `route`.
+#[derive(Clone, Debug)]
+pub struct RouteArm {
+    /// `None` for `_`, which takes what no other line does.
+    pub route: Option<Route>,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Route {
+    pub method: String,
+    pub path: String,
+    pub path_span: Span,
+    pub segments: Vec<Segment>,
+}
+
+/// A part of a path between slashes, from the most to the least specific.
+#[derive(Clone, Debug)]
+pub enum Segment {
+    Text(String),
+    /// `:id(number)`
+    Number(Name),
+    /// `:id`
+    Any(Name),
+    /// `*path`, which takes the rest and comes last.
+    Rest(Name),
+}
+
+impl Segment {
+    /// The variable it sets.
+    pub fn name(&self) -> Option<&Name> {
+        match self {
+            Segment::Text(_) => None,
+            Segment::Number(n) | Segment::Any(n) | Segment::Rest(n) => Some(n),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

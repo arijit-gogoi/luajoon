@@ -150,6 +150,10 @@ impl Scan {
                     }
                 }
             }
+            ExprKind::Route(req, arms) => {
+                self.visit_expr(req);
+                arms.iter().for_each(|a| self.visit_expr(&a.body));
+            }
             ExprKind::Html(parts) => {
                 for part in parts {
                     if let Part::Hole(_, e) = part {

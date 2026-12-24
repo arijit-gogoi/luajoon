@@ -53,6 +53,9 @@ end
 rt.html, rt.text, rt.attribute = html.make, html.text, html.attribute
 rt.address, rt.addressPart = html.address, html.addressPart
 
+---Answer a request with one of several functions; see route.lua.
+function rt.route(request, routes, bodies) return require("luajoon.route").run(request, routes, bodies) end
+
 ---Add what a record derives; see derive.lua.
 function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
 

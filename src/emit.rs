@@ -509,6 +509,27 @@ impl Emitter<'_> {
                 self.put(")");
             }
             ExprKind::Html(parts) => self.html(parts),
+            ExprKind::Route(req, arms) => {
+                self.runtime("route");
+                self.expr(req);
+                self.put(&format!(", {}, {{ ", lua_string(&self.notes.routes[&e.id])));
+                for (i, arm) in arms.iter().enumerate() {
+                    if i > 0 {
+                        self.put(", ");
+                    }
+                    let segments = arm.route.iter().flat_map(|r| &r.segments);
+                    let names: Vec<&Name> = segments.filter_map(Segment::name).collect();
+                    let list: Vec<&str> = names.iter().map(|n| n.s.as_str()).collect();
+                    self.space(arm.body.span);
+                    self.put(&format!("function({}) return ", list.join(", ")));
+                    self.open_frame(arm.body.span);
+                    names.iter().for_each(|n| self.local(&n.s, n.span));
+                    self.expr(&arm.body);
+                    self.close_frame();
+                    self.put(" end");
+                }
+                self.put(" })");
+            }
             ExprKind::Layers(all) => {
                 self.runtime("layers");
                 let given: Vec<Given> = all.iter().cloned().map(Given::Layer).collect();

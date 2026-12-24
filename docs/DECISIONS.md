@@ -296,6 +296,27 @@ end
   to blocks such as `<p>`. `<pre>` and `<textarea>` keep them.
 - `<html>` gets its doctype. `<div/>` means `<div></div>`, unlike in browsers.
 
+## Routes
+
+```
+return route req {
+  GET "/notes/:id(number)" => show(id),
+  GET "/tags/:name" => tagged(name),
+  PUT "/files/*path" => save(path, req.body),
+}
+```
+
+- A path sets variables: `:name` is a string, `:id(number)` a number, and `*path`
+  the rest, with its slashes. If a part isn't a number, the route doesn't match.
+- The order doesn't matter. Text wins over a number, a number over a string, and
+  `*` comes last. Two routes that some path would match equally well don't compile.
+- `_ =>` takes everything else, and then the result can have any type. Without it,
+  the runtime answers 404, or 405 with the methods that the path does take.
+- `GET` also answers `HEAD`.
+- The path is split as it was sent and decoded afterwards, so `%2F` in a value isn't
+  a slash. `Request.rawPath` has it; tests can leave it out.
+- `route` is a word only before a name, as in `route req {`.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

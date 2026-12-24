@@ -97,6 +97,7 @@ impl Checker<'_> {
             ExprKind::Layer(name, def) => self.layer(e.id, name, def),
             ExprKind::Layers(all) => self.layers(e.id, all),
             ExprKind::Html(parts) => self.html(parts),
+            ExprKind::Route(req, arms) => self.route(e, req, arms, want),
             ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) => {
                 let mut all = self.check_multi(e, want);
                 if all.is_empty() {
@@ -839,13 +840,24 @@ impl Checker<'_> {
             return Vec::new();
         }
 
+        let Some(out) = self.join_results(results) else { return Vec::new() };
+        for part in std::iter::once(body).chain(arms.iter().map(|a| &a.body)) {
+            // One value comes back, whatever the call inside returns.
+            self.notes.truncate.remove(&part.id);
+        }
+        vec![out]
+    }
+
+    /// The type of an expression that gives what one of several parts gives, or
+    /// `None` for no value.
+    pub(super) fn join_results(&mut self, mut results: Vec<(Span, Vec<Ty>)>) -> Option<Ty> {
         // A side that never returns has no say in the result.
         results.retain(|(_, r)| *r != [Ty::Never]);
         if results.is_empty() {
-            return vec![Ty::Never];
+            return Some(Ty::Never);
         }
         if results.iter().all(|(_, r)| r.is_empty()) {
-            return Vec::new();
+            return None;
         }
         let mut out = Ty::Never;
         for (span, rets) in &results {
@@ -854,20 +866,16 @@ impl Checker<'_> {
                 Some(j) => out = j,
                 None => {
                     let msg = format!(
-                        "this handler gives `{}`, but the result so far is `{}`",
+                        "this gives `{}`, but the result so far is `{}`",
                         self.world.show(&t),
                         self.world.show(&out)
                     );
                     self.error(*span, msg);
-                    return vec![Ty::Bad];
+                    return Some(Ty::Bad);
                 }
             }
         }
-        for part in std::iter::once(body).chain(arms.iter().map(|a| &a.body)) {
-            // One value comes back, whatever the call inside returns.
-            self.notes.truncate.remove(&part.id);
-        }
-        vec![out]
+        Some(out)
     }
 
     /// Take the error an arm names out of `left`, and return its type.

@@ -139,6 +139,21 @@ end
 
 `html(200, page("Users", names))` from `luajoon.openresty` makes a response of it.
 
+## Routes
+
+```
+fn answer(req: Request): Response fails SqliteError requires Notes
+  return route req {
+    GET "/" => home(),
+    GET "/notes/:id(number)" => show(id),
+    POST "/notes" => create(req),
+  }
+end
+```
+
+Here `id` is a number, and an address where it isn't one gives 404. The compiler
+refuses two routes that match the same address.
+
 ## Checked SQL
 
 The compiler can check your SQL against a file that creates the tables. It gives

@@ -62,19 +62,20 @@ fn check(): Response fails Unavailable requires Links & Web
   return json(200, results)
 end
 
-fn route(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable requires Links & Web
-  local at = req.method .. " " .. req.path
-  if at == "GET /" then return text(200, "POST /links with a url, then GET /its-code\n") end
-  if at == "GET /links" then return json(200, Links.all()) end
-  if at == "POST /links" then return create(req) end
-  if at == "GET /check" then return check() end
-  local code = at:match("^GET /([%w-]+)$") or fail NotFound { what = at }
-  return follow(code)
+fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable requires Links & Web
+  return route req {
+    GET "/" => text(200, "POST /links with a url, then GET /its-code\n"),
+    GET "/links" => json(200, Links.all()),
+    POST "/links" => create(req),
+    GET "/check" => check(),
+    GET "/:code" => follow(code),
+    _ => fail NotFound { what = req.method .. " " .. req.path },
+  }
 end
 
 -- Every error has an answer. Leaving one out doesn't compile.
 export fn handle(req: Request): Response requires Links & Web
-  return route(req) catch {
+  return answer(req) catch {
     BadRequest e => json(400, Problem { error = e.message }),
     NotFound e => json(404, Problem { error = "there is no " .. e.what }),
     Taken e => json(409, Problem { error = "`" .. e.code .. "` is taken" }),

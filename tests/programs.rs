@@ -307,6 +307,37 @@ fn reports_mistakes_in_html() {
     }
 }
 
+#[test]
+fn reports_mistakes_in_routes() {
+    for (routes, expected) in [
+        ("GET \"/a/:x\" => 1, GET \"/a/:y\" => 2", "`/a/:y` matches the same as `/a/:x`"),
+        ("GET \"/:a/b\" => 1, GET \"/a/:b\" => 2", "some paths match both `/:a/b` and `/a/:b`, equally well"),
+        ("GET \"/:a/b\" => 1, GET \"/a/*b\" => 2", "some paths match both `/:a/b` and `/a/*b`, equally well"),
+        ("GET \"/a\" => 1, POST \"/a\" => 2, GET \"/a\" => 2", "`/a` matches the same as `/a`"),
+        ("GET \"/:a(number)/:b\" => 1, GET \"/:a/x\" => 2", "equally well"),
+        ("GET \"a\" => 1", "a path starts with `/`"),
+        ("GET \"/a/:\" => 1", "`:` needs a name after it"),
+        ("GET \"/a/:end\" => 1", "`:` needs a name after it"),
+        ("GET \"/a/:x/:x\" => 1", "`x` is in this path twice"),
+        ("GET \"/a/:x(text)\" => 1", "or a number with `:id(number)`"),
+        ("GET \"/a-:x\" => 1", "a path can't have `:` here"),
+        ("GET \"/*x/b\" => 1", "nothing can follow a part with `*`"),
+        ("get \"/\" => 1", "expected a method"),
+        ("", "`route` needs at least one path"),
+        ("_ => 1, GET \"/\" => 2", "must come last"),
+        ("GET \"/:x\" => x, _ => 2", "this gives `number`, but the result so far is `string`"),
+        ("GET \"/:x\" => 1", "this gives `Response`, but the result so far is `number`"),
+        ("GET \"/:x\" => y, _ => 1", "`y` isn't defined"),
+        ("GET \"/:x(number)\" => x:upper(), _ => \"\"", "`number`"),
+    ] {
+        let import = "import { Request } from \"luajoon.openresty\"";
+        let source = format!("{import}\nfn page(req: Request): unknown\n  return route req {{ {routes} }}\nend\n");
+        let got = compile(Path::new("main.joon"), &|_| Some(source.clone())).err().map(|e| e.join("\n"));
+        let got = got.unwrap_or_default();
+        assert!(got.starts_with("main.joon:3:") && got.contains(expected), "{routes}\n{got}");
+    }
+}
+
 /// Ctrl+C interrupts `main`, which still cleans up.
 #[test]
 fn stops_cleanly_on_a_signal() {

@@ -1,0 +1,139 @@
+//! `route req { GET "/notes/:id" => show(id), ... }`
+
+use std::cmp::Ordering;
+
+use super::{Checker, State, TypeDef, VarKind};
+use crate::ast::*;
+use crate::diag::Diag;
+use crate::types::*;
+
+fn rank(s: Option<&Segment>) -> u8 {
+    match s {
+        Some(Segment::Text(_)) => 0,
+        Some(Segment::Number(_)) => 1,
+        Some(Segment::Any(_)) => 2,
+        Some(Segment::Rest(_)) => 3,
+        None => 4,
+    }
+}
+
+/// Whether one path is more specific than the other wherever both match.
+/// `None` if no path matches both, and `Err` if neither is more specific.
+fn compare(a: &[Segment], b: &[Segment]) -> Option<Result<Ordering, ()>> {
+    let mut order = Ordering::Equal;
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i), b.get(i));
+        let here = match (x, y) {
+            (Some(Segment::Text(x)), Some(Segment::Text(y))) if x != y => return None,
+            // A value is never empty.
+            (Some(Segment::Text(t)), Some(Segment::Number(_))) | (Some(Segment::Number(_)), Some(Segment::Text(t)))
+                if !is_number(t) =>
+            {
+                return None;
+            }
+            (Some(Segment::Text(t)), Some(Segment::Any(_))) | (Some(Segment::Any(_)), Some(Segment::Text(t)))
+                if t.is_empty() =>
+            {
+                return None;
+            }
+            (None, _) | (_, None) => return None,
+            (Some(Segment::Rest(_)), _) | (_, Some(Segment::Rest(_))) => rank(x).cmp(&rank(y)),
+            _ => rank(x).cmp(&rank(y)),
+        };
+        if here != Ordering::Equal {
+            if order != Ordering::Equal && order != here {
+                return Some(Err(()));
+            }
+            order = here;
+        }
+        if matches!(x, Some(Segment::Rest(_))) || matches!(y, Some(Segment::Rest(_))) {
+            break;
+        }
+    }
+    Some(Ok(order))
+}
+
+/// Whether `:id(number)` takes this text; see route.lua.
+fn is_number(t: &str) -> bool {
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
+    [whole, part].iter().all(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())) && t.len() <= 16
+}
+
+impl Checker<'_> {
+    pub(super) fn route(&mut self, e: &Expr, req: &Expr, arms: &[RouteArm], want: Option<&Ty>) -> Ty {
+        let library = |name: &str| match self.modules.get("luajoon.openresty").and_then(|m| m.types.get(name)) {
+            Some(TypeDef::Record(id)) => Ty::Rec(*id, Vec::new()),
+            _ => Ty::Bad,
+        };
+        let (request, response) = (library("Request"), library("Response"));
+        self.expect(req, &request);
+        self.check_clashes(arms);
+
+        // The most specific first, so that the first match is the right one.
+        let mut order: Vec<usize> = (0..arms.len()).filter(|i| arms[*i].route.is_some()).collect();
+        let ranks = |i: &usize| -> Vec<u8> {
+            let segments = arms[*i].route.iter().flat_map(|r| &r.segments);
+            segments.map(|s| rank(Some(s))).collect()
+        };
+        order.sort_by_key(ranks);
+        let mut lines: Vec<String> = Vec::new();
+        for i in order {
+            let route = arms[i].route.as_ref().expect("filtered above");
+            lines.push(format!("{} {} {}", i + 1, route.method, route.path));
+        }
+        let rest = arms.iter().position(|a| a.route.is_none());
+        lines.extend(rest.map(|i| format!("{} _ _", i + 1)));
+        self.notes.routes.insert(e.id, lines.join("\n"));
+
+        let before = self.state.clone();
+        let mut after = State { reachable: false, ..before.clone() };
+        let mut results = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
+            if arm.route.is_none() && i + 1 < arms.len() {
+                self.error(arm.body.span, "`_` takes everything that is left, so it must come last");
+            }
+            self.state = before.clone();
+            self.scopes.push(Default::default());
+            for segment in arm.route.iter().flat_map(|r| &r.segments) {
+                if let Some(name) = segment.name() {
+                    let ty = if matches!(segment, Segment::Number(_)) { Ty::Num } else { Ty::Str };
+                    self.add_var(name, ty, VarKind::Local, None);
+                }
+            }
+            let rets = self.check_multi(&arm.body, want);
+            self.scopes.pop();
+            after = self.merge_states(after, self.state.clone());
+            results.push((arm.body.span, rets));
+        }
+        self.state = after;
+        if rest.is_none() {
+            // Without `_`, the runtime answers with 404 or 405.
+            self.state.reachable = true;
+            results.push((e.span, vec![response]));
+        }
+        match self.join_results(results) {
+            Some(t) => t,
+            None => {
+                self.error(e.span, "none of these routes gives anything");
+                Ty::Bad
+            }
+        }
+    }
+
+    fn check_clashes(&mut self, arms: &[RouteArm]) {
+        let routes: Vec<&Route> = arms.iter().filter_map(|a| a.route.as_ref()).collect();
+        for (i, b) in routes.iter().enumerate() {
+            for a in routes[..i].iter().filter(|a| a.method == b.method) {
+                let msg = match compare(&a.segments, &b.segments) {
+                    Some(Ok(Ordering::Equal)) => format!("`{}` matches the same as `{}`", b.path, a.path),
+                    Some(Err(())) => format!("some paths match both `{}` and `{}`, equally well", a.path, b.path),
+                    _ => continue,
+                };
+                let d = Diag::new(b.path_span, msg).note_at(a.path_span, "the other is here");
+                self.report(d);
+                break;
+            }
+        }
+    }
+}

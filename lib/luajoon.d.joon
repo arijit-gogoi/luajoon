@@ -69,6 +69,9 @@ extern module "luajoon.openresty"
     method: string,
     -- Decoded, and without the query.
     path: string,
+    -- The path as it was sent, which `route` splits before decoding it. Without
+    -- one, as in most tests, it takes `path`.
+    rawPath: string?,
     -- For a parameter sent more than once, the first value.
     query: {[string]: string},
     -- The names are in lower case.

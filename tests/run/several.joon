@@ -1,0 +1,108 @@
+-- Several return values, and functions with any number of arguments.
+error DivZero {}
+service Log write: fn(text: string) end
+
+fn divide(a: number, b: number): (number, number)
+  return math.floor(a / b), a % b
+end
+
+fn checked(a: number, b: number): (number, number) fails DivZero
+  if b == 0 then fail DivZero {} end
+  return divide(a, b)
+end
+
+fn find(all: string[], wanted: string): (number?, string)
+  for i, s in ipairs(all) do
+    if s == wanted then return i, "found" end
+  end
+  return nil, "missing"
+end
+
+-- Worked out from its returns.
+fn pair(swap: boolean)
+  if swap then return "b", 1 end
+  return "a", 2
+end
+
+fn logged(a: number, b: number): (number, string) requires Fiber
+  provide Log = { write = fn(text) print(text) end } in
+    Log.write("dividing")
+    provide layer Log => { write = fn(text) print("inner " .. text) end } in
+      Log.write("too")
+      return a - b, "done"
+    end
+  end
+end
+
+fn upto(n: number): fn(): (number?, string)
+  local i = 0
+  return fn()
+    i = i + 1
+    if i > n then return nil, "" end
+    return i, ("x"):rep(i)
+  end
+end
+
+fn sum(...ns: number): number
+  local total = 0
+  for _, n in ipairs(ns) do total = total + n end
+  return total
+end
+
+fn log(level: string, ...parts: string): string
+  return level .. ": " .. #parts .. " " .. table.concat(parts, "|")
+end
+
+fn largest<T>(more: fn(a: T, b: T): boolean, first: T, ...rest: T): T
+  local best = first
+  for _, x in ipairs(rest) do
+    if more(x, best) then best = x end
+  end
+  return best
+end
+
+record List { items: string[] }
+fn List:add(...items: string): List
+  for _, x in ipairs(items) do table.insert(self.items, x) end
+  return self
+end
+fn List:ends(): (string?, string?) return self.items[1], self.items[#self.items] end
+
+fn main()
+  local q, r = divide(17, 5)
+  print(q, r) --> 3	2
+  print(divide(9, 2)) --> 4	1
+  print((divide(9, 2))) --> 4
+  local only = divide(20, 6)
+  print(only) --> 3
+  local a, b = checked(7, 2) catch DivZero => 0
+  print(a, b) --> 3	1
+  local c, d = checked(7, 0) catch DivZero => 0
+  print(c, d) --> 0	nil
+  local e, f = checked(7, 0) catch DivZero => divide(1, 1)
+  print(e, f) --> 1	0
+  print(1 + (checked(8, 2) catch DivZero => 0)) --> 5
+  print(find({ "x", "y" }, "y")) --> 2	found
+  print(find({ "x", "y" }, "z")) --> nil	missing
+  local s, n = pair(true)
+  print(s:upper(), n + 1) --> B	2
+  print(logged(6, 4))
+  --> dividing
+  --> inner too
+  --> 2	done
+  for i, xs in upto(2) do print(i, xs) end
+  --> 1	x
+  --> 2	xx
+
+  print(sum(), sum(1), sum(1, 2, 3)) --> 0	1	6
+  local more = { 4, 5 }
+  print(sum(...more), sum(1, ...more)) --> 9	10
+  print(log("info"), log("warn", "a", "b")) --> info: 0 	warn: 2 a|b
+  print(log("x", ...{ "p", "q", "r" })) --> x: 3 p|q|r
+  print(largest(fn(x, y) => x > y, 3, 9, 4)) --> 9
+  print(sum(divide(17, 5))) --> 5
+  local each = fn(...names: string) => #names
+  print(each("a", "b")) --> 2
+  print((List { items = {} }):add("a", "b"):add("c"):ends()) --> a	c
+  print(string.format("%s-%s", ...{ "l", "m" })) --> l-m
+end

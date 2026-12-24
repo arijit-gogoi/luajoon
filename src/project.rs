@@ -165,7 +165,7 @@ pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> 
     let unit = l.units.pop().filter(|u| u.name == name);
     match &unit {
         Some(u) if l.problems.is_empty() => {
-            if let Err(diags) = emit(&u.ast, &u.notes, &source.text, Want::Entry) {
+            if let Err(diags) = emit(&u.name, &u.ast, &u.notes, &source.text, Want::Entry) {
                 l.report(&source, diags);
             }
         }
@@ -230,7 +230,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
         let runs = u.name == name && u.notes.has_main;
-        match run_early(&mut sandbox, u).and_then(|()| emit(&u.ast, &u.notes, &u.source.text, want)) {
+        match run_early(&mut sandbox, u).and_then(|()| emit(&u.name, &u.ast, &u.notes, &u.source.text, want)) {
             Ok(lua) => {
                 sandbox.add(&u.name, &lua);
                 out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs });
@@ -255,7 +255,7 @@ fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
     let text = &u.source.text;
     let show = |d: Diag, p: &Problem| p.notes.iter().fold(d, |d, n| d.note(n));
     if !u.notes.with.is_empty() {
-        let lua = emit(&u.ast, &u.notes, text, Want::Derives)?;
+        let lua = emit(&u.name, &u.ast, &u.notes, text, Want::Derives)?;
         let mut found = Vec::new();
         for p in sandbox.derives(&u.name, &lua) {
             let decl = u.ast.types.iter().find(|d| format!("{}/{}", u.name, d.name.s) == p.record);
@@ -291,7 +291,7 @@ fn run_early(sandbox: &mut Sandbox, u: &mut Unit) -> Result<(), Vec<Diag>> {
     for i in 0..u.notes.consts.len() {
         let c = &u.notes.consts[i];
         let item = c.item;
-        let lua = emit(&u.ast, &u.notes, text, Want::Const(c))?;
+        let lua = emit(&u.name, &u.ast, &u.notes, text, Want::Const(c))?;
         let StatKind::Local(names, _) = &u.ast.stats[item].stat.kind else { continue };
         let name = &names[0].0;
         match sandbox.value(&u.name, &lua, &rt) {

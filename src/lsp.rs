@@ -17,7 +17,7 @@ use crate::diag::{Diag, Source, Span};
 use crate::json::{object, Json};
 use crate::parser::parse;
 use crate::project::{analyze, Analysis, STACK};
-use crate::types::{Decl, Generic, Ty, World};
+use crate::types::{Decl, FnTy, Generic, Ty, World};
 
 const KEYWORDS: &[&str] = &[
     "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for", "if",
@@ -384,7 +384,10 @@ fn describe(world: &World, name: &str, what: &What) -> String {
             format!("fn {name}{}{}", generics(&f.generics), shown.trim_start_matches("fn"))
         }
         What::Function(t) | What::Variable(t) | What::Field(t) => format!("{name}: {}", world.show(t)),
-        What::Type(TypeDef::Record(id)) => declaration(world, "record", &world.records[*id as usize]),
+        What::Type(TypeDef::Record(id)) => {
+            let decl = &world.records[*id as usize];
+            declaration(world, if decl.interface { "interface" } else { "record" }, decl)
+        }
         What::Type(TypeDef::Error(id)) => declaration(world, "error", &world.errors[*id as usize]),
         What::Type(TypeDef::Service(id)) => {
             let d = &world.services[*id as usize];
@@ -414,7 +417,12 @@ fn generics(all: &[Generic]) -> String {
 
 fn declaration(world: &World, word: &str, d: &Decl) -> String {
     let head = format!("{word} {}{}", d.name, generics(&d.generics));
-    let fields: Vec<String> = d.fields.iter().map(|(n, t)| format!("{n}: {}", world.show(t))).collect();
+    let field = |(n, t): &(String, Ty)| format!("{}{n}: {}", if d.reads(n) { "read " } else { "" }, world.show(t));
+    let method = |(n, f): &(String, FnTy)| {
+        let shown = world.show_fn(f);
+        format!("fn {n}{}{}", generics(&f.generics), shown.trim_start_matches("fn"))
+    };
+    let fields: Vec<String> = d.fields.iter().map(field).chain(d.methods.iter().map(method)).collect();
     match fields.as_slice() {
         [] => format!("{head} {{}}"),
         [one] => format!("{head} {{ {one} }}"),
@@ -462,7 +470,10 @@ fn symbols(text: &str) -> Json {
     let mut out: Vec<(Span, Json)> = Vec::new();
     for t in &types {
         let kind = match &t.kind {
-            TypeDeclKind::Service(_) | TypeDeclKind::Database(_) | TypeDeclKind::Styles(_) => 11,
+            TypeDeclKind::Interface(_)
+            | TypeDeclKind::Service(_)
+            | TypeDeclKind::Database(_)
+            | TypeDeclKind::Styles(_) => 11,
             TypeDeclKind::Record(_) | TypeDeclKind::Error(_) | TypeDeclKind::Alias(_) => 23,
         };
         out.push((t.name.span, symbol(&t.name.s, kind, t.name.span, t.name.span)));

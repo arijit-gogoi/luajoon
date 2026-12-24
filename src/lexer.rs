@@ -23,6 +23,11 @@ pub enum Tok {
     /// What one of Datastar's attributes says; it adds nothing to the HTML.
     Datastar(Claims),
     HtmlEnd,
+    /// Text with values in it, in the same way. The text is a literal as Lua writes it.
+    TextStart,
+    Text(String),
+    TextHole,
+    TextEnd,
     Eof,
 }
 
@@ -98,7 +103,7 @@ fn before_operand(last: Option<&Token>) -> bool {
     match last.map(|t| &t.tok) {
         Some(Tok::Op(op)) => !matches!(*op, ")" | "]" | "}" | "..." | "?"),
         Some(Tok::Kw(word)) => !matches!(*word, "end" | "nil" | "true" | "false" | "fn"),
-        Some(Tok::HtmlHole(_)) => true,
+        Some(Tok::HtmlHole(_) | Tok::TextHole) => true,
         _ => false,
     }
 }
@@ -114,6 +119,10 @@ impl Lexer<'_> {
             }
             if self.at_markup() && before_operand(out.last()) {
                 out.append(&mut self.markup()?);
+                continue;
+            }
+            if self.peek(0) == b'`' {
+                self.text_with_values(out)?;
                 continue;
             }
             let (start, line) = (self.pos, self.line);
@@ -264,15 +273,6 @@ impl Lexer<'_> {
         if rest.starts_with("::") {
             return Err(Diag::new(self.here(2), "LuaJoon has no `::`; there is no `goto`"));
         }
-        if let Some(len) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
-            let d = Diag::new(self.here(1), "a string is written with quotes, as in `\"text\"`");
-            self.problems.push(
-                d.note("put values in it with `..`, as in `\"Hello \" .. name`; `[[ ... ]]` can hold several lines"),
-            );
-            self.line += rest[..len + 2].matches('\n').count() as u32;
-            self.pos += len + 2;
-            return Ok(Tok::Str("\"\"".into()));
-        }
         if let Some(op) = OPS.iter().find(|op| rest.starts_with(**op)) {
             self.pos += op.len();
             return Ok(Tok::Op(op));
@@ -341,6 +341,67 @@ impl Lexer<'_> {
                 }
                 _ => self.pos += 1,
             }
+        }
+    }
+
+    /// Read `` `Hello {name}` ``. The tokens in the braces are LuaJoon.
+    fn text_with_values(&mut self, out: &mut Vec<Token>) -> Result<(), Diag> {
+        let open = self.here(1);
+        out.push(Token { tok: Tok::TextStart, span: open });
+        self.pos += 1;
+        let mut ready = String::new();
+        let mut began = open;
+        loop {
+            let c = self.text[self.pos..].chars().next();
+            if matches!(c, Some('`' | '{')) && !ready.is_empty() {
+                let span = Span { end: self.pos as u32, ..began };
+                out.push(Token { tok: Tok::Text(format!("\"{}\"", std::mem::take(&mut ready))), span });
+            }
+            let Some(c) = c else {
+                return Err(Diag::new(open, "this text is never closed with a second backtick"));
+            };
+            match c {
+                '`' => {
+                    out.push(Token { tok: Tok::TextEnd, span: self.here(1) });
+                    self.pos += 1;
+                    return Ok(());
+                }
+                '{' => {
+                    let hole = self.here(1);
+                    self.pos += 1;
+                    self.skip_blank()?;
+                    if self.peek(0) == b'}' {
+                        return Err(Diag::new(hole, "this needs a value").note("write `\\{` for the character"));
+                    }
+                    out.push(Token { tok: Tok::TextHole, span: hole });
+                    self.tokens(out, Some(hole))?;
+                    began = self.here(1);
+                    continue;
+                }
+                '$' if self.peek(1) == b'{' => {
+                    let d = Diag::new(self.here(1), "leave out the `$`; a value is written `{name}`");
+                    self.problems.push(d.note("write `\\$` for the character"));
+                }
+                '\\' if matches!(self.peek(1), b'`' | b'{' | b'}' | b'$') => {
+                    ready.push(char::from(self.peek(1)));
+                    self.pos += 1;
+                }
+                '\\' => {
+                    let start = self.pos;
+                    self.escape()?;
+                    ready.push_str(&self.text[start..self.pos]);
+                    continue;
+                }
+                '"' => ready.push_str("\\\""),
+                '\n' => {
+                    self.line += 1;
+                    ready.push_str("\\n");
+                }
+                '\r' => {}
+                '\0' => ready.push_str("\\000"),
+                c => ready.push(c),
+            }
+            self.pos += c.len_utf8();
         }
     }
 

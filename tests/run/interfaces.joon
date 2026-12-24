@@ -1,0 +1,95 @@
+-- An interface takes every record that has what it asks for.
+interface Named { name: string }
+interface Tagged { read id: number, read tags: read string[] }
+interface Shape { read kind: string, fn area(): number, fn scaled(by: number): Shape }
+interface Holder<T> { fn get(): T }
+interface Linked { read next: Linked? }
+error Empty {}
+interface Source { fn read(): string fails Empty }
+
+record User { name: string, age: number }
+record Book { name: string, id: number, tags: string[], pages: number }
+
+record Circle { read kind: "circle", radius: number }
+fn Circle:area(): number return 3 * self.radius * self.radius end
+fn Circle:scaled(by: number): Shape return Circle { radius = self.radius * by } end
+
+record Square { read kind: "square", side: number }
+fn Square:area(): number return self.side * self.side end
+fn Square:scaled(by: number): Shape return Square { side = self.side * by } end
+type Known = Circle | Square
+
+record Box<T> { value: T }
+fn Box<T>:get(): T return self.value end
+
+record Node { read next: Node?, text: string }
+
+record Text { text: string? }
+fn Text:read(): string fails Empty
+  return self.text or fail Empty {}
+end
+
+fn show(x: Named): string return "<" .. x.name .. ">" end
+fn rename(x: Named, name: string) x.name = name end
+fn describe(x: Tagged): string return x.id .. ":" .. table.concat(x.tags, ",") end
+fn sum(all: Shape[]): number
+  local n = 0
+  for _, s in ipairs(all) do n = n + s:area() end
+  return n
+end
+fn open(h: Holder<number>): number return h:get() + 1 end
+fn length(x: Linked?): number
+  if x == nil then return 0 end
+  return 1 + length(x.next)
+end
+fn pick(which: number): Shape?
+  if which == 0 then return nil end
+  local known: Known = Circle { radius = 1 }
+  if which == 1 then return known end
+  return which == 2 and Square { side = 5 } or Circle { radius = 5 }
+end
+fn chosen(known: Known): Shape
+  return match known {
+    Circle c => c,
+    Square s => Circle { radius = s.side },
+  }
+end
+fn first(sources: Source[]): string requires Fiber
+  for _, s in ipairs(sources) do
+    local text = s:read() catch Empty => nil
+    if text then return text end
+  end
+  return "nothing"
+end
+fn apply(shape: Shape, f: fn(s: Shape): Shape): number return f(shape):area() end
+
+fn main()
+  local user = User { name = "Ann", age = 3 }
+  rename(user, "Bob")
+  print(show(user), show(Book { name = "B", id = 1, tags = {}, pages = 1 })) --> <Bob>	<B>
+  print(describe(Book { name = "B", id = 7, tags = { "x", "y" }, pages = 1 })) --> 7:x,y
+  print(show({ name = "plain" })) --> <plain>
+
+  local circle = Circle { radius = 1 }
+  local shapes: Shape[] = { circle, Square { side = 2 } }
+  table.insert(shapes, Square { side = 3 })
+  print(sum(shapes)) --> 16
+  local shape: Shape = circle
+  print(shape:scaled(2):area(), shape.kind) --> 12	circle
+  print(open(Box { value = 4 })) --> 5
+  print(length(Node { text = "a", next = Node { text = "b" } })) --> 2
+  for i = 0, 3 do
+    local s = pick(i)
+    print(s and s:area())
+  end
+  --> nil
+  --> 3
+  --> 25
+  --> 75
+  print(chosen(Square { side = 2 }):area()) --> 12
+  print(first({ Text {}, Text { text = "found" } })) --> found
+  print(apply(circle, fn(s) => s:scaled(3))) --> 27
+  -- The record itself still works as before.
+  circle.radius = 2
+  print(circle:area(), shape:area()) --> 12	12
+end

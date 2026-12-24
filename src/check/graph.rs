@@ -18,6 +18,7 @@ pub fn groups(stats: &[TopStat]) -> Vec<Vec<usize>> {
     let edges: Vec<Vec<usize>> = stats
         .iter()
         .map(|top| {
+            // The functions of records say what they return, so they don't matter here.
             let mut to: Vec<usize> =
                 Scan::stat(&top.stat).names.iter().filter_map(|n| defined.get(n.as_str()).copied()).collect();
             to.sort_unstable();

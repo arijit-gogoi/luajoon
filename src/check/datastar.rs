@@ -39,7 +39,7 @@ impl Checker<'_> {
     fn is_data(&self, t: &Ty, depth: u32) -> bool {
         match t {
             Ty::Nil | Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::EmptyTable | Ty::Bad | Ty::Never => true,
-            Ty::Opt(t) | Ty::Array(t) => self.is_data(&self.apply(t), depth),
+            Ty::Opt(t) | Ty::Read(t) | Ty::Array(t) => self.is_data(&self.apply(t), depth),
             Ty::Map(k, v) => matches!(**k, Ty::Str | Ty::Texts(_)) && self.is_data(&self.apply(v), depth),
             Ty::Rec(..) | Ty::Union(_) => t.members().iter().all(|(id, _)| {
                 // One inside itself has been looked at already.

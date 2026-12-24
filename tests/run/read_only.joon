@@ -1,0 +1,53 @@
+-- Fields and lists that can only be read.
+record User { read id: number, read email: string?, name: string, read tags: read string[] }
+record Post { read author: User, read reply: Post?, title: string }
+
+-- `read` is still a name.
+record File { read: boolean }
+
+fn touch(user: User) user.name = user.name .. "!" end
+
+-- A check on a field that can't change lasts through calls and in functions.
+fn domain(user: User): string
+  if user.email == nil then return "none" end
+  touch(user)
+  local later = fn() => user.email:match("@(.*)") or "?"
+  return user.email:lower() .. " " .. later()
+end
+
+fn deep(post: Post): string
+  if post.reply ~= nil and post.reply.author.email ~= nil then
+    touch(post.author)
+    return post.reply.author.email
+  end
+  return "-"
+end
+
+fn join(all: read string[]): string return table.concat(all, "+") end
+
+fn count(all: read {[string]: number}): number
+  local n = 0
+  for _, v in pairs(all) do n = n + v end
+  return n + (all.a or 0) + (all["b"] or 0)
+end
+
+
+
+-- What a read-only list holds can be of a narrower type.
+type Status = "open" | "done"
+fn shown(all: read string[]): string return all[1] or "" end
+
+fn main()
+  local ann = User { id = 1, email = "Ann@X.org", name = "Ann", tags = { "a", "b" } }
+  ann.name = "Anna"
+  print(domain(ann), ann.name) --> ann@x.org X.org	Anna!
+  local post = Post { author = ann, title = "1", reply = Post { author = ann, title = "2" } }
+  print(deep(post)) --> Ann@X.org
+  print(join(ann.tags), join({ "x" }), #ann.tags) --> a+b	x	2
+  for i, tag in ipairs(ann.tags) do print(i, tag) end
+  --> 1	a
+  --> 2	b
+  print(count({ a = 1, b = 2 })) --> 6
+  local states: Status[] = { "done" }
+  print(shown(states)) --> done
+end

@@ -8,6 +8,9 @@
 //! Entries such as `groups[name]` count like fields. Two keys can be equal, so any
 //! entry that is set ends the checks on all of them, and so does `table.insert` for
 //! those of lists.
+//!
+//! A field declared with `read` can't change, so a check on it lasts as long as one on
+//! the variable.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -174,6 +177,26 @@ impl Checker<'_> {
         ty
     }
 
+    /// Note whether a field can change after its record is made.
+    pub(super) fn see_fixed(&mut self, e: &Expr, base: &Expr, of: &Ty, name: &str) {
+        let (Some(path), Some(inner)) = (self.path(e), self.path(base)) else { return };
+        let all = of.members();
+        // Through an interface, the record behind it may still allow it.
+        let fixed = |(id, _): &(u32, Vec<Ty>)| {
+            let decl = &self.world.records[*id as usize];
+            decl.reads(name) && !decl.interface
+        };
+        let inner = inner.fields.is_empty() || self.fixed_fields.get(&inner) == Some(&true);
+        let now = inner && !all.is_empty() && all.iter().all(fixed);
+        self.fixed_fields.entry(path).and_modify(|f| *f &= now).or_insert(now);
+    }
+
+    /// Forget the fields that `which` picks, but for those that can't have changed.
+    fn lose(&mut self, why: Lost, which: impl Fn(&Path) -> bool) {
+        let fixed = &self.fixed_fields;
+        self.state.lose(why, |p| fixed.get(p) != Some(&true) && which(p));
+    }
+
     /// Note that this field is an entry of a map.
     pub(super) fn in_map(&mut self, e: &Expr) {
         self.map_fields.extend(self.path(e));
@@ -289,30 +312,30 @@ impl Checker<'_> {
 
     /// Any field may have changed.
     pub(super) fn forget_fields(&mut self, why: Lost) {
-        self.state.lose(why, |_| true);
+        self.lose(why, |_| true);
     }
 
     /// A field of this name was set in some table.
     pub(super) fn field_set(&mut self, name: &str, at: Span) {
-        self.state.lose(Lost::Changed(at), |p| p.has_field(name));
+        self.lose(Lost::Changed(at), |p| p.has_field(name));
     }
 
     /// The same where the table is a map, or may be: an entry can have that name.
     pub(super) fn named_entry_set(&mut self, name: &str, at: Span) {
-        self.state.lose(Lost::Changed(at), |p| p.has_field(name) || p.has_entry(&|_| true));
+        self.lose(Lost::Changed(at), |p| p.has_field(name) || p.has_entry(&|_| true));
     }
 
     /// An entry of a map was set, by a key that isn't known here.
     pub(super) fn entry_set(&mut self, at: Span) {
         let maps = std::mem::take(&mut self.map_fields);
-        self.state.lose(Lost::Changed(at), |p| p.has_entry(&|_| true) || goes_through(p, &maps));
+        self.lose(Lost::Changed(at), |p| p.has_entry(&|_| true) || goes_through(p, &maps));
         self.map_fields = maps;
     }
 
     /// A list was made longer or shorter, which moves its entries.
     fn list_changed(&mut self, at: Span) {
         let maps = std::mem::take(&mut self.map_fields);
-        self.state.lose(Lost::Changed(at), |p| p.has_entry(&|entry| !maps.contains(entry)));
+        self.lose(Lost::Changed(at), |p| p.has_entry(&|entry| !maps.contains(entry)));
         self.map_fields = maps;
     }
 
@@ -321,6 +344,9 @@ impl Checker<'_> {
         self.captured(&code.assigned_in_fn);
         self.forget_vars(&code.assigned);
         if let Some(at) = code.calls.iter().find(|(name, _)| !self.is_harmless(name, &code.declared)).map(|c| *c.1) {
+            return self.forget_fields(Lost::Changed(at));
+        }
+        if let Some(at) = code.operator.filter(|_| self.has_operators()) {
             return self.forget_fields(Lost::Changed(at));
         }
         for (name, at) in &code.fields_set {
@@ -343,7 +369,7 @@ impl Checker<'_> {
             Some(("", method)) => {
                 let world = &self.world;
                 let own = [&world.records, &world.errors, &world.services];
-                if own.iter().any(|all| all.iter().any(|d| d.field(method).is_some())) {
+                if own.iter().any(|all| all.iter().any(|d| d.field(method).is_some() || d.method(method).is_some())) {
                     return false;
                 }
                 ("string", method)

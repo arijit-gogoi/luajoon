@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{Const, Notes, Test};
+use crate::check::{Const, Notes, Table, Test, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::scan::Scan;
@@ -21,6 +21,7 @@ struct Frame {
 }
 
 struct Emitter<'a> {
+    module: &'a str,
     notes: &'a Notes,
     lines: Vec<&'a str>,
     out: String,
@@ -30,6 +31,8 @@ struct Emitter<'a> {
     /// The same for what a `match` looks at.
     value: String,
     tag: String,
+    /// What each of `Notes::tables` is called.
+    tables: Vec<String>,
     frames: Vec<Frame>,
     next_local: usize,
     diags: Vec<Diag>,
@@ -63,8 +66,9 @@ pub enum Want<'a> {
 }
 
 /// Write a checked module as Lua.
-pub fn emit(ast: &Module, notes: &Notes, text: &str, want: Want) -> Result<String, Vec<Diag>> {
+pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -> Result<String, Vec<Diag>> {
     let mut e = Emitter {
+        module,
         notes,
         lines: text.lines().collect(),
         out: String::new(),
@@ -72,10 +76,12 @@ pub fn emit(ast: &Module, notes: &Notes, text: &str, want: Want) -> Result<Strin
         rt: runtime_name(text),
         value: unused_name(text, "value"),
         tag: unused_name(text, "tag"),
+        tables: Vec::new(),
         frames: Vec::new(),
         next_local: 0,
         diags: Vec::new(),
     };
+    e.name_tables(ast, text);
     e.module(ast, want);
     if e.diags.is_empty() {
         Ok(e.out)
@@ -204,6 +210,58 @@ impl Emitter<'_> {
         self.put(&format!("{rt}.{member}("));
     }
 
+    /// Decide what the tables with functions of records are called. A record of this
+    /// module has one already, which another variable may hide.
+    fn name_tables(&mut self, ast: &Module, text: &str) {
+        let own = |name: &String| ast.types.iter().any(|t| t.name.s == *name);
+        for (i, table) in self.notes.tables.iter().enumerate() {
+            let hidden = |name: &String| ast.stats.iter().any(|t| Scan::stat(&t.stat).declared.contains(name));
+            self.tables.push(match table {
+                Table::Record(module, name) if *module == self.module && own(name) && !hidden(name) => name.clone(),
+                Table::Record(_, name) => unused_name(text, &format!("{name}_{i}")),
+                Table::Union(_) => unused_name(text, &format!("records_{i}")),
+            });
+        }
+    }
+
+    fn table_source(&self, (module, name): &(String, String)) -> String {
+        if *module == self.module {
+            name.clone()
+        } else {
+            format!("require(\"{module}\").{name}")
+        }
+    }
+
+    fn put_tables(&mut self, start: Span) {
+        for (table, name) in self.notes.tables.iter().zip(self.tables.clone()) {
+            let source = match table {
+                Table::Record(_, of) if *of == name => continue,
+                Table::Record(module, of) => self.table_source(&(module.clone(), of.clone())),
+                Table::Union(cases) => {
+                    let all: Vec<String> = cases
+                        .iter()
+                        .map(|(text, place)| format!("[{}] = {}", lua_string(text), self.table_source(place)))
+                        .collect();
+                    format!("{{ {} }}", all.join(", "))
+                }
+            };
+            self.put(&format!("; local {name} = {source}"));
+            self.local(&name, start);
+        }
+    }
+
+    /// Write a value that finds its methods by itself.
+    fn view(&mut self, view: &View, value: impl FnOnce(&mut Self)) {
+        let table = self.tables[view.table].clone();
+        self.used(&table);
+        self.runtime(if view.tag.is_some() { "viewUnion" } else { "view" });
+        value(self);
+        self.put(&match &view.tag {
+            Some(tag) => format!(", \"{tag}\", {table})"),
+            None => format!(", {table})"),
+        });
+    }
+
     // Modules --------------------------------------------------------------------------
 
     fn module(&mut self, ast: &Module, want: Want) {
@@ -245,7 +303,7 @@ impl Emitter<'_> {
             let tables = vec!["{}"; names.len()];
             self.put(&format!("; local {} = {}", names.join(", "), tables.join(", ")));
             names.iter().for_each(|n| self.local(n, start));
-            for (name, function, args) in &self.notes.made {
+            for (name, function, args) in self.notes.made.iter().filter(|(_, f, _)| !f.is_empty()) {
                 self.put("; ");
                 self.runtime(function);
                 self.put(&format!("{name}, {args})"));
@@ -256,6 +314,7 @@ impl Emitter<'_> {
             self.runtime("deriveWith");
             self.put(&format!("{record}, {args}, {function})"));
         }
+        self.put_tables(start);
         let is_kept = |n: &&str| {
             stats
                 .iter()
@@ -399,11 +458,16 @@ impl Emitter<'_> {
                 self.put("while ");
                 self.expr(cond);
                 self.put(" do");
-                self.block(body);
+                self.loop_block(body);
                 self.put("end");
             }
             StatKind::Repeat(body, cond) => {
                 self.put("repeat");
+                if Scan::block(body).continues {
+                    self.loop_block(body);
+                    self.put("until ");
+                    return self.expr(cond);
+                }
                 let mark = self.mark();
                 self.stats(body);
                 self.space(body.close);
@@ -438,23 +502,24 @@ impl Emitter<'_> {
             StatKind::Fn(def) => {
                 let name = def.name.as_ref().expect("a named function");
                 let forward = self.frames.len() == 1 && self.notes.forward.contains(&name.s);
-                if !forward {
+                if !forward && def.owner.is_none() {
                     self.put("local ");
                     self.local(&name.s, name.span);
                 }
-                self.put(&format!("function {}", name.s));
+                self.put(&format!("function {}", name.s.replace(':', ".")));
                 self.function(def);
             }
             StatKind::Provide(given, body) => {
                 if Scan::block(body).returns {
                     self.put("return ");
                 }
+                let many = self.notes.many.contains(&st.span.start);
                 if let [Given::Value(name, value)] = given.as_slice() {
-                    self.runtime("provide");
+                    self.runtime(if many { "provideMany" } else { "provide" });
                     self.put(&format!("\"{}\", ", self.notes.provides[&name.span.start]));
                     self.expr(value);
                 } else {
-                    self.runtime("provideAll");
+                    self.runtime(if many { "provideAllMany" } else { "provideAll" });
                     self.sources(given[0].expr().id, given);
                 }
                 self.put(", function()");
@@ -463,15 +528,31 @@ impl Emitter<'_> {
                 self.close_frame();
                 self.put("end)");
             }
-            StatKind::Return(Some(e)) if matches!(e.kind, ExprKind::Match(..)) => self.match_stat(e, Use::Return),
-            StatKind::Return(value) => {
+            StatKind::Return(values) if matches!(values.as_slice(), [e] if matches!(e.kind, ExprKind::Match(..))) => {
+                self.match_stat(&values[0], Use::Return);
+            }
+            StatKind::Return(values) => {
                 self.put("return");
-                if let Some(v) = value {
+                if !values.is_empty() {
                     self.put(" ");
-                    self.expr(v);
+                    self.list(values);
                 }
             }
             StatKind::Break => self.put("break"),
+            StatKind::Continue => self.put("goto continue"),
+        }
+    }
+
+    /// The body of a loop. `continue` jumps behind a block of its own, because Lua
+    /// doesn't jump over the definition of a local.
+    fn loop_block(&mut self, body: &Block) {
+        let inner = Scan::block(body).continues;
+        if inner {
+            self.put(" do");
+        }
+        self.block(body);
+        if inner {
+            self.put("end ::continue:: ");
         }
     }
 
@@ -483,7 +564,7 @@ impl Emitter<'_> {
             self.local("(for)", names[0].span);
         }
         names.iter().for_each(|n| self.local(&n.s, n.span));
-        self.block(body);
+        self.loop_block(body);
         self.put("end");
         self.release(mark);
     }
@@ -491,9 +572,21 @@ impl Emitter<'_> {
     /// Parameters, body and `end`.
     fn function(&mut self, def: &FnDef) {
         self.open_frame(def.span);
-        let names: Vec<&str> = def.params.iter().map(|(n, _)| n.s.as_str()).collect();
+        let mut names: Vec<&str> = def.params.iter().map(|p| p.name.s.as_str()).collect();
+        names.extend(def.rest.iter().map(|_| "..."));
         self.put(&format!("({})", names.join(", ")));
-        def.params.iter().for_each(|(n, _)| self.local(&n.s, n.span));
+        def.params.iter().for_each(|p| self.local(&p.name.s, p.name.span));
+        for p in &def.params {
+            if let Some(value) = &p.default {
+                self.put(&format!(" if {0} == nil then {0} = ", p.name.s));
+                self.expr(value);
+                self.put(" end;");
+            }
+        }
+        if let Some(p) = &def.rest {
+            self.put(&format!(" local {} = {{ ... }};", p.name.s));
+            self.local(&p.name.s, p.name.span);
+        }
         match &def.body {
             FnBody::Block(b) => self.block(b),
             FnBody::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => {
@@ -524,6 +617,13 @@ impl Emitter<'_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if let Some(view) = self.notes.views.get(&e.id) {
+            return self.view(view, |s| s.plain_expr(e));
+        }
+        self.plain_expr(e);
+    }
+
+    fn plain_expr(&mut self, e: &Expr) {
         let truncate = self.notes.truncate.contains(&e.id);
         if truncate {
             self.put("(");
@@ -536,6 +636,9 @@ impl Emitter<'_> {
 
     fn expr_inner(&mut self, e: &Expr) {
         self.sync(e.span);
+        if let Some((table, name)) = self.notes.operators.get(&e.id) {
+            return self.operator(e, *table, name);
+        }
         match &e.kind {
             ExprKind::Nil => self.put("nil"),
             ExprKind::Bool(b) => self.put(if *b { "true" } else { "false" }),
@@ -585,6 +688,49 @@ impl Emitter<'_> {
             ExprKind::Call(f, args) => {
                 self.expr(f);
                 self.put("(");
+                self.list(args);
+                self.put(")");
+            }
+            ExprKind::Text(parts) => {
+                self.put("(");
+                if let Some(TextPart::Value(_)) = parts.first() {
+                    self.put("\"\" .. ");
+                }
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        self.put(" .. ");
+                    }
+                    match part {
+                        TextPart::Ready(raw) => self.put(raw),
+                        TextPart::Value(e) if matches!(e.kind, ExprKind::Binary(..) | ExprKind::Unary(..)) => {
+                            self.put("(");
+                            self.expr(e);
+                            self.put(")");
+                        }
+                        TextPart::Value(e) => self.expr(e),
+                    }
+                }
+                self.put(")");
+            }
+            ExprKind::Spread(list) => {
+                self.runtime("unpack");
+                self.expr(list);
+                self.put(")");
+            }
+            ExprKind::Method(base, name, args) if self.notes.sends.contains_key(&e.id) => {
+                let view = &self.notes.sends[&e.id];
+                if view.tag.is_some() {
+                    self.view(view, |s| s.expr(base));
+                    self.put(&format!(":{}(", name.s));
+                } else {
+                    let table = self.tables[view.table].clone();
+                    self.used(&table);
+                    self.put(&format!("{table}.{}(", name.s));
+                    self.expr(base);
+                    if !args.is_empty() {
+                        self.put(", ");
+                    }
+                }
                 self.list(args);
                 self.put(")");
             }
@@ -664,6 +810,39 @@ impl Emitter<'_> {
                 self.put(" end)()");
             }
         }
+    }
+
+    /// An operator that a record defines, as a call.
+    fn operator(&mut self, e: &Expr, table: usize, name: &str) {
+        let function = format!("{}.{name}", self.tables[table]);
+        self.used(&self.tables[table].clone());
+        match &e.kind {
+            ExprKind::Unary(_, inner) => {
+                self.put(&format!("{function}("));
+                self.expr(inner);
+            }
+            ExprKind::Binary(op, a, b) => {
+                if *op == "~=" {
+                    self.put("not ");
+                }
+                match *op {
+                    "==" | "~=" => {
+                        self.runtime("equals");
+                        self.put(&format!("{function}, "));
+                    }
+                    ">" | ">=" => {
+                        self.runtime("flipped");
+                        self.put(&format!("{function}, "));
+                    }
+                    _ => self.put(&format!("{function}(")),
+                }
+                self.expr(a);
+                self.put(", ");
+                self.expr(b);
+            }
+            _ => {}
+        }
+        self.put(")");
     }
 
     /// Write a `match` as an `if`, which looks at a field of the value, or at the
@@ -874,7 +1053,8 @@ impl Emitter<'_> {
     }
 
     fn catch(&mut self, e: &Expr, body: &Expr, arms: &[Arm]) {
-        self.runtime("catch");
+        let many = self.notes.many_caught.contains(&e.id) && !self.notes.truncate.contains(&e.id);
+        self.runtime(if many { "catchMany" } else { "catch" });
         self.put("function() return ");
         self.open_frame(e.span);
         self.expr(body);

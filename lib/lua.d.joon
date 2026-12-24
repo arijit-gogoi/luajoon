@@ -30,7 +30,7 @@ extern module "string"
 end
 
 extern module "table"
-  concat: fn(xs: string[], sep: string?, i: number?, j: number?): string
+  concat: fn(xs: read string[], sep: string?, i: number?, j: number?): string
   -- `table.insert(xs, position, value)` works too, and moves the rest up.
   insert: fn<T>(xs: T[], value: T)
   remove: fn<T>(xs: T[], pos: number?): T?

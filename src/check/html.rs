@@ -68,6 +68,7 @@ impl Checker<'_> {
     fn can_show(&self, t: &Ty) -> bool {
         match t {
             Ty::Str | Ty::Texts(_) | Ty::Num | Ty::EmptyTable => true,
+            Ty::Read(t) => self.can_show(t),
             Ty::Array(t) => self.can_show(&self.apply(t)) || **t == Ty::Bad,
             Ty::Rec(id, _) => self.is_html(*id),
             _ => false,

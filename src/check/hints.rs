@@ -18,13 +18,13 @@ const NAMES: &[(&str, &str)] = &[
     ("str", "write `tostring(x)`"),
     ("int", "write `math.floor(x)`, or `tonumber(text)`"),
     ("typeof", "write `type(x)`"),
-    ("unpack", "read each part, as in `list[1]`; a list can't be passed as arguments"),
-    ("select", "functions take a fixed number of arguments; pass a list"),
-    ("setmetatable", "LuaJoon has no metatables; write functions that take a record"),
+    ("unpack", "write `f(...list)`"),
+    ("select", "name the parameter, as in `...parts: string`; `parts` is then a list"),
+    ("setmetatable", "LuaJoon has no metatables; write methods, as in `fn User:greet() ... end`"),
     ("rawget", "LuaJoon has no metatables, so `t[key]` is the same"),
     ("next", "write `for k, v in pairs(map) do ... end`"),
-    ("self", "LuaJoon has no methods; take the record as a parameter"),
-    ("this", "LuaJoon has no methods; take the record as a parameter"),
+    ("self", "only a method has it, as in `fn User:greet() ... end`, with a colon"),
+    ("this", "write `self`, in a method such as `fn User:greet() ... end`"),
     ("xpcall", "write `pcall`, which catches bugs; for expected errors, write `fail` and `catch`"),
     ("coroutine", "`start`, `all` and `forEach` in `luajoon.std` run things side by side"),
     ("debug", "print what you want to know; an error in the program names its line"),
@@ -158,12 +158,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn hint_field(&self, name: &str, of: &Ty) -> Option<String> {
-        if let Ty::Array(_) = of {
+        if let Ty::Array(_) = of.readable() {
             return look_up(LIST, name)
                 .or_else(|| Some("a list has no fields; read it with `list[1]` or `ipairs`".into()));
         }
-        let fields = self.fields_of(of);
-        self.hint_member(name, fields.iter().map(|(n, _)| n))
+        let (fields, methods) = (self.fields_of(of), self.methods_of(of));
+        self.hint_member(name, fields.iter().map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
     }
 
     /// For something that a module lacks.

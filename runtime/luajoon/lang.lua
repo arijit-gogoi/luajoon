@@ -72,6 +72,65 @@ function rt.deriveUnion(union, kind) require("luajoon.derive").union(union, kind
 ---Add what one of the program's functions gives a record; see derive.lua.
 function rt.deriveWith(...) require("luajoon.derive").with(...) end
 
+local pack = table.pack or function(...) return { n = select("#", ...), ... } end
+rt.unpack = table.unpack or unpack
+
+---Run `use` with functions of which one runs, and give all the values that one
+---returns. An effect only has one value.
+local function many(use)
+  local kept
+  use(function(body)
+    return function(...) kept = pack(body(...)) end
+  end)
+  if kept then return rt.unpack(kept, 1, kept.n) end
+end
+
+---The same as `provide`, `provideAll` and `catch`, for functions that return several values.
+function rt.provideMany(id, impl, body)
+  return many(function(keep) rt.provide(id, impl, keep(body)) end)
+end
+function rt.provideAllMany(order, entries, body)
+  return many(function(keep) rt.provideAll(order, entries, keep(body)) end)
+end
+function rt.catchMany(body, handlers)
+  return many(function(keep)
+    local all = {}
+    for tag, handler in pairs(handlers) do all[tag] = keep(handler) end
+    rt.catch(keep(body), all)
+  end)
+end
+
+---The metatable of values whose type is an interface, by the record's table.
+local views = setmetatable({}, { __mode = "k" })
+
+---A record that finds its methods by itself. The program knows that `value` is of the
+---record that `record` has the functions of, until it calls it by an interface.
+function rt.view(value, record)
+  if not value then return value end
+  local meta = views[record]
+  if not meta then
+    meta = { __index = record }
+    views[record] = meta
+  end
+  return setmetatable(value, meta)
+end
+
+---The same for one of several records, which the field `tag` tells apart.
+function rt.viewUnion(value, tag, records)
+  if not value then return value end
+  return rt.view(value, records[value[tag]] or rt.unmatched(value[tag]))
+end
+
+---`a == b` where a record defines it. Nil is only equal to nil.
+function rt.equals(equal, a, b)
+  if rawequal(a, b) then return true end
+  if a == nil or b == nil then return false end
+  return equal(a, b)
+end
+
+---`a > b` as `b < a`, still with `a` first.
+function rt.flipped(less, a, b) return less(b, a) end
+
 ---Add a CSS file to the program's; see styles.lua.
 function rt.styles(_, ...) require("luajoon.styles").add(...) end
 

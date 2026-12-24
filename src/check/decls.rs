@@ -35,12 +35,20 @@ impl Checker<'_> {
                 renamed: d.renamed.iter().map(|(n, outside)| (n.s.clone(), outside.clone())).collect(),
                 statics: Vec::new(),
                 places: match &d.kind {
-                    TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {
-                        f.iter().map(|(n, _)| (n.s.clone(), n.span)).collect()
+                    TypeDeclKind::Record(f)
+                    | TypeDeclKind::Interface(f)
+                    | TypeDeclKind::Error(f)
+                    | TypeDeclKind::Service(f) => {
+                        let methods = d.methods.iter().map(|(n, _)| n);
+                        f.iter().map(|(n, _)| n).chain(methods).map(|n| (n.s.clone(), n.span)).collect()
                     }
                     TypeDeclKind::Alias(_) | TypeDeclKind::Database(_) | TypeDeclKind::Styles(_) => Default::default(),
                 },
                 schema: None,
+                read: d.read.iter().map(|n| n.s.clone()).collect(),
+                methods: Vec::new(),
+                interface: matches!(d.kind, TypeDeclKind::Interface(_)),
+                native: self.native,
             };
             for g in &d.generics {
                 if g.kind != GenericKind::Type {
@@ -48,7 +56,7 @@ impl Checker<'_> {
                 }
             }
             let def = match &d.kind {
-                TypeDeclKind::Record(_) => {
+                TypeDeclKind::Record(_) | TypeDeclKind::Interface(_) => {
                     self.world.records.push(decl);
                     TypeDef::Record(self.world.records.len() as u32 - 1)
                 }
@@ -78,12 +86,23 @@ impl Checker<'_> {
         }
         for (d, def) in open {
             match (&d.kind, def) {
-                (TypeDeclKind::Record(fields), TypeDef::Record(id)) => {
+                (TypeDeclKind::Record(fields) | TypeDeclKind::Interface(fields), TypeDef::Record(id)) => {
                     let generics = self.world.records[id as usize].generics.clone();
                     self.generics.push(generics);
                     let fields = self.fields(fields);
+                    let mut methods: Vec<(String, FnTy)> = Vec::new();
+                    for (name, f) in &d.methods {
+                        let ty = Type { span: name.span, kind: TypeKind::Fn(Box::new(f.clone())) };
+                        let Ty::Fn(f) = self.resolve(&ty) else { continue };
+                        if fields.iter().map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)).any(|n| *n == name.s) {
+                            self.error(name.span, format!("`{}` is declared twice", name.s));
+                        } else {
+                            methods.push((name.s.clone(), (*f).clone()));
+                        }
+                    }
                     self.generics.pop();
-                    self.world.records[id as usize].fields = fields;
+                    let decl = &mut self.world.records[id as usize];
+                    (decl.fields, decl.methods) = (fields, methods);
                 }
                 (TypeDeclKind::Error(fields), TypeDef::Error(id)) => {
                     let fields = self.fields(fields);
@@ -215,6 +234,15 @@ impl Checker<'_> {
             TypeKind::Nil => Ty::Nil,
             TypeKind::Array(x) => self.resolve(x).array(),
             TypeKind::Optional(x) => self.resolve(x).opt(),
+            TypeKind::Read(x) => {
+                let inner = self.resolve(x);
+                if !matches!(inner.non_nil(), Ty::Array(_) | Ty::Map(..) | Ty::Read(_) | Ty::Bad) {
+                    let d = Diag::new(t.span, "`read` goes before the type of a list or a map");
+                    self.report(d.note("for a field that can't change, put it before the field's name"));
+                    return Ty::Bad;
+                }
+                inner.read()
+            }
             TypeKind::Map(k, v) => {
                 let key = self.resolve(k);
                 if key.accepts_nil() && key != Ty::Bad {
@@ -250,6 +278,12 @@ impl Checker<'_> {
                             return Ty::Bad;
                         }
                     }
+                }
+                let parts = out.non_nil().members();
+                if parts.len() > 1 && parts.iter().any(|(id, _)| self.world.records[*id as usize].interface) {
+                    let d = Diag::new(t.span, "a union can't contain an interface");
+                    self.report(d.note("nothing tells what stands behind an interface from the other records"));
+                    return Ty::Bad;
                 }
                 if let u @ Ty::Union(_) = out.non_nil() {
                     self.unions.push((t.span, u));
@@ -437,18 +471,41 @@ impl Checker<'_> {
     pub(super) fn signature_of(&mut self, def: &FnDef) -> FnTy {
         let generics = self.make_generics(&def.generics);
         self.generics.push(generics.clone());
-        let params: Vec<Ty> = def.params.iter().map(|(_, t)| t.as_ref().map_or(Ty::Bad, |t| self.resolve(t))).collect();
+        let mut params = Vec::new();
+        // `declare_member` reports what is wrong with the record itself.
+        let odd = def.owner.as_ref().is_some_and(|o| o.method && !self.names_generics(o));
+        for (i, p) in def.params.iter().enumerate() {
+            let known = p.ty.as_ref().filter(|_| i > 0 || !odd);
+            let t = known.map_or(Ty::Bad, |t| self.resolve(t));
+            params.push(if p.default.is_some() { t.opt() } else { t });
+        }
+        let variadic = def.rest.as_ref().map(|p| self.rest_type(p, None));
         let (mut rets, eff) = self.signature(&def.sig);
         self.generics.pop();
-        if rets.len() > 1 {
-            let span = def.sig.ret.as_ref().map_or(def.span, |t| t.span);
-            self.error(span, "a function returns one value; only declared Lua functions return several");
-        }
         self.check_effect_params(&def.generics, &generics, &params);
         if def.sig.is_empty() && !self.exported_fns.contains(&def.span) {
             rets = vec![Ty::Never];
         }
-        FnTy { generics, params, variadic: None, rets, eff }
+        FnTy { generics, params, variadic, rets, eff }
+    }
+
+    /// The type of each argument that `...parts` takes.
+    pub(super) fn rest_type(&mut self, p: &Param, given: Option<Ty>) -> Ty {
+        let (t, span) = match (&p.ty, given) {
+            (Some(t), _) => (self.resolve(t), t.span),
+            (None, Some(t)) => (t, p.name.span),
+            _ => {
+                let msg = format!("parameter `{0}` needs a type, as in `...{0}: string`", p.name.s);
+                self.error(p.name.span, msg);
+                return Ty::Bad;
+            }
+        };
+        if matches!(t, Ty::Nil | Ty::Opt(_)) {
+            let d = Diag::new(span, format!("`{}` is a list, which can't hold nil", p.name.s));
+            self.report(d.note("leave out the `?`"));
+            return Ty::Bad;
+        }
+        t
     }
 
     /// An error or service parameter is worked out from a callback or a layer, so

@@ -1,0 +1,3 @@
+record P { x: number }
+fn P:get(): number return self.x end
+fn f(): number return P { x = 1 }:get() end --! needs parentheses before this

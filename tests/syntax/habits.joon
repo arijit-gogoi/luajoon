@@ -11,17 +11,13 @@ fn all(a: number, b?: number, xs: string[], p: P) -> number --! put the `?` afte
   if a != 1 && !b || a == 2 then return 1 end --! write `~=` --! write `and` --! write `not` --! write `or`
   let c = 1 --! write `local` instead of `let`
   const d = 2 --! `const` belongs at the top level
-  p.x += c --! write `p.x = p.x + ...`
-  c++ --! write `c = c + 1`
+  c++ --! LuaJoon has no `++`; write `c += 1`
   local e = c // d --! LuaJoon has no `//`
   // a comment --! a comment starts with `--`
   # another --! a comment starts with `--`
   /* and one more */ print(e) --! written `--[[ ... ]]`
   local f = p.name ?? "x" --! write `or`
-  local g = `hi ${f}` --! a string is written with quotes
-  for i = 1, 3 do
-    if i == 2 then continue end --! LuaJoon has no `continue`
-  end
+  local g = `hi ${f}` --! leave out the `$`
   local h = fn(x: number): number => x + 1 --! a function with `=>` can't say what it returns
   local i: string[] = ["a", "b"] --! a list is written with braces
   local j: P = { x: 1 } --! write `x = ...`

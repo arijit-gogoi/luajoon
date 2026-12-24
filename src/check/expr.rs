@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::decls::plural;
+use super::members::Operation;
 use super::narrow::{Lost, State};
 use super::relate::Mismatch;
 use super::{Acc, Checker, FnCtx, Origin, Returns, TypeDef, VarKind, AMBIENT, PLACEHOLDER};
@@ -91,8 +92,23 @@ impl Checker<'_> {
                     }
                 }
             }
-            ExprKind::Unary(op, inner) => self.unary(op, inner),
-            ExprKind::Binary(op, a, b) => self.binary(op, a, b),
+            ExprKind::Unary(op, inner) => self.unary(e, op, inner),
+            ExprKind::Binary(op, a, b) => self.binary(e, op, a, b),
+            ExprKind::Text(parts) => {
+                for part in parts {
+                    if let TextPart::Value(e) = part {
+                        let t = self.check(e, None);
+                        let t = self.apply(&t);
+                        self.need(e, &t, &[Ty::Str, Ty::Num], "a text can hold strings and numbers");
+                    }
+                }
+                Ty::Str
+            }
+            ExprKind::Spread(list) => {
+                self.check(list, None);
+                self.error(e.span, "a list with `...` only works where a function takes any number of arguments");
+                Ty::Bad
+            }
             ExprKind::Fail(value) => self.fail(e, value),
             ExprKind::Cast(inner, ty) => self.cast(inner, ty),
             ExprKind::Fn(def) => self.lambda(e.id, def, want),
@@ -152,6 +168,9 @@ impl Checker<'_> {
     /// Returns whether it does.
     pub(super) fn fit(&mut self, e: &Expr, got: &Ty, want: &Ty) -> bool {
         let fits = self.sub(got, want);
+        if fits.is_ok() {
+            self.note_view(e, got, want);
+        }
         if let Err(m) = &fits {
             let (got, want) = (self.apply(got), self.apply(want));
             let mut d = self.mismatch(e.span, &got, &want, m);
@@ -188,6 +207,9 @@ impl Checker<'_> {
             return Diag::new(span, why).note(format!("expected `{w}`, found `{g}`"));
         }
         let d = Diag::new(span, format!("expected `{w}`, found `{g}`"));
+        if let Mismatch::Why(why) = m {
+            return d.note(why.clone());
+        }
         let nil_only = match got {
             Ty::Opt(t) if matches!((&**t, want), (Ty::Array(_), Ty::Array(_)) | (Ty::Map(..), Ty::Map(..))) => true,
             Ty::Opt(t) => self.join(t, want).as_ref() == Some(want),
@@ -293,11 +315,21 @@ impl Checker<'_> {
 
     /// The type of a variable, checking that its definition has run by now.
     pub(super) fn use_var(&mut self, e: &Expr, id: usize) -> Ty {
+        if !self.reach_var(e.span, id) {
+            return Ty::Bad;
+        }
+        self.mark_var(&Name { s: self.vars[id].name.clone(), span: e.span }, id);
+        self.var_ty(id)
+    }
+
+    /// Note a use of a variable. Returns false if its definition hasn't run by now.
+    pub(super) fn reach_var(&mut self, span: Span, id: usize) -> bool {
         let var = &self.vars[id];
         if let Some(order) = var.order {
             let early = match var.kind {
                 VarKind::Fn if self.fn_depth > 0 || self.early => {
-                    if order > self.item {
+                    // The functions of a record are in its table.
+                    if order > self.item && !var.name.contains([':', '.']) {
                         self.notes.forward.insert(var.name.clone());
                     }
                     false
@@ -306,15 +338,14 @@ impl Checker<'_> {
                 _ => order >= self.item,
             };
             if early {
-                let d = Diag::new(e.span, format!("`{}` is used before it is defined", var.name))
+                let d = Diag::new(span, format!("`{}` is used before it is defined", var.name))
                     .note_at(var.span, "it is defined here");
                 self.report(d);
-                return Ty::Bad;
+                return false;
             }
             self.uses.entry(self.item).or_default().insert(order);
         }
-        self.mark_var(&Name { s: self.vars[id].name.clone(), span: e.span }, id);
-        self.var_ty(id)
+        true
     }
 
     /// If `base.name` starts with a service or a standard module, its member.
@@ -369,12 +400,14 @@ impl Checker<'_> {
         if found == Ty::Bad {
             return found;
         }
-        let in_map = matches!(self.shallow(&t), Ty::Map(..));
+        let in_map = matches!(self.shallow(&t).readable(), Ty::Map(..));
+        let of = self.shallow(&t);
+        self.see_fixed(e, base, &of, &name.s);
         self.field_ty(e, in_map, found)
     }
 
     pub(super) fn field_of(&mut self, base_ty: &Ty, base: &Expr, name: &Name) -> Ty {
-        let t = self.shallow(base_ty);
+        let t = self.shallow(base_ty).readable();
         self.see_field(name, &t);
         let no_field = |c: &mut Self| {
             let msg = format!("`{}` has no field `{}`", c.world.show(&t), name.s);
@@ -387,6 +420,12 @@ impl Checker<'_> {
                 let decl = &self.world.records[*id as usize];
                 match decl.field(&name.s) {
                     Some(f) => Subst::for_generics(&decl.generics, args).ty(f),
+                    None if decl.method(&name.s).is_some() => {
+                        let shown = describe(base).replace("this function", "x");
+                        let d = Diag::new(name.span, format!("`{}` is a method of `{}`", name.s, decl.name));
+                        self.report(d.note(format!("call it with a colon, as in `{shown}:{}()`", name.s)));
+                        Ty::Bad
+                    }
                     None => no_field(self),
                 }
             }
@@ -455,7 +494,7 @@ impl Checker<'_> {
 
     fn index(&mut self, e: &Expr, base: &Expr, index: &Expr) -> Ty {
         let t = self.check(base, None);
-        let in_map = matches!(self.shallow(&t), Ty::Map(..));
+        let in_map = matches!(self.shallow(&t).readable(), Ty::Map(..));
         match self.element(&t, base, index) {
             Some(v) => self.field_ty(e, in_map, v.opt()),
             None => Ty::Bad,
@@ -464,7 +503,7 @@ impl Checker<'_> {
 
     /// Check an index and return the type of what is stored there.
     pub(super) fn element(&mut self, base_ty: &Ty, base: &Expr, index: &Expr) -> Option<Ty> {
-        match self.shallow(base_ty) {
+        match self.shallow(base_ty).readable() {
             Ty::Array(t) => {
                 self.expect(index, &Ty::Num);
                 if matches!(&unwrap_parens(index).kind, ExprKind::Num(n) if n == "0") {
@@ -494,7 +533,7 @@ impl Checker<'_> {
     // Tables ------------------------------------------------------------------------
 
     fn table(&mut self, e: &Expr, items: &[Item], want: Option<&Ty>) -> Ty {
-        let want = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w));
+        let want = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w).readable());
         match &want {
             Some(t @ Ty::Array(of)) => {
                 for item in items {
@@ -544,6 +583,29 @@ impl Checker<'_> {
             Some(t @ Ty::Rec(id, _)) if self.is_html(*id) => {
                 let d = Diag::new(e.span, "a table can't be `Html`");
                 self.report(d.note("write it as in `<p>{text}</p>`"));
+                t.clone()
+            }
+            Some(t @ Ty::Rec(id, _)) if self.is_closed(*id) => {
+                for item in items {
+                    let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
+                    self.check(v, None);
+                }
+                let decl = &self.world.records[*id as usize];
+                let d = Diag::new(e.span, format!("a table can't be a `{}`", decl.name));
+                self.report(d.note(if decl.interface {
+                    "it has methods, so make a record that has them".to_string()
+                } else {
+                    let gives =
+                        |t: &Ty| matches!(t, Ty::Fn(f) if matches!(f.rets.as_slice(), [Ty::Rec(r, _)] if r == id));
+                    let values = self.modules.get(&decl.module).map(|m| &m.values);
+                    let mut from: Vec<&String> =
+                        values.into_iter().flatten().filter(|(_, t)| gives(t)).map(|(n, _)| n).collect();
+                    from.sort();
+                    match from.first() {
+                        Some(f) => format!("`{f}` in `{}` gives one", decl.module),
+                        None => format!("only `{}` can make one", decl.module),
+                    }
+                }));
                 t.clone()
             }
             Some(t @ Ty::Union(all)) => {
@@ -657,6 +719,13 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a table that is written out can't be this record, because it lacks
+    /// something that only other code can give it.
+    fn is_closed(&self, record: u32) -> bool {
+        let decl = &self.world.records[record as usize];
+        decl.has_own_methods() || decl.native && decl.fields.iter().any(|(_, t)| *t == Ty::Never)
+    }
+
     fn table_fields(&mut self, e: &Expr, owner: &str, fields: &[(String, Ty)], items: &[Item]) {
         let mut seen: Vec<&str> = Vec::new();
         for item in items {
@@ -756,9 +825,12 @@ impl Checker<'_> {
 
     // Operators -----------------------------------------------------------------------
 
-    fn unary(&mut self, op: &str, inner: &Expr) -> Ty {
+    fn unary(&mut self, e: &Expr, op: &str, inner: &Expr) -> Ty {
         let t = self.check(inner, None);
-        let t = self.shallow(&t);
+        let t = self.shallow(&t).readable();
+        if let Some(t) = self.operator(Operation { id: e.id, span: e.span, op, left: (inner, &t), right: None }) {
+            return t;
+        }
         if op == "-" {
             self.need(inner, &t, &[Ty::Num], "`-` needs a number");
         } else if !matches!(t, Ty::Str | Ty::Texts(_) | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
@@ -775,14 +847,27 @@ impl Checker<'_> {
         let mut d = Diag::new(e.span, format!("{msg}, found `{}`", self.world.show(got)));
         if allowed.contains(&got.non_nil().plain()) {
             d = d.note("this may be nil; check it first");
+        } else if got.non_nil() == Ty::Bool && allowed.contains(&Ty::Str) {
+            d = d.note("write `tostring(...)` around it");
+        } else if got.plain() == Ty::Str && msg.starts_with("`+`") {
+            d = d.note("`..` joins strings, and `tonumber(...)` reads a number");
+        } else if let (Ty::Rec(id, _), true) = (got.non_nil(), allowed.contains(&Ty::Num)) {
+            let decl = &self.world.records[id as usize];
+            if !decl.interface && !decl.native {
+                d = d.note(format!("a record can define operators, as in `fn {0}:__add(other: {0}): {0}`", decl.name));
+            }
         }
         self.report(d);
         false
     }
 
-    fn binary(&mut self, op: &str, a: &Expr, b: &Expr) -> Ty {
+    fn binary(&mut self, e: &Expr, op: &str, a: &Expr, b: &Expr) -> Ty {
         let (x, y) = (self.check(a, None), self.check(b, None));
         let (mut x, mut y) = (self.apply(&x), self.apply(&y));
+        let operation = Operation { id: e.id, span: e.span, op, left: (a, &x), right: Some((b, &y)) };
+        if let Some(t) = self.operator(operation) {
+            return t;
+        }
         if matches!(op, "==" | "~=") {
             // Next to a choice of texts, a literal is one of them or a mistake.
             if let (Ty::Texts(_), ExprKind::Str(raw)) = (x.non_nil(), &unwrap_parens(b).kind) {
@@ -823,9 +908,15 @@ impl Checker<'_> {
             }
             _ => {
                 let msg = format!("`{op}` needs numbers");
-                self.need(a, &x, &[Ty::Num], &msg);
-                self.need(b, &y, &[Ty::Num], &msg);
-                Ty::Num
+                let left = self.need(a, &x, &[Ty::Num], &msg);
+                // `"a" + "b"` is one mistake.
+                let both = !left && x.plain() == Ty::Str && y.plain() == Ty::Str;
+                let right = both || self.need(b, &y, &[Ty::Num], &msg);
+                if left && right {
+                    Ty::Num
+                } else {
+                    Ty::Bad
+                }
             }
         }
     }
@@ -846,7 +937,8 @@ impl Checker<'_> {
             ExprKind::Binary("and", a, b) => {
                 let l = self.logic(a, None);
                 self.state = l.on_true;
-                let r = self.logic(b, want);
+                let mut r = self.logic(b, want);
+                self.adapt_logic(b, &mut r, want);
                 let full = match (&l.full, &r.full) {
                     (Some(x), Some(y)) => self.mix(&x.falsy(), y, want),
                     _ => None,
@@ -855,10 +947,13 @@ impl Checker<'_> {
                 Logic { full, truthy: r.truthy, on_true: r.on_true, on_false }
             }
             ExprKind::Binary("or", a, b) => {
-                let l = self.logic(a, want);
+                let mut l = self.logic(a, want);
+                self.adapt_logic(a, &mut l, want);
                 self.state = l.on_false;
                 // Without other guidance, a default takes after what it replaces.
-                let r = self.logic(b, want.or(l.truthy.as_ref()));
+                let guide = want.or(l.truthy.as_ref());
+                let mut r = self.logic(b, guide);
+                self.adapt_logic(b, &mut r, guide);
                 let mut either = |x: &Option<Ty>, y: &Option<Ty>| match (x, y) {
                     (Some(x), Some(y)) => self.mix(x, y, want),
                     _ => None,
@@ -887,7 +982,7 @@ impl Checker<'_> {
                 if matches!(unwrap_parens(a).kind, ExprKind::Str(_))
                     || matches!(unwrap_parens(b).kind, ExprKind::Str(_)) =>
             {
-                self.binary(op, a, b);
+                self.binary(e, op, a, b);
                 let (x, text) = if matches!(unwrap_parens(b).kind, ExprKind::Str(_)) { (a, b) } else { (b, a) };
                 let (same, other) = match &unwrap_parens(text).kind {
                     ExprKind::Str(raw) => self.compared(x, &unquote(raw).0),
@@ -914,6 +1009,11 @@ impl Checker<'_> {
                 Logic { truthy: Some(truthy(&t)), full: Some(t), on_true, on_false }
             }
         }
+    }
+
+    fn adapt_logic(&mut self, e: &Expr, l: &mut Logic, want: Option<&Ty>) {
+        l.truthy = l.truthy.take().map(|t| self.adapt(e, t, want));
+        l.full = l.full.take().map(|t| self.adapt(e, t, want));
     }
 
     /// What is known when `x` is this text, and when it isn't.
@@ -991,7 +1091,8 @@ impl Checker<'_> {
         // An arm runs after some of the body.
         self.forget_changes(&Scan::expr(body));
         let before = std::mem::replace(&mut self.state, start);
-        let body_rets = self.check_multi(body, want);
+        let mut body_rets = self.check_multi(body, want);
+        self.adapt_first(body, &mut body_rets, want);
         let mut left = std::mem::replace(&mut self.acc, outer);
         let mut after = self.state.clone();
         let mut results = vec![(body.span, body_rets)];
@@ -1007,7 +1108,8 @@ impl Checker<'_> {
             if let Some(b) = &arm.binding {
                 self.add_var(b, errs, VarKind::Local, None);
             }
-            let rets = self.check_multi(&arm.body, want);
+            let mut rets = self.check_multi(&arm.body, want);
+            self.adapt_first(&arm.body, &mut rets, want);
             self.scopes.pop();
             after = self.merge_states(after, self.state.clone());
             results.push((arm.body.span, rets));
@@ -1020,12 +1122,40 @@ impl Checker<'_> {
             return Vec::new();
         }
 
+        let more = self.join_more(&results);
         let Some(out) = self.join_results(results, want) else { return Vec::new() };
         for part in std::iter::once(body).chain(arms.iter().map(|a| &a.body)) {
-            // One value comes back, whatever the call inside returns.
+            // Only what the whole `catch` gives matters.
             self.notes.truncate.remove(&part.id);
         }
-        vec![out]
+        if !more.is_empty() {
+            self.notes.many_caught.insert(e.id);
+        }
+        std::iter::once(out).chain(more).collect()
+    }
+
+    /// The types of the second and later values, where a `catch` gives several.
+    fn join_more(&self, results: &[(Span, Vec<Ty>)]) -> Vec<Ty> {
+        let all: Vec<&Vec<Ty>> = results.iter().map(|(_, r)| r).filter(|r| **r != [Ty::Never]).collect();
+        let count = all.iter().map(|r| r.len()).max().unwrap_or(0);
+        let mut out = Vec::new();
+        for i in 1..count {
+            let mut here = Some(Ty::Never);
+            for r in &all {
+                let t = self.apply(r.get(i).unwrap_or(&Ty::Nil));
+                here = here.and_then(|h| self.join(&h, &t));
+            }
+            let Some(t) = here else { break };
+            out.push(t);
+        }
+        out
+    }
+
+    pub(super) fn adapt_first(&mut self, e: &Expr, rets: &mut [Ty], want: Option<&Ty>) {
+        if let Some(first) = rets.first_mut() {
+            let t = std::mem::replace(first, Ty::Bad);
+            *first = self.adapt(e, t, want);
+        }
     }
 
     /// The type of an expression that gives what one of several parts gives, or
@@ -1107,7 +1237,7 @@ impl Checker<'_> {
             _ => None,
         };
         let mut params = Vec::new();
-        for (i, (name, ty)) in def.params.iter().enumerate() {
+        for (i, Param { name, ty, default }) in def.params.iter().enumerate() {
             let given = wanted.as_ref().and_then(|w| w.params.get(i).or(w.variadic.as_ref())).cloned();
             params.push(match (ty, given) {
                 (Some(ty), _) => self.resolve(ty),
@@ -1117,20 +1247,27 @@ impl Checker<'_> {
                     Ty::Bad
                 }
             });
+            if default.is_some() {
+                let t = params.pop().unwrap_or(Ty::Bad);
+                params.push(t.opt());
+            }
         }
+        let variadic = def.rest.as_ref().map(|p| {
+            let given = wanted.as_ref().and_then(|w| w.variadic.clone()).filter(|t| !self.is_open(t));
+            let given = given.map(|t| self.apply(&t));
+            self.rest_type(p, given)
+        });
         let written = !def.sig.is_empty();
-        let mut sig = FnTy { generics: Vec::new(), params, variadic: None, rets: Vec::new(), eff: Eff::default() };
+        let mut sig = FnTy { generics: Vec::new(), params, variadic, rets: Vec::new(), eff: Eff::default() };
         let mut infer = None;
         if written {
             (sig.rets, sig.eff) = self.signature(&def.sig);
-            if sig.rets.len() > 1 {
-                self.error(def.span, "a function returns one value; only declared Lua functions return several");
-            }
         } else {
-            let hint = wanted.as_ref().and_then(|w| if let [r] = w.rets.as_slice() { Some(r.clone()) } else { None });
-            match hint {
-                Some(r) if !self.is_open(&r) => sig.rets = vec![self.apply(&r)],
-                hint => infer = Some(hint),
+            let hint = wanted.as_ref().map(|w| w.rets.clone()).unwrap_or_default();
+            if !hint.is_empty() && !hint.iter().any(|r| self.is_open(r)) {
+                sig.rets = hint.iter().map(|r| self.apply(r)).collect();
+            } else {
+                infer = Some(hint.into_iter().next());
             }
         }
         let (rets, acc) = self.function_body(def, &sig, infer);
@@ -1151,7 +1288,7 @@ impl Checker<'_> {
             Some(hint) => Returns::Infer { hint, found: None, bare: false },
             None => Returns::Known(sig.rets.clone()),
         };
-        let ctx = FnCtx { returns, loops: 0, return_blocked: false, in_provide: false };
+        let ctx = FnCtx { returns, loops: 0, return_blocked: false, provides: Vec::new() };
         let outer_ctx = std::mem::replace(&mut self.ctx, ctx);
         let outer_acc = std::mem::take(&mut self.acc);
         let outer_state = self.state.clone();
@@ -1164,11 +1301,18 @@ impl Checker<'_> {
         self.fn_depth += 1;
         self.generics.push(sig.generics.clone());
         self.scopes.push(Default::default());
-        for ((name, _), ty) in def.params.iter().zip(&sig.params) {
+        let rest = sig.variadic.clone().map(Ty::array);
+        for (p, ty) in def.params.iter().chain(&def.rest).zip(sig.params.iter().chain(&rest)) {
+            let name = &p.name;
             if name.s != "_" && self.scopes.last().is_some_and(|s| s.contains_key(&name.s)) {
                 self.error(name.span, format!("parameter `{}` appears twice", name.s));
             }
-            self.add_var(name, ty.clone(), VarKind::Local, None);
+            let mut ty = ty.clone();
+            if let Some(value) = &p.default {
+                ty = ty.non_nil();
+                self.expect(value, &ty);
+            }
+            self.add_var(name, ty, VarKind::Local, None);
         }
 
         match &def.body {
@@ -1191,9 +1335,9 @@ impl Checker<'_> {
 
         let rets = match ctx.returns {
             Returns::Known(rets) => {
-                if falls_through && rets.first().is_some_and(|r| !r.accepts_nil()) {
+                if falls_through && rets.iter().any(|r| !r.accepts_nil()) {
                     let name = def.name.as_ref().map_or("this function".to_string(), |n| format!("`{}`", n.s));
-                    let shown = self.world.show(&rets[0]);
+                    let shown = self.show_all(&rets);
                     let end = match &def.body {
                         FnBody::Block(b) => b.close,
                         FnBody::Expr(e) => e.span,
@@ -1203,8 +1347,8 @@ impl Checker<'_> {
                 rets
             }
             Returns::Infer { found, bare, .. } => match found {
-                Some(t) if falls_through || bare => vec![t.opt()],
-                Some(t) => vec![t],
+                Some(all) if falls_through || bare => all.into_iter().map(Ty::opt).collect(),
+                Some(all) => all,
                 None if falls_through || bare => Vec::new(),
                 None => vec![Ty::Never],
             },
@@ -1212,7 +1356,100 @@ impl Checker<'_> {
         (rets, acc)
     }
 
-    /// Check a returned expression, and record its type if it is being inferred.
+    pub(super) fn show_all(&self, rets: &[Ty]) -> String {
+        match rets {
+            [one] => self.world.show(one),
+            all => format!("({})", all.iter().map(|t| self.world.show(t)).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    /// Check what a `return` gives, and record the types if they are being inferred.
+    pub(super) fn return_values(&mut self, span: Span, values: &[Expr]) {
+        let want = match &self.ctx.returns {
+            Returns::Known(r) => Some(r.clone()),
+            Returns::Infer { .. } => None,
+        };
+        match (values, &want) {
+            ([e], None) => return self.return_value(e),
+            ([e], Some(rets)) if rets.len() < 2 => return self.return_value(e),
+            _ => self.notes.many.extend(self.ctx.provides.iter().copied()),
+        }
+        let Some(want) = want else {
+            let got: Vec<Ty> = values.iter().map(|v| self.check(v, None)).collect();
+            let got = got.iter().map(|t| self.apply(t)).collect();
+            return self.found_return(span, got, None);
+        };
+        let mut given = 0;
+        for (i, v) in values.iter().enumerate() {
+            let Some(w) = want.get(i) else {
+                self.check(v, None);
+                if i == want.len() {
+                    let what = match want.len() {
+                        0 => "no value".to_string(),
+                        1 => "one value".to_string(),
+                        n => format!("{n} values"),
+                    };
+                    let d = Diag::new(v.span, format!("this function returns {what}, not {}", values.len()));
+                    self.report(d.note("write a type for each, as in `: (number, string)`"));
+                }
+                return;
+            };
+            if i + 1 < values.len() || i + 1 == want.len() {
+                self.expect(v, w);
+                given = i + 1;
+                continue;
+            }
+            // The last call can give several.
+            let got = self.check_multi(v, Some(w));
+            if got == [Ty::Never] || got == [Ty::Bad] {
+                return;
+            }
+            if got.len() > want.len() - i {
+                let msg = format!("this gives {} values, but {} are expected", got.len(), want.len() - i);
+                self.error(v.span, msg);
+            }
+            for (t, w) in got.iter().zip(&want[i..]) {
+                self.fit_part(v, t, w, got.len());
+            }
+            given = i + got.len();
+        }
+        if want.iter().skip(given).any(|t| !t.accepts_nil()) {
+            let end = values.last().map_or(span, |v| v.span);
+            let msg = format!("this function returns `{}`, and this gives only {given}", self.show_all(&want));
+            self.error(end, msg);
+        }
+    }
+
+    /// Like [`Checker::fit`] for one of the `count` values that `e` gives.
+    pub(super) fn fit_part(&mut self, e: &Expr, got: &Ty, want: &Ty, count: usize) -> bool {
+        if count < 2 || !self.needs_view(got, want) || self.sub(got, want).is_err() {
+            return self.fit(e, got, want);
+        }
+        let d = Diag::new(e.span, format!("expected `{}`, found `{}`", self.world.show(want), self.world.show(got)));
+        self.report(d.note("this gives several values; put them in variables first"));
+        false
+    }
+
+    fn found_return(&mut self, span: Span, got: Vec<Ty>, hint: Option<&Ty>) {
+        let old = match &self.ctx.returns {
+            Returns::Infer { found: Some(all), .. } => all.clone(),
+            _ => vec![Ty::Never; got.len()],
+        };
+        let mut all = Vec::new();
+        for i in 0..old.len().max(got.len()) {
+            let (a, b) = (old.get(i).unwrap_or(&Ty::Nil), got.get(i).unwrap_or(&Ty::Nil));
+            let Some(t) = self.join_for(a, b, hint) else {
+                let (a, b) = (self.world.show(a), self.world.show(b));
+                return self.error(span, format!("this returns `{b}`, but an earlier `return` gives `{a}`"));
+            };
+            all.push(t);
+        }
+        if let Returns::Infer { found, .. } = &mut self.ctx.returns {
+            *found = Some(all);
+        }
+    }
+
+    /// The same for one value.
     pub(super) fn return_value(&mut self, e: &Expr) {
         let (want, hint) = match &self.ctx.returns {
             Returns::Known(r) => (Some(r.clone()), None),
@@ -1230,7 +1467,8 @@ impl Checker<'_> {
             }
             return;
         }
-        let got = self.check_multi(e, hint.as_ref());
+        let mut got = self.check_multi(e, hint.as_ref());
+        self.adapt_first(e, &mut got, hint.as_ref());
         let Some(first) = got.first().map(|t| self.apply(t)) else {
             if let Returns::Infer { bare, .. } = &mut self.ctx.returns {
                 *bare = true;
@@ -1243,27 +1481,8 @@ impl Checker<'_> {
         if first == Ty::EmptyTable && hint.is_none() {
             self.error(e.span, "nothing says what this table holds; write the function's result type");
         }
-        let old = match &self.ctx.returns {
-            Returns::Infer { found: Some(t), .. } => t.clone(),
-            _ => Ty::Never,
-        };
-        if first == Ty::Never {
-            return;
-        }
-        match self.join_for(&old, &first, hint.as_ref()) {
-            Some(t) => {
-                if let Returns::Infer { found, .. } = &mut self.ctx.returns {
-                    *found = Some(t);
-                }
-            }
-            None => {
-                let msg = format!(
-                    "this returns `{}`, but an earlier `return` gives `{}`",
-                    self.world.show(&first),
-                    self.world.show(&old)
-                );
-                self.error(e.span, msg);
-            }
+        if first != Ty::Never {
+            self.found_return(e.span, vec![first], hint.as_ref());
         }
     }
 
@@ -1307,7 +1526,15 @@ impl Checker<'_> {
         }
         let recv = self.check(base, None);
         let recv = self.shallow(&recv);
-        let f = if recv.plain() == Ty::Str {
+        let label = format!("{}:{}", describe(base).replace("this function", "..."), name.s);
+        if let Some(f) = self.find_method(e, &recv, name) {
+            let rets = self.call(&f, &label, name.span, e.span, None, args, want);
+            self.forget_fields(Lost::Changed(e.span));
+            return rets;
+        }
+        let f = if self.lacks_method(&recv, name) {
+            Ty::Bad
+        } else if recv.plain() == Ty::Str {
             if let Some(t) = self.modules.get("string").and_then(|m| m.values.get(&name.s)).cloned() {
                 self.mark_member(name, "string", &t);
             }
@@ -1323,7 +1550,6 @@ impl Checker<'_> {
         } else {
             self.field_of(&recv, base, name)
         };
-        let label = format!("{}:{}", describe(base).replace("this function", "..."), name.s);
         let rets = self.call(&f, &label, name.span, e.span, Some((recv.clone(), base.span)), args, want);
         self.called(base, Some((&recv, name)), e.span);
         rets
@@ -1386,12 +1612,13 @@ impl Checker<'_> {
         let unsettled =
             |c: &Self, i: usize, a: &Expr| match (&unwrap_parens(a).kind, param(i).map(|p| c.apply(p).non_nil())) {
                 (ExprKind::Fn(def), Some(Ty::Fn(f))) => {
-                    def.params.iter().zip(&f.params).any(|((_, written), p)| written.is_none() && c.is_open(p))
+                    def.params.iter().zip(&f.params).any(|(own, p)| own.ty.is_none() && c.is_open(p))
                 }
                 _ => false,
             };
         let mut fitted: Vec<(&Expr, Ty, Ty)> = Vec::new();
         let mut given = args.len();
+        let mut lost = false;
         for now in 0..3 {
             // Then what the call is for can, as in `local h: Heap<Step> = new(fn(a, b) => ...)`.
             if let (1, Some(w), [r]) = (now, want, f.rets.as_slice()) {
@@ -1401,9 +1628,28 @@ impl Checker<'_> {
             }
             for (i, arg) in args.iter().enumerate().filter(|(i, a)| phase(*i, a) == now) {
                 let Some(p) = param(i) else {
-                    self.check_multi(arg, None);
+                    match &arg.kind {
+                        ExprKind::Spread(list) => {
+                            self.check(list, None);
+                            let msg = format!("`{name}` doesn't take any number of arguments, so `...` can't be used");
+                            self.report(Diag::new(arg.span, msg).note("pass each part, as in `list[1]`"));
+                            lost = true;
+                        }
+                        _ => drop(self.check_multi(arg, None)),
+                    }
                     continue;
                 };
+                if let ExprKind::Spread(list) = &arg.kind {
+                    if i < params.len() {
+                        self.check(list, None);
+                        let msg = format!("`{name}` needs {} arguments before a list with `...`", params.len());
+                        self.report(Diag::new(arg.span, msg).note("pass each part, as in `list[1]`"));
+                        lost = true;
+                    } else {
+                        self.expect(list, &p.clone().array().read());
+                    }
+                    continue;
+                }
                 let spreads = i + 1 == args.len() && matches!(arg.kind, ExprKind::Call(..) | ExprKind::Method(..));
                 if !spreads {
                     let got = self.check(arg, Some(p));
@@ -1429,7 +1675,7 @@ impl Checker<'_> {
                 }
                 for (k, t) in got.iter().enumerate().take(if fits { got.len() } else { 1 }) {
                     if let Some(p) = param(i + k) {
-                        self.fit(arg, t, p);
+                        self.fit_part(arg, t, p, got.len());
                         given = given.max(i + k + 1);
                     }
                 }
@@ -1446,7 +1692,9 @@ impl Checker<'_> {
         if skip == 1 {
             shown += ", where the first is what stands before the `:`";
         }
-        if args.len() > params.len() && f.variadic.is_none() {
+        if lost {
+            // The list may hold what is missing.
+        } else if args.len() > params.len() && f.variadic.is_none() {
             let extra = args[params.len()].span;
             let msg = format!("`{name}` takes {} argument{}, found {}", params.len(), plural(params.len()), args.len());
             self.report(Diag::new(extra, msg).note(shown));

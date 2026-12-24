@@ -25,8 +25,8 @@ extern module "luajoon.std"
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  all: fn<T, fails e, requires r>(tasks: (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
-  forEach: fn<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+  all: fn<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+  forEach: fn<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.

@@ -17,6 +17,7 @@ mod hints;
 mod html;
 mod layers;
 mod matching;
+mod members;
 mod narrow;
 mod relate;
 mod route;
@@ -105,6 +106,18 @@ pub struct Notes {
     /// What records derive with functions of the program: the record, the
     /// function, and more arguments for lang.lua.
     pub with: Vec<(String, String, String)>,
+    /// Tables with functions of records, for the emitter to keep at hand.
+    pub tables: Vec<Table>,
+    /// Calls of methods.
+    pub sends: HashMap<ExprId, View>,
+    /// Records that become an interface with methods.
+    pub views: HashMap<ExprId, View>,
+    /// Operators that a record defines: its table, and the function there.
+    pub operators: HashMap<ExprId, (usize, &'static str)>,
+    /// Each `provide` that several values are returned from, by its start.
+    pub many: HashSet<u32>,
+    /// Each `catch` that gives several values.
+    pub many_caught: HashSet<ExprId>,
     pub consts: Vec<Const>,
     /// Statements and imports that only constants need, so the program leaves
     /// them out.
@@ -114,6 +127,23 @@ pub struct Notes {
     pub values: HashMap<usize, String>,
     pub has_main: bool,
     pub datastar: crate::datastar::Notes,
+}
+
+/// Where the running program finds the functions of a record.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Table {
+    /// The module and name of the record.
+    Record(String, String),
+    /// The same for each text that tells the records of a union apart.
+    Union(Vec<(String, (String, String))>),
+}
+
+#[derive(Clone, Debug)]
+pub struct View {
+    /// Which of `Notes::tables`.
+    pub table: usize,
+    /// For a union, the field to look at.
+    pub tag: Option<String>,
 }
 
 /// How to tell the cases of a `match` apart.
@@ -233,7 +263,7 @@ enum Returns {
     Known(Vec<Ty>),
     /// Collect the types of every `return`.
     /// `bare` notes one that gives no value.
-    Infer { hint: Option<Ty>, found: Option<Ty>, bare: bool },
+    Infer { hint: Option<Ty>, found: Option<Vec<Ty>>, bare: bool },
 }
 
 struct FnCtx {
@@ -242,13 +272,16 @@ struct FnCtx {
     loops: u32,
     /// Inside `provide`, `return` works only if nothing follows the block.
     return_blocked: bool,
-    in_provide: bool,
+    /// The starts of the `provide` blocks around this.
+    provides: Vec<u32>,
 }
 
 pub struct Checker<'a> {
     world: &'a mut World,
     modules: &'a Modules,
     module: String,
+    /// The module is written in Lua.
+    native: bool,
     types: HashMap<String, TypeDef>,
     pending_aliases: HashMap<String, TypeDecl>,
     /// Aliases being resolved, to notice one that refers to itself.
@@ -264,6 +297,9 @@ pub struct Checker<'a> {
     state: State,
     /// Fields inside maps, which any key may change.
     map_fields: HashSet<Path>,
+    /// Fields that are only set when their record is made, so checks on them last.
+    /// False if the same path was also seen with a field that can change.
+    fixed_fields: HashMap<Path, bool>,
     /// Where a check on a field no longer counted, for a note if that matters.
     lost_at: HashMap<Span, Lost>,
     acc: Acc,
@@ -285,6 +321,8 @@ pub struct Checker<'a> {
     muted: u32,
     /// The types that an `and` or `or` couldn't combine, for its message.
     unmixed: Option<(Ty, Ty)>,
+    /// Interfaces being compared with a record.
+    assumed: Vec<(Ty, Ty)>,
     diags: Vec<Diag>,
     notes: Notes,
     /// Which module-level statements each one uses.
@@ -321,6 +359,7 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
     let mut diags = Vec::new();
     for ext in &ast.externs {
         let mut c = Checker::new(world, modules, &ext.module);
+        c.native = true;
         c.imports(&ast.imports);
         c.declare_types(&ext.types);
         for d in ext.types.iter().flat_map(|t| &t.derives) {
@@ -357,6 +396,7 @@ impl<'a> Checker<'a> {
             world,
             modules,
             module: module.to_string(),
+            native: false,
             types: HashMap::new(),
             pending_aliases: HashMap::new(),
             resolving: Vec::new(),
@@ -368,9 +408,10 @@ impl<'a> Checker<'a> {
             exported_fns: HashSet::new(),
             state: State::start(),
             map_fields: HashSet::new(),
+            fixed_fields: HashMap::new(),
             lost_at: HashMap::new(),
             acc: Acc::default(),
-            ctx: FnCtx { returns: Returns::Known(Vec::new()), loops: 0, return_blocked: false, in_provide: false },
+            ctx: FnCtx { returns: Returns::Known(Vec::new()), loops: 0, return_blocked: false, provides: Vec::new() },
             fn_depth: 0,
             item: 0,
             early: false,
@@ -382,6 +423,7 @@ impl<'a> Checker<'a> {
             lambda_effects: HashMap::new(),
             muted: 0,
             unmixed: None,
+            assumed: Vec::new(),
             diags: Vec::new(),
             notes: Notes::default(),
             uses: BTreeMap::new(),
@@ -470,7 +512,7 @@ impl<'a> Checker<'a> {
                     self.notes.value_imports.insert(n.s.clone());
                 }
                 let made = match ty {
-                    Some(TypeDef::Record(id)) => !self.world.records[*id as usize].derives.is_empty(),
+                    Some(TypeDef::Record(id)) => self.world.records[*id as usize].is_value(),
                     Some(TypeDef::Service(id)) => self.world.services[*id as usize].schema.is_some(),
                     Some(TypeDef::Alias(..)) => {
                         self.world.unions.contains_key(&(self.places[&n.s].0.clone(), n.s.clone()))
@@ -531,6 +573,9 @@ impl<'a> Checker<'a> {
         info.places = names_of(&ast.types).collect();
         for top in stats {
             for name in top_names(&top.stat) {
+                if owned(&top.stat) {
+                    continue; // the record has it
+                }
                 if let Some(id) = self.find_var(&name.s) {
                     self.mark_var(name, id);
                 }
@@ -551,7 +596,7 @@ impl<'a> Checker<'a> {
     fn define_top_level(&mut self, stats: &[TopStat]) {
         for (i, top) in stats.iter().enumerate() {
             for name in top_names(&top.stat) {
-                if let Some(old) = self.find_var(&name.s) {
+                if let Some(old) = self.find_var(&name.s).filter(|_| !owned(&top.stat)) {
                     let d = Diag::new(name.span, format!("`{}` is already defined", name.s))
                         .note_at(self.vars[old].span, "it was first defined here");
                     self.report(d);
@@ -574,7 +619,13 @@ impl<'a> Checker<'a> {
                 if top.exported {
                     self.exported_fns.insert(def.span);
                 }
+                if def.owner.is_some() {
+                    self.exported_fns.insert(def.span);
+                }
                 let sig = self.signature_of(def);
+                if let Some(owner) = &def.owner {
+                    self.declare_member(owner, &sig);
+                }
                 let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
                 self.vars[id].ty = Ty::Fn(Rc::new(sig));
             }
@@ -739,9 +790,14 @@ fn top_names(stat: &Stat) -> Vec<&Name> {
     }
 }
 
+/// Whether this is a function of a record.
+fn owned(stat: &Stat) -> bool {
+    matches!(&stat.kind, StatKind::Fn(def) if def.owner.is_some())
+}
+
 fn needs_inference(top: &TopStat) -> bool {
     match &top.stat.kind {
-        StatKind::Fn(def) => !top.exported && def.sig.is_empty(),
+        StatKind::Fn(def) => def.owner.is_none() && !top.exported && def.sig.is_empty(),
         StatKind::Local(names, _) => names.iter().any(|(_, ty)| ty.is_none()),
         _ => false,
     }

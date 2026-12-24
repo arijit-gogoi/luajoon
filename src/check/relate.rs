@@ -13,6 +13,8 @@ pub enum Mismatch {
     Type,
     /// A function whose effects aren't allowed.
     Effects(Eff),
+    /// Something else, in a sentence.
+    Why(String),
 }
 
 type Fits = Result<(), Mismatch>;
@@ -164,6 +166,24 @@ impl Checker<'_> {
             (Ty::Opt(_), _) => Err(Mismatch::Type),
             (_, Ty::Opt(y)) => self.sub(a, y),
             (Ty::EmptyTable, Ty::Array(_) | Ty::Map(..)) => Ok(()),
+            (Ty::EmptyTable, Ty::Read(_)) => Ok(()),
+            // Nothing is written through a `read`, so what it holds can be of a narrower type.
+            (Ty::Read(x), Ty::Read(_)) => self.sub(x, b),
+            (Ty::Array(x), Ty::Read(r)) if matches!(**r, Ty::Array(_)) => match &**r {
+                Ty::Array(y) => self.sub_inside(x, y),
+                _ => Err(Mismatch::Type),
+            },
+            (Ty::Map(k, v), Ty::Read(r)) if matches!(**r, Ty::Map(..)) => match &**r {
+                Ty::Map(l, w) => {
+                    self.same(k, l)?;
+                    self.sub_inside(v, w)
+                }
+                _ => Err(Mismatch::Type),
+            },
+            (Ty::Read(x), Ty::Array(_) | Ty::Map(..)) if self.sub(x, b).is_ok() => {
+                let (from, to) = (self.world.show(&self.apply(a)), self.world.show(&self.apply(b)));
+                Err(Mismatch::Why(format!("this could change the list or map; take a `{from}` instead of a `{to}`")))
+            }
             (Ty::Array(x), Ty::Array(y)) => self.same(x, y),
             (Ty::Map(k, v), Ty::Map(l, w)) => {
                 self.same(k, l)?;
@@ -179,6 +199,10 @@ impl Checker<'_> {
                 all.iter().try_for_each(|(id, args)| self.sub(&Ty::Rec(*id, args.clone()), b))
             }
             (Ty::Rec(i, xs), Ty::Rec(j, ys)) if i == j => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
+            (Ty::Rec(..), Ty::Rec(j, _)) if self.world.records[*j as usize].interface => self.sub_interface(a, b),
+            (Ty::Union(all), Ty::Rec(j, _)) if self.world.records[*j as usize].interface => {
+                all.iter().try_for_each(|(id, args)| self.sub(&Ty::Rec(*id, args.clone()), b))
+            }
             (Ty::Errs(x, xs), Ty::Errs(y, ys)) => {
                 let eff = |errs: &Set, vars: &Set| Eff { errs: errs.clone(), err_vars: vars.clone(), ..Eff::default() };
                 self.sub_eff(&eff(x, xs), &eff(y, ys)).map_err(|_| Mismatch::Type)
@@ -193,7 +217,7 @@ impl Checker<'_> {
 
     /// Whether two types are equal, as needed inside anything that can be
     /// written to.
-    fn same(&mut self, a: &Ty, b: &Ty) -> Fits {
+    pub(super) fn same(&mut self, a: &Ty, b: &Ty) -> Fits {
         self.sub(a, b).map_err(|_| Mismatch::Type)?;
         self.sub(b, a).map_err(|_| Mismatch::Type)?;
         for t in [a, b] {
@@ -204,24 +228,30 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn sub_fn(&mut self, f: &FnTy, g: &FnTy) -> Fits {
+    pub(super) fn sub_fn(&mut self, f: &FnTy, g: &FnTy) -> Fits {
         let f = self.instantiate(f);
         for (i, want) in f.params.iter().enumerate() {
             match g.params.get(i).or(g.variadic.as_ref()) {
-                Some(given) => self.sub(given, want).map_err(|_| Mismatch::Type)?,
+                Some(given) => self.sub_inside(given, want).map_err(|_| Mismatch::Type)?,
                 // Lua passes nil for what a caller leaves out.
                 None => self.sub(&Ty::Nil, want).map_err(|_| Mismatch::Type)?,
             }
         }
         if let Some(rest) = &f.variadic {
             for given in g.params.iter().skip(f.params.len()).chain(&g.variadic) {
-                self.sub(given, rest).map_err(|_| Mismatch::Type)?;
+                self.sub_inside(given, rest).map_err(|_| Mismatch::Type)?;
             }
         }
         if f.rets != [Ty::Never] {
+            // Where one value is expected, Lua would pass on the others too.
+            if f.rets.len() > g.rets.len() && !g.rets.is_empty() {
+                let (have, want) = (f.rets.len(), g.rets.len());
+                let why = format!("it gives {have} values instead of {want}; `fn(x) => f(x)` keeps only the first");
+                return Err(Mismatch::Why(why));
+            }
             for (i, want) in g.rets.iter().enumerate() {
                 let given = f.rets.get(i).cloned().unwrap_or(Ty::Nil);
-                self.sub(&given, want).map_err(|_| Mismatch::Type)?;
+                self.sub_inside(&given, want).map_err(|_| Mismatch::Type)?;
             }
         }
         self.sub_eff(&f.eff, &g.eff)
@@ -284,9 +314,10 @@ impl Checker<'_> {
                 }
                 all
             }
-            (Ty::EmptyTable, t @ (Ty::Array(_) | Ty::Map(..))) | (t @ (Ty::Array(_) | Ty::Map(..)), Ty::EmptyTable) => {
-                t.clone()
-            }
+            (Ty::EmptyTable, t @ (Ty::Array(_) | Ty::Map(..) | Ty::Read(_)))
+            | (t @ (Ty::Array(_) | Ty::Map(..) | Ty::Read(_)), Ty::EmptyTable) => t.clone(),
+            (Ty::Read(x), y @ (Ty::Array(_) | Ty::Map(..) | Ty::Read(_)))
+            | (y @ (Ty::Array(_) | Ty::Map(..)), Ty::Read(x)) => self.join(x, &y.readable())?.read(),
             (Ty::Errs(x, xs), Ty::Errs(y, ys)) => {
                 Ty::Errs(x.union(y).copied().collect(), xs.union(ys).copied().collect())
             }

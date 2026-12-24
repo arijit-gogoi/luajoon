@@ -1,0 +1,54 @@
+-- Several values, any number of arguments, defaults, texts and `continue`.
+service Log write: fn(text: string) end
+interface Greets { fn greet(): string }
+record User { name: string }
+fn User:greet(): string return self.name end
+
+fn two(): (number, string) return 1, "a" end
+fn three(): (number, string, string) return 1, "a", "b" end
+fn short(): (number, string) return 1 end --! returns `(number, string)`, and this gives only 1
+fn long(): number return 1, 2 end --! this function returns one value, not 2
+fn wrong(): (number, string) return "a", 1 end --! expected `number`, found `string` --! expected `string`, found `number`
+fn passed(): (number, string) return two() end
+fn extra(): (number, string) return three() end --! gives 3 values, but 2 are expected
+fn ends(): (number, string) end --! can reach its end without returning a `(number, string)`
+fn bare(): (number, string) return end --! must return a `(number, string)`
+fn users(): (User, number) return User { name = "a" }, 1 end
+fn views(): (Greets, number) return users() end --! expected `Greets`, found `User`
+fn apply(f: fn(): number): number return f() end
+
+fn sum(first: number, ...ns: number): number return first + #ns end
+fn none(...ns: number?) print(#ns) end --! can't hold nil
+fn twice(a: string, ...a: string) print(a) end --! appears twice
+
+fn defaults(a: number, b: number = "x", c: string = "c"): string --! expected `number`, found `string`
+  return a + b .. c
+end
+
+fn more(maybe: string?)
+  local a, b, c = two() --! nothing says what `c` can be
+  local n: string = two() --! expected `string`, found `number`
+  apply(two) --! expected `fn(): number`, found `fn(): (number, string)`
+  local list, words = { 1 }, { "a" }
+  sum(...list) --! needs 1 arguments before a list
+  sum(1, ...words) --! expected `read number[]`, found `string[]`
+  sum(1, "a") --! expected `number`, found `string`
+  short(...list) --! doesn't take any number of arguments
+  sum() --! needs 1 argument
+  defaults() --! needs 1 argument
+  defaults(1, "x") --! expected `number?`, found `string`
+  defaults(1, 2, "x", 4) --! takes 3 arguments
+  print(`{list}`) --! can hold strings and numbers, found `number[]`
+  print(`{maybe} {true}`) --! found `string?` --! found `boolean`
+  local s = "a"
+  s += 1 --! `+` needs numbers
+  repeat
+    local x = 1
+    if x == 1 then continue end
+  until x == 1 --! `continue` may skip its definition
+  while true do
+    provide Log = { write = fn(t) print(t) end } in
+      continue --! `continue` can't leave a `provide` block
+    end
+  end
+end

@@ -1,0 +1,1 @@
+record P { x: number, fn move() } --! goes below the record

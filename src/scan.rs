@@ -19,6 +19,10 @@ pub struct Scan {
     pub returns: bool,
     /// A `break` that would leave this code.
     pub breaks: bool,
+    /// A `continue` of the loop that this code is the body of.
+    pub continues: bool,
+    /// An operator that a record can define, which then is a call.
+    pub operator: Option<Span>,
     /// Names that a `match` gives to values.
     pub bound: HashSet<String>,
     /// Names that this code gives to values and functions.
@@ -54,10 +58,7 @@ impl Scan {
 
     pub fn function(f: &FnDef) -> Scan {
         let mut s = Scan::default();
-        match &f.body {
-            FnBody::Block(b) => s.visit_block(b),
-            FnBody::Expr(e) => s.visit_expr(e),
-        }
+        s.visit_body(f);
         s
     }
 
@@ -93,12 +94,17 @@ impl Scan {
 
     fn visit_fn(&mut self, f: &FnDef) {
         self.fn_depth += 1;
-        f.name.iter().chain(f.params.iter().map(|(n, _)| n)).for_each(|n| self.declare(n));
+        f.name.iter().chain(f.params.iter().chain(&f.rest).map(|p| &p.name)).for_each(|n| self.declare(n));
+        self.visit_body(f);
+        self.fn_depth -= 1;
+    }
+
+    fn visit_body(&mut self, f: &FnDef) {
+        f.params.iter().filter_map(|p| p.default.as_ref()).for_each(|e| self.visit_expr(e));
         match &f.body {
             FnBody::Block(b) => self.visit_block(b),
             FnBody::Expr(e) => self.visit_expr(e),
         }
-        self.fn_depth -= 1;
     }
 
     fn visit_stat(&mut self, st: &Stat) {
@@ -167,10 +173,16 @@ impl Scan {
                 v.iter().for_each(|e| self.visit_expr(e));
             }
             StatKind::Break => self.breaks |= self.fn_depth == 0 && self.loop_depth == 0,
+            StatKind::Continue => self.continues |= self.fn_depth == 0 && self.loop_depth == 0,
         }
     }
 
     fn visit_expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Unary("not", _) | ExprKind::Binary("and" | "or", ..) => {}
+            ExprKind::Unary(..) | ExprKind::Binary(..) => self.operator = Some(e.span),
+            _ => {}
+        }
         match &e.kind {
             ExprKind::Name(n) => {
                 self.names.insert(n.clone());
@@ -180,6 +192,7 @@ impl Scan {
             | ExprKind::Field(a, _)
             | ExprKind::Unary(_, a)
             | ExprKind::Fail(a)
+            | ExprKind::Spread(a)
             | ExprKind::Cast(a, _) => {
                 self.visit_expr(a);
             }
@@ -225,11 +238,22 @@ impl Scan {
             }
             ExprKind::Route(req, arms) => {
                 self.visit_expr(req);
-                arms.iter().for_each(|a| self.visit_expr(&a.body));
+                for a in arms {
+                    let segments = a.route.iter().flat_map(|r| &r.segments);
+                    segments.filter_map(Segment::name).for_each(|n| self.declare(n));
+                    self.visit_expr(&a.body);
+                }
             }
             ExprKind::Html(parts) => {
                 for part in parts {
                     if let Part::Hole(_, e) = part {
+                        self.visit_expr(e);
+                    }
+                }
+            }
+            ExprKind::Text(parts) => {
+                for part in parts {
+                    if let TextPart::Value(e) = part {
                         self.visit_expr(e);
                     }
                 }

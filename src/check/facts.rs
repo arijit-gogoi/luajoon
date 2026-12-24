@@ -165,7 +165,8 @@ impl Checker<'_> {
             return;
         }
         let ids: Vec<usize> = self.scopes.iter().rev().flat_map(|s| s.values().copied()).collect();
-        for id in ids {
+        // The functions of a record aren't variables.
+        for id in ids.into_iter().filter(|id| !self.vars[*id].name.contains([':', '.'])).collect::<Vec<_>>() {
             let (name, ty) = (self.vars[id].name.clone(), self.var_ty(id));
             self.offer_all(vec![(name, ty)], value);
         }
@@ -215,5 +216,7 @@ impl Checker<'_> {
         // still what the writer is looking for.
         let fields = self.fields_of(&self.shallow(&t.non_nil()));
         self.offer_all(fields, What::Field);
+        let methods = self.methods_of(&self.shallow(&t.non_nil()));
+        self.offer_all(methods.into_iter().map(|(n, f)| (n, Ty::Fn(f.into()))).collect(), What::Function);
     }
 }

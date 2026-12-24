@@ -1,0 +1,110 @@
+-- Read-only fields and lists, methods, interfaces and operators.
+record User { read id: number, name: string, read tags: read string[], email: string? }
+record Video { kind: "video", read url: string, name: string }
+record Page { kind: "page", url: string, name: string }
+type Link = Video | Page
+error Empty {}
+
+fn User:greet(greeting: string): string return greeting .. self.name end
+fn User:name(): string return "" end --! already has a field called `name`
+fn User:greet(greeting: string): string return "" end --! already has a method called `greet`
+fn User.greet(user: User): string return "" end --! already has a method called `greet`
+fn User:fails() fail Empty {} end --! can fail with `Empty`
+fn Nobody:greet() end --! there is no type `Nobody`
+fn Link:show() end --! isn't a record
+fn User:self2(self: User) end --! has `self` already
+fn Video:play(): string return "v" end
+fn Page:play(): number return 1 end
+fn Video:open(): string return "v" end
+
+interface Named { name: string }
+interface Ided { id: number }
+interface Greets { fn greet(greeting: string): string }
+interface Loud { fn greet(): string }
+interface Shouts { fn shout() }
+fn Named:show() end --! is an interface
+type Mixed = Named | User --! a union can't contain an interface
+
+record Box<T> { value: T }
+fn Box:got() end --! name the type parameters of `Box` here
+fn User<T>:get() end --! `User` has no type parameters
+fn Box<T>:get(): T return self.value end
+
+record Vec { x: number }
+fn Vec:__add(other: Vec): Vec return other end
+fn Vec:__index(key: string): string return key end --! can't define `__index`
+fn Vec:__tostring(): string return "" end --! can't define `__tostring`
+fn Vec:__sub(): Vec return self end --! takes one parameter besides `self`
+fn Vec:__unm(other: Vec): Vec return other end --! takes no parameters besides `self`
+fn Vec:__eq(other: Vec): number return 1 end --! must return a `boolean`
+fn Vec.__mul(a: Vec, b: Vec): Vec return a end --! with `:`
+
+fn named(x: Named): string return x.name end
+fn ided(x: Ided) x.id = 1 end
+fn greets(x: Greets): string return x:greet("a") end
+fn loud(x: Loud) x:greet() end
+fn lists(all: string[]) table.insert(all, "x") end
+fn makers(f: fn(): Greets) f() end
+
+fn fields(user: User, link: Link)
+  user.id = 2 --! `id` can't be changed
+  user.id += 1 --! `id` can't be changed
+  user.name = "x"
+  link.url = "x" --! `url` can't be changed, because `Video`
+  user.tags = {} --! `tags` can't be changed
+  user.tags[1] = "x" --! its type says `read`
+  table.insert(user.tags, "x") --! expected `string[]`, found `read string[]`
+  lists(user.tags) --! expected `string[]`, found `read string[]`
+  local map: read {[string]: number} = { a = 1 }
+  map.a = 2 --! its type says `read`
+  map["b"] = 2 --! its type says `read`
+end
+
+fn methods(user: User, link: Link, maybe: User?)
+  user:greet() --! needs 1 argument
+  user:greet(1) --! expected `string`, found `number`
+  user:greets("a") --! `User` has no method `greets`
+  user.greet("a") --! `greet` is a method of `User`
+  link:play() --! isn't the same in every `Video | Page`
+  link:open() --! may be a `Page`, which has no method `open`
+  maybe:greet("a") --! may be nil
+  local n: number = user:greet("a") --! expected `number`, found `string`
+  User.new() --! has no `new`
+end
+
+fn interfaces(user: User, vec: Vec)
+  print(named(user), greets(user))
+  named(vec) --! expected `Named`, found `Vec`
+  ided(user) --! expected `Ided`, found `User`
+  loud(user) --! expected `Loud`, found `User`
+  greets(vec) --! expected `Greets`, found `Vec`
+  greets({}) --! a table can't be a `Greets`
+  makers(fn() => user)
+  local make = fn(): User return user end
+  makers(make) --! found `fn(): User`
+  local all: User[] = { user }
+  local wide: Named[] = all --! expected `Named[]`, found `User[]`
+  local some: read Greets[] = all --! expected `read Greets[]`, found `User[]`
+  local got: Greets = user
+  got:shout() --! `Greets` has no method `shout`
+  local back: User = got --! expected `User`, found `Greets`
+end
+
+-- A check on a field that isn't `read` still ends with a call or an operator.
+fn checks(user: User, vec: Vec): string
+  if user.email == nil then return "" end
+  local sum = vec + vec
+  print(sum.x)
+  return user.email --! expected `string`, found `string?`
+end
+
+fn operators(vec: Vec, user: User, maybe: Vec?)
+  print(vec + 1) --! expected `Vec`, found `number`
+  print(1 + vec) --! with the `Vec` first
+  print(vec - 1) --! `-` needs numbers
+  print(maybe + vec) --! may be nil
+  print(user + 1) --! `+` needs numbers
+end
+
+print((User { id = 1, name = "a", tags = {} }):late()) --! `User:late` is used before it is defined
+fn User:late(): string return "" end

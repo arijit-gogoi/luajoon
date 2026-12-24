@@ -44,6 +44,7 @@ impl Checker<'_> {
             Ty::Rec(..) | Ty::Union(_) => t.members().iter().all(|(id, _)| {
                 // One inside itself has been looked at already.
                 !self.is_html(*id)
+                    && !self.is_secret(*id)
                     && (depth > 8
                         || self.fields_of(&Ty::Rec(*id, Vec::new())).iter().all(|(_, t)| self.is_data(t, depth + 1)))
             }),

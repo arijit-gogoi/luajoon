@@ -2,6 +2,7 @@
 
 import { Html } from "luajoon.html"
 
+-- Stability: stable
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   args: fn(): string[]
@@ -40,6 +41,7 @@ extern module "luajoon.std"
   ): T fails e requires r & s & Scope
 end
 
+-- Stability: stable
 extern module "luajoon.fs"
   error FsError { path: string, message: string }
   readFile: fn(path: string): string fails FsError
@@ -48,6 +50,7 @@ extern module "luajoon.fs"
   appendFile: fn(path: string, text: string) fails FsError
 end
 
+-- Stability: stable
 extern module "luajoon.json"
   error JsonError { message: string }
   -- A table without entries becomes `[]`. What JSON can't hold, such as a
@@ -65,13 +68,15 @@ end
 
 -- What a record looks like to a function that gives it members, such as
 -- `fn Form<T>(shape: Shape<T>): Forms<T>`, used as `record Signup derives Form`.
+-- Stability: unstable
 extern module "luajoon.derive"
   record Field {
     name: string,
     -- What JSON or a table calls it. The same, unless written with `as`.
     outside: string,
-    -- A "choice" allows some texts, and a "union" some records.
-    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union",
+    -- A "choice" allows some texts, and a "union" some records. A "secret" is a
+    -- `Secret` from `luajoon.config`.
+    kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union" | "secret",
     optional: boolean,
     -- What a list or map holds.
     item: Field?,
@@ -100,6 +105,7 @@ extern module "luajoon.derive"
 end
 
 -- Web apps. nginx runs the program's `main` once for each request.
+-- Stability: stable
 extern module "luajoon.openresty"
   record Request {
     method: string,
@@ -137,6 +143,7 @@ extern module "luajoon.openresty"
   -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`
   -- can't fail, because by then the status is sent. Resources belong in a `scoped`
   -- inside it.
+  -- Stability: unstable
   stream: fn<requires r>(status: number, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
     requires r & Fiber
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and

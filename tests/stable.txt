@@ -1,0 +1,217 @@
+_G.print: fn(...unknown)
+
+_G.type: fn(value: unknown): string
+
+_G.tostring: fn(value: unknown): string
+
+_G.tonumber: fn(value: unknown, base: number?): number?
+
+_G.error: fn(message: unknown, level: number?): never
+
+_G.assert: fn<T>(value: T?, message: string?): T
+
+_G.pcall: fn<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
+
+string.byte: fn(s: string, i: number?): number?
+
+string.char: fn(...number): string
+
+string.find: fn(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
+
+string.format: fn(format: string, ...unknown): string
+
+string.gmatch: fn(s: string, pattern: string): fn(): (string?, string?, string?)
+
+string.gsub: fn(s: string, pattern: string, repl: string, n: number?): (string, number)
+
+string.len: fn(s: string): number
+
+string.lower: fn(s: string): string
+
+string.match: fn(s: string, pattern: string, init: number?): (string?, string?, string?)
+
+string.rep: fn(s: string, n: number): string
+
+string.reverse: fn(s: string): string
+
+string.sub: fn(s: string, i: number, j: number?): string
+
+string.upper: fn(s: string): string
+
+table.concat: fn(xs: string[], sep: string?, i: number?, j: number?): string
+
+table.insert: fn<T>(xs: T[], value: T)
+
+table.remove: fn<T>(xs: T[], pos: number?): T?
+
+table.sort: fn<T>(xs: T[], less: (fn(T, T): boolean)?)
+
+math.abs: fn(x: number): number
+
+math.ceil: fn(x: number): number
+
+math.cos: fn(x: number): number
+
+math.exp: fn(x: number): number
+
+math.floor: fn(x: number): number
+
+math.fmod: fn(x: number, y: number): number
+
+math.huge: number
+
+math.log: fn(x: number): number
+
+math.max: fn(x: number, ...number): number
+
+math.min: fn(x: number, ...number): number
+
+math.pi: number
+
+math.random: fn(m: number?, n: number?): number
+
+math.randomseed: fn(seed: number)
+
+math.sin: fn(x: number): number
+
+math.sqrt: fn(x: number): number
+
+math.tan: fn(x: number): number
+
+os.clock: fn(): number
+
+os.date: fn(format: string?, time: number?): string
+
+os.exit: fn(code: number?): never
+
+os.getenv: fn(name: string): string?
+
+os.remove: fn(path: string): (boolean?, string?)
+
+os.rename: fn(from: string, to: string): (boolean?, string?)
+
+os.time: fn(): number
+
+os.tmpname: fn(): string
+
+io.record File {
+  read: fn(self: File, format: string?): string?,
+  write: fn(self: File, ...string),
+  lines: fn(self: File): fn(): string?,
+  close: fn(self: File),
+}
+
+io.open: fn(path: string, mode: string?): (File?, string?)
+
+io.read: fn(format: string?): string?
+
+io.write: fn(...string)
+
+luajoon.std.args: fn(): string[]
+
+luajoon.std.error Timeout {}
+
+luajoon.std.sleep: fn(ms: number) requires Fiber
+
+luajoon.std.async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T requires Fiber
+
+luajoon.std.timeout: fn<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
+
+luajoon.std.retry: fn<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: number): number)?): T
+  fails e requires r & Fiber
+
+luajoon.std.start: fn<T, fails e, requires r>(body: fn(): T fails e requires r): (fn(): T fails e requires Fiber) requires r & Scope
+
+luajoon.std.all: fn<T, fails e, requires r>(tasks: (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+
+luajoon.std.forEach: fn<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+
+luajoon.std.service Scope opaque: never end
+
+luajoon.std.scoped: fn<T, fails e, requires r>(body: fn(): T fails e requires r & Scope): T fails e requires r & Fiber
+
+luajoon.std.acquireRelease: fn<T, fails e, requires r, requires s>(
+  acquire: fn(): T fails e requires r,
+  release: fn(T) requires s
+): T fails e requires r & s & Scope
+
+luajoon.fs.error FsError { path: string, message: string }
+
+luajoon.fs.readFile: fn(path: string): string fails FsError
+
+luajoon.fs.writeFile: fn(path: string, text: string) fails FsError
+
+luajoon.fs.appendFile: fn(path: string, text: string) fails FsError
+
+luajoon.json.error JsonError { message: string }
+
+luajoon.json.encode: fn(value: unknown): string
+
+luajoon.json.decode: fn(text: string): unknown fails JsonError
+
+luajoon.json.asString: fn(value: unknown): string?
+
+luajoon.json.asNumber: fn(value: unknown): number?
+
+luajoon.json.asBoolean: fn(value: unknown): boolean?
+
+luajoon.json.asList: fn(value: unknown): unknown[]?
+
+luajoon.json.asMap: fn(value: unknown): {[string]: unknown}?
+
+luajoon.openresty.record Request {
+  method: string,
+  path: string,
+  rawPath: string?,
+  query: {[string]: string},
+  headers: {[string]: string},
+  body: string,
+}
+
+luajoon.openresty.record Response {
+  status: number,
+  headers: {[string]: string},
+  body: string,
+  stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
+}
+
+luajoon.openresty.serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
+
+luajoon.openresty.text: fn(status: number, body: string): Response
+
+luajoon.openresty.html: fn(status: number, page: Html): Response
+
+luajoon.openresty.stylesheet: fn(): Response
+
+luajoon.openresty.stylesheetUrl: fn(path: string): string
+
+luajoon.openresty.json: fn(status: number, value: unknown): Response
+
+luajoon.openresty.blocking: fn<T>(body: fn(): T): T requires Fiber
+
+luajoon.web.form: fn(request: Request): {[string]: string}
+
+luajoon.web.cookie: fn(request: Request, name: string): string?
+
+luajoon.web.record CookieOptions {
+  seconds: number?,
+  secure: boolean?,
+}
+
+luajoon.web.setCookie: fn(response: Response, name: string, value: string, options: CookieOptions?): Response
+
+luajoon.web.clearCookie: fn(response: Response, name: string): Response
+
+luajoon.web.redirect: fn(path: string): Response
+
+luajoon.web.sameSite: fn(request: Request): boolean
+
+luajoon.html.record Html {}
+
+luajoon.html.each: fn<T, fails e, requires r>(list: T[], body: fn(item: T): Html fails e requires r): Html fails e requires r
+
+luajoon.html.classes: fn(...string?): string
+
+luajoon.html.render: fn(html: Html): string
+
+luajoon.html.trusted: fn(html: string): Html

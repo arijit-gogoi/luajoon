@@ -1,0 +1,64 @@
+-- Logs and traces, as text without times.
+
+import { secret } from "luajoon.config"
+import { annotate, capture, logDebug, logError, logInfo, logWarning, span } from "luajoon.log"
+import { forEach, sleep, timeout, Timeout } from "luajoon.std"
+
+error NotFound { id: number }
+record Note { id: number, tags: string[] }
+
+-- Its signature doesn't mention that it logs.
+fn double(n: number): number
+  logDebug("doubling", { n = n })
+  return n * 2
+end
+
+fn find(id: number): string fails NotFound requires Fiber
+  return span("find", fn()
+    sleep(1)
+    if id == 2 then fail NotFound { id = id } end
+    annotate({ found = "note " .. id })
+    return "note"
+  end, { id = id })
+end
+
+fn main()
+  print(capture(fn()
+    logInfo("hello")
+    print(double(4))
+  end))
+  --> 8
+  --> info: hello
+  --> debug: doubling  n=4
+
+  -- Steps that run at the same time belong to the step that started them.
+  print(capture(fn()
+    span("all", fn() => forEach({ 1, 2 }, fn(id) => find(id) catch NotFound => "nothing"))
+    logWarning("after", { text = "two words", yes = true, none = nil, note = Note { id = 1, tags = { "a" } } })
+  end))
+  --> all
+  -->   find  found="note 1" id=1
+  -->   find  id=2  FAILED NotFound id=2
+  --> warning: after  note="{\"id\":1,\"tags\":[\"a\"]}" text="two words" yes=true
+
+  print(capture(fn()
+    span("slow", fn() => timeout(1, fn() => span("wait", fn() sleep(5000) end))) catch Timeout => print("late")
+  end))
+  --> late
+  --> slow  FAILED Timeout
+  -->   wait  interrupted
+
+  -- Where Lua can't wait, and with a secret and a line break.
+  print(capture(fn()
+    local xs = { 2, 1 }
+    table.sort(xs, fn(a, b)
+      logError("sort", { key = secret("hunter22"), text = "is hunter22!" })
+      return a < b
+    end)
+    logInfo("one\ninfo: two")
+  end):match("^[^\n]+") or "")
+  --> error: sort  key=<secret> text="is <secret>!"
+
+  -- Outside any step this does nothing.
+  annotate({ a = 1 })
+end

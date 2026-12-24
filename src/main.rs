@@ -21,7 +21,8 @@ Usage:
 
 The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
-Lua 5.4; `--lua <command>` right after them names another.
+Lua 5.4; `--lua <command>` right after them names another. `run --trace` also writes
+every step with its time to stderr, when the program ends.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
 `build` and `check` take `--json`, which prints one object on stdout:
@@ -40,6 +41,15 @@ fn main() -> ExitCode {
     if json {
         args.retain(|a| *a != "--json");
     }
+    // Before the file of `run`, `--trace` can stand on either side of `--lua <command>`.
+    let mut trace = false;
+    if let ["run", rest @ ..] = args.as_slice() {
+        let at = if rest.first() == Some(&"--lua") { 3 } else { 1 };
+        if args.get(at) == Some(&"--trace") {
+            trace = true;
+            args.remove(at);
+        }
+    }
     let mut lua = None;
     if let (Some("run" | "test"), Some(at)) = (args.first().copied(), args.iter().position(|a| *a == "--lua")) {
         if at + 1 < args.len() && (at == 1 || args[0] == "test") {
@@ -51,7 +61,7 @@ fn main() -> ExitCode {
         ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, json),
         ["build", file] => build(file, Path::new("build"), json),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), json),
-        ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, rest),
+        ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
         ["guide"] => show(doc::GUIDE),

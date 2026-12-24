@@ -1,7 +1,10 @@
 //! `luajoon doc`: what the modules that come with LuaJoon offer. It shows the
 //! declarations in `lib/` as they are written, with their comments.
+//!
+//! A comment such as `-- Stability: unstable` says whether later versions keep something
+//! as it is. The one above a module counts for all of it, except for what has its own.
 
-use crate::project::{CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, LUA_LIB, STD_LIB};
+use crate::project::{CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, LUA_LIB, OBSERVE_LIB, STD_LIB};
 
 /// How to write programs, for someone who has never seen LuaJoon.
 pub const GUIDE: &str = include_str!("../docs/GUIDE.md");
@@ -19,13 +22,40 @@ struct Member {
     lines: Vec<&'static str>,
 }
 
+/// What `-- Stability: ...` can say.
+#[cfg(test)]
+const LEVELS: [&str; 3] = ["stable", "unstable", "deprecated"];
+
+fn stability(lines: &[&'static str]) -> Option<&'static str> {
+    lines.iter().find_map(|l| l.strip_prefix("-- Stability: "))
+}
+
+impl Module {
+    fn stability(&self) -> &'static str {
+        stability(&self.about).expect("tested below")
+    }
+}
+
+impl Member {
+    /// Its declaration, with its own stability if it is found without its module.
+    fn alone(&self, module: &Module) -> String {
+        let label = format!("-- Stability: {}", module.stability());
+        let mut lines: Vec<&str> = self.lines.clone();
+        if stability(&self.lines).is_none() {
+            let declared = lines.iter().position(|l| !comment(l)).unwrap_or(0);
+            lines.insert(declared, &label);
+        }
+        lines.join("\n")
+    }
+}
+
 fn comment(line: &str) -> bool {
     line.trim_start().starts_with("--")
 }
 
 fn modules() -> Vec<Module> {
     let mut out: Vec<Module> = Vec::new();
-    for file in [LUA_LIB, STD_LIB, CLIENTS_LIB, HTML_LIB, DATASTAR_LIB] {
+    for file in [LUA_LIB, STD_LIB, OBSERVE_LIB, CLIENTS_LIB, HTML_LIB, DATASTAR_LIB] {
         // Comments that wait for what they are about.
         let mut above: Vec<&'static str> = Vec::new();
         let mut inside = false;
@@ -78,11 +108,17 @@ fn heading(module: &str) -> String {
 pub fn list() -> String {
     let mut out = String::new();
     for m in modules() {
-        let names: Vec<&str> = m.members.iter().map(|m| m.name).collect();
+        let named = |member: &Member| match stability(&member.lines) {
+            Some(own) => format!("{} ({own})", member.name),
+            None => member.name.to_string(),
+        };
+        let names: Vec<String> = m.members.iter().map(named).collect();
         let name = if m.name == "_G" { "(always there)" } else { m.name };
-        out += &format!("{name}: {}\n", names.join(", "));
+        out += &format!("{name}, {}: {}\n", m.stability(), names.join(", "));
     }
-    out + "\n`luajoon doc luajoon.std` shows a module, and `luajoon doc timeout` one name.\n"
+    out + "\n`luajoon doc luajoon.std` shows a module, and `luajoon doc timeout` one name.\n\
+        Later versions keep what is stable as it is. What is unstable may change in any of them,\n\
+        and what is deprecated will go.\n"
 }
 
 /// A module, or everything called `name`, or `None` if there is neither.
@@ -101,7 +137,7 @@ pub fn find(name: &str) -> Option<String> {
     let mut out = Vec::new();
     for m in all.iter().filter(|m| module.is_none_or(|n| n == m.name)) {
         for found in m.members.iter().filter(|f| f.name == member) {
-            out.push(format!("{}\n\n{}\n", heading(m.name).replace("...", member), found.lines.join("\n")));
+            out.push(format!("{}\n\n{}\n", heading(m.name).replace("...", member), found.alone(m)));
         }
     }
     (!out.is_empty()).then(|| out.join("\n"))
@@ -124,7 +160,57 @@ mod tests {
         assert!(find("nothing").is_none());
         // Every line of the declarations belongs to something.
         for m in modules() {
+            assert!(LEVELS.contains(&stability(&m.about).unwrap_or("none")), "{} needs `-- Stability: ...`", m.name);
+            for own in m.members.iter().filter_map(|m| stability(&m.lines)) {
+                assert!(LEVELS.contains(&own), "{}: {own}", m.name);
+            }
             assert!(!m.members.is_empty() && m.members.iter().all(|m| !m.name.is_empty()), "{}", m.name);
+        }
+    }
+
+    #[test]
+    fn says_how_stable_everything_is() {
+        let label = |name: &str| {
+            let text = find(name).expect("a name");
+            text.lines().find_map(|l| l.strip_prefix("-- Stability: ").map(str::to_string)).expect("a label")
+        };
+        assert_eq!(label("luajoon.std"), "stable");
+        assert_eq!(label("retry"), "stable");
+        assert_eq!(label("logInfo"), "unstable");
+        assert_eq!(label("luajoon.openresty.serve"), "stable");
+        assert_eq!(label("luajoon.openresty.stream"), "unstable");
+        assert!(list().contains("luajoon.std, stable: args,") && list().contains(", stream (unstable),"));
+    }
+
+    /// What is stable stays as `tests/stable.txt` has it. After adding something, or
+    /// calling something stable, run this with `UPDATE_STABLE=1`. That refuses to change or
+    /// remove a declaration, which could break programs: deprecate the old one instead.
+    #[test]
+    fn keeps_what_is_stable() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stable.txt");
+        let mut now = Vec::new();
+        for m in modules() {
+            for one in &m.members {
+                if stability(&one.lines).unwrap_or(m.stability()) != "unstable" {
+                    let code: Vec<&str> = one.lines.iter().copied().filter(|l| !comment(l)).collect();
+                    now.push(format!("{}.{}", m.name, code.join("\n")));
+                }
+            }
+        }
+        let old = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        let old: Vec<&str> = old.split("\n\n").map(str::trim_end).filter(|d| !d.is_empty()).collect();
+        for d in &old {
+            assert!(
+                now.iter().any(|n| n == d),
+                "this is stable, so it can't change or go. If programs that use it still compile, \
+                 change tests/stable.txt by hand:\n{d}"
+            );
+        }
+        if std::env::var_os("UPDATE_STABLE").is_some() {
+            std::fs::write(path, now.join("\n\n") + "\n").expect("write the file");
+        } else {
+            let new: Vec<&String> = now.iter().filter(|n| !old.contains(&n.as_str())).collect();
+            assert!(new.is_empty(), "new and stable; run this test with UPDATE_STABLE=1: {new:?}");
         }
     }
 }

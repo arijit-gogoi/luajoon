@@ -218,6 +218,10 @@ impl Checker<'_> {
         match t {
             Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Unknown | Ty::Bad => Ok(()),
             Ty::Opt(t) => self.convertible(t, kind),
+            Ty::Rec(id, _) if self.is_secret(*id) => match KINDS.contains(&kind) {
+                true => Err("a `Secret` never leaves the program like this; use a string here, and `reveal`".into()),
+                false => Ok(()),
+            },
             _ if kind == "Row" => Err(format!("a column holds text, a number or a boolean, not `{}`", shown())),
             Ty::Array(t) => self.convertible(t, kind),
             Ty::Map(k, _) if !matches!(**k, Ty::Str | Ty::Texts(_)) => {
@@ -256,6 +260,7 @@ impl Checker<'_> {
                 Ty::Texts(all) => format!("{{ map = {}, keys = {} }}", self.describe_type(v), text_list(all)),
                 _ => format!("{{ map = {} }}", self.describe_type(v)),
             },
+            Ty::Rec(id, _) if self.is_secret(*id) => "\"secret\"".into(),
             Ty::Rec(id, _) => format!("{{ record = {} }}", self.made_record(*id)),
             Ty::Texts(all) => format!("{{ choice = {} }}", text_list(all)),
             Ty::Union(all) => {

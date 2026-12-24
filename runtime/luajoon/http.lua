@@ -1,5 +1,6 @@
 -- An HTTP/1.1 client for .joon programs, declared in lib/luajoon.d.joon.
 
+local log = require("luajoon.log")
 local socket = require("luajoon.socket")
 
 local check, stop = socket.check, socket.stop
@@ -32,9 +33,9 @@ local function parseUrl(url)
   }
 end
 
-local function writeRequest(at, method, options)
+local function writeRequest(at, method, options, trace)
   local body = options.body
-  local headers = { ["host"] = at.authority, ["user-agent"] = "luajoon", ["accept"] = "*/*" }
+  local headers = { ["host"] = at.authority, ["user-agent"] = "luajoon", ["accept"] = "*/*", ["traceparent"] = trace }
   for name, value in pairs(options.headers or {}) do
     if not name:match("^[%w!#$%%&'*+.^_`|~-]+$") then stop("`" .. name .. "` can't be the name of a header") end
     -- A line break would let the value add headers of its own.
@@ -128,15 +129,14 @@ local function readResponse(tcp, method, line, limit)
   return { status = status, headers = headers, body = body }
 end
 
-function http.fetch(url, options)
-  options = options or {}
-  local method = options.method or "GET"
+local function send(url, method, options)
+  local trace = log.traceparent()
   return socket.run(function(message)
     return { _tag = "luajoon.http/HttpError", url = url, message = message }
   end, function()
     if not method:match("^[%u%d_-]+$") then stop("`" .. method .. "` isn't a method") end
     local at = parseUrl(url)
-    local request = writeRequest(at, method, options)
+    local request = writeRequest(at, method, options, trace)
     while true do
       local tcp, reused = socket.connect(at.host, at.port, at.tls)
       local sent, problem = tcp:send(request)
@@ -149,6 +149,17 @@ function http.fetch(url, options)
       if not (reused and problem ~= "timeout" and REPEATABLE[method]) then stop(problem) end
     end
   end)
+end
+
+function http.fetch(url, options)
+  options = options or {}
+  local method = options.method or "GET"
+  -- What follows the `?` often holds a key.
+  return log.step(method .. " " .. url:match("^[^?#]*"), function()
+    local answer = send(url, method, options)
+    log.annotate({ status = answer.status })
+    return answer
+  end, "client")
 end
 
 function http.escape(text)

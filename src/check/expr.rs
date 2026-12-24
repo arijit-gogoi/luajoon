@@ -546,6 +546,11 @@ impl Checker<'_> {
                 self.report(d.note("write it as in `<p>{text}</p>`"));
                 t.clone()
             }
+            Some(t @ Ty::Rec(id, _)) if self.is_secret(*id) => {
+                let d = Diag::new(e.span, "a table can't be a `Secret`");
+                self.report(d.note("`secret(text)` makes one, and `derives Config` reads one from the environment"));
+                t.clone()
+            }
             Some(t @ Ty::Union(all)) => {
                 let tag = self.world.tag_field(all);
                 let written = items.iter().find_map(|item| match item {

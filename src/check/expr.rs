@@ -21,7 +21,7 @@ struct Logic {
 }
 
 /// What a name refers to.
-enum Value {
+pub(super) enum Value {
     Var(usize),
     /// A Lua global such as `print`.
     Global(Ty),
@@ -34,7 +34,7 @@ fn truthy(t: &Ty) -> Ty {
 }
 
 /// How a call's target is named in messages.
-fn describe(e: &Expr) -> String {
+pub(super) fn describe(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Name(n) => n.clone(),
         ExprKind::Field(b, n) => format!("{}.{}", describe(b), n.s),
@@ -43,7 +43,7 @@ fn describe(e: &Expr) -> String {
     }
 }
 
-fn unwrap_parens(e: &Expr) -> &Expr {
+pub(super) fn unwrap_parens(e: &Expr) -> &Expr {
     match &e.kind {
         ExprKind::Paren(e) => unwrap_parens(e),
         _ => e,
@@ -177,6 +177,7 @@ impl Checker<'_> {
         let nil_only = matches!(got, Ty::Opt(t) if self.join(t, want).as_ref() == Some(want));
         match (got, want) {
             _ if nil_only => d.note("this may be nil; check it first"),
+            _ if g.starts_with("{ ") => d.note(format!("write `{w}` as the type of the variable that the query sets")),
             (Ty::Array(_), Ty::Array(_)) | (Ty::Map(..), Ty::Map(..)) => {
                 d.note("what a table holds must match exactly, because the table can be written to")
             }
@@ -193,7 +194,7 @@ impl Checker<'_> {
 
     // Names -----------------------------------------------------------------------
 
-    fn lookup(&self, name: &str) -> Option<Value> {
+    pub(super) fn lookup(&self, name: &str) -> Option<Value> {
         if let Some(id) = self.find_var(name) {
             return Some(Value::Var(id));
         }
@@ -287,6 +288,9 @@ impl Checker<'_> {
                     Some(TypeDef::Record(id)) => return self.derived_member(id, base, name),
                     _ => return None,
                 };
+                if let Some(t) = self.database_member(id, base, name) {
+                    return Some(t);
+                }
                 self.find_type_at(&Name { s: n.clone(), span: base.span });
                 let decl = &self.world.services[id as usize];
                 self.notes.services.insert(base.id, decl.tag());
@@ -459,6 +463,14 @@ impl Checker<'_> {
             }
             Some(t @ Ty::Svc(id)) => {
                 let decl = self.world.services[*id as usize].clone();
+                if decl.schema.is_some() {
+                    let d =
+                        Diag::new(e.span, format!("`{}` is a database, so a table can't stand in for it", decl.name));
+                    let hint =
+                        format!("`{}.open(\":memory:\")` gives an empty one, which is good for tests", decl.name);
+                    self.report(d.note(hint));
+                    return t.clone();
+                }
                 self.table_fields(e.span, &decl.name, &decl.fields, items);
                 t.clone()
             }
@@ -1062,6 +1074,9 @@ impl Checker<'_> {
     // Calls -------------------------------------------------------------------------------------
 
     fn call_expr(&mut self, e: &Expr, f: &Expr, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
+        if let Some(rets) = self.database_call(e, f, args, want) {
+            return rets;
+        }
         let t = self.check(f, None);
         self.call(&t, &describe(f), f.span, e.span, None, args, want)
     }

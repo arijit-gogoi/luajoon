@@ -1,0 +1,86 @@
+-- SQL that is checked while compiling. Files are in tests/openresty.
+
+import { SqliteError } from "luajoon.sqlite"
+import { encode } from "luajoon.json"
+
+database Notes from "notes.sql"
+
+record Note { id: number, title: string, about: string? }
+record Label { name: string, uses: number }
+
+fn add(title: string, tags: string[]): number fails SqliteError requires Notes & Fiber
+  return Notes.transaction(fn()
+    local new = Notes.first("INSERT INTO notes (title) VALUES (?) RETURNING id", title)
+    local id = new and new.id or 0
+    for _, tag in ipairs(tags) do
+      Notes.execute("INSERT INTO tags (note, name) VALUES (?, ?)", id, tag)
+    end
+    return id
+  end)
+end
+
+fn find(id: number): Note? fails SqliteError requires Notes
+  return Notes.first("SELECT id, title, about FROM notes WHERE id = ?", id)
+end
+
+fn labels(): Label[] fails SqliteError requires Notes
+  return Notes.query([[
+    SELECT name, count(*) AS uses
+    FROM tags
+    GROUP BY name
+    ORDER BY uses DESC, name
+  ]])
+end
+
+fn pair(): number
+  return 7
+end
+
+fn demo() fails SqliteError requires Notes & Fiber
+  local welcome = find(1)
+  if welcome then print((string.gsub(welcome.about or "", "\n", "/"))) end --> line one/line two
+  print(add("Milk", { "shop", "food" })) --> 2
+  print(add("Bread", { "shop" })) --> 3
+  for _, label in ipairs(labels()) do print(label.name, label.uses) end
+  --> shop	2
+  --> food	1
+
+  -- Booleans go in and come out as booleans.
+  print(Notes.execute("UPDATE notes SET done = ? WHERE title = ?", true, "Milk")) --> 1
+  for _, row in ipairs(Notes.query("SELECT title, done, about IS NULL AS bare FROM notes ORDER BY id")) do
+    if row.done then print(row.title, "done") else print(row.title, row.bare) end
+  end
+  --> Welcome	false
+  --> Milk	done
+  --> Bread	true
+
+  -- A join can leave out the right side, so its columns may be nil.
+  for _, row in ipairs(Notes.query("SELECT n.title, t.name FROM notes n LEFT JOIN tags t ON t.note = n.id AND t.name = ? ORDER BY n.id", "food")) do
+    print(row.title, row.name or "-")
+  end
+  --> Welcome	-
+  --> Milk	food
+  --> Bread	-
+
+  local about: string? = nil
+  Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, pair(), 3) catch SqliteError e => print(e.message)
+  --> CHECK constraint failed: stars BETWEEN 0 AND 5
+  print(Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, 5, 3)) --> 1
+
+  local count = Notes.first("SELECT count(*) AS n, max(stars) AS best FROM open_notes JOIN notes USING (id)")
+  if count then print(count.n, count.best) end --> 2	5
+  local color = Notes.first("SELECT color FROM notes")
+  print(color and color.color) --> it's "blue"
+  print(encode(Notes.unchecked("SELECT count(*) AS n FROM luajoon_schema"))) --> [{"n":6}]
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Notes => Notes.open(":memory:") in
+    demo()
+  end
+end
+
+fn main()
+  -- Each `:memory:` is a new database with the same tables.
+  run() catch SqliteError e => print(e.message)
+end

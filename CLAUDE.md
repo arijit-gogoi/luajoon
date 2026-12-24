@@ -14,6 +14,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | `derives Json, Row` on records, beyond the spec | Done |
+| Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
@@ -30,6 +31,7 @@ metatables, varargs, `catch` around a block, concurrency syntax.
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/check/                        types and effects; mod.rs explains the passes
 src/emit.rs                       syntax tree to Lua, keeping line numbers
+src/sql/                          reads a schema and types queries; queries.txt has examples
 src/project.rs                    finds, checks and compiles modules
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules

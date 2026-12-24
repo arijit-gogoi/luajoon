@@ -229,6 +229,41 @@ Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
   runtime, and importing it imports that value.
 - Records with type parameters can't derive anything.
 
+## Checked SQL
+
+```
+database Notes from "schema.sql"      -- next to this file
+
+provide layer Notes => Notes.open("notes.db") in
+  local rows = Notes.query("SELECT id, title FROM notes WHERE done = ?", false)
+  local note = Notes.first("SELECT count(*) AS n FROM notes")   -- the row, or nil
+  Notes.execute("DELETE FROM notes WHERE id = ?", 3)            -- how many changed
+end
+```
+
+- `database` declares a service. `Notes.open` makes one from a file, or from
+  `":memory:"` for tests. It also has `transaction`, and `unchecked` for SQL that
+  the compiler doesn't know, with rows as `Sqlite.query` gives them.
+- The compiler reads the schema and works out the type of every `?` and column.
+  The SQL must be one string written in the call. Rows get a type of their own,
+  such as `{ id: number, title: string }`, unless a record is expected, which they
+  are then checked against. `n: INTEGER` that may be null is `number?`.
+- `src/sql/` has its own parser, so compiling doesn't need SQLite. Whatever it
+  doesn't know is an error that points to `unchecked`: virtual tables such as
+  FTS5, triggers, `MATCH`, functions that give tables, and window frames.
+- It is stricter than SQLite, which compares a number with text, takes an unknown
+  name in double quotes for text, and allows null in most primary keys.
+- A column can't be null where a `WHERE` or an inner join's `ON` rules it out, as
+  with `email IS NOT NULL` or `age > ?`. An outer join makes a side optional.
+- `BOOLEAN` columns and conditions are booleans; the compiler tells the runtime
+  which columns to convert from 1 and 0. Dates have no type: use TEXT or INTEGER.
+- The schema file is also the list of changes. Opening a file runs the statements
+  that it hasn't had yet, in one transaction, and notes them in the table
+  `luajoon_schema`. So a statement that has run can't be edited; a change goes at
+  the end, such as `ALTER TABLE`. Comments and spaces don't count.
+- Only what this compiler writes is checked. Another program can put text into an
+  INTEGER column, and the types are then wrong. `Row` checks while running.
+
 ## Language server
 
 - Every change checks the open files again from scratch. The largest example takes

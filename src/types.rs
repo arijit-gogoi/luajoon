@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use crate::ast::GenericKind;
 use crate::diag::Span;
+use crate::sql::Schema;
 
 pub type Set = BTreeSet<u32>;
 
@@ -136,7 +137,7 @@ pub struct LayerTy {
 }
 
 /// A record, error or service. Records are the only ones with generics.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Decl {
     pub module: String,
     pub name: String,
@@ -147,6 +148,8 @@ pub struct Decl {
     /// Members of the name itself, such as `Note.fromJson`. If there are any, the
     /// name is also a value when the program runs.
     pub statics: Vec<(String, Ty)>,
+    /// The tables behind a `database`, which is a service.
+    pub schema: Option<Rc<Schema>>,
     /// Where each field is.
     pub places: HashMap<String, Span>,
 }
@@ -168,6 +171,8 @@ pub struct World {
     pub records: Vec<Decl>,
     pub errors: Vec<Decl>,
     pub services: Vec<Decl>,
+    /// Records without a declaration, for rows of queries, by their fields.
+    pub shapes: HashMap<String, u32>,
     /// Names of type, error and service parameters, for messages.
     pub param_names: Vec<String>,
 }
@@ -176,6 +181,19 @@ impl World {
     pub fn fresh_param(&mut self, name: &str) -> u32 {
         self.param_names.push(name.to_string());
         self.param_names.len() as u32 - 1
+    }
+
+    /// A record with these fields and no declaration.
+    pub fn shape(&mut self, fields: Vec<(String, Ty)>) -> Ty {
+        let shown: Vec<String> = fields.iter().map(|(n, t)| format!("{n}: {}", self.show(t))).collect();
+        let name = format!("{{ {} }}", shown.join(", "));
+        if let Some(id) = self.shapes.get(&name) {
+            return Ty::Rec(*id, Vec::new());
+        }
+        let id = self.records.len() as u32;
+        self.records.push(Decl { name: name.clone(), fields, ..Decl::default() });
+        self.shapes.insert(name, id);
+        Ty::Rec(id, Vec::new())
     }
 
     fn list(&self, ids: &Set, decls: &[Decl], vars: &Set, sep: &str) -> String {

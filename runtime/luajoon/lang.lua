@@ -51,6 +51,9 @@ end
 ---Add what a record derives; see derive.lua.
 function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
 
+---Add `open` to a database; see database.lua.
+function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
+
 local function newScheduler()
   if pcall(require, "luv") then return require("luajoon.scheduler.luv").default() end
   return require("luajoon.scheduler.blocking").new()

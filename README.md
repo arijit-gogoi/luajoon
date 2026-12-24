@@ -118,6 +118,30 @@ end
 
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
+## Checked SQL
+
+The compiler can check your SQL against a file that creates the tables. It gives
+every `?` and every column its type, and a misspelled column doesn't compile:
+
+```
+import { SqliteError } from "luajoon.sqlite"
+
+database Notes from "schema.sql"
+
+fn unfinished(after: number): string[] fails SqliteError requires Notes
+  local titles: string[] = {}
+  for _, note in ipairs(Notes.query("SELECT title FROM notes WHERE NOT done AND id > ?", after)) do
+    table.insert(titles, note.title)
+  end
+  return titles
+end
+
+local notes = layer Notes => Notes.open("notes.db")
+```
+
+Opening a file also creates its tables. To change them later, add statements such
+as `ALTER TABLE` at the end of `schema.sql`; each file then gets what it lacks.
+
 ## Editors
 
 `luajoon lsp` is a language server: it speaks the Language Server Protocol over

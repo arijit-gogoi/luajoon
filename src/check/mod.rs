@@ -5,6 +5,7 @@
 //! module is checked once in source order, which is when errors are reported and
 //! the [`Notes`] for the emitter are taken.
 
+mod database;
 mod decls;
 mod derive;
 mod expr;
@@ -74,8 +75,11 @@ pub struct Notes {
     pub forward: BTreeSet<String>,
     /// Imported names that exist at runtime.
     pub value_imports: HashSet<String>,
-    /// Records with derived members, and the Lua that describes their fields.
-    pub derived: Vec<(String, String)>,
+    /// Types that are also values: the name, the function of lang.lua that adds
+    /// its members, and more arguments for that.
+    pub made: Vec<(String, &'static str, String)>,
+    /// For each call that runs checked SQL, which columns are booleans.
+    pub queries: HashMap<ExprId, Vec<String>>,
     pub has_main: bool,
 }
 
@@ -251,6 +255,11 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
         for d in ext.types.iter().flat_map(|t| &t.derives) {
             c.error(d.span, "only records in LuaJoon code can derive something");
         }
+        for d in &ext.types {
+            if let TypeDeclKind::Database(_) = d.kind {
+                c.error(d.name.span, "only LuaJoon code can declare a `database`");
+            }
+        }
         let mut info = ModuleInfo { types: c.own_types(&ext.types), ..ModuleInfo::default() };
         info.places = names_of(&ext.types).chain(ext.members.iter().map(|(n, _)| (n.s.clone(), n.span))).collect();
         for (name, ty) in &ext.members {
@@ -411,10 +420,13 @@ impl<'a> Checker<'a> {
                     self.add_var(n, t.clone(), VarKind::Import, None);
                     self.notes.value_imports.insert(n.s.clone());
                 }
-                if let Some(TypeDef::Record(id)) = ty {
-                    if !self.world.records[*id as usize].derives.is_empty() {
-                        self.notes.value_imports.insert(n.s.clone());
-                    }
+                let made = match ty {
+                    Some(TypeDef::Record(id)) => !self.world.records[*id as usize].derives.is_empty(),
+                    Some(TypeDef::Service(id)) => self.world.services[*id as usize].schema.is_some(),
+                    _ => false,
+                };
+                if made {
+                    self.notes.value_imports.insert(n.s.clone());
                 }
                 if let Some(t) = ty {
                     self.types.insert(n.s.clone(), t.clone());

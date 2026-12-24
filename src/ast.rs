@@ -1,6 +1,9 @@
 //! The syntax tree. `docs/SPEC.md` has the grammar.
 
+use std::rc::Rc;
+
 use crate::diag::Span;
+use crate::sql::Schema;
 
 #[derive(Clone, Debug)]
 pub struct Name {
@@ -199,6 +202,16 @@ pub enum TypeDeclKind {
     Error(Vec<(Name, Type)>),
     Service(Vec<(Name, Type)>),
     Alias(Type),
+    /// `database Notes from "schema.sql"`
+    Database(DatabaseDecl),
+}
+
+#[derive(Clone, Debug)]
+pub struct DatabaseDecl {
+    pub path: String,
+    pub path_span: Span,
+    /// Filled in when the module is loaded. `None` if the file has errors.
+    pub schema: Option<Rc<Schema>>,
 }
 
 #[derive(Clone, Debug)]

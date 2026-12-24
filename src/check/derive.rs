@@ -34,7 +34,7 @@ impl Checker<'_> {
         out
     }
 
-    fn library_error(&self, module: &str, name: &str) -> Option<u32> {
+    pub(super) fn library_error(&self, module: &str, name: &str) -> Option<u32> {
         match self.modules.get(module)?.types.get(name)? {
             TypeDef::Error(id) => Some(*id),
             _ => None,
@@ -76,7 +76,7 @@ impl Checker<'_> {
         if !decl.derives.is_empty() {
             let fields: Vec<String> =
                 decl.fields.iter().map(|(n, t)| format!("{{ \"{n}\", {} }}", self.describe_type(t))).collect();
-            self.notes.derived.push((decl.name, format!("{{ {} }}", fields.join(", "))));
+            self.notes.made.push((decl.name, "derive", format!("{{ {} }}", fields.join(", "))));
         }
     }
 

@@ -11,4 +11,5 @@ pub mod lsp;
 mod parser;
 pub mod project;
 mod scan;
+mod sql;
 mod types;

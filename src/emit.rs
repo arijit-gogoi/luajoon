@@ -171,15 +171,15 @@ impl Emitter<'_> {
             self.put(&format!("local {} = {}", names.join(", "), values.join(", ")));
             names.iter().for_each(|n| self.local(n, imp.from_span));
         }
-        if !self.notes.derived.is_empty() {
-            let names: Vec<&str> = self.notes.derived.iter().map(|(n, _)| n.as_str()).collect();
+        if !self.notes.made.is_empty() {
+            let names: Vec<&str> = self.notes.made.iter().map(|(n, ..)| n.as_str()).collect();
             let tables = vec!["{}"; names.len()];
             self.put(&format!("; local {} = {}", names.join(", "), tables.join(", ")));
             names.iter().for_each(|n| self.local(n, start));
-            for (name, fields) in &self.notes.derived {
+            for (name, function, args) in &self.notes.made {
                 self.put("; ");
-                self.runtime("derive");
-                self.put(&format!("{name}, {fields})"));
+                self.runtime(function);
+                self.put(&format!("{name}, {args})"));
             }
         }
         if !self.notes.forward.is_empty() {
@@ -195,7 +195,7 @@ impl Emitter<'_> {
             self.runtime("main");
             self.put("main)");
         }
-        let mut exports: Vec<String> = self.notes.derived.iter().map(|(n, _)| n.clone()).collect();
+        let mut exports: Vec<String> = self.notes.made.iter().map(|(n, ..)| n.clone()).collect();
         for top in ast.stats.iter().filter(|t| t.exported) {
             match &top.stat.kind {
                 StatKind::Fn(def) => exports.extend(def.name.iter().map(|n| n.s.clone())),
@@ -433,6 +433,19 @@ impl Emitter<'_> {
                 self.put("[");
                 self.bracketed(index);
                 self.put("]");
+            }
+            ExprKind::Call(f, args) if self.notes.queries.contains_key(&e.id) => {
+                self.expr(f);
+                self.put("(");
+                self.expr(&args[0]);
+                self.put(", {");
+                self.list(&args[1..]);
+                self.put("}");
+                let booleans = &self.notes.queries[&e.id];
+                if !booleans.is_empty() {
+                    self.put(&format!(", {{ \"{}\" }}", booleans.join("\", \"")));
+                }
+                self.put(")");
             }
             ExprKind::Call(f, args) => {
                 self.expr(f);

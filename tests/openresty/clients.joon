@@ -8,6 +8,8 @@ import { connect, Redis, RedisError } from "luajoon.redis"
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 import { forEach, sleep, timeout, Timeout } from "luajoon.std"
 
+database Counts from "counts.sql"
+
 fn get(req: Request): Response fails HttpError requires Fiber
   local headers = { ["X-Test"] = req.query.header or "yes", ["Connection"] = "ignored" }
   local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body })
@@ -67,6 +69,15 @@ fn count(path: string): number fails SqliteError requires Fiber
   end
 end
 
+-- The same with checked SQL, which also makes the table.
+fn visit(path: string): string fails SqliteError requires Fiber
+  provide layer Counts => Counts.open(path) in
+    Counts.execute("INSERT INTO visits (kept) VALUES (?)", true)
+    local row = Counts.first("SELECT count(*) AS n, min(kept) AS kept FROM visits")
+    return row and row.n .. " " .. tostring(row.kept) or ""
+  end
+end
+
 -- Counts to `n` in one query, after a write that a deadline should undo.
 fn slow(path: string, n: number): Response fails SqliteError requires Fiber
   provide layer Sqlite => open(path) in
@@ -92,6 +103,7 @@ fn route(req: Request): Response fails HttpError | RedisError | SqliteError requ
   end
   if req.path == "/slow" then return slow(req.query.file or "", tonumber(req.query.n or "") or 0) end
   if req.path == "/count" then return text(200, "" .. count(req.query.file or "")) end
+  if req.path == "/visit" then return text(200, visit(req.query.file or "")) end
   if req.path == "/escape" then return text(200, escape("a b&c/é~")) end
   provide Redis = connect({ port = port, database = 1, password = req.query.password }) in
     if req.path == "/connections" then return text(200, asString(Redis.call({ "INFO", "stats" })) or "") end

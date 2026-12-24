@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::ast::Module;
+use crate::ast::{Module, TypeDeclKind};
 use crate::check::{check_externs, check_module, Facts, Modules, Notes};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::emit;
 use crate::parser::parse;
+use crate::sql::read_schema;
 use crate::types::World;
 
 const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
@@ -19,6 +20,7 @@ const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/base.lua", include_str!("../runtime/luajoon/base.lua")),
     ("luajoon/cause.lua", include_str!("../runtime/luajoon/cause.lua")),
+    ("luajoon/database.lua", include_str!("../runtime/luajoon/database.lua")),
     ("luajoon/derive.lua", include_str!("../runtime/luajoon/derive.lua")),
     ("luajoon/effect.lua", include_str!("../runtime/luajoon/effect.lua")),
     ("luajoon/exit.lua", include_str!("../runtime/luajoon/exit.lua")),
@@ -193,7 +195,7 @@ impl<'a> Loader<'a> {
     }
 
     fn source_module(&mut self, name: &str, source: Rc<Source>, entry: bool) {
-        let ast = match parse(&source.text, false) {
+        let mut ast = match parse(&source.text, false) {
             Ok(ast) => ast,
             Err(d) => {
                 self.failed.insert(name.to_string(), ());
@@ -207,11 +209,37 @@ impl<'a> Loader<'a> {
             self.failed.insert(name.to_string(), ());
             return;
         }
+        self.schemas(&source, &mut ast);
         let checked = check_module(&mut self.world, &self.modules, name, &ast, entry);
         self.report(&source, checked.diags);
         self.modules.insert(name.to_string(), checked.info);
         self.sources.insert(name.to_string(), source.clone());
         self.units.push(Unit { name: name.to_string(), source, ast, notes: checked.notes, facts: checked.facts });
+    }
+
+    /// Read the schema files that a module's databases name.
+    fn schemas(&mut self, source: &Rc<Source>, ast: &mut Module) {
+        for d in &mut ast.types {
+            let TypeDeclKind::Database(db) = &mut d.kind else { continue };
+            let path = Path::new(&source.path).with_file_name(&db.path);
+            let Some(text) = (self.read)(&path) else {
+                let msg = format!("can't read `{}`", path.display());
+                self.report(
+                    source,
+                    vec![Diag::new(db.path_span, msg).note("the path starts at this file's directory")],
+                );
+                continue;
+            };
+            match read_schema(&text) {
+                Ok(schema) => db.schema = Some(Rc::new(schema)),
+                Err(p) => {
+                    let line = text[..p.at.start].matches('\n').count() as u32 + 1;
+                    let mut d = Diag::new(Span { start: p.at.start as u32, end: p.at.end as u32, line }, p.msg);
+                    d.notes.extend(p.note.map(|n| (None, n)));
+                    self.report(&Rc::new(Source { path: path.display().to_string(), text }), vec![d]);
+                }
+            }
+        }
     }
 
     /// Read a declaration file and add the modules it describes.

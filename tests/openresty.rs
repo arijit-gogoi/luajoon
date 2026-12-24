@@ -420,6 +420,14 @@ fn shares_a_sqlite_file() {
             assert!(begin.elapsed().as_millis() < 100);
         });
         app.expect("GET", &path, "", 200, "\r\n\r\n22");
+        // The first requests all find an empty file, and one of them makes the table.
+        let visit = format!("/visit?file={}", app.dir.join("data/visits.db").display());
+        std::thread::scope(|s| {
+            for _ in 0..20 {
+                s.spawn(|| app.expect("GET", &visit, "", 200, " true"));
+            }
+        });
+        app.expect("GET", &visit, "", 200, "\r\n\r\n21 true");
         app.expect("GET", "/count?file=/none/x.db", "", 500, "can't open /none/x.db: unable to open database file");
     }
 }

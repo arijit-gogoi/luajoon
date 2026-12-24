@@ -36,8 +36,9 @@ impl Checker<'_> {
                     TypeDeclKind::Record(f) | TypeDeclKind::Error(f) | TypeDeclKind::Service(f) => {
                         f.iter().map(|(n, _)| (n.s.clone(), n.span)).collect()
                     }
-                    TypeDeclKind::Alias(_) => Default::default(),
+                    TypeDeclKind::Alias(_) | TypeDeclKind::Database(_) => Default::default(),
                 },
+                schema: None,
             };
             for g in &d.generics {
                 if g.kind != GenericKind::Type {
@@ -53,7 +54,7 @@ impl Checker<'_> {
                     self.world.errors.push(decl);
                     TypeDef::Error(self.world.errors.len() as u32 - 1)
                 }
-                TypeDeclKind::Service(_) => {
+                TypeDeclKind::Service(_) | TypeDeclKind::Database(_) => {
                     self.world.services.push(decl);
                     TypeDef::Service(self.world.services.len() as u32 - 1)
                 }
@@ -89,6 +90,7 @@ impl Checker<'_> {
                     let fields = self.fields(fields);
                     self.world.services[id as usize].fields = fields;
                 }
+                (TypeDeclKind::Database(db), TypeDef::Service(id)) => self.declare_database(id, db),
                 _ => {}
             }
         }

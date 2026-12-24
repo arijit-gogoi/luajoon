@@ -231,6 +231,34 @@ fn reports_import_problems() {
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
 }
 
+#[test]
+fn reports_schema_problems() {
+    let run = |sql: &'static str| {
+        let read = move |p: &Path| match p.to_str() {
+            Some("app/main.joon") => Some("database Db from \"db/schema.sql\"\n".to_string()),
+            Some("app/db/schema.sql") => Some(sql.to_string()),
+            _ => None,
+        };
+        compile(Path::new("app/main.joon"), &read).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    for (sql, expected) in [
+        ("CREATE TABLE a (x TEXT);\nCREATE TABLE a (y TEXT);", "schema.sql:2:14: error: there is already a table `a`"),
+        ("CREATE TABLE a (x TEXT, X TEXT);", "column `X` is declared twice"),
+        ("CREATE TABLE a (x DATETIME);", "use INTEGER, REAL, TEXT, BLOB or BOOLEAN"),
+        ("CREATE TABLE a (x TEXT REFERENCES b (id));", "there is no table `b`"),
+        ("CREATE TABLE a (x TEXT, CHECK (y > 1));", "there is no column `y` here"),
+        ("CREATE TABLE a (x TEXT);\nCREATE INDEX i ON a (y);", "there is no column `y` here"),
+        ("CREATE TABLE a (x TEXT);\nALTER TABLE a ADD y TEXT NOT NULL;", "needs a `DEFAULT`"),
+        ("CREATE TABLE a (x TEXT NOT NULL);\nINSERT INTO a VALUES (NULL);", "`x` can't be null"),
+        ("CREATE TABLE a (x TEXT);\nSELECT * FROM a;", "does nothing in a schema"),
+        ("-- nothing yet\n", "this file has no statements"),
+    ] {
+        let got = run(sql);
+        assert!(got.starts_with("app/db/schema.sql:") && got.contains(expected), "{sql}\n{got}");
+    }
+    assert_eq!(run("CREATE TABLE a (x TEXT)"), "");
+}
+
 /// Ctrl+C interrupts `main`, which still cleans up.
 #[test]
 fn stops_cleanly_on_a_signal() {

@@ -1,0 +1,168 @@
+SELECT * FROM users
+ =  | id num, name str, email str?, age num?, admin bool, score num?
+SELECT id, NAME, Email FROM users
+ =  | id num, name str, email str?
+SELECT u.*, p.title FROM users u LEFT JOIN posts p ON p.author = u.id
+ =  | id num, name str, email str?, age num?, admin bool, score num?, title str?
+SELECT u.name, p.title FROM users u RIGHT JOIN posts p ON p.author = u.id
+ =  | name str?, title str
+SELECT u.name, p.title FROM users u FULL JOIN posts p ON p.author = u.id AND u.admin
+ =  | name str?, title str?
+SELECT email FROM users WHERE email IS NOT NULL AND age > ?
+ = num | email str
+SELECT email FROM users WHERE email = ? OR age = ?
+ = str, num | email str?
+SELECT email, age FROM users WHERE email LIKE ? AND age BETWEEN ? AND ?
+ = str, num, num | email str, age num
+SELECT count(age) AS n, sum(age) AS s, avg(age) AS a, min(name) AS m, total(age) AS t FROM users
+ =  | n num, s num?, a num?, m str?, t num
+SELECT sum(n) AS s, max(a) AS m, a, count(*) AS c FROM empty
+ =  | s num?, m str?, a str?, c num
+SELECT author, count(*) AS n, max(title) AS t, sum(at) AS s FROM posts GROUP BY author HAVING n > ? ORDER BY n DESC
+ = num | author num, n num, t str, s num
+SELECT id, (SELECT count(*) FROM posts p WHERE p.author = u.id) AS n FROM users u
+ =  | id num, n num
+SELECT id, (SELECT title FROM posts p WHERE p.author = u.id ORDER BY at DESC LIMIT 1) AS last FROM users u
+ =  | id num, last str?
+SELECT name FROM users WHERE id IN (SELECT author FROM posts WHERE at > ?)
+ = num | name str
+SELECT name FROM users WHERE id IN (?, ?) AND NOT admin AND age IS ?
+ = num, num, num? | name str
+SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM posts WHERE author = u.id)
+ =  | name str
+SELECT CASE WHEN age > 18 THEN 'adult' WHEN age IS NULL THEN 'unknown' ELSE 'child' END AS kind FROM users
+ =  | kind str
+SELECT CASE admin WHEN 1 THEN name END AS boss FROM users
+ =  | boss str?
+SELECT coalesce(email, name) AS e, ifnull(age, 0) AS a, nullif(name, 'Bob') AS b, coalesce(email, ?) AS c FROM users
+ = str? | e str, a num, b str?, c str?
+SELECT name || ' <' || email || '>' AS x, name || '!' AS y FROM users
+ =  | x str?, y str
+SELECT age + 1 AS a, age / 2 AS b, id / 0 AS c, id % 2 AS d, -id AS e, id * score AS f, ~id | 4 << 1 AS g FROM users
+ =  | a num?, b num?, c num?, d num, e num, f num?, g num
+SELECT upper(name) AS u, length(email) AS l, substr(name, 1, ?) AS s, replace(name, 'a', ?) AS r FROM users
+ = num, str | u str, l num?, s str, r str
+SELECT date(at, 'unixepoch') AS d, datetime('now') AS now, unixepoch() AS u FROM posts
+ =  | d str?, now str, u num
+SELECT CAST(name AS INTEGER) AS i, CAST(id AS TEXT) AS t, typeof(age) AS y, iif(admin, 'a', 'b') AS f FROM users
+ =  | i num, t str, y str, f str
+SELECT DISTINCT author FROM posts ORDER BY author LIMIT ? OFFSET ?
+ = num, num | author num
+SELECT name, age FROM users UNION ALL SELECT title, NULL FROM posts ORDER BY name
+ =  | name str, age num?
+SELECT parent FROM posts p JOIN users u ON u.id = p.parent
+ =  | parent num
+WITH RECURSIVE up(id, title, parent, depth) AS (SELECT id, title, parent, 0 FROM posts WHERE id = ? UNION ALL SELECT p.id, p.title, p.parent, depth + 1 FROM posts p JOIN up ON p.id = up.parent) SELECT * FROM up
+ = num | id num, title str, parent num?, depth num
+WITH busy AS (SELECT author, count(*) AS n FROM posts GROUP BY author) SELECT u.name, b.n FROM users u JOIN busy b ON b.author = u.id
+ =  | name str, n num
+SELECT s.age FROM (SELECT name, age FROM users WHERE age IS NOT NULL) AS s
+ =  | age num
+SELECT u.rowid AS r, title FROM users u JOIN posts USING (id)
+ =  | r num, title str
+SELECT * FROM users JOIN posts USING (id)
+ =  | id num, name str, email str?, age num?, admin bool, score num?, author num, title str, body str?, at num, parent num?
+SELECT name, posts FROM authors WHERE posts > ?
+ = num | name str, posts num
+SELECT name, row_number() OVER (ORDER BY age) AS r, lag(name) OVER (ORDER BY id) AS prev, sum(age) OVER (PARTITION BY admin) AS s FROM users
+ =  | name str, r num, prev str?, s num?
+SELECT count(*) FILTER (WHERE admin) AS a, sum(id) FILTER (WHERE admin) AS s FROM users
+ =  | a num, s num?
+SELECT name FROM users WHERE name = ? COLLATE NOCASE ORDER BY age IS NULL, lower(name) COLLATE NOCASE DESC
+ = str | name str
+SELECT 1 AS one, 'x' AS s, NULL AS n, TRUE AS t, x'00' AS b, id = 1 AS eq, age > 1 AS gt, age IS NULL AS missing FROM users
+ =  | one num, s str, n null?, t bool, b str, eq bool, gt bool?, missing bool
+SELECT json_extract(body, '$.a') AS j, ? AS x FROM posts WHERE 0
+ = any? | j any?, x any?
+VALUES (1, 'a'), (2, NULL)
+ =  | column1 num, column2 str?
+SELECT "name" FROM "users" WHERE [age] > 1 AND `id` = 1 -- the end
+ =  | name str
+SELECT id + 1 AS next FROM users WHERE next > 2
+ =  | next num
+INSERT INTO users (name) VALUES (?)
+ = str |
+INSERT INTO users (name, age, admin) VALUES (?, ?, ?), ('x', 1, 0) RETURNING id, name, age, admin
+ = str, num?, bool | id num, name str, age num?, admin bool
+INSERT INTO kv VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v || v RETURNING v
+ = str, str? | v str?
+INSERT OR REPLACE INTO kv (k) VALUES (?)
+ = str |
+INSERT INTO posts (author, title) SELECT id, ? FROM users WHERE admin = ?
+ = str, bool |
+UPDATE users SET age = age + 1, email = ? WHERE id = ?
+ = str?, num |
+UPDATE posts SET title = u.name FROM users u WHERE u.id = posts.author
+ =  |
+UPDATE users SET age = NULL WHERE id = ? RETURNING *
+ = num | id num, name str, email str?, age num?, admin bool, score num?
+WITH old AS (SELECT id FROM posts WHERE at < ?) DELETE FROM posts WHERE id IN (SELECT id FROM old)
+ = num |
+SELECT * FROM "Order"
+ =  | group str, qty num, price num?, made str?, total num?
+SELECT * FROM v
+ =  | a num, b num?
+INSERT INTO tmp2 (aa) VALUES (?)
+ = any? |
+INSERT INTO child (p, q) VALUES (?, ?) RETURNING *
+ = str?, num? | id num, p str?, q num?
+INSERT INTO strict_one (name) VALUES (?) RETURNING id
+ = str | id num
+SELECT id, count(*) AS n, s.id AS other FROM child LEFT JOIN strict_one s USING (id) GROUP BY id
+ =  | id num, n num, other num?
+SELECT made FROM "Order" WHERE made > date('now', ?)
+ = str | made str
+SELECT nme FROM users
+ ! there is no column `nme` here [nme]
+SELECT name FROM user
+ ! there is no table `user` [user]
+SELECT x.name FROM users
+ ! there is no table `x` here [x]
+SELECT name FROM users WHERE
+ ! expected a value, found the end of the SQL []
+SELECT id FROM users JOIN posts ON author = users.id
+ ! both `users` and `posts` have a column `id`; write which one [id]
+SELECT name, count(*) FROM users
+ ! this column needs a name; add one with `AS` [count(*)]
+SELECT name, name FROM users
+ ! two columns are called `name`; rename one with `AS` [name]
+SELECT rowid FROM "Order"
+ ! this column needs a name; add one with `AS` [rowid]
+SELECT name FROM users WHERE age = 'x'
+ ! this compares a number with text [age = 'x']
+SELECT name FROM users WHERE email = NULL
+ ! comparing with null never holds; write `IS NULL` or `IS NOT NULL` [NULL]
+SELECT name FROM users WHERE count(*) > 1
+ ! `count` works on many rows, so it can't be used here [count]
+SELECT frob(name) AS f FROM users
+ ! LuaJoon can't check the function `frob` yet [frob]
+SELECT lower(name, 2) AS x FROM users
+ ! `lower` takes 1 argument, found 2 [lower]
+SELECT name FROM users WHERE name MATCH 'x'
+ ! LuaJoon can't check `MATCH` yet [MATCH]
+SELECT id FROM users UNION SELECT id, name FROM users
+ ! this part gives 2 columns, and the first gives 1 [SELECT id FROM users UNION SELECT id, name FROM users]
+SELECT name FROM users WHERE id = (SELECT id, name FROM users)
+ ! a query used as a value needs one column, and this has 2 [SELECT id, name FROM users]
+SELECT name FROM users u JOIN posts u ON 1
+ ! two tables are called `u` here; rename one with `AS` [u]
+SELECT name FROM users; SELECT 1
+ ! expected the end of the SQL, found `SELECT` [SELECT]
+SELECT "nope" AS x FROM child
+ ! there is no column `nope` here ["nope"]
+INSERT INTO users (age) VALUES (1)
+ ! a row of `users` needs `name` [users]
+INSERT INTO users (name) VALUES (NULL)
+ ! `name` can't be null [NULL]
+INSERT INTO users (name, age) VALUES (1)
+ ! there are 2 columns, but 1 value [1]
+INSERT INTO users (nam) VALUES (1)
+ ! table `users` has no column `nam` [nam]
+INSERT INTO "Order" ("group", qty, total) VALUES ('q', 1, 2)
+ ! `total` is worked out from other columns, so it can't be set [2]
+INSERT INTO v VALUES (1, 2)
+ ! `v` is a view, so it can't be changed [v]
+UPDATE users SET name = 1
+ ! `name` holds text, and this is a number [1]
+CREATE TABLE x (a TEXT)
+ ! tables can change only in the schema file []

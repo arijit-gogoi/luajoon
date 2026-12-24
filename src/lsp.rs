@@ -458,7 +458,7 @@ fn symbols(text: &str) -> Json {
     let mut out: Vec<(Span, Json)> = Vec::new();
     for t in &types {
         let kind = match &t.kind {
-            TypeDeclKind::Service(_) => 11,
+            TypeDeclKind::Service(_) | TypeDeclKind::Database(_) => 11,
             TypeDeclKind::Record(_) | TypeDeclKind::Error(_) | TypeDeclKind::Alias(_) => 23,
         };
         out.push((t.name.span, symbol(&t.name.s, kind, t.name.span, t.name.span)));

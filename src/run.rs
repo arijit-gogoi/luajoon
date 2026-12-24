@@ -3,7 +3,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ const LUAS: &[&str] = &["luajit", "lua5.4", "lua54", "lua"];
 /// A test that takes longer has probably hung.
 const LIMIT: Duration = Duration::from_secs(60);
 
-fn read(path: &Path) -> Option<String> {
+pub(crate) fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
@@ -63,13 +63,13 @@ fn bundle(entry: &Path, modules: &[Output]) -> String {
 
 /// The command for an interpreter. In `lua5.4`, Windows would take `.4` for the end of
 /// a file's name, and not look for `lua5.4.exe`.
-fn interpreter(name: &str) -> Command {
+pub(crate) fn interpreter(name: &str) -> Command {
     let numbered = name.rsplit('.').next().is_some_and(|end| end.parse::<u32>().is_ok());
     Command::new(if cfg!(windows) && numbered { format!("{name}.exe") } else { name.to_string() })
 }
 
 /// Compile a program to one Lua file, which removes itself when it starts.
-fn prepare(entry: &Path) -> Result<PathBuf, String> {
+pub(crate) fn prepare(entry: &Path) -> Result<PathBuf, String> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let modules = compile_messages(entry, &read).map_err(|all| {
         let texts: Vec<String> = all.iter().map(|m| m.text.clone()).collect();
@@ -92,7 +92,7 @@ pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn no_lua(lua: Option<&str>) -> String {
+pub(crate) fn no_lua(lua: Option<&str>) -> String {
     match lua {
         Some(lua) => format!("error: can't run `{lua}`"),
         None => "error: this needs LuaJIT or Lua 5.4; install one, or name it with `--lua <command>`".to_string(),
@@ -175,6 +175,31 @@ fn expected(source: &str) -> Vec<(usize, &str)> {
     out
 }
 
+/// Wait for a program, whose output goes to pipes. Gives its status and what it wrote.
+pub(crate) fn finish(mut child: Child, limit: Duration) -> Result<(ExitStatus, String, String), String> {
+    fn collect(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = from.map(|mut f| f.read_to_end(&mut bytes));
+            String::from_utf8_lossy(&bytes).to_string()
+        })
+    }
+    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("it was stopped after {} seconds\n", limit.as_secs()));
+            }
+        }
+    };
+    Ok((status, out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
 /// What went wrong in one test, if anything.
 fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
     let path = prepare(entry)?;
@@ -188,32 +213,11 @@ fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
             break;
         }
     }
-    let Some(mut child) = child else {
+    let Some(child) = child else {
         let _ = std::fs::remove_file(&path);
         return Err(no_lua(lua) + "\n");
     };
-    fn collect(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = from.map(|mut f| f.read_to_end(&mut bytes));
-            String::from_utf8_lossy(&bytes).to_string()
-        })
-    }
-    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < LIMIT => std::thread::sleep(Duration::from_millis(2)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("it was stopped after {} seconds\n", LIMIT.as_secs()));
-            }
-        }
-    };
-    let out = out.join().unwrap_or_default();
-    let err = err.join().unwrap_or_default();
+    let (status, out, err) = finish(child, LIMIT)?;
     let printed: Vec<&str> = out.lines().map(str::trim_end).collect();
     let source = read(entry).unwrap_or_default();
     let expected = expected(&source);

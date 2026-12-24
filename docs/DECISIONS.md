@@ -749,6 +749,21 @@ it returns become members, such as `Signup.fromForm`.
 - **`luajoon test`** needs no syntax and no library: a test is a program, and comments
   such as `--> 42` say what it prints, as in the compiler's own tests. It stops a test
   after 60 seconds.
+- **`luajoon bench`** measures programs called `bench.joon` or `..._bench.joon`, with
+  `bench(name, body)` from `luajoon.bench`. It is a function and not syntax, so `body` can
+  fail and use services like any other.
+  - Each program runs ten times on each Lua, because LuaJIT compiles the same code
+    differently from one process to the next. The result is the middle of the ten.
+  - It counts the processor's time (`os.clock`), the only fine clock in plain Lua.
+  - Between samples it times a fixed piece of work, and compares by how many times longer
+    the body took. A shared machine changes speed by a third within seconds. Without this,
+    code that hadn't changed was sometimes called "1.46x faster". The seconds shown are
+    for the fastest speed seen.
+  - It says "faster" or "slower" only from 10% on, and when a Mann-Whitney test rules out
+    chance. On a noisy cloud machine, the same code measured again was mostly
+    within 8%, but up to 20% off on LuaJIT, which the test took for chance.
+  - Results are kept only with `--save`, beside the program, so that running it twice
+    doesn't lose what to compare with. Being slower isn't a failure.
 - **`luajoon doc`** shows the declarations in `lib/`, so it can't be out of date. The
   examples in `docs/GUIDE.md`, which `luajoon guide` prints, are run by the tests.
 - **`luajoon impact`** answers from what the checker found, never from the text. So that

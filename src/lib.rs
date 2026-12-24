@@ -2,6 +2,7 @@
 //! for editors.
 
 mod ast;
+pub mod bench;
 mod check;
 mod css;
 mod datastar;

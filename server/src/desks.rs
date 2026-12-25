@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -112,7 +112,7 @@ impl Drop for Seat {
 
 pub struct Engines {
     common: Common,
-    desks: RwLock<Vec<Arc<Desk>>>,
+    desks: Mutex<Vec<Arc<Desk>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -120,12 +120,12 @@ impl Engines {
     /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
         let common = Common::new(program, runtime, options).map_err(|e| format!("can't start a thread: {e}"))?;
-        let engines = Engines { common, desks: RwLock::default(), threads: Mutex::default() };
+        let engines = Engines { common, desks: Mutex::default(), threads: Mutex::default() };
         let (ready, loaded) = sync_channel(options.luas);
         for _ in 0..options.luas {
             let desk = Desk::new();
             engines.employ(desk.clone(), ready.clone())?;
-            engines.desks.write().unwrap_or_else(|e| e.into_inner()).push(desk);
+            lock(&engines.desks).push(desk);
         }
         drop(ready);
         for _ in 0..options.luas {
@@ -160,7 +160,8 @@ impl Engines {
     /// with the fewest requests.
     pub fn seat(&self, id: u64, about: String) -> Arc<Seat> {
         let load = |d: &&Arc<Desk>| (d.busy.load(Ordering::Relaxed), d.open.load(Ordering::Relaxed));
-        let desks = self.desks.read().unwrap_or_else(|e| e.into_inner());
+        // Choosing one and taking it is one step, or two requests could take the same one.
+        let desks = lock(&self.desks);
         let desk = desks.iter().min_by_key(load).expect("at least one engine").clone();
         desk.enter(id, about);
         // It takes a moment to wake up, in which it shouldn't get all others too.
@@ -179,7 +180,7 @@ impl Engines {
             let _ = new.events.send(Event::Retire);
             return Ok(());
         };
-        let mut desks = self.desks.write().unwrap_or_else(|e| e.into_inner());
+        let mut desks = lock(&self.desks);
         for desk in desks.iter_mut().filter(|d| Arc::ptr_eq(d, old)) {
             *desk = new.clone();
         }
@@ -204,7 +205,7 @@ impl Engines {
 
     /// Interrupt what is left, and wait until it has cleaned up. What is stuck never does.
     pub fn stop(&self) {
-        for desk in self.desks.read().unwrap_or_else(|e| e.into_inner()).iter() {
+        for desk in lock(&self.desks).iter() {
             let _ = desk.events.send(Event::Stop);
         }
         let end = Instant::now() + GRACE + Duration::from_millis(500);
@@ -231,7 +232,7 @@ fn watch(engines: &Weak<Engines>) {
     loop {
         std::thread::sleep(LOOK);
         let Some(engines) = engines.upgrade() else { return };
-        let desks = engines.desks.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let desks = lock(&engines.desks).clone();
         let mut now = Vec::new();
         for desk in desks {
             let count = desk.turn.count.load(Ordering::Relaxed);

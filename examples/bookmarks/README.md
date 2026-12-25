@@ -5,24 +5,33 @@ can open it. Everything is kept in one file, `data/bookmarks.db`.
 
 ## Run it
 
-You need [OpenResty](https://openresty.org/en/installation.html), SQLite, and `luajoon`
-(`cargo install --path .` in the root of this repository). Then, in this directory:
+You need SQLite, OpenSSL and `luajoon` (`cargo install --path .` in the root of this
+repository). Then, in this directory:
 
 ```sh
-luajoon build main.joon -o build
 mkdir -p data
-openresty -p . -c nginx.conf
+luajoon serve main.joon
 ```
 
 Open http://127.0.0.1:8080 and choose a name and password. Ctrl+C stops the app, and
 the last command starts it again.
+
+### In OpenResty
+
+It also runs in [OpenResty](https://openresty.org/en/installation.html), whose `nginx.conf`
+slows down guessing passwords:
+
+```sh
+luajoon build main.joon -o build
+openresty -p . -c nginx.conf
+```
 
 On macOS, change `lua_ssl_trusted_certificate` in `nginx.conf` to `/etc/ssl/cert.pem`.
 Without it, the app can't read the titles of pages.
 
 ### On Windows
 
-`examples/start.nu` does all of the above. It needs [Nushell](https://www.nushell.sh), and
+In WSL, do the same as on Linux. Without it, `examples/start.nu` starts the app in OpenResty. It needs [Nushell](https://www.nushell.sh), and
 `luajoon` built with `cargo build --release` or installed:
 
 ```sh
@@ -43,8 +52,9 @@ You only need this to use the same bookmarks from several devices.
 
 - Make your account before you open the app to the internet. There is one account, and
   the first visitor makes it.
-- Leave `nginx.conf` as it is, and put a web server with HTTPS in front that passes
-  requests on to `127.0.0.1:8080`. It must keep the `Host` header and set
-  `X-Forwarded-Proto` to `https`.
-- The limit on password guesses then counts everyone together, because all requests
+- Put a web server with HTTPS in front that passes requests on to `127.0.0.1:8080`, such as
+  Caddy (see [Web apps](../../README.md#web-apps)). It must keep the `Host` header and set
+  `X-Forwarded-Proto` to `https`, as Caddy does.
+- `luajoon serve` doesn't slow down guessing passwords yet, so use OpenResty for this until
+  it does. The limit in `nginx.conf` counts everyone together, because all requests
   come from that web server.

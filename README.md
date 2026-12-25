@@ -96,14 +96,26 @@ fn main()
 end
 ```
 
-`luajoon serve` has a server of its own, written in Rust:
+`luajoon serve` runs it, with a server of its own that is written in Rust:
 
 ```sh
 luajoon serve main.joon                          # on http://127.0.0.1:8080
 luajoon serve main.joon --listen 0.0.0.0:9000    # for other computers too
 ```
 
-It uses every processor core. It is new, so use OpenResty for an app that others rely on. The same program runs on both:
+It uses every processor core. It has no HTTPS, so for a public app put a web server such as
+[Caddy](https://caddyserver.com) in front, which gets the certificates by itself. This is its whole `Caddyfile`:
+
+```
+example.com {
+  encode
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Nothing limits yet how often one visitor can ask, such as for guessing a password.
+
+The same program also runs in OpenResty, after `luajoon build main.joon -o build`:
 
 ```nginx
 lua_package_path "$prefix/build/?.lua;$prefix/build/?/init.lua;;";

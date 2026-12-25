@@ -36,7 +36,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
-| OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
+| Web apps (`luajoon.openresty`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
@@ -78,7 +78,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; markdown/ uses a Rust library
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; markdown/ uses a Rust library
 ```
 
 ## Commands

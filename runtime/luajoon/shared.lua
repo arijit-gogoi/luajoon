@@ -58,8 +58,13 @@ function shared.dictionary(name)
       while true do
         local value = pop(key)
         if value ~= nil then return value end
-        Effect.run(Effect.sleep(pause))
-        pause = math.min(pause * 2, MAX_PAUSE)
+        if host then
+          -- Another request may be faster, and then this waits again.
+          require("luajoon.scheduler.server").wait(dict:wait(key))
+        else
+          Effect.run(Effect.sleep(pause))
+          pause = math.min(pause * 2, MAX_PAUSE)
+        end
       end
     end,
   }

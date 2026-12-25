@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// Tells someone who waits for a queue that there may be something in it.
+pub type Wake = Box<dyn FnOnce() + Send>;
+
 /// About what an entry takes besides its key and value.
 const ENTRY: usize = 100;
 
@@ -46,6 +49,9 @@ struct Contents {
     used: BTreeMap<u64, Arc<[u8]>>,
     size: usize,
     turns: u64,
+    /// Who waits for something in a queue.
+    waiting: HashMap<Vec<u8>, Vec<(u64, Wake)>>,
+    waits: u64,
 }
 
 impl Contents {
@@ -165,6 +171,43 @@ impl Dictionary {
 
     /// Add to the end of a queue. Nothing else is dropped for it.
     pub fn push(&self, key: &[u8], item: Item) -> Result<usize, &'static str> {
+        let length = self.append(key, item)?;
+        // All of them look again, since some may no longer want it.
+        let woken = self.lock().waiting.remove(key);
+        for (_, wake) in woken.into_iter().flatten() {
+            wake();
+        }
+        Ok(length)
+    }
+
+    /// Call `wake` when something is in a queue, which can be at once. Gives a number for
+    /// `forget`.
+    pub fn wait(&self, key: &[u8], wake: Wake) -> u64 {
+        let mut c = self.lock();
+        c.waits += 1;
+        let number = c.waits;
+        // Also if it isn't a queue, so that `pop` can say so.
+        if c.find(key).is_some() {
+            drop(c);
+            wake();
+        } else {
+            c.waiting.entry(key.to_vec()).or_default().push((number, wake));
+        }
+        number
+    }
+
+    /// Stop waiting.
+    pub fn forget(&self, key: &[u8], number: u64) {
+        let mut c = self.lock();
+        if let Some(all) = c.waiting.get_mut(key) {
+            all.retain(|(n, _)| *n != number);
+            if all.is_empty() {
+                c.waiting.remove(key);
+            }
+        }
+    }
+
+    fn append(&self, key: &[u8], item: Item) -> Result<usize, &'static str> {
         let mut c = self.lock();
         let more = ENTRY + item.size();
         let full = c.size + more + key.len() > self.limit;
@@ -264,6 +307,29 @@ mod tests {
         }
         let c = d.lock();
         assert_eq!((c.size, c.all.len(), c.used.len()), (0, 0, 0));
+    }
+
+    #[test]
+    fn wakes_who_waits_for_a_queue() {
+        let d = Shared::new(10_000).dictionary("d".into());
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let wait = |name: &'static str| {
+            let woken = woken.clone();
+            d.wait(b"q", Box::new(move || woken.lock().expect("a list").push(name)))
+        };
+        let (_, second) = (wait("a"), wait("b"));
+        wait("c");
+        d.forget(b"q", second);
+        assert!(woken.lock().expect("a list").is_empty());
+        d.push(b"q", text("x")).expect("room");
+        assert_eq!(*woken.lock().expect("a list"), ["a", "c"]);
+        // There is something now, so this doesn't wait.
+        wait("d");
+        assert_eq!(woken.lock().expect("a list").len(), 3);
+        d.pop(b"q").expect("a queue");
+        let last = wait("e");
+        d.forget(b"q", last);
+        assert!(d.lock().waiting.is_empty());
     }
 
     #[test]

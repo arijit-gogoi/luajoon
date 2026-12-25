@@ -1,4 +1,4 @@
-//! The thread that runs the program's Lua: a loop that waits for events and timers, and
+//! The threads that run the program's Lua, one for each core: a loop that waits for events and timers, and
 //! the functions that Lua can call. None of them waits; those that start something give
 //! its number, with which `complete` is called when it is done.
 
@@ -6,9 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,7 +22,7 @@ use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
 use crate::value::Plain;
 use crate::web::{Answer, Content, Request};
-use crate::Program;
+use crate::{Options, Program};
 
 /// Events to take at a time, before fibers go on.
 const MAX_EVENTS: usize = 256;
@@ -98,6 +98,9 @@ enum Answering {
     Streaming(mpsc::Sender<Vec<u8>>, Arc<AtomicBool>),
 }
 
+/// What waits for a queue: the dictionary, the queue, and the number it has there.
+type Waiting = (Arc<Dictionary>, Vec<u8>, u64);
+
 /// What the functions for Lua share.
 struct Host {
     events: Sender<Event>,
@@ -107,8 +110,9 @@ struct Host {
     /// What runs on Tokio.
     tasks: RefCell<HashMap<u64, AbortHandle>>,
     answers: RefCell<HashMap<u64, Answering>>,
-    pool: RefCell<Pool>,
-    threads: Threads,
+    pool: Arc<Pool>,
+    queues: RefCell<HashMap<u64, Waiting>>,
+    threads: Arc<Threads>,
     shared: Arc<Shared>,
     since: Instant,
 }
@@ -133,6 +137,9 @@ impl Host {
         self.timers.borrow_mut().remove(id);
         if let Some(task) = self.tasks.borrow_mut().remove(&id) {
             task.abort();
+        }
+        if let Some((dictionary, key, number)) = self.queues.borrow_mut().remove(&id) {
+            dictionary.forget(&key, number);
         }
     }
 
@@ -195,7 +202,7 @@ struct Socket {
 impl UserData for Socket {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method_mut("connect", |_, s, (host, port, key): (String, u16, String)| {
-            let kept = s.host.pool.borrow_mut().find(&key);
+            let kept = s.host.pool.find(&key);
             s.key = key;
             s.reused = kept.is_some();
             if kept.is_some() {
@@ -224,7 +231,7 @@ impl UserData for Socket {
         });
         methods.add_method("keep", |_, s, ()| {
             if let Some(connection) = socket::take(&s.place) {
-                s.host.pool.borrow_mut().keep(s.key.clone(), connection);
+                s.host.pool.keep(s.key.clone(), connection);
             }
             Ok(())
         });
@@ -236,7 +243,7 @@ impl UserData for Socket {
 }
 
 /// A dictionary, with the methods and results of nginx's.
-struct Memory(Arc<Dictionary>);
+struct Memory(Arc<Dictionary>, Rc<Host>);
 
 impl IntoLua for Item {
     fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
@@ -294,6 +301,15 @@ impl UserData for Memory {
         methods.add_method("lpush", |_, d, (key, value): (LuaString, Value)| {
             answered(d.0.push(&key.as_bytes(), item(&value)?))
         });
+        // Gives a number, like all that takes time. Done when the queue may have something.
+        methods.add_method("wait", |_, d, key: LuaString| {
+            let (host, key) = (&d.1, key.as_bytes().to_vec());
+            let (id, events) = (host.number(), host.events.clone());
+            let wake = Box::new(move || drop(events.send(Event::Done(id, Done::Nothing))));
+            let number = d.0.wait(&key, wake);
+            host.queues.borrow_mut().insert(id, (d.0.clone(), key, number));
+            Ok(id)
+        });
         methods.add_method("rpop", |_, d, key: LuaString| {
             Ok(match d.0.pop(&key.as_bytes()) {
                 Ok(found) => (found, None),
@@ -349,7 +365,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let thread = move |_: &Lua, (module, function, arguments): (String, String, Variadic<Value>)| {
         let arguments = arguments.iter().map(Plain::read).collect::<mlua::Result<Vec<_>>>()?;
         let id = h.number();
-        h.threads.start(Job { id, module, function, arguments });
+        h.threads.start(Job { events: h.events.clone(), id, module, function, arguments });
         Ok(id)
     };
     module.set("thread", lua.create_function(thread)?)?;
@@ -358,7 +374,14 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
         move |_: &Lua, ()| Ok(Socket { host: h.clone(), place: Place::default(), key: String::new(), reused: false });
     module.set("socket", lua.create_function(socket)?)?;
     let h = host.clone();
-    module.set("dictionary", lua.create_function(move |_, name: String| Ok(Memory(h.shared.dictionary(name))))?)?;
+    let dictionary = move |_: &Lua, name: String| Ok(Memory(h.shared.dictionary(name), h.clone()));
+    module.set("dictionary", lua.create_function(dictionary)?)?;
+    // Whole messages, so that those of several Luas don't mix.
+    let log = |_: &Lua, text: LuaString| {
+        eprintln!("{}", text.to_string_lossy());
+        Ok(())
+    };
+    module.set("log", lua.create_function(log)?)?;
     Ok(module)
 }
 
@@ -372,10 +395,22 @@ struct Engine {
     complete: Function,
     tick: Function,
     stop: Function,
+    busy: Arc<AtomicBool>,
+}
+
+/// What all engines have in common.
+#[derive(Clone)]
+struct Common {
+    program: Arc<Program>,
+    runtime: Handle,
+    threads: Arc<Threads>,
+    shared: Arc<Shared>,
+    pool: Arc<Pool>,
 }
 
 impl Engine {
-    fn new(program: Program, runtime: Handle, events: Sender<Event>, shared: Arc<Shared>) -> mlua::Result<Engine> {
+    fn new(common: Common, number: usize, events: Sender<Event>, busy: Arc<AtomicBool>) -> mlua::Result<Engine> {
+        let Common { program, runtime, threads, shared, pool } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite and OpenSSL.
         let lua = unsafe { Lua::unsafe_new() };
@@ -391,15 +426,18 @@ impl Engine {
             Ok(())
         };
         lua.globals().set("print", lua.create_function(print)?)?;
-        let modules = Arc::new(program.modules);
+        // Otherwise every Lua would have the same random numbers.
+        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as usize + number;
+        lua.globals().get::<Table>("math")?.get::<Function>("randomseed")?.call::<()>(seed)?;
         let host = Rc::new(Host {
             runtime,
             next: Cell::new(0),
             timers: RefCell::default(),
             tasks: RefCell::default(),
             answers: RefCell::default(),
-            pool: RefCell::default(),
-            threads: Threads::new(&modules, &events).map_err(mlua::Error::external)?,
+            pool,
+            queues: RefCell::default(),
+            threads,
             shared,
             since: Instant::now(),
             events,
@@ -408,7 +446,7 @@ impl Engine {
         package.get::<Table>("loaded")?.set("luajoon.host", module)?;
         let require: Function = lua.globals().get("require")?;
         let server: Table = require.call("luajoon.scheduler.server")?;
-        let main = lua.load(program.main.lua).set_name(format!("@{}", program.main.file)).into_function()?;
+        let main = lua.load(program.main.lua.as_str()).set_name(format!("@{}", program.main.file)).into_function()?;
         Ok(Engine {
             program: main,
             request: server.get("request")?,
@@ -418,6 +456,7 @@ impl Engine {
             stop: server.get("stop")?,
             host,
             lua,
+            busy,
         })
     }
 
@@ -444,6 +483,7 @@ impl Engine {
 
     fn finished(&self, id: u64, done: Done) -> mlua::Result<()> {
         self.host.tasks.borrow_mut().remove(&id);
+        self.host.queues.borrow_mut().remove(&id);
         let lua = &self.lua;
         let mut values = MultiValue::new();
         match done {
@@ -486,6 +526,7 @@ impl Engine {
                 check(self.finished(id, Done::Nothing));
             }
             let next = [self.host.timers.borrow().next(), end].into_iter().flatten().min();
+            self.busy.store(busy || fired, Ordering::Relaxed);
             let mut event = if busy || fired {
                 inbox.try_recv().ok()
             } else if let Some(next) = next {
@@ -497,6 +538,7 @@ impl Engine {
                 let Ok(event) = inbox.recv() else { return };
                 Some(event)
             };
+            self.busy.store(true, Ordering::Relaxed);
             for more in (0..MAX_EVENTS).rev() {
                 let Some(e) = event else { break };
                 check(match e {
@@ -514,24 +556,94 @@ impl Engine {
     }
 }
 
-/// Start the thread. Gives what is wrong with the program, if it can't be loaded.
-pub fn start(
-    program: Program,
-    runtime: Handle,
+/// How others reach an engine.
+struct Desk {
     events: Sender<Event>,
-    inbox: Receiver<Event>,
-    shared: Arc<Shared>,
-) -> Result<JoinHandle<()>, String> {
-    let (ready, loaded) = sync_channel(1);
-    let body = move || match Engine::new(program, runtime, events, shared) {
-        Ok(engine) => {
-            let _ = ready.send(Ok(()));
-            engine.run(inbox);
+    /// How many requests it has.
+    open: AtomicUsize,
+    /// Whether it runs Lua now.
+    busy: Arc<AtomicBool>,
+}
+
+/// A request's place with one of the engines, until this is dropped.
+pub struct Seat {
+    desk: Arc<Desk>,
+}
+
+impl Seat {
+    pub fn send(&self, event: Event) {
+        // An engine without a receiver has stopped. Who waits for an answer then finds out.
+        let _ = self.desk.events.send(event);
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.desk.open.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub struct Engines {
+    desks: Vec<Arc<Desk>>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Engines {
+    /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
+    pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Engines, String> {
+        let failed = |e: std::io::Error| format!("can't start a thread: {e}");
+        let program = Arc::new(program);
+        let common = Common {
+            threads: Arc::new(Threads::new(&program).map_err(failed)?),
+            program,
+            runtime: runtime.clone(),
+            shared: Arc::new(Shared::new(options.shared)),
+            pool: Arc::default(),
+        };
+        let (ready, loaded) = sync_channel(options.luas);
+        let (mut desks, mut threads) = (Vec::new(), Vec::new());
+        for number in 0..options.luas {
+            let (events, inbox) = channel();
+            let busy = Arc::new(AtomicBool::new(false));
+            desks.push(Arc::new(Desk { events: events.clone(), open: AtomicUsize::new(0), busy: busy.clone() }));
+            let (common, ready) = (common.clone(), ready.clone());
+            let body = move || match Engine::new(common, number, events, busy) {
+                Ok(engine) => {
+                    let _ = ready.send(Ok(()));
+                    drop(ready);
+                    engine.run(inbox);
+                }
+                Err(e) => drop(ready.send(Err(message(&e)))),
+            };
+            let thread =
+                std::thread::Builder::new().name(format!("luajoon-lua-{number}")).stack_size(STACK).spawn(body);
+            threads.push(thread.map_err(failed)?);
         }
-        Err(e) => drop(ready.send(Err(message(&e)))),
-    };
-    let thread = std::thread::Builder::new().name("luajoon-lua".into()).stack_size(STACK).spawn(body);
-    let thread = thread.map_err(|e| format!("can't start a thread: {e}"))?;
-    loaded.recv().unwrap_or_else(|_| Err("the program's thread stopped".into()))?;
-    Ok(thread)
+        drop(ready);
+        for _ in 0..options.luas {
+            loaded.recv().unwrap_or_else(|_| Err("a thread of the program stopped".into()))?;
+        }
+        Ok(Engines { desks, threads: Mutex::new(threads) })
+    }
+
+    /// Choose the engine for a request: one that has nothing to do now, and of those the one
+    /// with the fewest requests.
+    pub fn seat(&self) -> Seat {
+        let load = |d: &&Arc<Desk>| (d.busy.load(Ordering::Relaxed), d.open.load(Ordering::Relaxed));
+        let desk = self.desks.iter().min_by_key(load).expect("at least one engine").clone();
+        desk.open.fetch_add(1, Ordering::Relaxed);
+        // It takes a moment to wake up, in which it shouldn't get all others too.
+        desk.busy.store(true, Ordering::Relaxed);
+        Seat { desk }
+    }
+
+    /// Interrupt what is left, and wait until it has cleaned up.
+    pub fn stop(&self) {
+        for desk in &self.desks {
+            let _ = desk.events.send(Event::Stop);
+        }
+        for thread in self.threads.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let _ = thread.join();
+        }
+    }
 }

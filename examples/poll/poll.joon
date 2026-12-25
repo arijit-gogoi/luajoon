@@ -1,6 +1,7 @@
 -- The poll itself: what people can choose, who chose what, and how many are looking.
--- All of it is in memory that nginx's workers share, so it is gone when nginx stops.
+-- All of it is in memory that requests share, so it is gone when the server stops.
 
+import { sleep } from "luajoon.std"
 import { Dictionary, SharedFull } from "luajoon.shared"
 
 record Option { id: number, name: string, votes: number }
@@ -16,13 +17,14 @@ service Poll
   -- What a voter chose.
   choice: fn(voter: string): number?
   -- Moves the voter's vote if there was one. Nothing happens without such an option.
-  vote: fn(voter: string, option: number) fails SharedFull
+  vote: fn(voter: string, option: number) fails SharedFull requires Fiber
   add: fn(name: string) fails SharedFull
   arrive: fn() fails SharedFull
   leave: fn() requires Fiber
 end
 
--- Nothing here waits, so no other request can come between two lines.
+-- Requests run on several processor cores, so others can come between two lines here.
+-- Each call of `memory` is done as a whole, though.
 export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
   fn number(key: string): number
     return tonumber(memory.get(key) or "") or 0
@@ -38,11 +40,21 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
     changed()
   end
 
-  -- The first request finds nothing yet.
-  if memory.get("options") == nil then
+  -- `add` is true only for the first request.
+  local first = memory.add("filled", "yes") catch SharedFull => error("the poll needs more memory")
+  if first then
     for _, name in ipairs(names) do
-      add(name) catch SharedFull => error("the poll needs more memory in nginx.conf")
+      add(name) catch SharedFull => error("the poll needs more memory")
     end
+  end
+
+  fn move(voter: string, now: string) fails SharedFull
+    local before = memory.get("voter:" .. voter)
+    if before == now or memory.get("name:" .. now) == nil then return end
+    memory.set("voter:" .. voter, now)
+    if before then memory.increment("votes:" .. before, -1) end
+    memory.increment("votes:" .. now)
+    changed()
   end
 
   return {
@@ -50,20 +62,19 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
     options = fn()
       local all: Option[] = {}
       for id = 1, number("options") do
-        table.insert(all, Option { id = id, name = memory.get("name:" .. id) or "", votes = number("votes:" .. id) })
+        -- One that is being added right now has no name yet.
+        local name = memory.get("name:" .. id)
+        if name then table.insert(all, Option { id = id, name = name, votes = number("votes:" .. id) }) end
       end
       return all
     end,
     watching = fn() => number("watching"),
     choice = fn(voter) => tonumber(memory.get("voter:" .. voter) or ""),
     vote = fn(voter, option)
-      local before = memory.get("voter:" .. voter)
-      local now = string.format("%d", option)
-      if before == now or memory.get("name:" .. now) == nil then return end
-      memory.set("voter:" .. voter, now)
-      if before then memory.increment("votes:" .. before, -1) end
-      memory.increment("votes:" .. now)
-      changed()
+      -- One vote of a voter at a time, or two quick clicks would count twice.
+      while not memory.add("voting:" .. voter, "yes", 5) do sleep(2) end
+      move(voter, string.format("%d", option))
+      memory.delete("voting:" .. voter)
     end,
     add = add,
     arrive = fn()

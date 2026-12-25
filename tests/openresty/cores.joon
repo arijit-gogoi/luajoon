@@ -1,0 +1,22 @@
+-- For tests/serve.rs, which runs it on several processor cores.
+
+import { Request, Response, serve, text } from "luajoon.openresty"
+import { worker } from "native"
+
+-- Computes for some milliseconds, without letting anything else run.
+fn spin(ms: number): string
+  local ends = os.clock() + ms / 1000
+  while os.clock() < ends do end
+  return "" .. worker()
+end
+
+fn handle(req: Request): Response
+  return route req {
+    GET "/spin/:ms(number)" => text(200, spin(ms)),
+    GET "/who" => text(200, "" .. worker()),
+  }
+end
+
+fn main()
+  serve(handle)
+end

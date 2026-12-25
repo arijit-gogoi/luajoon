@@ -1,5 +1,5 @@
--- The scheduler for web apps in LuaJoon's own server. One Lua runs the fibers of all
--- requests, and the server waits for timers, sockets and threads. When something is
+-- The scheduler for web apps in LuaJoon's own server. Each core has a Lua, which runs
+-- the fibers of its requests, and the server waits for timers, sockets and threads. When something is
 -- done, server/src/engine.rs calls `complete` with its number.
 --
 -- Each request has a scheduler, which knows what the request still waits for. They share
@@ -36,7 +36,7 @@ local starting
 ---The coroutines of `spawn`.
 local threads = setmetatable({}, { __mode = "k" })
 
-local function report(problem) io.stderr:write("luajoon: ", secret.hide(problem), "\n") end
+local function report(problem) host.log("luajoon: " .. secret.hide(problem)) end
 
 function ServerScheduler:schedule(task)
   self.open = self.open + 1

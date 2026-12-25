@@ -3,7 +3,6 @@
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
@@ -23,7 +22,7 @@ use rama::Service;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::address;
-use crate::engine::Event;
+use crate::engine::{Engines, Event, Seat};
 
 /// The most that a request can send. nginx has the same limit unless told otherwise.
 const MAX_BODY: usize = 1024 * 1024;
@@ -87,14 +86,14 @@ impl Answer {
 /// Tells when a visitor leaves before the answer has ended.
 struct Watch {
     id: u64,
-    events: Sender<Event>,
+    seat: Seat,
     ended: bool,
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
         if !self.ended {
-            let _ = self.events.send(Event::Left(self.id));
+            self.seat.send(Event::Left(self.id));
         }
     }
 }
@@ -163,7 +162,7 @@ fn read_headers(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-async fn respond(request: rama::http::Request, events: Sender<Event>) -> Response {
+async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Response {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let (parts, body) = request.into_parts();
     let raw_path = parts.uri.path_or_root().into_owned();
@@ -189,10 +188,8 @@ async fn respond(request: rama::http::Request, events: Sender<Event>) -> Respons
         answer: sender,
     };
     let failed = || plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
-    let mut watch = Watch { id, events, ended: false };
-    if watch.events.send(Event::Request(Box::new(request))).is_err() {
-        return failed();
-    }
+    let mut watch = Watch { id, seat: engines.seat(), ended: false };
+    watch.seat.send(Event::Request(Box::new(request)));
     let answer = answer.await;
     let Ok(Answer { status, headers, content }) = answer else {
         watch.ended = true;
@@ -220,15 +217,15 @@ async fn respond(request: rama::http::Request, events: Sender<Event>) -> Respons
 
 /// Answer visitors until a signal to stop, and then until the last request has ended, but
 /// not for long.
-pub async fn serve(listener: std::net::TcpListener, events: Sender<Event>) -> Result<(), String> {
+pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>) -> Result<(), String> {
     let scope = Scope::new().with_default_signal().with_grace(GRACE);
     let listener = TcpListener::try_from_std_tcp_listener(listener, scope.clone_weak()).map_err(|e| e.to_string())?;
     let mut http = HttpServer::new_http1(scope.clone_weak());
     http.http1_mut().set_max_header_size(MAX_HEADERS);
     let answer = service_fn(move |request: rama::http::Request| {
-        let events = events.clone();
+        let engines = engines.clone();
         async move {
-            let mut response = respond(request, events).await;
+            let mut response = respond(request, engines).await;
             response.headers_mut().typed_insert(Date::from(SystemTime::now()));
             Ok::<_, Infallible>(response)
         }

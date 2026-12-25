@@ -212,12 +212,21 @@ OpenResty stays the main server until this one has been tried more.
 - **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
   keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
   programs of `tests/openresty.rs`.
-- **One Lua, and Rust does the waiting.** One thread runs the fibers of all requests.
+- **Rust does the waiting.** A thread with a Lua runs the fibers of many requests.
   Whatever takes time (timers, sockets, SQLite, passwords) runs elsewhere, and its end is an
   event for that thread. Lua gets a number for each, and `scheduler/server.lua` knows which
   fiber goes on with it. So nothing in Rust waits inside a call from Lua.
 - Requests take turns: only what is queued runs before the next events. A fiber that
-  computes for long holds up all of them, as in nginx.
+  computes for long holds up the others of its Lua, as in nginx.
+- **One Lua for each processor core**, or as many as `--threads` says. A request stays with
+  the Lua that got it: one that has nothing to do at that moment, and of those the one with
+  the fewest open requests. So a long computation doesn't get more requests while another
+  core is free.
+- The Luas can't see each other's variables, like nginx's workers. What all must agree on
+  belongs in `luajoon.shared`, whose calls are each done as a whole, but not several
+  together. `add` can be used as a lock, as `examples/poll` does.
+- `receive` of a dictionary waits in Rust, which wakes every receiver of that queue. One
+  gets the value and the others wait again, so none is lost with a receiver that gave up.
 - **LuaJIT, in the compiler too**, because one program can hold only one Lua, and because
   SQLite and passwords use its FFI. Before, the compiler had Lua 5.4.
 - **Rama** is used only in `server/src/web.rs`, so that it can be replaced. It ends
@@ -226,16 +235,16 @@ OpenResty stays the main server until this one has been tried more.
   modules ask it first, and then for `ngx`.
 - SQLite and passwords have 8 threads, each with a Lua of its own. Nothing has to be set up.
 - A dictionary of `luajoon.shared` comes into being when it is first used, with 10 MB.
-  They are in Rust, so that several Luas could share them.
+  They are in Rust, where all Luas reach them. So are unused connections to other servers,
+  which any Lua can go on with; nginx keeps them for each worker.
 - `fetch` looks up names the way other programs do, and trusts the computer's certificates
   (or those in `SSL_CERT_FILE`).
-- `print` and the log go to stderr.
+- `print` and the log go to stderr, one whole message at a time.
 - After Ctrl+C, requests have 3 seconds to end. Then what is left is interrupted, and
   its cleanup runs.
 - **Limits:** a request's body can be 1 MB and its headers 32 KB. It speaks only HTTP/1.1
-  and without encryption, so a public app needs a server with HTTPS in front. It uses one
-  processor core for Lua. Nothing limits how many visitors are connected, or what all their
-  requests take together. `luajoon.fs` holds up all requests, and Lua libraries that need
+  and without encryption, so a public app needs a server with HTTPS in front. Nothing limits how many visitors are connected, or what all their
+  requests take together. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
 ## Streams
@@ -374,7 +383,7 @@ They are written here because OpenResty has no HTTP client of its own.
 - When a dictionary is full, `set` drops what was used least recently, as nginx
   does. `SharedFull` means that this wasn't enough. Queues never make room.
 - A missing dictionary, or using a queue as a text, is a bug and so a defect.
-- **`receive`** looks at the queue again after 1 ms, then less and less often, up
+- **`receive`**, in nginx, looks at the queue again after 1 ms, then less and less often, up
   to every 50 ms, because nginx can't wake one worker from another. Each value
   reaches one receiver; there is no way to reach all workers at once.
 

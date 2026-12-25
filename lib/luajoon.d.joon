@@ -52,7 +52,7 @@ extern module "luajoon.fs"
 end
 
 -- Data structures, for when a list or a map isn't enough. They work everywhere, and
--- nothing in them waits. In nginx, each worker has its own copy: what all workers must
+-- nothing in them waits. In a web app, each processor core has its own copy: what all must
 -- agree on belongs in `luajoon.shared`, Redis or a database. None can hold nil, and a
 -- record is found again only by the same table, not by an equal one.
 -- Stability: unstable

@@ -27,6 +27,9 @@ use std::sync::Arc;
 
 use engine::Engines;
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// A Lua module, under the name that `require` takes.
 pub struct Module {
     pub name: String,

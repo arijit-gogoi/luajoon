@@ -29,7 +29,7 @@ impl App {
         let mut lines = BufReader::new(server.stderr.take().expect("stderr"));
         let mut first = String::new();
         lines.read_line(&mut first).expect("a line");
-        let port = first.split("http://127.0.0.1:").nth(1).and_then(|p| p.split(' ').next()?.parse().ok());
+        let port = first.split("http://").nth(1).and_then(|p| p.split(' ').next()?.rsplit(':').next()?.parse().ok());
         let port = port.unwrap_or_else(|| panic!("it didn't start: {first}"));
         let log = Arc::new(Mutex::new(String::new()));
         let kept = log.clone();
@@ -459,6 +459,154 @@ fn shares_memory() {
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
 }
 
+const LIMITS: &str = "tests/openresty/limits.joon";
+
+#[test]
+fn limits_what_all_do() {
+    let app = App::start_with(LIMITS, |c| c.args(["--threads", "4"]));
+    let status = |path: &str| app.send("GET", path, "")[9..12].to_string();
+    // Every one counts, whichever Lua gets it.
+    let answers: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..20).map(|_| s.spawn(|| status("/take?key=ari"))).collect();
+        all.into_iter().map(|a| a.join().expect("an answer")).collect()
+    });
+    assert_eq!(answers.iter().filter(|a| *a == "200").count(), 5, "{answers:?}\n{}", app.log());
+    app.expect("GET", "/take?key=ari", "", 429, "wait ");
+    app.expect("GET", "/take?key=eve", "", 200, "left 4");
+    app.expect("GET", "/left?key=ari", "", 200, "left 0");
+    app.expect("GET", "/reset?key=ari", "", 200, "");
+    app.expect("GET", "/take?key=ari", "", 200, "left 4");
+    app.expect("GET", &format!("/take?key={}", "x".repeat(5000)), "", 200, "left 4");
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/short", "", 429, "wait 1");
+    std::thread::sleep(Duration::from_millis(1100));
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/who", "", 200, "127.0.0.1 127.0.0.1");
+
+    std::thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| app.expect("GET", "/work", "", 200, "done"));
+        }
+    });
+    app.expect("GET", "/most", "", 200, "most 3");
+
+    // A visitor who leaves gives the place back.
+    app.expect("GET", "/try", "", 200, "free");
+    let held = app.connect("GET", "/hold", "");
+    let waiting = app.connect("GET", "/hold", "");
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 503, "busy");
+    drop(waiting);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 200, "free");
+}
+
+#[test]
+fn takes_places_from_a_stuck_lua() {
+    let app = App::start_with(LIMITS, |c| c.args(["--threads", "2"]));
+    let _stuck = app.connect("GET", "/spin", "");
+    std::thread::sleep(Duration::from_millis(300));
+    app.expect("GET", "/try", "", 503, "busy");
+    let begin = Instant::now();
+    while !app.send("GET", "/try", "").contains("free") {
+        assert!(begin.elapsed() < Duration::from_secs(15), "the place is gone: {}", app.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A request that another server passes on for a visitor.
+fn passed_on(path: &str, visitor: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {visitor}\r\nConnection: close\r\n\r\n")
+}
+
+#[test]
+fn limits_each_visitor() {
+    let app = App::start_with(LIMITS, |c| {
+        c.args(["--proxy", "127.0.0.1,10.0.0.0/8", "--requests", "5", "--connections", "2"])
+    });
+    let ask = |visitor: &str| app.raw(&passed_on("/who", visitor));
+    assert!(ask("9.9.9.9, 1.2.3.4, 10.0.0.1").contains("\r\n\r\n1.2.3.4 1.2.3.4"), "{}", app.log());
+    for i in 0..4 {
+        // What the visitor makes up changes nothing.
+        assert!(ask(&format!("9.9.9.{i}, 1.2.3.4")).starts_with("HTTP/1.1 200"));
+    }
+    let refused = ask("1.2.3.4").to_lowercase();
+    assert!(refused.starts_with("http/1.1 429") && refused.contains("\r\nretry-after: 1"), "{refused}");
+    app.wait_for("1.2.3.4 sends too many requests (see `--requests`)");
+    // One network counts as one visitor.
+    for i in 0..5 {
+        assert!(ask(&format!("2001:db8::{i}")).contains("2001:db8:0:0::/64"));
+    }
+    assert!(ask("2001:db8::9").starts_with("HTTP/1.1 429"));
+    // What comes from this computer isn't limited.
+    for _ in 0..10 {
+        app.expect("GET", "/who", "", 200, "127.0.0.1");
+    }
+    let open = || {
+        let mut s = app.open();
+        s.write_all(passed_on("/hold", "5.6.7.8").as_bytes()).expect("send");
+        s
+    };
+    let held = [open(), open()];
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ask("5.6.7.8").starts_with("HTTP/1.1 429"));
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ask("5.6.7.8").starts_with("HTTP/1.1 200"));
+}
+
+/// An address of this computer that isn't a local one, if it has a network.
+fn own_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    // This sends nothing.
+    socket.connect("192.0.2.1:9").ok()?;
+    socket.local_addr().ok().map(|a| a.ip()).filter(|a| !a.is_loopback())
+}
+
+#[test]
+fn limits_the_connections_of_an_address() {
+    let Some(address) = own_address() else { return };
+    let app = App::start_with(LIMITS, |c| c.args(["--listen", "0.0.0.0:0", "--connections", "3", "--requests", "4"]));
+    let open = || TcpStream::connect((address, app.port)).expect("connect");
+    let ask = |mut s: TcpStream| {
+        // Made up, since nothing says that this comes through another server.
+        let _ = s.write_all(passed_on("/who", "1.2.3.4").as_bytes());
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    };
+    let held = [open(), open(), open()];
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(ask(open()), "");
+    app.wait_for("has too many connections (see `--connections`)");
+    app.expect("GET", "/who", "", 200, "127.0.0.1");
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    for _ in 0..4 {
+        assert!(ask(open()).contains(&format!("\r\n\r\n{address} ")), "{}", app.log());
+    }
+    assert!(ask(open()).starts_with("HTTP/1.1 429"));
+}
+
+#[test]
+fn slows_down_guessing_passwords() {
+    let file = directory("bookmarks").join("bookmarks.db");
+    let app = App::start_with("examples/bookmarks/main.joon", |c| c.env("BOOKMARKS_DB", file));
+    let guess = || app.send("POST", "/login", "name=ari&password=wrong+horse");
+    let answers: Vec<String> = (0..11).map(|_| guess()).collect();
+    assert!(answers[..10].iter().all(|a| a.starts_with("HTTP/1.1 401")), "{answers:?}");
+    let last = &answers[10];
+    assert!(last.starts_with("HTTP/1.1 429") && last.contains("Too many tries. Wait "), "{last}");
+}
+
+#[test]
+fn says_that_another_server_is_in_front() {
+    let app = App::start(LIMITS);
+    assert!(app.raw(&passed_on("/who", "1.2.3.4")).contains("127.0.0.1 127.0.0.1"));
+    app.wait_for("start with `--proxy 127.0.0.1`");
+}
+
 #[test]
 fn keeps_what_modules_hold() {
     let app = App::start_with("tests/openresty/kept.joon", |c| c.args(["--threads", "1"]));
@@ -622,6 +770,10 @@ fn says_what_is_wrong_with_the_command() {
     assert!(run(&["none.joon"]).contains("none.joon"));
     assert!(run(&["examples/poll/poll.joon"]).contains("has no `fn main()` to run"));
     assert!(run(&[poll, "--listen", "x y"]).contains("`x y` isn't an address to listen on"));
+    assert!(run(&[poll, "--requests", "many"]).contains("`--requests` takes a number, or 0 for no limit, not `many`"));
+    assert!(
+        run(&[poll, "--proxy", "caddy"]).contains("takes addresses such as `127.0.0.1` or `10.0.0.0/8`, not `caddy`")
+    );
     assert!(run(&[poll, "--shared-memory", "0"]).contains("takes a number of megabytes, not `0`"));
     assert!(run(&[poll, "--threads", "x"]).contains("takes a number from 1 to 1024, not `x`"));
     let taken = TcpListener::bind("127.0.0.1:0").expect("a free port");

@@ -203,6 +203,9 @@ extern module "luajoon.openresty"
     -- The path as it was sent, which `route` splits before decoding it. Without
     -- one, as in most tests, it takes `path`.
     rawPath: string?,
+    -- The visitor's IP address, which many people can share. Behind another server it
+    -- is that one's, unless `luajoon serve --proxy` or nginx's `set_real_ip_from` names it.
+    address: string?,
     -- For a parameter sent more than once, the first value.
     query: {[string]: string},
     -- The names are in lower case.

@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::engine::{message, Common, Engine, Event, GRACE};
 use crate::web::Request;
@@ -58,6 +59,11 @@ pub struct Desk {
     pub turn: Turn,
     /// What the requests that haven't ended ask for, also if the visitor has left.
     about: Mutex<HashMap<u64, String>>,
+    /// Its places under the caps of `luajoon.limits`. They are here so that a Lua that is
+    /// stuck doesn't keep them.
+    permits: Mutex<HashMap<u64, OwnedSemaphorePermit>>,
+    /// The turn it was stuck in when another took its place.
+    stuck: Mutex<Option<u64>>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,6 +80,8 @@ impl Desk {
             busy: AtomicBool::new(false),
             turn: Turn::default(),
             about: Mutex::default(),
+            permits: Mutex::default(),
+            stuck: Mutex::default(),
         })
     }
 
@@ -84,6 +92,27 @@ impl Desk {
 
     fn leave(&self) {
         self.open.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Keep a place under a cap, unless this is still stuck.
+    pub fn hold(&self, id: u64, permit: OwnedSemaphorePermit) {
+        // Locked until it is kept, so that `give_back` can't miss it.
+        let mut permits = lock(&self.permits);
+        if *lock(&self.stuck) != Some(self.turn.count.load(Ordering::Relaxed)) {
+            permits.insert(id, permit);
+        }
+    }
+
+    pub fn release(&self, id: u64) {
+        let permit = lock(&self.permits).remove(&id);
+        drop(permit);
+    }
+
+    /// This is stuck, so others can have its places.
+    fn give_back(&self) {
+        let mut permits = lock(&self.permits);
+        *lock(&self.stuck) = Some(self.turn.count.load(Ordering::Relaxed));
+        permits.clear();
     }
 
     /// A request has ended here. Gives what it asked for.
@@ -191,6 +220,7 @@ impl Engines {
             let _ = new.events.send(Event::Retire);
             return Ok(());
         };
+        old.give_back();
         let mut desks = lock(&self.desks);
         for desk in desks.iter_mut().filter(|d| Arc::ptr_eq(d, old)) {
             *desk = new.clone();

@@ -116,6 +116,48 @@ extern module "luajoon.shared"
   dictionary: fn(name: string): Dictionary
 end
 
+-- Limits that count for all visitors together, however many processor cores or nginx's
+-- workers there are. `luajoon serve` counts by itself. nginx.conf needs
+-- `lua_shared_dict luajoon_limits 10m;`. In tests and programs without a server, they
+-- work too. The counts are gone when the server stops, so what must last longer, such as
+-- "3 articles a month", belongs in a database.
+-- Stability: unstable
+extern module "luajoon.limits"
+  -- `seconds` is how long to wait, a whole number, as for the header `Retry-After`.
+  error TooMany { limit: string, seconds: number }
+  record Limit {
+    -- Counts one for this key, such as the name of an account, and gives how many are left.
+    -- What fails doesn't use anything up. To limit failed logins, take before you check the
+    -- password, so that many tries at once can't get past, and `reset` when it is right.
+    take: fn(key: string): number fails TooMany,
+    -- How many are left, without counting.
+    left: fn(key: string): number,
+    -- Starts again for this key.
+    reset: fn(key: string),
+  }
+  -- Allows `count` for each key in `seconds`, which begin with the first one. Limits with
+  -- the same name count together. Make it at the top of a module.
+  newLimit: fn(name: string, count: number, seconds: number): Limit
+
+  -- Who to count, by address: `signups.take(visitor(req))`. Someone with IPv6 has many
+  -- addresses, so this gives what they have in common. Many phones can share one address
+  -- too, so allow far more for a visitor than for an account.
+  visitor: fn(request: Request): string
+
+  error Busy { cap: string }
+  record Cap {
+    -- Runs `body` as soon as there is a place, and gives that back whatever happens. In
+    -- `luajoon serve`, who has waited longest is next. Don't use the same cap again
+    -- inside of `body`, which could then wait for itself.
+    run: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e requires r & Fiber,
+    -- The same, but fails if there is no place now.
+    tryRun: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | Busy requires r & Fiber,
+  }
+  -- At most `count` run at once, for all visitors together, such as calls to a payment
+  -- company. Caps with the same name share their places.
+  newCap: fn(name: string, count: number): Cap
+end
+
 -- What web pages need besides HTML.
 -- Stability: unstable
 extern module "luajoon.web"

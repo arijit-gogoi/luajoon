@@ -494,6 +494,59 @@ fn lets_workers_communicate() {
 }
 
 #[test]
+fn limits_what_all_do() {
+    let app = App::start_with("limits", "tests/openresty/limits.joon", |conf, _| {
+        conf.replace("events {}", "worker_processes 4;\nevents {}")
+            .replace("http {\n", "http {\nlua_shared_dict test 1m;\nlua_shared_dict luajoon_limits 1m;\n")
+            .replacen(";\n    # Stop", " reuseport;\n    # Stop", 1)
+    });
+    let Some(app) = app else { return };
+    let status = |path: &str| app.send("GET", path, "")[9..12].to_string();
+    // Every one counts, whichever Lua gets it.
+    let answers: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..20).map(|_| s.spawn(|| status("/take?key=ari"))).collect();
+        all.into_iter().map(|a| a.join().expect("an answer")).collect()
+    });
+    assert_eq!(answers.iter().filter(|a| *a == "200").count(), 5, "{answers:?}\n{}", app.log());
+    app.expect("GET", "/take?key=ari", "", 429, "wait ");
+    app.expect("GET", "/take?key=eve", "", 200, "left 4");
+    app.expect("GET", "/left?key=ari", "", 200, "left 0");
+    app.expect("GET", "/reset?key=ari", "", 200, "");
+    app.expect("GET", "/take?key=ari", "", 200, "left 4");
+    app.expect("GET", &format!("/take?key={}", "x".repeat(5000)), "", 200, "left 4");
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/short", "", 429, "wait 1");
+    std::thread::sleep(Duration::from_millis(1100));
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/who", "", 200, "127.0.0.1 127.0.0.1");
+
+    std::thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| app.expect("GET", "/work", "", 200, "done"));
+        }
+    });
+    app.expect("GET", "/most", "", 200, "most 3");
+
+    // A visitor who leaves gives the place back.
+    app.expect("GET", "/try", "", 200, "free");
+    let held = app.connect("GET", "/hold", "");
+    let waiting = app.connect("GET", "/hold", "");
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 503, "busy");
+    drop(waiting);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 200, "free");
+}
+
+#[test]
+fn says_that_limits_need_memory() {
+    let Some(app) = App::start("no-limits", "tests/openresty/limits.joon") else { return };
+    app.expect("GET", "/take?key=ari", "", 500, "");
+    assert!(app.log().contains("nginx.conf needs `lua_shared_dict luajoon_limits 10m;`"), "{}", app.log());
+}
+
+#[test]
 fn keeps_what_modules_hold() {
     let Some(app) = App::start("kept", "tests/openresty/kept.joon") else { return };
     for (path, answer) in [("/a", "2 1"), ("/b", "2 2"), ("/c", "2 2")] {

@@ -39,6 +39,7 @@ local function readRequest(ngx)
     method = ngx.req.get_method(),
     path = ngx.var.uri,
     rawPath = ngx.var.request_uri:gsub("^%a[%w+.-]*://[^/?]*", ""):match("^[^?]*"),
+    address = ngx.var.remote_addr,
     query = plain(ngx.req.get_uri_args(), function(all) return all[1] end),
     headers = plain(ngx.req.get_headers(), function(all) return table.concat(all, ", ") end),
     body = readBody(ngx),

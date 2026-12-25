@@ -44,6 +44,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Sets, ordered maps, queues, priority queues and caches (`luajoon.collections`) | Done |
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs`), background work in `luajoon serve` | Done |
+| Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 

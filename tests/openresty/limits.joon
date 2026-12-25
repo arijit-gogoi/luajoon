@@ -1,0 +1,61 @@
+-- Limits and caps, for tests/openresty.rs and tests/serve.rs, which run several Luas.
+
+import { newCap, newLimit, TooMany, Busy, visitor } from "luajoon.limits"
+import { Request, Response, serve, text } from "luajoon.openresty"
+import { dictionary, SharedFull } from "luajoon.shared"
+import { sleep } from "luajoon.std"
+
+local logins = newLimit("login", 5, 60)
+local short = newLimit("short", 1, 1)
+local work = newCap("work", 3)
+local single = newCap("single", 1)
+
+-- How many run at once, and the most there were.
+fn busy(ms: number): Response fails SharedFull requires Fiber
+  local d = dictionary("test")
+  local now = d.increment("now")
+  d.push("seen", tostring(now))
+  sleep(ms)
+  d.increment("now", -1)
+  return text(200, "done")
+end
+
+fn most(): string
+  local d, best = dictionary("test"), 0
+  while true do
+    local seen = d.pop("seen")
+    if seen == nil then return tostring(best) end
+    best = math.max(best, tonumber(seen) or 0)
+  end
+end
+
+fn spin(): Response
+  while true do end
+  return text(200, "")
+end
+
+fn handle(req: Request): Response fails TooMany | Busy | SharedFull requires Fiber
+  local key = req.query.key or ""
+  return route req {
+    GET "/take" => text(200, "left " .. logins.take(key)),
+    GET "/left" => text(200, "left " .. logins.left(key)),
+    GET "/short" => text(200, "left " .. short.take(key)),
+    GET "/reset" => (fn()
+      logins.reset(key)
+      return text(200, "")
+    end)(),
+    GET "/work" => work.run(fn() => busy(30)),
+    GET "/most" => text(200, "most " .. most()),
+    GET "/hold" => single.run(fn() => busy(60000)),
+    GET "/try" => single.tryRun(fn() => text(200, "free")),
+    GET "/spin" => single.run(spin),
+    GET "/who" => text(200, `{req.address or "nobody"} {visitor(req)}`),
+  }
+end
+
+fn main()
+  serve(fn(req) => handle(req)
+    catch TooMany e => text(429, `wait {e.seconds}`)
+    catch Busy => text(503, "busy")
+    catch SharedFull => text(507, "full"))
+end

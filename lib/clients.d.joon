@@ -5,7 +5,7 @@ import { Problem } from "luajoon.json"
 import { Request, Response } from "luajoon.openresty"
 import { Scope } from "luajoon.std"
 
--- Asking other servers, from inside OpenResty.
+-- Asking other servers, in `luajoon serve` and in OpenResty.
 -- Stability: unstable
 extern module "luajoon.http"
   -- There was no answer, or not a complete one. An answer such as 404 or 500 is
@@ -29,7 +29,7 @@ extern module "luajoon.client"
   headerList: fn(list: unknown[][]): {[string]: string}
 end
 
--- Redis, from inside OpenResty.
+-- Redis, in `luajoon serve` and in OpenResty.
 -- Stability: unstable
 extern module "luajoon.redis"
   error RedisError { message: string }
@@ -86,8 +86,8 @@ extern module "luajoon.sqlite"
   open: fn(path: string): Sqlite fails SqliteError requires Scope
 end
 
--- Memory that nginx's workers share, from inside OpenResty. It lasts until nginx
--- stops, and is much faster than Redis.
+-- Memory that requests share, in `luajoon serve` and in OpenResty, there also between
+-- nginx's workers. It lasts until the server stops, and is much faster than Redis.
 -- Stability: unstable
 extern module "luajoon.shared"
   -- There is no room, even after dropping what was used least recently.
@@ -111,7 +111,8 @@ extern module "luajoon.shared"
     -- The same, but waits until there is one.
     receive: fn(queue: string): string requires Fiber,
   }
-  -- `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`.
+  -- In nginx, `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`. `luajoon serve`
+  -- makes one for each name.
   dictionary: fn(name: string): Dictionary
 end
 

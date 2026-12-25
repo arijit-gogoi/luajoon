@@ -1,0 +1,225 @@
+-- The scheduler for web apps in LuaJoon's own server. One Lua runs the fibers of all
+-- requests, and the server waits for timers, sockets and threads. When something is
+-- done, server/src/engine.rs calls `complete` with its number.
+--
+-- Each request has a scheduler, which knows what the request still waits for. They share
+-- one queue, so that requests take turns.
+
+local captureDefect = require("luajoon.base").captureDefect
+local Cause = require("luajoon.cause")
+local Effect = require("luajoon.effect")
+local Exit = require("luajoon.exit")
+local Fiber = require("luajoon.fiber")
+local host = require("luajoon.host")
+local secret = require("luajoon.secret")
+
+local unpack = unpack or table.unpack
+
+---@class ServerScheduler
+---@field id integer the request's number
+---@field request table what `serve` gives to its handler
+---@field open integer how many tasks, timers and calls of `spawn` there are
+---@field answered boolean whether the response has begun
+---@field streaming boolean whether part of the response has been sent, but not all
+---@field gone boolean? whether the visitor has left
+local ServerScheduler = {}
+ServerScheduler.__index = ServerScheduler
+
+-- Tasks of all requests; the queue holds tasks[head .. tail], and who they belong to.
+local head, tail, tasks, owners = 1, 0, {}, {}
+---What to call when something is done, by its number, and whose it is.
+local waiting, waiters = {}, {}
+---The requests that are not done, by number.
+local requests, count = {}, 0
+---The request whose `main` is about to start.
+local starting
+---The coroutines of `spawn`.
+local threads = setmetatable({}, { __mode = "k" })
+
+local function report(problem) io.stderr:write("luajoon: ", secret.hide(problem), "\n") end
+
+function ServerScheduler:schedule(task)
+  self.open = self.open + 1
+  tail = tail + 1
+  tasks[tail], owners[tail] = task, self
+end
+
+---Call `onDone` with the results of what the server has started.
+---@param id integer
+function ServerScheduler:expect(id, onDone)
+  self.open = self.open + 1
+  waiting[id], waiters[id] = onDone, self
+end
+
+---Stop waiting for it. Does nothing if it is done.
+function ServerScheduler:forget(id)
+  if not waiting[id] then return end
+  waiting[id], waiters[id] = nil, nil
+  self.open = self.open - 1
+  host.cancel(id)
+end
+
+function ServerScheduler:after(ms, task)
+  local id = host.timer(ms)
+  self:expect(id, function() task() end)
+  return function() self:forget(id) end
+end
+
+function ServerScheduler:now() return host.clock() end
+function ServerScheduler:precise() return host.clock() end
+
+---Run plain Lua code that waits with `wait`, and then call `onDone(ok, result)`.
+---Returns a function that stops it.
+function ServerScheduler:spawn(body, onDone)
+  local stopped, id = false, nil
+  local co = coroutine.create(function() return xpcall(body, captureDefect) end)
+  threads[co] = true
+  local function go(...)
+    id = nil
+    local alive, a, b = coroutine.resume(co, ...)
+    if coroutine.status(co) == "dead" then return onDone(alive and a, alive and b or not alive and { defect = a }) end
+    id = a
+    self:expect(id, go)
+  end
+  self:schedule(function()
+    if not stopped then go() end
+  end)
+  return function()
+    stopped = true
+    if id then self:forget(id) end
+  end
+end
+
+---Wait for what the server has started, and give its results. In a fiber, the others go
+---on meanwhile, also without `spawn`.
+---@param id integer
+function ServerScheduler.wait(id)
+  if threads[coroutine.running()] then return coroutine.yield(id) end
+  local results = Effect.run(Effect.withFiber(function(fiber)
+    local scheduler = fiber.scheduler
+    return Effect.async(function(resume)
+      scheduler:expect(id, function(...) resume(Effect.succeed({ n = select("#", ...), ... })) end)
+      return function() scheduler:forget(id) end
+    end)
+  end))
+  return unpack(results, 1, results.n)
+end
+
+---Stop, because nobody is there to answer.
+function ServerScheduler:leave()
+  if self.gone then return end
+  self.gone = true
+  if self.fiber then self.fiber:interruptUnsafe() end
+end
+
+local function pairsOf(headers)
+  local out = {}
+  for name, value in pairs(headers) do
+    if name == "Set-Cookie" then
+      -- Several cookies are several headers.
+      for line in value:gmatch("[^\n]+") do out[#out + 1], out[#out + 2] = name, line end
+    else
+      out[#out + 1], out[#out + 2] = name, tostring(value)
+    end
+  end
+  return out
+end
+
+---Send a response, and all of what its `stream` gives.
+function ServerScheduler:respond(response, method)
+  if self.answered then error("a request can only be answered once", 0) end
+  local body = response.body
+  if response.status == 204 or response.status == 304 then
+    body = nil
+  elseif response.stream then
+    body = method ~= "HEAD" or nil
+  end
+  host.answer(self.id, response.status, pairsOf(response.headers), body)
+  self.answered = true
+  if body ~= true then return end
+  self.streaming = true
+  response.stream(function(text)
+    -- An empty part would look like the end to some browsers.
+    if text ~= "" and not ServerScheduler.wait(host.write(self.id, text)) then self:leave() end
+  end)
+  self.streaming = false
+end
+
+---The request is over, with this exit or, without one, because nothing can wake it.
+function ServerScheduler:finish(exit)
+  requests[self.id] = nil
+  count = count - 1
+  local problem
+  if not exit then
+    problem = "main is waiting for something that never happens"
+  elseif exit._op ~= "Success" then
+    if not (self.gone and Cause.hasInterruptsOnly(exit.cause)) then problem = Cause.pretty(exit.cause) end
+  elseif not self.answered then
+    problem = "main ended without calling `serve`"
+  end
+  if problem then report(problem) end
+  -- Without an answer, the server sends one with status 500.
+  host.finish(self.id, not self.streaming)
+end
+
+---Look after a request when something of it has run.
+local function settle(self)
+  if self.open == 0 and requests[self.id] and not self.fiber.exit then self:finish() end
+end
+
+---Run a program's `main` for the request that just came.
+function ServerScheduler.runMain(eff)
+  local self = starting
+  self.fiber = Fiber.fork(self, eff)
+  self.fiber:addObserver(function(exit) self:finish(exit) end)
+end
+
+-- What the server calls ---------------------------------------------------------------
+
+---A request has come. `program` is the first file, which runs anew each time.
+function ServerScheduler.request(id, request, program)
+  local self = setmetatable({ id = id, request = request, open = 0, answered = false, streaming = false }, ServerScheduler)
+  requests[id] = self
+  count = count + 1
+  starting = self
+  local ok, problem = xpcall(program, captureDefect)
+  starting = nil
+  if ok and self.fiber then return end
+  if self.fiber then return self.fiber:interruptUnsafe() end
+  self:finish(ok and Exit.succeed() or Exit.die(problem.defect, problem.trace))
+end
+
+---The visitor has left.
+function ServerScheduler.left(id)
+  if requests[id] then requests[id]:leave() end
+end
+
+function ServerScheduler.complete(id, ...)
+  local onDone, self = waiting[id], waiters[id]
+  if not onDone then return end
+  waiting[id], waiters[id] = nil, nil
+  self.open = self.open - 1
+  onDone(...)
+  settle(self)
+end
+
+---Run what is queued now, so that a busy fiber can't hold up what comes from outside.
+---Returns whether there is more, and the number of open requests.
+function ServerScheduler.tick()
+  for at = head, tail do
+    local task, self = tasks[at], owners[at]
+    tasks[at], owners[at] = nil, nil
+    head = at + 1
+    self.open = self.open - 1
+    task()
+    settle(self)
+  end
+  return head <= tail, count
+end
+
+---The server stops, so what is left has to clean up.
+function ServerScheduler.stop()
+  for _, self in pairs(requests) do self:leave() end
+end
+
+return ServerScheduler

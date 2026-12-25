@@ -33,6 +33,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
+| `luajoon serve`, a server in Rust: one Lua, with the waiting in Rust | Done; to do: one Lua for each core, own Rust code, comparing it with OpenResty |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
@@ -62,6 +63,8 @@ src/openapi.rs                    turns an OpenAPI description into LuaJoon sour
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
+src/serve.rs                      `luajoon serve`, which gives the program to server/
+server/                           the web server, a package of its own; lib.rs explains its parts
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
 src/check/probe.rs                checks a program as if a function had a new error or service
 src/check/rules.rs                rules on fields; runtime/luajoon/rules.lua applies them
@@ -78,9 +81,9 @@ examples/                         users/ is the one in the spec; tasks/ is a tas
 ## Commands
 
 ```sh
-cargo test                      # needs luajit and lua5.4 on the PATH
-cargo clippy --all-targets
-cargo fmt
+cargo test --workspace          # needs luajit and lua5.4 on the PATH
+cargo clippy --workspace --all-targets
+cargo fmt --all
 luajit /usr/bin/busted          # runtime tests; run with both Luas
 lua5.4 /usr/bin/busted
 ```
@@ -88,7 +91,8 @@ lua5.4 /usr/bin/busted
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 `tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without
-nginx, and its Redis tests without `redis-server`. To run it all, install
+nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the same programs with
+`luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install
 `luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.
 
@@ -101,8 +105,9 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
   everywhere.
 - A new check needs a line in `tests/reject/`; new behaviour needs a program in
   `tests/run/`, which runs on both targets.
-- `mlua`, with Lua 5.4 inside, is the only dependency. Keep it that way unless
-  another clearly pays for itself.
+- `mlua`, with LuaJIT inside, is the only dependency of the compiler. Keep it that way unless
+  another clearly pays for itself. `server/` has its own, and only `web.rs` there uses Rama.
+  `cargo build --no-default-features` leaves the server out.
 - Code that the compiler runs may come from anyone's library. Whatever the sandbox
   offers it needs a test in `reports_problems_while_compiling`.
 

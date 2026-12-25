@@ -193,7 +193,7 @@ extern module "luajoon.derive"
   error DeriveError { field: string?, message: string }
 end
 
--- Web apps. nginx runs the program's `main` once for each request.
+-- Web apps, for `luajoon serve` and OpenResty. The program's `main` runs once for each request.
 -- Stability: unstable
 extern module "luajoon.openresty"
   record Request {

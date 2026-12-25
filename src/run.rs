@@ -30,6 +30,11 @@ fn quoted(text: &str) -> String {
     format!("[{fence}[\n{text}\n]{fence}]")
 }
 
+/// What `require` calls the module in a file.
+pub(crate) fn named(path: &str) -> String {
+    path.trim_end_matches(".lua").trim_end_matches("/init").replace('/', ".")
+}
+
 /// The whole program as one Lua file. Each module is loaded under the name of its
 /// source file, so that messages about bugs point there.
 fn bundle(entry: &Path, modules: &[Output]) -> String {
@@ -41,7 +46,6 @@ fn bundle(entry: &Path, modules: &[Output]) -> String {
     let near = if dir.as_os_str().is_empty() { ".".to_string() } else { dir.display().to_string() };
     out += &format!("local near = {}:sub(1, -2)\n", format_args!("({})", quoted(&near)));
     out += "package.path = near .. \"/?.lua;\" .. near .. \"/?/init.lua;\" .. package.path\n";
-    let named = |path: &str| path.trim_end_matches(".lua").trim_end_matches("/init").replace('/', ".");
     for (path, text) in RUNTIME {
         out += &format!("add(\"{}\", \"{path}\", {})\n", named(path), quoted(text));
     }
@@ -68,9 +72,8 @@ pub(crate) fn interpreter(name: &str) -> Command {
     Command::new(if cfg!(windows) && numbered { format!("{name}.exe") } else { name.to_string() })
 }
 
-/// Compile a program to one Lua file, which removes itself when it starts.
-pub(crate) fn prepare(entry: &Path) -> Result<PathBuf, String> {
-    static COUNT: AtomicU32 = AtomicU32::new(0);
+/// Compile a program that has a `main`.
+pub(crate) fn compiled(entry: &Path) -> Result<Vec<Output>, String> {
     let modules = compile_messages(entry, &read).map_err(|all| {
         let texts: Vec<String> = all.iter().map(|m| m.text.clone()).collect();
         texts.join("\n") + &count(all.len(), "error") + "\n"
@@ -79,6 +82,13 @@ pub(crate) fn prepare(entry: &Path) -> Result<PathBuf, String> {
     if !modules.iter().any(|m| m.runs) {
         return Err(format!("error: `{}` has no `fn main()` to run\n", entry.display()));
     }
+    Ok(modules)
+}
+
+/// Compile a program to one Lua file, which removes itself when it starts.
+pub(crate) fn prepare(entry: &Path) -> Result<PathBuf, String> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let modules = compiled(entry)?;
     let name = format!("luajoon-{}-{}.lua", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
     let path = std::env::temp_dir().join(name);
     let mut file = std::fs::OpenOptions::new();

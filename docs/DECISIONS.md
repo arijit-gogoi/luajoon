@@ -203,6 +203,8 @@ end
 - **Limits:** a header can be sent only once, so there can be one `Set-Cookie`.
   `luajoon.fs` holds up the whole worker, because
   nginx has no other way to read files from Lua. Only the content phase works.
+- **GitHub doesn't run the tests in OpenResty**, as Ari asked: `luajoon serve` is the main
+  server. They stay in `tests/openresty.rs`, for whoever changes something that runs there.
 
 ## The server of `luajoon serve`
 

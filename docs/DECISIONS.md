@@ -164,6 +164,15 @@ function call, kept until it succeeded.
   its times anew. It adds no second job while the last one isn't done.
 - `work` looks for jobs once a second. That is a query on an index, and left out of traces.
 - It never fails: a problem with the database is logged, and it goes on.
+- **Postgres has a module of its own**, `luajoon.postgres_jobs`, with the same names. So the compiler
+  knows which service and which error a program needs, and programs with SQLite stay as they are.
+  `job_queue.lua` has the rules for both.
+- In Postgres, a job is taken with `FOR UPDATE SKIP LOCKED`, so that many servers never wait for each
+  other. The time is that of Postgres's clock, measured once a minute, since those of several
+  computers can differ by more than a lease.
+- The tables there are made on another connection, not in the transaction that needs them first,
+  which could be undone.
+- Jobs don't move from SQLite to Postgres by themselves. Let the old program finish them first.
 
 ## Errors that aren't known by name
 
@@ -898,7 +907,7 @@ LuaJoon. Where something isn't mentioned here, do what sqlx does.
   choice of texts. A list with null in it is refused, since Lua's lists can't hold it.
 - **Secure connections** use rustls. `sslmode` works as in libpq: `require` encrypts and doesn't look at
   the certificate, and `verify-full` does. Messages have the host and the database, and never the password.
-- Not there yet: jobs, sessions and shared limits in Postgres, `LISTEN`, `COPY` and streams of rows.
+- Not there yet: sessions and shared limits in Postgres, `LISTEN`, `COPY` and streams of rows.
 
 ## HTML
 

@@ -5,8 +5,8 @@
 //! as it is. The one above a module counts for all of it, except for what has its own.
 
 use crate::project::{
-    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LUA_LIB, OBSERVE_LIB, SCHEDULE_LIB, STD_LIB,
-    TIME_LIB,
+    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LUA_LIB, OBSERVE_LIB, POSTGRES_JOBS_LIB,
+    SCHEDULE_LIB, STD_LIB, TIME_LIB,
 };
 
 /// How to write programs, for someone who has never seen LuaJoon.
@@ -68,6 +68,7 @@ fn modules() -> Vec<Module> {
         CLIENTS_LIB,
         SCHEDULE_LIB,
         JOBS_LIB,
+        POSTGRES_JOBS_LIB,
         HTML_LIB,
         DATASTAR_LIB,
     ] {

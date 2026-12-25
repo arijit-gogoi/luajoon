@@ -180,6 +180,10 @@ function postgres.open(url, options)
     -- Like `query`, for what the runtime looks at all the time, which isn't worth a step.
     quiet = function(sql, values) return execute(db, sql, values)[1] end,
     script = function(sql) request(db, nil, "script", sql) end,
+    -- Like `script`, but never a part of the transaction around it.
+    apart = function(sql) request(db, db.bottom, "script", sql) end,
+    -- For what the runtime remembers about a database.
+    url = url,
     transaction = function(body)
       return log.step("transaction", function() return run(turns.within(db, body, act)) end)
     end,

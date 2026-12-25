@@ -455,7 +455,7 @@ end
 ```
 
 `runOn` forgets everything when the program stops. What must happen anyway, such as sending
-an email, is a job. `luajoon.jobs` keeps it in SQLite until it is done, and tries again when
+an email, is a job. `luajoon.jobs` keeps it in SQLite, or `luajoon.postgres_jobs` in Postgres, until it is done, and tries again when
 it fails:
 
 ```joon
@@ -502,9 +502,12 @@ serveAndRun(answer, fn() work(mails, send, {
 }) end)
 ```
 
+- With Postgres, everything is the same, but import `Jobs`, `newJobs`, `work` and `runDue` from
+  `luajoon.postgres_jobs`, and use `layer Postgres => Blog.postgres()`. Then servers on several
+  computers can share the jobs.
 - A job can run twice, if the server is killed just before it notes that the job is done.
   Where twice would be wrong, let the job look first whether its work is done.
-- With `layer Sqlite => Notes.sqlite()`, jobs are in the file of a checked database. One
+- With `layer Sqlite => Notes.sqlite()`, or `Blog.postgres()`, jobs are in the file of a checked database. One
   added inside `Notes.transaction` exists only if the transaction succeeds.
 - After 10 attempts within about a day, a job is kept as failed. `mails:failed()` lists these,
   and `mails:retry(id)` tries again.

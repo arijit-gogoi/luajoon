@@ -80,7 +80,7 @@ end
 
 fn index(req: Request, user: User): Response fails SqliteError requires Db
   local text = trim(req.query.q)
-  local at = math.max(1, math.floor(tonumber(req.query.page or "") or 1))
+  local at = math.max(1, tonumber((req.query.page or ""):match("^%d+$") or "") or 1)
   if at > 100000 then at = 1 end
   -- One more than fits tells whether there is another page.
   local found = search(user, text, pageSize + 1, (at - 1) * pageSize)

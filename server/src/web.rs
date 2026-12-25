@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
@@ -14,7 +14,8 @@ use rama::http::body::util::BodyExt;
 use rama::http::body::{Frame, StreamingBody};
 use rama::http::headers::{Date, HeaderMapExt};
 use rama::http::server::HttpServer;
-use rama::http::{Body, HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
+use rama::http::{Body, HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, Version};
+use rama::net::socket::AsSocketRef;
 use rama::service::service_fn;
 use rama::tcp::server::TcpListener;
 use rama::tcp::TcpStream;
@@ -22,15 +23,57 @@ use rama::Service;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::address;
-use crate::engine::{Engines, Event, Seat};
+use crate::desks::{Engines, Seat};
+use crate::engine::Event;
 
 /// The most that a request can send. nginx has the same limit unless told otherwise.
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 32 * 1024;
+/// The most that all bodies can hold together, before they are in a Lua. Otherwise a few
+/// thousand visitors could fill the memory.
+const MAX_BODIES: usize = 256 * 1024 * 1024;
+/// What a connection reads ahead.
+const BUFFER: usize = 64 * 1024;
 /// How long a visitor can take to send the next part of a request's body.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long a visitor can take to receive the next part of an answer.
+#[cfg(target_os = "linux")]
+const PATIENCE_SENDING: Duration = Duration::from_secs(60);
 /// How long requests can go on after Ctrl+C.
 const GRACE: Duration = Duration::from_secs(3);
+
+/// The body of a request, which counts towards [`MAX_BODIES`].
+#[derive(Default)]
+pub struct Sent(Vec<u8>);
+
+/// The size of all bodies.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+impl Sent {
+    /// Add a part of a body of `length` bytes, if that is known. Returns whether there was room.
+    fn add(&mut self, data: &[u8], length: Option<u64>) -> bool {
+        // Growing by itself, it could take twice as much memory as it needs.
+        if let Some(length) = length.filter(|_| self.0.is_empty()) {
+            self.0.reserve_exact(length as usize);
+        }
+        let before = HELD.fetch_add(data.len(), Ordering::Relaxed);
+        self.0.extend_from_slice(data);
+        before + data.len() <= MAX_BODIES
+    }
+}
+
+impl std::ops::Deref for Sent {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        HELD.fetch_sub(self.0.len(), Ordering::Relaxed);
+    }
+}
 
 /// A request, all of it.
 pub struct Request {
@@ -42,8 +85,9 @@ pub struct Request {
     pub query: Vec<(Vec<u8>, Vec<u8>)>,
     /// With names in lower case, each only once.
     pub headers: Vec<(String, Vec<u8>)>,
-    pub body: Vec<u8>,
+    pub body: Sent,
     pub answer: oneshot::Sender<Answer>,
+    pub seat: Arc<Seat>,
 }
 
 /// What follows the headers of an answer.
@@ -86,7 +130,7 @@ impl Answer {
 /// Tells when a visitor leaves before the answer has ended.
 struct Watch {
     id: u64,
-    seat: Seat,
+    seat: Arc<Seat>,
     ended: bool,
 }
 
@@ -127,14 +171,39 @@ fn plain(status: StatusCode, text: &'static str) -> Response {
     response
 }
 
+/// What to answer to a request that the program doesn't get.
+type Refusal = (StatusCode, &'static str);
+
+/// Refuse what other servers in front of this one could understand in another way, and
+/// what no program expects.
+fn check(parts: &rama::http::request::Parts) -> Result<(), Refusal> {
+    if parts.method == Method::CONNECT || parts.method == Method::TRACE {
+        return Err((StatusCode::METHOD_NOT_ALLOWED, "This method isn't allowed.\n"));
+    }
+    let host = parts.headers.get("host").map(|h| h.as_bytes());
+    let allowed = |b: &u8| b.is_ascii_alphanumeric() || b"-._~:[]!$&'()*+,;=%".contains(b);
+    let good = match host {
+        Some(host) => !host.is_empty() && host.iter().all(allowed),
+        None => parts.version != Version::HTTP_11,
+    };
+    if !good {
+        return Err((StatusCode::BAD_REQUEST, "The request needs a valid Host header.\n"));
+    }
+    let mut encodings = parts.headers.get_all("transfer-encoding").iter();
+    if !encodings.all(|e| e.as_bytes().eq_ignore_ascii_case(b"chunked")) {
+        return Err((StatusCode::NOT_IMPLEMENTED, "The body can only be `chunked`.\n"));
+    }
+    Ok(())
+}
+
 /// Read all that a request sends, or say what to answer to one that can't be read.
-async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Vec<u8>, (StatusCode, &'static str)> {
-    const TOO_LARGE: (StatusCode, &str) = (StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
+async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Sent, Refusal> {
+    const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
     let length = headers.get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     if length.is_some_and(|n| n > MAX_BODY as u64) {
         return Err(TOO_LARGE);
     }
-    let mut out = Vec::new();
+    let mut out = Sent::default();
     loop {
         match tokio::time::timeout(PATIENCE, body.frame()).await {
             Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "That took too long.\n")),
@@ -145,7 +214,9 @@ async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Vec<u8>, (Stat
                 if out.len() + data.len() > MAX_BODY {
                     return Err(TOO_LARGE);
                 }
-                out.extend_from_slice(&data);
+                if !out.add(&data, length) {
+                    return Err((StatusCode::SERVICE_UNAVAILABLE, "The server is busy.\n"));
+                }
             }
         }
     }
@@ -165,11 +236,14 @@ fn read_headers(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
 async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Response {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let (parts, body) = request.into_parts();
-    let raw_path = parts.uri.path_or_root().into_owned();
-    let Some(path) = address::path(&raw_path) else {
+    if let Err((status, text)) = check(&parts) {
+        return plain(status, text);
+    }
+    let whole = parts.uri.as_str();
+    let (raw_path, query) = address::split(&whole);
+    let Some(path) = address::path(raw_path) else {
         return plain(StatusCode::BAD_REQUEST, "The address is broken.\n");
     };
-    let query = parts.uri.query().map(|q| address::query(&q.as_encoded_str())).unwrap_or_default();
     let body = match read_body(&parts.headers, body).await {
         Ok(body) => body,
         Err((status, text)) => return plain(status, text),
@@ -177,18 +251,20 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Respons
     let (sender, answer) = oneshot::channel();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let head = parts.method == Method::HEAD;
+    let seat = engines.seat(id, format!("{} {}", parts.method, String::from_utf8_lossy(&path)));
+    let mut watch = Watch { id, seat: seat.clone(), ended: false };
     let request = Request {
         id,
         method: parts.method.as_str().to_string(),
         path,
-        raw_path,
-        query,
+        raw_path: raw_path.to_string(),
+        query: address::query(query),
         headers: read_headers(&parts.headers),
         body,
         answer: sender,
+        seat,
     };
     let failed = || plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
-    let mut watch = Watch { id, seat: engines.seat(), ended: false };
     watch.seat.send(Event::Request(Box::new(request)));
     let answer = answer.await;
     let Ok(Answer { status, headers, content }) = answer else {
@@ -222,6 +298,7 @@ pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>) -> Re
     let listener = TcpListener::try_from_std_tcp_listener(listener, scope.clone_weak()).map_err(|e| e.to_string())?;
     let mut http = HttpServer::new_http1(scope.clone_weak());
     http.http1_mut().set_max_header_size(MAX_HEADERS);
+    http.http1_mut().try_set_max_buf_size(BUFFER).map_err(|e| e.to_string())?;
     let answer = service_fn(move |request: rama::http::Request| {
         let engines = engines.clone();
         async move {
@@ -236,6 +313,9 @@ pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>) -> Re
         async move {
             // Small parts of an answer go out at once.
             let _ = stream.stream.set_nodelay(true);
+            // Without this, visitors who ask for much and read nothing would hold it forever.
+            #[cfg(target_os = "linux")]
+            let _ = stream.as_socket_ref().set_tcp_user_timeout(Some(PATIENCE_SENDING));
             http.serve(stream).await
         }
     });
@@ -245,4 +325,25 @@ pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>) -> Re
     }
     let _ = scope.join_once_cancelled().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_the_memory_of_bodies() {
+        let megabyte = vec![0; 1024 * 1024];
+        let mut held: Vec<Sent> = Vec::new();
+        let take = |held: &mut Vec<Sent>| {
+            let mut body = Sent::default();
+            let fits = body.add(&megabyte, Some(1024 * 1024));
+            held.push(body);
+            fits
+        };
+        let fitting = (0..300).take_while(|_| take(&mut held)).count();
+        assert_eq!(fitting * 1024 * 1024, MAX_BODIES);
+        held.clear();
+        assert!(take(&mut held));
+    }
 }

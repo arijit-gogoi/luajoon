@@ -30,6 +30,18 @@ fn decode(text: &[u8], plus: bool, mut broken: impl FnMut()) -> Vec<u8> {
     out
 }
 
+/// The path and the query of what follows the method, as they were sent.
+pub fn split(target: &str) -> (&str, &str) {
+    let target = target.split('#').next().unwrap_or_default();
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    // The whole address, as proxies get it.
+    let path = match path.split_once("://") {
+        Some((scheme, rest)) if !scheme.contains('/') => rest.find('/').map_or("/", |at| &rest[at..]),
+        _ => path,
+    };
+    (path, query)
+}
+
 /// The path with `%41`, `//`, `.` and `..` worked out. None if it is broken, or leads
 /// out of the root.
 pub fn path(raw: &str) -> Option<Vec<u8>> {
@@ -76,6 +88,22 @@ pub fn query(text: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_targets() {
+        for (target, parts) in [
+            ("/a?b=c?d", ("/a", "b=c?d")),
+            ("/a#b?c", ("/a", "")),
+            ("/a?b#c", ("/a", "b")),
+            ("http://h/a%zz?b", ("/a%zz", "b")),
+            ("http://h?b", ("/", "b")),
+            ("/a?to=http://h/c", ("/a", "to=http://h/c")),
+            ("/a://b/c", ("/a://b/c", "")),
+            ("*", ("*", "")),
+        ] {
+            assert_eq!(split(target), parts, "{target}");
+        }
+    }
 
     #[test]
     fn reads_paths() {

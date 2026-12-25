@@ -8,12 +8,14 @@
 //! - `socket.rs` has the connections to other servers.
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
 //! - `shared.rs` has what all Luas can reach.
+//! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
 //!
 //! `runtime/luajoon/scheduler/server.lua` is the other half of `engine.rs`: it decides
 //! which fiber goes on when an event comes.
 
 mod address;
+mod desks;
 mod engine;
 mod options;
 mod shared;
@@ -24,13 +26,15 @@ mod web;
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use engine::Engines;
+use desks::Engines;
 pub use options::OPTIONS;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(unix)]
+const MAX_FILES: u64 = 65536;
 
 /// A Lua module, under the name that `require` takes.
 pub struct Module {
@@ -60,6 +64,8 @@ pub struct Options {
     pub address: SocketAddr,
     /// The size of each of the dictionaries of `luajoon.shared`, in bytes.
     pub shared: usize,
+    /// The most that each Lua can hold, in bytes.
+    pub memory: usize,
     /// How many Luas answer requests, each on a thread of its own.
     pub luas: usize,
 }
@@ -98,6 +104,21 @@ pub fn run(modules: &[(&str, &str, &str)], native: Option<NativeCall>) -> std::p
     }
 }
 
+/// Each connection needs a file descriptor, and systems often allow only 1024 unless a
+/// program asks for more.
+fn allow_many_connections() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+        let limit = getrlimit(Resource::Nofile);
+        let wanted = limit.maximum.unwrap_or(MAX_FILES).min(MAX_FILES);
+        if limit.current.is_some_and(|now| now < wanted) {
+            // The server works without it, for fewer visitors at a time.
+            let _ = setrlimit(Resource::Nofile, Rlimit { current: Some(wanted), maximum: limit.maximum });
+        }
+    }
+}
+
 /// Serve a program until Ctrl+C or a request to terminate. `ready` gets the address, whose
 /// port the system chose if `options` has port 0.
 pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)) -> Result<(), String> {
@@ -105,12 +126,13 @@ pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)
     let listener = TcpListener::bind(options.address).map_err(problem)?;
     listener.set_nonblocking(true).map_err(problem)?;
     let address = listener.local_addr().map_err(problem)?;
+    allow_many_connections();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
         .enable_all()
         .build()
         .map_err(|e| format!("can't start: {e}"))?;
-    let engines = Arc::new(Engines::start(program, runtime.handle(), options)?);
+    let engines = Engines::start(program, runtime.handle(), options)?;
     ready(address);
     let served = runtime.block_on(web::serve(listener, engines.clone()));
     // What is left can still clean up.

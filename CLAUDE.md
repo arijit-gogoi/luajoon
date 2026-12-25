@@ -99,6 +99,10 @@ nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the sam
 `luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.
 
+GitHub doesn't run `tests/openresty.rs`. When you change the web runtime or anything else it
+covers, run `CI_OPENRESTY=1 cargo test --test openresty` yourself; the variable makes it fail,
+and not skip, when nginx is missing.
+
 ## Compiler rules
 
 - Every statement is emitted on its source line. Lua's error messages rely on it.

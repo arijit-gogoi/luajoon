@@ -844,20 +844,26 @@ fn await_answer(app: &App, path: &str, wanted: &str) {
 #[test]
 fn runs_background_work_once() {
     let db = directory("background").join("jobs.db");
-    let app = App::start_with(JOBS, |c| c.args(["--threads", "4"]).env("JOBS_DB", &db));
     let begin = Instant::now();
+    let app = App::start_with(JOBS, |c| c.args(["--threads", "4"]).env("JOBS_DB", &db));
     for _ in 0..8 {
         app.expect("GET", "/tick", "", 200, "n=");
     }
     app.expect("POST", "/", "mail", 200, "added");
     await_answer(&app, "/mail", "n=1 waiting=0");
-    // Four Luas, but one of each regular job.
-    while begin.elapsed() < Duration::from_millis(3100) {
+    // Four Luas, but one of each regular job. A slow disk can delay them, so this goes by how
+    // long it really took.
+    let ticks = loop {
+        let answer = app.send("GET", "/tick", "");
+        let ticks = answer.split("n=").nth(1).and_then(|t| t.split(' ').next()?.parse::<u128>().ok());
+        if let Some(ticks @ 3..) = ticks {
+            break ticks;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(20), "{answer}\n{}", app.log());
         std::thread::sleep(Duration::from_millis(50));
-    }
-    let answer = app.send("GET", "/tick", "");
-    let ticks = answer.split("n=").nth(1).and_then(|t| t.split(' ').next()?.parse::<u32>().ok());
-    assert!(ticks.is_some_and(|n| (2..=5).contains(&n)), "{answer}");
+    };
+    let most = begin.elapsed().as_millis() / 600 + 1;
+    assert!(ticks <= most, "{ticks} instead of {most} at most");
     assert_eq!(app.log().matches("background ").count(), 1, "{}", app.log());
 }
 

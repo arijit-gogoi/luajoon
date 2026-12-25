@@ -12,6 +12,7 @@ fn run() fails PostgresError requires Fiber
       if req.path == "/stuck" then
         Blog.transaction(fn()
           Blog.execute("INSERT INTO users (email) VALUES (?)", "stuck")
+          print("stuck")
           while true do end
         end)
       end

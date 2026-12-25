@@ -7,6 +7,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Where the package puts the programs, besides the PATH.
@@ -162,31 +164,68 @@ fn ask(method: &str, port: u16, path: &str, body: &str) -> String {
     out.split_once("\r\n\r\n").map_or(out.clone(), |(_, body)| body.to_string())
 }
 
-/// Start a server, and give its port and what will be its log.
-fn serve(name: &str, url: &str) -> (Child, u16, std::thread::JoinHandle<String>) {
-    let mut server = luajoon(&here(), &["serve", name, "--listen", "0"])
-        .env("DATABASE_URL", url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("luajoon");
-    let mut lines = BufReader::new(server.stderr.take().expect("stderr"));
-    let mut first = String::new();
-    lines.read_line(&mut first).expect("a line");
-    let port = first.split("http://127.0.0.1:").nth(1).and_then(|p| p.split(' ').next()?.parse().ok());
-    let port = port.unwrap_or_else(|| panic!("it didn't start: {first}"));
-    let log = std::thread::spawn(move || {
-        let mut all = String::new();
-        let _ = lines.read_to_string(&mut all);
-        all
-    });
-    (server, port, log)
+/// A server with a program, which ends with this, also when a test fails.
+struct Serving {
+    process: Child,
+    port: u16,
+    log: Arc<Mutex<String>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Serving {
+    fn start(name: &str, url: &str) -> Serving {
+        let mut process = luajoon(&here(), &["serve", name, "--listen", "0"])
+            .env("DATABASE_URL", url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("luajoon");
+        let mut lines = BufReader::new(process.stderr.take().expect("stderr"));
+        let mut serving = Serving { process, port: 0, log: Arc::default(), reader: None };
+        let mut first = String::new();
+        lines.read_line(&mut first).expect("a line");
+        let port = first.split("http://127.0.0.1:").nth(1).and_then(|p| p.split(' ').next()?.parse().ok());
+        serving.port = port.unwrap_or_else(|| panic!("it didn't start: {first}"));
+        let log = serving.log.clone();
+        serving.reader = Some(std::thread::spawn(move || {
+            for line in lines.lines().map_while(Result::ok) {
+                *log.lock().expect("the log") += &(line + "\n");
+            }
+        }));
+        serving
+    }
+
+    /// Wait until the program has printed this.
+    fn printed(&self, line: &str) {
+        let begin = Instant::now();
+        while !self.log.lock().expect("the log").lines().any(|l| l == line) {
+            assert!(begin.elapsed() < Duration::from_secs(20), "it never printed `{line}`");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Ask it to stop, and give all of its log.
+    fn stop(mut self) -> String {
+        let _ = Command::new("kill").arg(self.process.id().to_string()).status();
+        let _ = self.process.wait();
+        self.reader.take().expect("a reader").join().expect("the log");
+        let log = self.log.lock().expect("the log");
+        log.clone()
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
 }
 
 /// Two servers do the jobs of one database, and one of them is killed.
 fn servers_share_jobs(url: &str) {
     // Both start with an empty database.
-    let ((mut one, first, _), (mut two, second, log)) = (serve("work.joon", url), serve("work.joon", url));
+    let (one, two) = (Serving::start("work.joon", url), Serving::start("work.joon", url));
+    let (first, second) = (one.port, two.port);
     let await_answer = |port: u16, path: &str, wanted: &str| {
         let begin = Instant::now();
         loop {
@@ -209,26 +248,34 @@ fn servers_share_jobs(url: &str) {
         assert_eq!(ask("POST", first, "/?ms=2500", "slow"), "added");
     }
     await_answer(second, "/slow-began", "n=8 ");
-    one.kill().expect("kill");
-    let _ = one.wait();
+    // Kills it.
+    drop(one);
     // The other one's go on, and those of the killed one come back after their lease.
     await_answer(second, "/slow", "n=8 ");
     let began = get(second, "/slow-began");
     let began: u32 = began.split(['=', ' ']).nth(1).and_then(|n| n.parse().ok()).expect("a number");
     assert!((9..=12).contains(&began), "{began} began");
-    // The regular job ran no more often than its schedule says.
-    let ticks = get(second, "/tick");
-    let ticks: u128 = ticks.split(['=', ' ']).nth(1).and_then(|n| n.parse().ok()).expect("a number");
+    // The regular job goes on, though it had to wait while the slow ones took all the room, and it
+    // runs no more often than its schedule says.
+    let ticks = || -> u128 {
+        let answer = get(second, "/tick");
+        answer.split(['=', ' ']).nth(1).and_then(|n| n.parse().ok()).expect("a number")
+    };
+    let (before, waited) = (ticks(), Instant::now());
+    while ticks() < before + 2 {
+        assert!(waited.elapsed() < Duration::from_secs(20), "it stopped after {before} ticks");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // The servers started a little before `begin`.
-    assert!(ticks >= 3 && ticks <= begin.elapsed().as_millis() / 600 + 5, "{ticks} ticks");
-    let _ = Command::new("kill").arg(two.id().to_string()).status();
-    let _ = two.wait();
-    let log = log.join().expect("the log");
+    let ticks = ticks();
+    assert!(ticks <= begin.elapsed().as_millis() / 600 + 5, "{ticks} ticks");
+    let log = two.stop();
     assert!(!log.contains("secret") && !log.contains("problem"), "{log}");
 }
 
 fn serves_a_site(url: &str) {
-    let (mut server, port, log) = serve("serve.joon", url);
+    let server = Serving::start("serve.joon", url);
+    let port = server.port;
     // More visitors than connections, and one in a transaction who leaves, as many times as there are
     // connections. None of these may stay taken.
     let ask = |path: &str| {
@@ -242,6 +289,8 @@ fn serves_a_site(url: &str) {
     }
     // One Lua hangs, and holds a connection and a lock too.
     let stuck = ask("/stuck");
+    // What the same Lua began before would never get an answer.
+    server.printed("stuck");
     let answers = std::thread::scope(|s| {
         let all: Vec<_> = (0..40).map(|_| s.spawn(|| get(port, "/"))).collect();
         all.into_iter().map(|a| a.join().expect("an answer")).collect::<Vec<_>>()
@@ -252,9 +301,7 @@ fn serves_a_site(url: &str) {
     drop(stuck);
     // What was given up has left nothing behind, neither rows nor the lock on `email`.
     assert_eq!(get(port, "/"), "41");
-    let _ = Command::new("kill").arg(server.id().to_string()).status();
-    let _ = server.wait();
-    let log = log.join().expect("the log");
+    let log = server.stop();
     assert!(!log.contains("secret"), "{log}");
 }
 

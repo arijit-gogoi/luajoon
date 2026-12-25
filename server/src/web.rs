@@ -1,30 +1,38 @@
 //! The connections from visitors, on Rama. Nothing else here knows about it.
 
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rama::bytes::Bytes;
 use rama::error::BoxError;
+use rama::extensions::ExtensionsRef;
 use rama::graceful::Scope;
 use rama::http::body::util::BodyExt;
 use rama::http::body::{Frame, StreamingBody};
 use rama::http::headers::{Date, HeaderMapExt};
 use rama::http::server::HttpServer;
 use rama::http::{Body, HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, Version};
+use rama::layer::limit::policy::{Policy, PolicyOutput, RateLimitReached};
+use rama::net::rate::KeyedRatePolicy;
 use rama::net::socket::AsSocketRef;
+use rama::net::stream::SocketInfo;
 use rama::service::service_fn;
 use rama::tcp::server::TcpListener;
 use rama::tcp::TcpStream;
+use rama::utils::rate::Rate;
 use rama::Service;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::address;
 use crate::desks::{Engines, Seat};
 use crate::engine::Event;
+use crate::visitors::{self, Place, Places};
+use crate::{Network, Options};
 
 /// The most that a request can send. nginx has the same limit unless told otherwise.
 const MAX_BODY: usize = 1024 * 1024;
@@ -39,6 +47,10 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// How long a visitor can take to receive the next part of an answer.
 #[cfg(target_os = "linux")]
 const PATIENCE_SENDING: Duration = Duration::from_secs(60);
+/// How many addresses to count requests for. Any more aren't limited.
+const MAX_ADDRESSES: u64 = 256 * 1024;
+/// How often to log that someone is over a limit.
+const QUIET: Duration = Duration::from_secs(60);
 /// How long requests can go on after Ctrl+C.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -82,6 +94,8 @@ pub struct Request {
     pub path: Vec<u8>,
     /// The path as it was sent.
     pub raw_path: String,
+    /// Who sent it.
+    pub address: IpAddr,
     pub query: Vec<(Vec<u8>, Vec<u8>)>,
     /// With names in lower case, each only once.
     pub headers: Vec<(String, Vec<u8>)>,
@@ -132,6 +146,8 @@ struct Watch {
     id: u64,
     seat: Arc<Seat>,
     ended: bool,
+    /// Held until the answer has ended.
+    _place: Option<Place>,
 }
 
 impl Drop for Watch {
@@ -233,9 +249,114 @@ fn read_headers(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Response {
+type Count = KeyedRatePolicy<fn(&IpAddr) -> Result<Option<IpAddr>, BoxError>, IpAddr>;
+
+/// What one address can do.
+struct Limits {
+    requests: Option<Count>,
+    /// The connections, or behind another server the requests that haven't ended, since that
+    /// has the connections.
+    places: Option<Arc<Places>>,
+    proxies: Vec<Network>,
+    logged: Mutex<Option<Instant>>,
+    warned: AtomicBool,
+}
+
+impl Limits {
+    fn new(options: &Options) -> Limits {
+        let count = |n| {
+            let key: fn(&IpAddr) -> _ = |a| Ok(Some(visitors::group(*a)));
+            KeyedRatePolicy::abort(key, Rate::new(n, Duration::from_secs(60))).with_max_keys(MAX_ADDRESSES)
+        };
+        Limits {
+            requests: options.requests.map(count),
+            places: options.connections.map(Places::new),
+            proxies: options.proxies.clone(),
+            logged: Mutex::default(),
+            warned: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a connection counts by itself. This computer is never limited, nor are servers
+    /// that speak for others.
+    fn direct(&self, peer: IpAddr) -> bool {
+        !peer.to_canonical().is_loopback() && !visitors::is_proxy(peer, &self.proxies)
+    }
+
+    /// Not each time, or those who are over a limit could fill the log.
+    fn log(&self, address: IpAddr, what: &str) {
+        let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
+        if logged.is_none_or(|t| t.elapsed() >= QUIET) {
+            *logged = Some(Instant::now());
+            eprintln!("luajoon: {address} {what}. This is logged at most once a minute.");
+        }
+    }
+
+    /// A place for a connection, if it needs one. Fails if there is none.
+    fn connect(&self, peer: IpAddr) -> Result<Option<Place>, ()> {
+        let Some(places) = self.places.as_ref().filter(|_| self.direct(peer)) else { return Ok(None) };
+        let place = places.take(peer);
+        if place.is_none() {
+            self.log(peer, "has too many connections (see `--connections`)");
+        }
+        place.map(Some).ok_or(())
+    }
+
+    /// Who sent a request.
+    fn visitor(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+        let near = match peer.to_canonical() {
+            IpAddr::V4(a) => a.is_loopback() || a.is_private(),
+            IpAddr::V6(a) => a.is_loopback() || a.is_unique_local(),
+        };
+        if !all.is_empty() && near && self.proxies.is_empty() && !self.warned.swap(true, Ordering::Relaxed) {
+            let peer = peer.to_canonical();
+            eprintln!(
+                "luajoon: requests come through another server at {peer}. If that is yours, start with `--proxy {peer}`, \
+                 or every visitor seems to have that address"
+            );
+        }
+        visitors::find(peer, &all.join(","), &self.proxies)
+    }
+
+    /// Count a request, and give the place that it needs. Fails with the seconds to wait.
+    async fn request(&self, peer: IpAddr, visitor: IpAddr) -> Result<Option<Place>, u64> {
+        if !self.direct(visitor) {
+            return Ok(None);
+        }
+        if let Some(count) = &self.requests {
+            if let PolicyOutput::Abort(problem) = count.check(visitor).await.output {
+                // Otherwise it has too many addresses to count, which isn't this one's fault.
+                if let Some(RateLimitReached { retry_after, .. }) = problem.downcast_ref() {
+                    self.log(visitor, "sends too many requests (see `--requests`)");
+                    return Err(retry_after.as_secs() + 1);
+                }
+            }
+        }
+        let Some(places) = self.places.as_ref().filter(|_| !self.direct(peer)) else { return Ok(None) };
+        let place = places.take(visitor);
+        if place.is_none() {
+            self.log(visitor, "has too many requests open (see `--connections`)");
+        }
+        place.map(Some).ok_or(1)
+    }
+}
+
+async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &Limits) -> Response {
     static NEXT: AtomicU64 = AtomicU64::new(1);
+    let Some(peer) = request.extensions().get_ref::<SocketInfo>().map(|s| s.peer_addr().ip_addr()) else {
+        return plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
+    };
     let (parts, body) = request.into_parts();
+    let address = limits.visitor(peer, &parts.headers);
+    let place = match limits.request(peer, address).await {
+        Ok(place) => place,
+        Err(seconds) => {
+            let mut response = plain(StatusCode::TOO_MANY_REQUESTS, "That is too much at once. Try again later.\n");
+            response.headers_mut().insert("retry-after", HeaderValue::from(seconds));
+            return response;
+        }
+    };
     if let Err((status, text)) = check(&parts) {
         return plain(status, text);
     }
@@ -252,12 +373,13 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Respons
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let head = parts.method == Method::HEAD;
     let seat = engines.seat(id, format!("{} {}", parts.method, String::from_utf8_lossy(&path)));
-    let mut watch = Watch { id, seat: seat.clone(), ended: false };
+    let mut watch = Watch { id, seat: seat.clone(), ended: false, _place: place };
     let request = Request {
         id,
         method: parts.method.as_str().to_string(),
         path,
         raw_path: raw_path.to_string(),
+        address,
         query: address::query(query),
         headers: read_headers(&parts.headers),
         body,
@@ -293,24 +415,30 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>) -> Respons
 
 /// Answer visitors until a signal to stop, and then until the last request has ended, but
 /// not for long.
-pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>) -> Result<(), String> {
+pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>, options: &Options) -> Result<(), String> {
+    let limits = Arc::new(Limits::new(options));
     let scope = Scope::new().with_default_signal().with_grace(GRACE);
     let listener = TcpListener::try_from_std_tcp_listener(listener, scope.clone_weak()).map_err(|e| e.to_string())?;
     let mut http = HttpServer::new_http1(scope.clone_weak());
     http.http1_mut().set_max_header_size(MAX_HEADERS);
     http.http1_mut().try_set_max_buf_size(BUFFER).map_err(|e| e.to_string())?;
+    let counted = limits.clone();
     let answer = service_fn(move |request: rama::http::Request| {
-        let engines = engines.clone();
+        let (engines, limits) = (engines.clone(), counted.clone());
         async move {
-            let mut response = respond(request, engines).await;
+            let mut response = respond(request, engines, &limits).await;
             response.headers_mut().typed_insert(Date::from(SystemTime::now()));
             Ok::<_, Infallible>(response)
         }
     });
     let http = Arc::new(http.service(Arc::new(answer)));
     let connection = service_fn(move |stream: TcpStream| {
-        let http = http.clone();
+        let (http, limits) = (http.clone(), limits.clone());
         async move {
+            // Without an answer, since this is for a computer that opens as many as it can.
+            let Ok(_place) = stream.stream.peer_addr().map_or(Ok(None), |peer| limits.connect(peer.ip())) else {
+                return Ok(());
+            };
             // Small parts of an answer go out at once.
             let _ = stream.stream.set_nodelay(true);
             // Without this, visitors who ask for much and read nothing would hold it forever.

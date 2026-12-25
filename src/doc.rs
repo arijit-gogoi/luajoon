@@ -5,7 +5,8 @@
 //! as it is. The one above a module counts for all of it, except for what has its own.
 
 use crate::project::{
-    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JSON_LIB, LUA_LIB, OBSERVE_LIB, STD_LIB, TIME_LIB,
+    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LUA_LIB, OBSERVE_LIB, SCHEDULE_LIB, STD_LIB,
+    TIME_LIB,
 };
 
 /// How to write programs, for someone who has never seen LuaJoon.
@@ -57,7 +58,19 @@ fn comment(line: &str) -> bool {
 
 fn modules() -> Vec<Module> {
     let mut out: Vec<Module> = Vec::new();
-    for file in [LUA_LIB, STD_LIB, TIME_LIB, JSON_LIB, OBSERVE_LIB, BENCH_LIB, CLIENTS_LIB, HTML_LIB, DATASTAR_LIB] {
+    for file in [
+        LUA_LIB,
+        STD_LIB,
+        TIME_LIB,
+        JSON_LIB,
+        OBSERVE_LIB,
+        BENCH_LIB,
+        CLIENTS_LIB,
+        SCHEDULE_LIB,
+        JOBS_LIB,
+        HTML_LIB,
+        DATASTAR_LIB,
+    ] {
         // Comments that wait for what they are about.
         let mut above: Vec<&'static str> = Vec::new();
         let mut inside = false;

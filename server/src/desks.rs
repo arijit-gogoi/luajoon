@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::engine::{message, Common, Engine, Event, GRACE};
 use crate::web::Request;
@@ -58,6 +59,11 @@ pub struct Desk {
     pub turn: Turn,
     /// What the requests that haven't ended ask for, also if the visitor has left.
     about: Mutex<HashMap<u64, String>>,
+    /// Its places under the caps of `luajoon.limits`. They are here so that a Lua that is
+    /// stuck doesn't keep them.
+    permits: Mutex<HashMap<u64, OwnedSemaphorePermit>>,
+    /// The turn it was stuck in when another took its place.
+    stuck: Mutex<Option<u64>>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,6 +80,8 @@ impl Desk {
             busy: AtomicBool::new(false),
             turn: Turn::default(),
             about: Mutex::default(),
+            permits: Mutex::default(),
+            stuck: Mutex::default(),
         })
     }
 
@@ -84,6 +92,27 @@ impl Desk {
 
     fn leave(&self) {
         self.open.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Keep a place under a cap, unless this is still stuck.
+    pub fn hold(&self, id: u64, permit: OwnedSemaphorePermit) {
+        // Locked until it is kept, so that `give_back` can't miss it.
+        let mut permits = lock(&self.permits);
+        if *lock(&self.stuck) != Some(self.turn.count.load(Ordering::Relaxed)) {
+            permits.insert(id, permit);
+        }
+    }
+
+    pub fn release(&self, id: u64) {
+        let permit = lock(&self.permits).remove(&id);
+        drop(permit);
+    }
+
+    /// This is stuck, so others can have its places.
+    fn give_back(&self) {
+        let mut permits = lock(&self.permits);
+        *lock(&self.stuck) = Some(self.turn.count.load(Ordering::Relaxed));
+        permits.clear();
     }
 
     /// A request has ended here. Gives what it asked for.
@@ -113,6 +142,9 @@ impl Drop for Seat {
 pub struct Engines {
     common: Common,
     desks: Mutex<Vec<Arc<Desk>>>,
+    /// The Lua for background work, if there is any. It gets no requests, so that heavy
+    /// work holds up no visitor.
+    background: Option<Arc<Desk>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -120,16 +152,24 @@ impl Engines {
     /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
         let common = Common::new(program, runtime, options).map_err(|e| format!("can't start a thread: {e}"))?;
-        let engines = Engines { common, desks: Mutex::default(), threads: Mutex::default() };
-        let (ready, loaded) = sync_channel(options.luas);
+        let background = common.has_background().then(Desk::new);
+        let engines = Engines { common, desks: Mutex::default(), background, threads: Mutex::default() };
+        let luas = options.luas + usize::from(engines.background.is_some());
+        let (ready, loaded) = sync_channel(luas);
         for _ in 0..options.luas {
             let desk = Desk::new();
             engines.employ(desk.clone(), ready.clone())?;
             lock(&engines.desks).push(desk);
         }
+        if let Some(desk) = &engines.background {
+            engines.employ(desk.clone(), ready.clone())?;
+        }
         drop(ready);
-        for _ in 0..options.luas {
+        for _ in 0..luas {
             loaded.recv().unwrap_or_else(|_| Err("a thread of the program stopped".into()))?;
+        }
+        if let Some(desk) = &engines.background {
+            let _ = desk.events.send(Event::Background);
         }
         let engines = Arc::new(engines);
         let watched = Arc::downgrade(&engines);
@@ -180,6 +220,7 @@ impl Engines {
             let _ = new.events.send(Event::Retire);
             return Ok(());
         };
+        old.give_back();
         let mut desks = lock(&self.desks);
         for desk in desks.iter_mut().filter(|d| Arc::ptr_eq(d, old)) {
             *desk = new.clone();
@@ -205,7 +246,7 @@ impl Engines {
 
     /// Interrupt what is left, and wait until it has cleaned up. What is stuck never does.
     pub fn stop(&self) {
-        for desk in lock(&self.desks).iter() {
+        for desk in lock(&self.desks).iter().chain(&self.background) {
             let _ = desk.events.send(Event::Stop);
         }
         let end = Instant::now() + GRACE + Duration::from_millis(500);
@@ -232,15 +273,22 @@ fn watch(engines: &Weak<Engines>) {
     loop {
         std::thread::sleep(LOOK);
         let Some(engines) = engines.upgrade() else { return };
-        let desks = lock(&engines.desks).clone();
+        let mut desks = lock(&engines.desks).clone();
+        desks.extend(engines.background.clone());
         let mut now = Vec::new();
         for desk in desks {
             let count = desk.turn.count.load(Ordering::Relaxed);
             let before = seen.iter().find(|(d, ..)| d.as_ptr() == Arc::as_ptr(&desk));
             let same = before.filter(|(_, c, _)| *c == count && desk.busy.load(Ordering::Relaxed));
             let looks = same.map_or(0, |(.., looks)| looks + 1);
-            if looks < LOOKS {
+            let background = engines.background.as_ref().is_some_and(|b| Arc::ptr_eq(b, &desk));
+            if looks < LOOKS || background {
                 now.push((Arc::downgrade(&desk), count, looks));
+                // A second one could do the same work at the same time.
+                if background && looks == LOOKS {
+                    let seconds = (LOOK * LOOKS).as_secs();
+                    eprintln!("luajoon: the background work has run for {seconds} seconds without waiting for anything, and holds up its other tasks");
+                }
                 continue;
             }
             let about = lock(&desk.about).get(&desk.turn.request()).cloned();

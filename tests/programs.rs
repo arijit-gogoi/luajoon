@@ -200,6 +200,8 @@ fn guide_examples() {
         if block.contains("luajoon.bench") || block.contains("from \"native.") {
             // It prints how long something took, or needs Cargo, as in native.rs.
             compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        } else if block.contains("luajoon.sqlite") {
+            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("guide-{i}"));
         } else if *lang == "joon" && block.contains("fn main()") {
             run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
         }

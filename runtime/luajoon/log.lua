@@ -425,6 +425,12 @@ function log.nameRequest(name)
   if span and span.root.kind == "server" then span.root.name = name end
 end
 
+---How something failed, in one line such as `FAILED NotFound id=2`.
+function log.describe(cause)
+  local outcome = describe(cause)
+  return secret.hide(outcome.text and outcome.word .. " " .. outcome.text or outcome.word)
+end
+
 ---Whether the environment asks for traces.
 function log.tracing() return configured().trace end
 

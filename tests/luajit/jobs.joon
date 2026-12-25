@@ -1,0 +1,158 @@
+-- Jobs in a database in memory. Those of programs that end are in tests/serve.rs.
+
+import { FailedJob, Jobs, newJobs, runDue, work, WorkOptions } from "luajoon.jobs"
+import { capture } from "luajoon.log"
+import { daily, every, pause } from "luajoon.schedule"
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+import { sleep, timeout, Timeout } from "luajoon.std"
+import { now, utc } from "luajoon.time"
+
+database Notes from "notes.sql"
+
+error Refused { why: string }
+error Stop {}
+
+record Welcome derives Json { kind: "welcome", to: string }
+record Digest derives Json { kind: "digest", page: number }
+type Mail derives Json = Welcome | Digest
+
+local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+local others: Jobs<Mail> = newJobs("others", Mail.toJson, Mail.fromJson)
+
+fn send(mail: Mail) fails Refused
+  match mail {
+    Welcome w => do
+      if w.to == "" then fail Refused { why = "no address" } end
+      if w.to == "bug" then error("a bug") end
+      print("welcome " .. w.to)
+    end,
+    Digest d => print("digest " .. d.page),
+  }
+end
+
+fn problems(jobs: Jobs<Mail>): string fails SqliteError requires Sqlite & Fiber
+  local out: string[] = {}
+  for _, f in ipairs(jobs:failed()) do table.insert(out, f.attempts .. " " .. f.text .. " " .. f.problem) end
+  return table.concat(out, "; ")
+end
+
+fn basics() fails SqliteError requires Sqlite & Fiber
+  print(mails:waiting(), runDue(mails, send)) --> 0	0
+  print(mails:add(Welcome { to = "Ann" })) --> 1
+  others:add(Digest { page = 9 })
+  mails:add(Digest { page = 2 }, { key = "digest" })
+  print(mails:add(Digest { page = 3 }, { key = "digest" })) --> nil
+  mails:add(Welcome { to = "later" }, { at = now():addSeconds(3600) })
+  print(mails:waiting(), others:waiting()) --> 3	1
+  print(runDue(mails, send))
+  --> welcome Ann
+  --> digest 2
+  --> 2
+  print(mails:waiting()) --> 1
+  -- A key is free again after its job is done.
+  local id = mails:add(Digest { page = 3 }, { key = "digest" }) or 0
+  print(mails:remove(id), mails:remove(id)) --> true	false
+end
+
+fn failures() fails SqliteError requires Sqlite & Fiber
+  local twice: WorkOptions<Mail> = { retries = pause(0):times(1) }
+  local id = mails:add(Welcome { to = "" }) or 0
+  print(capture(fn() print(runDue(mails, send, twice)) end))
+  --> 2
+  --> job mails  attempt=1 id=7  FAILED Refused why="no address"
+  --> warning: a job failed and will be tried again  attempt=1 id=7 jobs=mails problem="FAILED Refused why=\"no address\"" seconds=0
+  --> job mails  attempt=2 id=7  FAILED Refused why="no address"
+  --> error: a job has failed for the last time  attempts=2 id=7 jobs=mails problem="FAILED Refused why=\"no address\""
+  print(problems(mails)) --> 2 {"kind":"welcome","to":""} FAILED Refused why="no address"
+  print(mails:retry(id), mails:retry(id)) --> true	false
+  print(runDue(mails, fn(_: Mail) print("now it works") end))
+  --> now it works
+  --> 1
+  -- A crash counts as a failure, and the others go on.
+  mails:add(Welcome { to = "bug" })
+  mails:add(Welcome { to = "Bo" })
+  quietly(fn() print(runDue(mails, send, { retries = pause(0):times(0) })) end)
+  --> welcome Bo
+  --> 2
+  print(problems(mails):match("CRASHED.*a bug") ~= nil) --> true
+  -- What an older version of the program wrote.
+  sleep(1100) -- without luv, the clock has only seconds
+  Sqlite.execute("UPDATE luajoon_jobs SET body = '{\"kind\":\"old\"}', due = 0 WHERE failed IS NULL AND queue = 'mails'")
+  quietly(fn() print(runDue(mails, send)) end) --> 1
+  local last = mails:failed(1)[1]
+  print(last and last.problem:match("^can't be read: `kind` must be one of")) --> can't be read: `kind` must be one of
+end
+
+fn regular() fails SqliteError requires Sqlite & Fiber
+  local options: WorkOptions<Mail> = { regular = { { name = "digest", when = every(3600000), job = Digest { page = 1 } } } }
+  print(runDue(mails, send, options)) --> 0
+  -- Three were missed, and one makes up for them.
+  Sqlite.execute("UPDATE luajoon_schedules SET next = next - 4 * 3600000")
+  print(runDue(mails, send, options), runDue(mails, send, options))
+  --> digest 1
+  --> 1	0
+  local row = Sqlite.query("SELECT next > ? AS later, next < ? AS soon FROM luajoon_schedules", { now():seconds() * 1000, now():seconds() * 1000 + 3600001 })[1]
+  if row then print(row.later, row.soon) end --> 1	1
+  -- With another schedule, the old time doesn't count.
+  Sqlite.execute("UPDATE luajoon_schedules SET next = 0")
+  options.regular = { { name = "digest", when = daily(utc, 2), job = Digest { page = 1 } } }
+  print(runDue(mails, send, options)) --> 0
+end
+
+fn working() fails SqliteError requires Sqlite & Fiber
+  local running, most, done = 0, 0, 0
+  for i = 1, 5 do others:add(Digest { page = i }) end
+  timeout(400, fn() work(others, fn(_: Mail)
+    running += 1
+    most = math.max(most, running)
+    sleep(20)
+    running -= 1
+    done += 1
+  end, { limit = 2 }) end) catch Timeout => nil
+  print(most, done, others:waiting()) --> 2	6	0
+  -- A job that is stopped starts again, and this doesn't count as an attempt.
+  others:add(Digest { page = 1 })
+  timeout(100, fn() work(others, fn(_: Mail) sleep(5000) end) end) catch Timeout => nil
+  local row = Sqlite.query("SELECT attempts FROM luajoon_jobs WHERE queue = 'others'")[1]
+  print(row and row.attempts) --> 0
+  print(runDue(others, fn(_: Mail) sleep(1) end)) --> 1
+  -- One whose program was killed.
+  others:add(Digest { page = 1 })
+  Sqlite.execute("UPDATE luajoon_jobs SET attempts = 1, runs = 1, problem = 'the program stopped while it ran' WHERE queue = 'others'")
+  quietly(fn() print(runDue(others, send, { retries = pause(0):times(0) })) end) --> 1
+  print(problems(others)) --> 1 {"kind":"digest","page":1} the program stopped while it ran
+end
+
+-- Keeps the log out of the test's output.
+fn quietly<fails e, requires r>(body: fn() fails e requires r) fails e requires r & Fiber
+  capture(body)
+end
+
+-- A job belongs to the transaction that adds it.
+fn together() fails SqliteError requires Notes & Sqlite & Fiber
+  Notes.transaction(fn()
+    Notes.execute("INSERT INTO notes (title) VALUES (?)", "a")
+    mails:add(Digest { page = 1 })
+    fail Stop {}
+  end) catch Stop => nil
+  print(mails:waiting()) --> 0
+  Notes.transaction(fn()
+    Notes.execute("INSERT INTO notes (title) VALUES (?)", "b")
+    mails:add(Digest { page = 1 })
+  end)
+  print(mails:waiting()) --> 1
+end
+
+fn all() fails SqliteError requires Fiber
+  provide layer Sqlite => open(":memory:") in
+    basics()
+    failures()
+    regular()
+    working()
+  end
+  provide layer Notes => Notes.open(":memory:"), layer Sqlite => Notes.sqlite() in together() end
+end
+
+fn main()
+  all() catch SqliteError e => error(e.message)
+end

@@ -24,6 +24,7 @@ local unpack = unpack or table.unpack
 ---@field streaming boolean whether part of the response has been sent, but not all
 ---@field gone boolean? whether the visitor has left
 ---@field stuck boolean? whether nothing could wake `main` anymore
+---@field background boolean? whether this is no request, but the background work
 local ServerScheduler = {}
 ServerScheduler.__index = ServerScheduler
 
@@ -41,6 +42,11 @@ local threads = setmetatable({}, { __mode = "k" })
 ---What runs now: a number that goes up, and the request. The server looks at it to find
 ---requests that never end; see server/src/desks.rs.
 local turn = ffi.cast("double *", host.turn)
+
+---The longest wait before crashed background work starts again, in milliseconds.
+local MAX_PAUSE = 60000
+---How often it has crashed in a row, and whether the server is about to end.
+local crashes, stopping = 0, false
 
 local function report(problem) host.log("luajoon: " .. secret.hide(problem)) end
 
@@ -171,14 +177,24 @@ function ServerScheduler:finish(exit)
   elseif not self.answered then
     problem = "main ended without calling `serve`"
   end
-  if problem then report(problem) end
+  if problem then report(self.background and "the background work stopped: " .. problem or problem) end
+  if self.background and problem and not stopping then self:again() end
   -- Without an answer, the server sends one with status 500.
   host.finish(self.id, not self.streaming)
 end
 
+---Start background work again that has crashed, at first soon and then less and less often.
+function ServerScheduler:again()
+  if host.clock() - self.since > MAX_PAUSE then crashes = 0 end
+  local id = host.timer(math.min(1000 * 2 ^ crashes, MAX_PAUSE))
+  crashes = crashes + 1
+  waiting[id], waiters[id] = function() ServerScheduler.startBackground(self.program) end, self
+end
+
 ---Look after a request when something of it has run.
 local function settle(self)
-  if self.open > 0 or not requests[self.id] or self.fiber.exit then return end
+  -- All background work has the same number, so what has crashed is not in `requests` as itself.
+  if self.open > 0 or requests[self.id] ~= self or self.fiber.exit then return end
   if self.stuck then return self:finish() end
   -- Let it clean up, also because another request may wait for it.
   self.stuck = true
@@ -195,10 +211,9 @@ end
 
 -- What the server calls ---------------------------------------------------------------
 
----A request has come. `program` is the first file, which runs anew each time.
-function ServerScheduler.request(id, request, program)
-  local self = setmetatable({ id = id, request = request, open = 0, answered = false, streaming = false }, ServerScheduler)
-  requests[id] = self
+---Run the program's first file, which calls `runMain`.
+local function begin(self, program)
+  requests[self.id] = self
   count = count + 1
   starting = self
   local ok, problem = xpcall(program, captureDefect)
@@ -206,6 +221,21 @@ function ServerScheduler.request(id, request, program)
   if ok and self.fiber then return end
   if self.fiber then return self.fiber:interruptUnsafe() end
   self:finish(ok and Exit.succeed() or Exit.die(problem.defect, problem.trace))
+end
+
+---A request has come. `program` is the first file, which runs anew each time.
+function ServerScheduler.request(id, request, program)
+  local self = { id = id, request = request, open = 0, answered = false, streaming = false }
+  begin(setmetatable(self, ServerScheduler), program)
+end
+
+---Run `main` without a request, for the background work of `serveAndRun`. The Lua that
+---does this gets no requests, so any number will do for it.
+function ServerScheduler.startBackground(program)
+  if stopping then return end
+  local self = { id = 1, open = 0, answered = true, streaming = false, background = true }
+  self.program, self.since = program, host.clock()
+  begin(setmetatable(self, ServerScheduler), program)
 end
 
 ---The visitor has left.
@@ -239,6 +269,7 @@ end
 
 ---The server stops, so what is left has to clean up.
 function ServerScheduler.stop()
+  stopping = true
   for _, self in pairs(requests) do self:leave() end
 end
 

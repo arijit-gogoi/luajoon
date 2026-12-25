@@ -7,7 +7,8 @@
 //! - `web.rs` has the connections from visitors. It is the only part that uses Rama.
 //! - `socket.rs` has the connections to other servers.
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
-//! - `shared.rs` has what all Luas can reach.
+//! - `visitors.rs` finds out who a request comes from, and what each address takes up.
+//! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
 //!
@@ -18,10 +19,12 @@ mod address;
 mod desks;
 mod engine;
 mod options;
+mod permits;
 mod shared;
 mod socket;
 mod threads;
 mod value;
+mod visitors;
 mod web;
 
 use std::net::{SocketAddr, TcpListener};
@@ -29,6 +32,7 @@ use std::path::PathBuf;
 
 use desks::Engines;
 pub use options::OPTIONS;
+pub use visitors::Network;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -48,7 +52,8 @@ pub struct Module {
 pub struct Program {
     /// Everything that it imports, and the runtime.
     pub modules: Vec<Module>,
-    /// The file with `main`, which runs once for each request.
+    /// The file with `main`, which runs once for each request, and once more if the
+    /// program has background work.
     pub main: Module,
     /// Where to find modules that are written in Lua.
     pub dir: PathBuf,
@@ -66,6 +71,12 @@ pub struct Options {
     pub shared: usize,
     /// The most that each Lua can hold, in bytes.
     pub memory: usize,
+    /// The most requests a minute from one address, if there is a limit.
+    pub requests: Option<u64>,
+    /// The most connections at once from one address, if there is a limit.
+    pub connections: Option<usize>,
+    /// Servers in front of this one, which say who the visitor is.
+    pub proxies: Vec<Network>,
     /// How many Luas answer requests, each on a thread of its own.
     pub luas: usize,
 }
@@ -134,7 +145,7 @@ pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)
         .map_err(|e| format!("can't start: {e}"))?;
     let engines = Engines::start(program, runtime.handle(), options)?;
     ready(address);
-    let served = runtime.block_on(web::serve(listener, engines.clone()));
+    let served = runtime.block_on(web::serve(listener, engines.clone(), options));
     // What is left can still clean up.
     engines.stop();
     runtime.shutdown_background();

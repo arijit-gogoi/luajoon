@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::desks::{Desk, Turn};
+use crate::permits::Caps;
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
@@ -45,6 +46,8 @@ pub enum Event {
     /// The visitor of a request has left.
     Left(u64),
     Done(u64, Done),
+    /// Do the background work, instead of requests.
+    Background,
     /// Another engine has taken this one's place, so it ends with its last request.
     Retire,
     Stop,
@@ -117,6 +120,7 @@ struct Host {
     queues: RefCell<HashMap<u64, Waiting>>,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
+    caps: Arc<Caps>,
     since: Instant,
 }
 
@@ -298,6 +302,7 @@ impl UserData for Memory {
         methods.add_method("incr", |_, d, (key, by, start, seconds): (LuaString, f64, f64, f64)| {
             answered(d.0.increment(&key.as_bytes(), by, start, seconds))
         });
+        methods.add_method("ttl", |_, d, key: LuaString| Ok(d.0.lasts(&key.as_bytes())));
         methods.add_method("get_keys", |lua, d, limit: usize| {
             let keys = d.0.keys(limit);
             lua.create_sequence_from(keys.iter().map(|k| lua.create_string(k)).collect::<mlua::Result<Vec<_>>>()?)
@@ -380,6 +385,37 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let h = host.clone();
     let dictionary = move |_: &Lua, name: String| Ok(Memory(h.shared.dictionary(name), h.clone()));
     module.set("dictionary", lua.create_function(dictionary)?)?;
+    // A place under a cap: its number, and whether it is there already. Otherwise it comes, like all
+    // that takes time. `release` gives it back, and also takes back the wish for one.
+    let h = host.clone();
+    let permit = move |_: &Lua, (name, size, wait): (String, usize, bool)| {
+        let cap = h.caps.find(name, size).map_err(wrong)?;
+        if let Ok(permit) = cap.clone().try_acquire_owned() {
+            let id = h.number();
+            h.desk.hold(id, permit);
+            return Ok((Some(id), true));
+        }
+        if !wait {
+            return Ok((None, false));
+        }
+        let (id, desk) = (h.number(), h.desk.clone());
+        let task = h.runtime.spawn(async move {
+            if let Ok(permit) = cap.acquire_owned().await {
+                desk.hold(id, permit);
+                let _ = desk.events.send(Event::Done(id, Done::Nothing));
+            }
+        });
+        h.tasks.borrow_mut().insert(id, task.abort_handle());
+        Ok((Some(id), false))
+    };
+    module.set("permit", lua.create_function(permit)?)?;
+    let h = host.clone();
+    let release = move |_: &Lua, id: u64| {
+        h.cancel(id);
+        h.desk.release(id);
+        Ok(())
+    };
+    module.set("release", lua.create_function(release)?)?;
     // Whole messages, so that those of several Luas don't mix.
     let log = |_: &Lua, text: LuaString| {
         eprintln!("{}", text.to_string_lossy());
@@ -405,6 +441,7 @@ pub struct Engine {
     host: Rc<Host>,
     program: Function,
     request: Function,
+    background: Function,
     left: Function,
     complete: Function,
     tick: Function,
@@ -422,11 +459,22 @@ pub struct Common {
     runtime: Handle,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
+    caps: Arc<Caps>,
     pool: Arc<Pool>,
     memory: usize,
 }
 
+/// The function for background work, in `luajoon.openresty`.
+const BACKGROUND: &str = "serveAndRun";
+
 impl Common {
+    /// Whether the program may have background work. If it only mentions the name, it
+    /// runs `main` once more than necessary, which does nothing.
+    pub fn has_background(&self) -> bool {
+        let own = self.program.modules.iter().filter(|m| !m.name.starts_with("luajoon."));
+        own.chain([&self.program.main]).any(|m| m.lua.contains(BACKGROUND))
+    }
+
     pub fn new(program: Program, runtime: &Handle, options: &Options) -> std::io::Result<Common> {
         let program = Arc::new(program);
         Ok(Common {
@@ -434,6 +482,7 @@ impl Common {
             program,
             runtime: runtime.clone(),
             shared: Arc::new(Shared::new(options.shared)),
+            caps: Arc::default(),
             pool: Arc::default(),
             memory: options.memory,
         })
@@ -442,7 +491,7 @@ impl Common {
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, pool, memory } = common;
+        let Common { program, runtime, threads, shared, caps, pool, memory } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite and OpenSSL.
         let lua = unsafe { Lua::unsafe_new() };
@@ -474,6 +523,7 @@ impl Engine {
             queues: RefCell::default(),
             threads,
             shared,
+            caps,
             since: Instant::now(),
             desk: desk.clone(),
         });
@@ -486,6 +536,7 @@ impl Engine {
         Ok(Engine {
             program: main,
             request: server.get("request")?,
+            background: server.get("startBackground")?,
             left: server.get("left")?,
             complete: server.get("complete")?,
             tick: server.get("tick")?,
@@ -526,6 +577,7 @@ impl Engine {
         request.set("method", r.method.as_str())?;
         request.set("path", text(&r.path)?)?;
         request.set("rawPath", r.raw_path.as_str())?;
+        request.set("address", r.address.to_string())?;
         request.set("query", table(&mut r.query.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))?)?;
         request.set("headers", table(&mut r.headers.iter().map(|(k, v)| (k.as_bytes(), v.as_slice())))?)?;
         request.set("body", text(&r.body)?)?;
@@ -631,6 +683,7 @@ impl Engine {
                     }
                     Event::Left(id) => self.left.call(id),
                     Event::Done(id, done) => self.finished(id, done),
+                    Event::Background => self.background.call(&self.program),
                     Event::Retire => {
                         retired = true;
                         Ok(())

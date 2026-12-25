@@ -1,0 +1,71 @@
+-- Work that isn't lost when the program stops, which comes with the LuaJoon runtime.
+
+import { JsonError } from "luajoon.json"
+import { Schedule } from "luajoon.schedule"
+import { Sqlite, SqliteError } from "luajoon.sqlite"
+import { Time } from "luajoon.time"
+
+-- Jobs are kept in an SQLite database until they are done, in tables of their own:
+--
+--   record Welcome derives Json { kind: "welcome", to: string }
+--   record Digest derives Json { kind: "digest" }
+--   type Mail derives Json = Welcome | Digest
+--   export local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+--
+--   mails:add(Welcome { to = "ann@example.com" })
+--   work(mails, fn(mail) => send(mail))      -- does them, and never ends
+--
+-- `Sqlite` can be the file of a checked database: `layer Sqlite => Notes.sqlite()`. A job
+-- that is added inside a transaction then exists only if the transaction succeeds.
+--
+-- A job can run twice, if the program stops before it could note that the job is done. So
+-- a job should first look whether its work is done already, wherever twice would be wrong.
+-- Stability: unstable
+extern module "luajoon.jobs"
+  record AddOptions {
+    -- Not before this moment.
+    at: Time?,
+    -- Does nothing if a job with this key is still waiting or running.
+    key: string?,
+  }
+  -- A job that has failed for the last time. It stays until `retry` or `remove`.
+  record FailedJob { id: number, problem: string, attempts: number, added: Time, text: string }
+  record Jobs<T> {
+    -- Gives the job's number, or nil if there is one with this key.
+    fn add(job: T, options: AddOptions?): number? fails SqliteError requires Sqlite & Fiber,
+    -- How many are waiting or running.
+    fn waiting(): number fails SqliteError requires Sqlite & Fiber,
+    -- The newest first, and at most 100 unless `limit` says otherwise.
+    fn failed(limit: number?): FailedJob[] fails SqliteError requires Sqlite & Fiber,
+    -- Tries a failed job again from the beginning. Says whether there was one.
+    fn retry(id: number): boolean fails SqliteError requires Sqlite & Fiber,
+    -- Forgets a job that is waiting or has failed. Says whether there was one.
+    fn remove(id: number): boolean fails SqliteError requires Sqlite & Fiber,
+  }
+  -- `write` and `read` turn a job into text and back.
+  newJobs: fn<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
+
+  -- Adds `job` at the times of a schedule, once however many programs work on the same
+  -- file. What came due while none was running is made up for once. If the last one isn't
+  -- done yet, there is no second one.
+  record Regular<T> { name: string, when: Schedule, job: T }
+  record WorkOptions<T> {
+    -- How many run at once: 4, unless given.
+    limit: number?,
+    -- When to try a job again that failed or crashed. Otherwise 9 times within about a day,
+    -- first after 10 seconds.
+    retries: Schedule?,
+    regular: Regular<T>[]?,
+    -- After how many milliseconds others may take over the jobs of a program that was killed.
+    -- 30000, unless given. A job that takes longer keeps its place, as long as it waits now
+    -- and then.
+    lease: number?,
+  }
+  -- Does the jobs as they come due, and never ends. New ones begin within a second. What goes
+  -- wrong is in the log. When it is stopped, so are its jobs, and they start again next time.
+  work: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
+    requires r & Sqlite & Fiber
+  -- Does what is due now, one after the other, and gives how many jobs that were. For tests.
+  runDue: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
+    fails SqliteError requires r & Sqlite & Fiber
+end

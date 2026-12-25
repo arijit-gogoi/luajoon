@@ -69,6 +69,7 @@ function database.define(holder, tag, statements)
       execute = db.execute,
       transaction = db.transaction,
       unchecked = db.query,
+      sqlite = function() return db end,
     }
   end
 end

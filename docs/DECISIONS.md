@@ -121,6 +121,50 @@ The spec leaves these open. Each can still change.
   fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
 - **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
 
+## Schedules
+
+`luajoon.schedule` has what Effect calls a Schedule. `retry` in `luajoon.std` stays for the
+simple case.
+
+- **A schedule keeps no state.** It is a function from how often, how long and what time it
+  is to the next wait. So `luajoon.jobs` can apply one across restarts.
+- Effect combines schedules with each other (`both`, `either`). Here methods add a limit,
+  since that is what programs do with it: `growing(500):capped(30000):within(300000)`.
+- **`every` keeps its pace** and leaves out what a slow run misses, as Effect's `fixed`.
+  `pause` counts from the end of the last run, as `spaced`.
+- **`runOn` waits first.** To begin at once, call the function before.
+- `cron` has the five parts of Unix, and its rule that a day of the month and a weekday, if both are
+  given, are alternatives. A mistake is a defect, as for `date`.
+- **When clocks change:** a time that is skipped counts as much later, and one that comes
+  twice counts once. Only with `*` as the hour does it follow real time, so that "every
+  ten minutes" stays that.
+- `capped` and `jittered` can't be used on times of day, which they would move.
+- Waiting for a time of day looks at the clock every minute, because it can be set.
+
+## Lasting jobs
+
+`luajoon.jobs` is small on purpose, where Effect has a whole workflow engine: a job is one
+function call, kept until it succeeded.
+
+- **SQLite, in the app's own file if wanted.** Then a job can be added in the transaction that makes
+  it necessary, and there is never one without the other. That is why every checked
+  database has `sqlite()`. The tables `luajoon_jobs` and `luajoon_schedules` are made when
+  they are first needed.
+- **At least once.** Exactly once isn't possible for something outside the database. A
+  job that is taken gets a lease of 30 seconds, which is renewed while it runs. After a
+  kill, the job comes back when that ends. A server that is stopped normally gives its jobs back at once.
+- An attempt cut short by stopping the server doesn't count. One that ended with the program being
+  killed does, so that a job that brings the server down stops doing so.
+- A job that holds up its Lua for longer than the lease can be taken by another server.
+- **The type of a job is a record or a union that derives `Json`**, so one `match` handles all kinds
+  and the compiler notices a forgotten one. Text that can't be read, such as from an
+  older version, fails at once and is kept.
+- **Regular jobs** have their next time in the file. So one is added once, however many
+  servers there are, and what was missed is made up for once. Changing the schedule starts
+  its times anew. It adds no second job while the last one isn't done.
+- `work` looks for jobs once a second. That is a query on an index, and left out of traces.
+- It never fails: a problem with the database is logged, and it goes on.
+
 ## Errors that aren't known by name
 
 - `catch _ err` also works where the errors include a parameter such as `fails e`,
@@ -253,6 +297,14 @@ as the fallback: every program must run on both.
   begun, and the log says which request it was. The old Lua goes on with those it had, so
   that what is only slow still gets its answer. An endless loop keeps a core busy until
   the server ends. The variables of modules start anew in the new Lua.
+- **Background work** (`serveAndRun`) has a Lua of its own, which gets no requests, so it
+  runs once and holds up no visitor. It runs `main` without a request, and `serveAndRun`
+  then runs the background function. So the services are provided in one place for both.
+  Only a program that mentions `serveAndRun` has this Lua.
+  After a crash it starts again, after 1 second and then up to a minute. When it's stuck
+  the log says so, but nothing takes its place, since both could do the same work.
+  nginx allows threads only while it answers requests, so SQLite would hold up a worker. It
+  therefore doesn't run background work, and logs that.
 - **Each Lua can hold 512 MB**, or what `--memory` says. A program that needs more gets an
   error in the request that asked for it, where otherwise the system would stop the whole
   server. Lua collects its garbage late, so a program can count on about half of that.
@@ -264,10 +316,22 @@ as the fallback: every program must run on both.
   256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
   receives nothing for a minute is disconnected. The server asks the system for up to 65536
   connections, since many systems allow 1024 otherwise.
-- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, limits on how often
-  a visitor can ask, and new code without a restart. So a public app needs a server such as
-  Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
-  guessing passwords, which `luajoon serve` doesn't. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
+- **One address can send 6000 requests a minute**, all at once if it wants, and have 1000
+  connections. Rama counts the requests, and after them the answer is 429, before the body is
+  read. More connections are closed without an answer. The numbers are high
+  because in some countries hundreds of phones share one address. They stop one computer from
+  taking all there is, not an attack from many. What fits an app better is `luajoon.limits`.
+- An IPv6 address counts with all others that have the same first 64 bits, since that is
+  what one customer gets. This computer is never limited.
+- **`--proxy`** names the servers in front. From them, `X-Forwarded-For` says who the visitor
+  is: the last address in it that isn't a server named there, because a visitor can make up
+  what is before. From anyone else the header means nothing. Then the 1000 are requests that
+  haven't ended, because the connections are the other server's. If the header comes from a
+  near address and nothing is named, the log says so.
+- Counts are kept for up to 262,144 addresses. When there are more, new ones aren't limited,
+  rather than refused.
+- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, and new code
+  without a restart. So a public app needs a server such as Caddy in front. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
 ## Streams
@@ -409,6 +473,25 @@ They are written here because OpenResty has no HTTP client of its own.
 - **`receive`**, in nginx, looks at the queue again after 1 ms, then less and less often, up
   to every 50 ms, because nginx can't wake one worker from another. Each value
   reaches one receiver; there is no way to reach all workers at once.
+
+## Limits
+
+- **`newLimit`** counts from the first `take` of a key until its time is over, like Effect's
+  "fixed-window", and then starts again. So up to twice the count fits around that
+  moment. In return it is a single `increment`, which nothing can get between.
+- It isn't Effect's service `RateLimiter`, because a limit has to work without setting
+  anything up. It only fails, and never waits. For that, use `retry`.
+- Keys longer than 1000 bytes count by how they begin. When the memory is full, what was used
+  longest ago is forgotten, as with every shared dictionary.
+- **`newCap`** is Effect's semaphore, with a name instead of a value, since the Luas can't
+  share values. `run` is `withPermit` and `tryRun` fails with `Busy`, where Effect gives
+  an `Option`. There are no permits of other sizes than one.
+- In `luajoon serve`, places are in Rust. A Lua that is stuck loses its places when another
+  takes over, so an endless loop doesn't stop everyone's payments.
+- In nginx, each place is a key in the shared dictionary that lasts 20 seconds, and the worker
+  renews those it has every 5. So the places of a worker that crashed come back. Who waits
+  looks again every 50 ms at most, and isn't served in order.
+- Without a server, one Lua counts by itself, so that tests of an app need no setup.
 
 ## SQLite
 
@@ -907,8 +990,9 @@ it returns become members, such as `Signup.fromForm`.
   `Origin`, so forms need no hidden tokens.
 - `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
   threads. A session is a random token, of which the app keeps only a digest.
-- Limiting requests is nginx's job, with `limit_req`, and so is a list of them all, with
-  `access_log`.
+- An app limits guesses with `luajoon.limits`. `examples/bookmarks` counts them for each
+  address and not for each name, since anyone could lock out the owner otherwise.
+- A list of all requests is the job of the server in front.
 - `fetch` takes a `limit` for the size of an answer. It has none by itself.
 
 ## The command line

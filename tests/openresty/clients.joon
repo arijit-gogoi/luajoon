@@ -84,7 +84,7 @@ fn slow(path: string, n: number): Response fails SqliteError requires Fiber
     Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")
     return timeout(2000, fn() => Sqlite.transaction(fn()
       Sqlite.execute("INSERT INTO slow VALUES (1)")
-      local row = Sqlite.query("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT max(n) AS n FROM c", { n })[1]
+      local row = Sqlite.query("SELECT max(n) AS n FROM (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT n FROM c)", { n })[1]
       Sqlite.execute("DELETE FROM slow")
       return text(200, encode(row and row.n))
     end)) catch Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow") .. " rows")

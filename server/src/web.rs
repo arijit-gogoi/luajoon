@@ -115,29 +115,31 @@ pub enum Content {
 pub struct Answer {
     status: StatusCode,
     headers: HeaderMap,
-    content: Content,
+    pub content: Content,
 }
 
 impl Answer {
-    /// Fails if a status or header can't be sent.
-    pub fn new(status: u16, headers: &[(Vec<u8>, Vec<u8>)], content: Content) -> Result<Answer, String> {
+    /// An answer without headers and content. Fails if the status can't be sent.
+    pub fn new(status: u16) -> Result<Answer, &'static str> {
         // Those from 100 to 199 only announce another answer.
         let status = StatusCode::from_u16(status).ok().filter(|s| s.as_u16() >= 200);
         let status = status.ok_or("a response needs a status from 200 to 999")?;
-        let mut map = HeaderMap::new();
-        for (name, value) in headers {
-            let shown = String::from_utf8_lossy(name);
-            let name = HeaderName::from_bytes(name).map_err(|_| format!("`{shown}` can't be the name of a header"))?;
-            // A line break would let the value add headers of its own.
-            let value = HeaderValue::from_bytes(value).map_err(|_| {
-                format!("the header `{shown}` has a line break or another character that can't be sent")
-            })?;
-            // These follow from the content.
-            if !matches!(name.as_str(), "content-length" | "transfer-encoding" | "connection") {
-                map.append(name, value);
-            }
+        Ok(Answer { status, headers: HeaderMap::with_capacity(8), content: Content::Nothing })
+    }
+
+    /// Add a header. Fails if it can't be sent.
+    pub fn add(&mut self, name: &[u8], value: &[u8]) -> Result<(), String> {
+        let shown = || String::from_utf8_lossy(name);
+        let name = HeaderName::from_bytes(name).map_err(|_| format!("`{}` can't be the name of a header", shown()))?;
+        // A line break would let the value add headers of its own.
+        let value = HeaderValue::from_bytes(value).map_err(|_| {
+            format!("the header `{}` has a line break or another character that can't be sent", shown())
+        })?;
+        // These follow from the content.
+        if !matches!(name.as_str(), "content-length" | "transfer-encoding" | "connection") {
+            self.headers.append(name, value);
         }
-        Ok(Answer { status, headers: map, content })
+        Ok(())
     }
 }
 

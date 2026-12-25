@@ -11,12 +11,14 @@
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
+//! - `direct.rs` has those functions for Lua that every request needs, made to be fast.
 //!
 //! `runtime/luajoon/scheduler/server.lua` is the other half of `engine.rs`: it decides
 //! which fiber goes on when an event comes.
 
 mod address;
 mod desks;
+mod direct;
 mod engine;
 mod options;
 mod permits;

@@ -15,18 +15,12 @@ local rt = {}
 function rt.fail(err) return run(Effect.fail(err)) end
 
 ---The provided service.
-function rt.use(id) return run(Effect.service(id)) end
+rt.use = Effect.use
 
 ---Run `body`. A failure whose `_tag` is in `handlers` runs that handler, outside
 ---this catch. The handler `_` takes any other failure.
 function rt.catch(body, handlers)
-  local wrapped = {}
-  for tag, handler in pairs(handlers) do
-    wrapped[tag] = function(err)
-      return gen(function() return handler(err) end)
-    end
-  end
-  return run(gen(body):catchTags(wrapped))
+  return run(Effect.catching(body, handlers))
 end
 
 ---A value that no case of a `match` takes. The types rule this out, unless a
@@ -36,9 +30,7 @@ function rt.unmatched(tag)
 end
 
 ---Run `body` with `impl` available as service `id`.
-function rt.provide(id, impl, body)
-  return run(gen(body):provideService(id, impl))
-end
+function rt.provide(id, impl, body) return Effect.insideWith(id, impl, body) end
 
 ---A layer that builds service `id` with `body`.
 function rt.layer(id, body) return Layer.effect(id, gen(body)) end

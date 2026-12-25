@@ -13,6 +13,9 @@ fn main()
 
   local r = request("GET", { cookie = "a=1; session=ab=c; xsession=2" }, "")
   print(cookie(r, "session"), cookie(r, "a"), cookie(r, "b")) --> ab=c	1	nil
+  -- The name also stands where no cookie begins.
+  local odd = request("GET", { cookie = "a=b=x; c=1 b=2;b=3;d=" }, "")
+  print(cookie(odd, "b"), cookie(odd, "a"), cookie(odd, "d") == "", cookie(odd, "a=b")) --> 3	b=x	true	nil
 
   local page = text(200, "hi")
   local one = setCookie(page, "session", "abc", { seconds = 60, secure = true })

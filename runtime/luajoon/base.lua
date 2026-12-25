@@ -25,4 +25,11 @@ function base.captureDefect(e)
   return { defect = e, trace = debug.traceback("", 2) }
 end
 
+---The defect and the trace from an `xpcall` with `captureDefect` that failed. When memory runs
+---out, Lua doesn't call the handler and gives only its message.
+function base.defectOf(caught)
+  if type(caught) == "table" then return caught.defect, caught.trace end
+  return caught
+end
+
 return base

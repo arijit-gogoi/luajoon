@@ -358,30 +358,28 @@ end
 
 local function open(fiber, name, fields, kind)
   local parent = fiber.context[SPAN]
-  local span = {
-    name = name, kind = kind, fields = plainFields(fields), entries = {}, parent = parent,
-    start = fiber.scheduler:precise(),
-  }
+  local span = { name = name, kind = kind, parent = parent }
   span.root = parent and parent.root or span
-  if parent then
-    if parent.root.keep then add(parent, span) end
-  else
-    span.keep, span.count = configured().trace, 0
-    if span.keep then span.wall = wall() end
+  if not parent then span.keep, span.count = configured().trace, 0 end
+  -- Otherwise only its name is ever looked at.
+  if span.root.keep then
+    span.fields, span.entries, span.start = plainFields(fields), {}, fiber.scheduler:precise()
+    if parent then add(parent, span) else span.wall = wall() end
   end
   return span
 end
 
 local function close(span, exit, scheduler)
-  span.duration = scheduler:precise() - span.start
+  local keep = span.root.keep
+  if keep then span.duration = scheduler:precise() - span.start end
   if exit._op == "Failure" then
-    span.outcome = describe(exit.cause)
+    if keep then span.outcome = describe(exit.cause) end
     for _, reason in ipairs(exit.cause.reasons) do
       -- The innermost span ends first.
       if reason._tag ~= "Interrupt" and not reason.inside then reason.inside = path(span) end
     end
   end
-  if span.root ~= span or not span.keep then return end
+  if span.root ~= span or not keep then return end
   if settings.file then return export(span) end
   local lines = {}
   render(span, "", true, lines)
@@ -394,14 +392,14 @@ end
 ---@param kind "server"|"client"|nil
 ---@param remote string? a header like the one that `traceparent` gives
 function log.within(name, body, fields, kind, remote)
-  return run(Effect.withFiber(function(fiber)
-    local span = open(fiber, name, fields, kind)
-    if remote and span.root == span then
-      local trace, parent = remote:match("^%x%x%-(%x+)%-(%x+)%-%x%x")
-      if trace and #trace == 32 and #parent == 16 then span.trace, span.remote = trace:lower(), parent:lower() end
-    end
-    return gen(body):provideService(SPAN, span):onExit(function(exit) close(span, exit, fiber.scheduler) end)
-  end))
+  local fiber = Effect.currentFiber()
+  if not fiber then error("run() called outside Effect.gen", 2) end
+  local span = open(fiber, name, fields, kind)
+  if remote and span.root == span then
+    local trace, parent = remote:match("^%x%x%-(%x+)%-(%x+)%-%x%x")
+    if trace and #trace == 32 and #parent == 16 then span.trace, span.remote = trace:lower(), parent:lower() end
+  end
+  return Effect.insideWith(SPAN, span, body, function(exit) close(span, exit, fiber.scheduler) end)
 end
 
 ---The same for steps of the runtime itself, which cost nothing unless someone wants
@@ -416,7 +414,7 @@ function log.span(name, body, fields) return log.within(name, body, fields) end
 
 function log.annotate(fields)
   local span = current()
-  if span then plainFields(fields, span.fields) end
+  if span and span.root.keep then plainFields(fields, span.fields) end
 end
 
 ---Call the request that is being answered by its route.

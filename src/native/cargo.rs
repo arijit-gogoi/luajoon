@@ -139,6 +139,7 @@ const SERVER: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../server/Cargo.toml")),
     ("src/address.rs", include_str!("../../server/src/address.rs")),
     ("src/desks.rs", include_str!("../../server/src/desks.rs")),
+    ("src/direct.rs", include_str!("../../server/src/direct.rs")),
     ("src/engine.rs", include_str!("../../server/src/engine.rs")),
     ("src/lib.rs", include_str!("../../server/src/lib.rs")),
     ("src/options.rs", include_str!("../../server/src/options.rs")),
@@ -161,7 +162,8 @@ pub fn program(root: &Path, program: &luajoon_server::Program, all: &[Glue]) -> 
         "[package]\nname = \"luajoon-program\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
          [[bin]]\nname = \"luajoon-program\"\npath = \"main.rs\"\n\n\
          [dependencies]\nluajoon-server = {{ path = \"server\" }}\n{native}\n\
-         [workspace]\n\n[workspace.lints.rust]\nunused_must_use = \"deny\"\n"
+         [workspace]\n\n[workspace.lints.rust]\nunused_must_use = \"deny\"\n\n\
+         [profile.release]\nlto = \"thin\"\ncodegen-units = 1\n"
     );
     write(&dir.join("Cargo.toml"), &manifest)?;
     for (path, text) in SERVER {

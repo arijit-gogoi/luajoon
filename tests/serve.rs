@@ -682,7 +682,8 @@ fn shares_a_sqlite_file() {
 
 #[test]
 fn runs_slow_queries_on_threads() {
-    let app = App::start(CLIENTS);
+    // A read begins in the only Lua, and has to leave it.
+    let app = App::start_with(CLIENTS, |c| c.args(["--threads", "1"]));
     let file = directory("slow").join("slow.db").display().to_string();
     std::thread::scope(|s| {
         let slow = s.spawn(|| {

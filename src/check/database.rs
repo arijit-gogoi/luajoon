@@ -1,5 +1,5 @@
-//! `database Notes from "schema.sql"`: a service whose SQL is checked against
-//! the tables in that file. `src/sql/` understands the SQL; this gives it types.
+//! `database Notes from "migrations"`: a service whose SQL is checked against
+//! the tables that those files make. `src/sql/` understands the SQL; this gives it types.
 
 use std::rc::Rc;
 
@@ -10,29 +10,62 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::emit::lua_string;
 use crate::lexer::unquote;
-use crate::sql::{check, Checked, Kind, Schema, Value};
+use crate::sql::{check, Checked, Dialect, Kind, Schema, Value};
 use crate::types::*;
 
 /// Members that take SQL. They are part of the language, not functions.
 const CHECKED: [&str; 3] = ["query", "first", "execute"];
+
+/// The module, the service and the error behind a database.
+fn library(dialect: Dialect) -> (&'static str, &'static str, &'static str) {
+    match dialect {
+        Dialect::Sqlite => ("luajoon.sqlite", "Sqlite", "SqliteError"),
+        Dialect::Postgres => ("luajoon.postgres", "Postgres", "PostgresError"),
+    }
+}
+
+/// What the runtime gets: the statements of a schema file, or the migrations.
+fn spec(schema: &Schema) -> String {
+    if schema.steps.is_empty() {
+        let all: Vec<String> = schema.statements.iter().map(|s| lua_string(s)).collect();
+        return format!("{{ {} }}", all.join(", "));
+    }
+    let postgres = schema.dialect == Dialect::Postgres;
+    let steps = schema.steps.iter().map(|s| {
+        let mut out = format!("{{ version = {}, description = {}, ", s.version, lua_string(&s.description));
+        out += &format!("checksum = \"{}\", sql = {}", s.checksum, lua_string(&s.sql));
+        if s.alone {
+            out += ", alone = true";
+        }
+        if !postgres {
+            // To know a file that a program with a schema file made.
+            let all: Vec<String> = s.statements.iter().map(|s| lua_string(s)).collect();
+            out += &format!(", statements = {{ {} }}", all.join(", "));
+        }
+        out + " }"
+    });
+    let steps = steps.collect::<Vec<_>>().join(", ");
+    format!("{{ {}migrations = {{ {steps} }} }}", if postgres { "postgres = true, " } else { "" })
+}
 
 fn lua_type(world: &Checker, v: Value, schema: &Schema) -> Ty {
     let of_time = |name: &str| match world.modules.get("luajoon.time").and_then(|m| m.types.get(name)) {
         Some(TypeDef::Record(id)) => Ty::Rec(*id, Vec::new()),
         _ => Ty::Bad,
     };
-    let t = match v.kind {
+    let one = match v.kind {
         Kind::Date => of_time("Date"),
         Kind::Time => of_time("Time"),
-        Kind::Str if v.texts.is_some() => {
+        Kind::Str | Kind::Enum if v.texts.is_some() => {
             let texts = v.texts.and_then(|i| schema.choices.get(i as usize));
             Ty::Texts(texts.into_iter().flatten().cloned().collect())
         }
         Kind::Num => Ty::Num,
-        Kind::Str => Ty::Str,
+        Kind::Str | Kind::Uuid | Kind::Json | Kind::Bytes | Kind::Enum | Kind::Interval | Kind::Other => Ty::Str,
         Kind::Bool => Ty::Bool,
         Kind::Any | Kind::Null => Ty::Unknown,
     };
+    let t = if v.list { one.array() } else { one };
     if v.null {
         t.opt()
     } else {
@@ -43,8 +76,9 @@ fn lua_type(world: &Checker, v: Value, schema: &Schema) -> Ty {
 impl Checker<'_> {
     pub(super) fn declare_database(&mut self, id: u32, db: &DatabaseDecl) {
         let name = self.world.services[id as usize].name.clone();
-        let library = |c: &Self, name: &str| c.modules.get("luajoon.sqlite")?.values.get(name).cloned();
-        let service = self.modules.get("luajoon.sqlite").and_then(|m| m.types.get("Sqlite"));
+        let (module, service, _) = library(db.dialect);
+        let function = |c: &Self, name: &str| c.modules.get(module)?.values.get(name).cloned();
+        let service = self.modules.get(module).and_then(|m| m.types.get(service));
         let member = |c: &Self, name: &str| match service {
             Some(TypeDef::Service(id)) => c.world.services[*id as usize].field(name).cloned(),
             _ => None,
@@ -61,20 +95,29 @@ impl Checker<'_> {
                 rets: vec![Ty::Svc(*id)],
                 eff: Eff::default(),
             };
-            fields.push(("sqlite".to_string(), Ty::Fn(Rc::new(same))));
+            let below = if db.dialect == Dialect::Postgres { "postgres" } else { "sqlite" };
+            fields.push((below.to_string(), Ty::Fn(Rc::new(same))));
         }
         let mut statics = Vec::new();
-        if let Some(Ty::Fn(f)) = library(self, "open") {
-            statics.push(("open".to_string(), Ty::Fn(Rc::new(FnTy { rets: vec![Ty::Svc(id)], ..(*f).clone() }))));
+        if let Some(Ty::Fn(f)) = function(self, "open") {
+            let mut open = FnTy { rets: vec![Ty::Svc(id)], ..(*f).clone() };
+            let migrated = db.schema.as_ref().is_some_and(|s| !s.steps.is_empty());
+            let options = self.modules.get(module).and_then(|m| m.types.get("DatabaseOptions"));
+            if let (Some(TypeDef::Record(id)), true) = (options, migrated) {
+                open.params.truncate(1);
+                open.params.push(Ty::Rec(*id, Vec::new()).opt());
+            }
+            statics.push(("open".to_string(), Ty::Fn(Rc::new(open))));
         }
         let decl = &mut self.world.services[id as usize];
         decl.fields = fields;
         decl.statics = statics;
         // With errors in the file, an empty schema marks the service, and nothing
         // about its SQL is reported.
-        decl.schema = Some(db.schema.clone().unwrap_or_default());
-        let statements = decl.schema.iter().flat_map(|s| &s.statements).map(|s| lua_string(s));
-        let args = format!("\"{}\", {{ {} }}", decl.tag(), statements.collect::<Vec<_>>().join(", "));
+        let schema = db.schema.clone();
+        let schema = schema.unwrap_or_else(|| Rc::new(Schema { dialect: db.dialect, ..Schema::default() }));
+        let args = format!("\"{}\", {}", decl.tag(), spec(&schema));
+        decl.schema = Some(schema);
         self.notes.made.push((name, "database", args));
     }
 
@@ -109,7 +152,8 @@ impl Checker<'_> {
 
         self.find_type_at(&Name { s: n.clone(), span: base.span });
         self.notes.services.insert(base.id, decl.tag());
-        let errs = self.library_error("luajoon.sqlite", "SqliteError").into_iter().collect();
+        let (module, _, error) = library(schema.dialect);
+        let errs = self.library_error(module, error).into_iter().collect();
         let eff = Eff { errs, svcs: Set::from([id]), ..Eff::default() }.normal();
         self.acc.add(&eff, &Origin { span: f.span, callee: Some(describe(f)) });
 
@@ -135,7 +179,8 @@ impl Checker<'_> {
         let mut columns: Vec<String> = rows
             .iter()
             .filter_map(|(n, v)| match v.kind {
-                Kind::Bool => Some(format!("\"{n}\"")),
+                // Postgres has booleans of its own.
+                Kind::Bool if schema.dialect == Dialect::Sqlite => Some(format!("\"{n}\"")),
                 Kind::Date => Some(format!("[\"{n}\"] = \"date\"")),
                 Kind::Time => Some(format!("[\"{n}\"] = \"time\"")),
                 _ => None,
@@ -183,7 +228,7 @@ impl Checker<'_> {
             self.report(d.note("put `?` where a value goes; `unchecked` runs any SQL, and gives rows without types"));
             return None;
         };
-        if schema.statements.is_empty() {
+        if schema.is_empty() {
             return None;
         }
         let (sql, places) = unquote(raw);

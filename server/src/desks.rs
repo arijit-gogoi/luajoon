@@ -15,6 +15,7 @@ use tokio::runtime::Handle;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::engine::{message, Common, Engine, Event, GRACE};
+use crate::postgres::{self, Lease, Place};
 use crate::web::Request;
 use crate::{Options, Program};
 
@@ -62,6 +63,8 @@ pub struct Desk {
     /// Its places under the caps of `luajoon.limits`. They are here so that a Lua that is
     /// stuck doesn't keep them.
     permits: Mutex<HashMap<u64, OwnedSemaphorePermit>>,
+    /// Its connections to Postgres, for the same reason.
+    leases: Mutex<HashMap<u64, Place>>,
     /// The turn it was stuck in when another took its place.
     stuck: Mutex<Option<u64>>,
 }
@@ -71,7 +74,7 @@ fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Desk {
-    fn new() -> Arc<Desk> {
+    pub fn new() -> Arc<Desk> {
         let (events, inbox) = channel();
         Arc::new(Desk {
             events,
@@ -81,6 +84,7 @@ impl Desk {
             turn: Turn::default(),
             about: Mutex::default(),
             permits: Mutex::default(),
+            leases: Mutex::default(),
             stuck: Mutex::default(),
         })
     }
@@ -108,11 +112,30 @@ impl Desk {
         drop(permit);
     }
 
+    /// Keep a connection, unless this is still stuck. The connection is then closed.
+    pub fn keep(&self, id: u64, lease: Lease) {
+        let mut leases = lock(&self.leases);
+        if *lock(&self.stuck) != Some(self.turn.count.load(Ordering::Relaxed)) {
+            leases.insert(id, Arc::new(Mutex::new(Some(lease))));
+        }
+    }
+
+    pub fn lease(&self, id: u64) -> Option<Place> {
+        lock(&self.leases).get(&id).cloned()
+    }
+
+    pub fn give(&self, id: u64, clean: bool) {
+        if let Some(place) = lock(&self.leases).remove(&id) {
+            postgres::give(&place, clean);
+        }
+    }
+
     /// This is stuck, so others can have its places.
     fn give_back(&self) {
         let mut permits = lock(&self.permits);
         *lock(&self.stuck) = Some(self.turn.count.load(Ordering::Relaxed));
         permits.clear();
+        lock(&self.leases).clear();
     }
 
     /// A request has ended here. Gives what it asked for.
@@ -151,7 +174,8 @@ pub struct Engines {
 impl Engines {
     /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
-        let common = Common::new(program, runtime, options).map_err(|e| format!("can't start a thread: {e}"))?;
+        let common = Common::new(program, runtime, (options.memory, options.shared), None)
+            .map_err(|e| format!("can't start a thread: {e}"))?;
         let background = common.has_background().then(Desk::new);
         let engines = Engines { common, desks: Mutex::default(), background, threads: Mutex::default() };
         let luas = options.luas + usize::from(engines.background.is_some());

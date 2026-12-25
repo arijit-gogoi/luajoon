@@ -10,6 +10,7 @@ use crate::datastar::Claims;
 use crate::diag::{Diag, Span};
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
 use crate::scan::Scan;
+use crate::sql::Dialect;
 
 type Res<T> = Result<T, Diag>;
 
@@ -559,11 +560,16 @@ impl Parser<'_> {
             }
             "database" => {
                 if !self.is_word("from") {
-                    return self.unexpected("`from` and the file with the tables, as in `from \"schema.sql\"`");
+                    return self.unexpected("`from` and what makes the tables, as in `from \"migrations\"`");
                 }
                 self.bump();
-                let (path, path_span) = self.string("the path of the file with the tables")?;
-                TypeDeclKind::Database(DatabaseDecl { path, path_span, schema: None })
+                let postgres = self.is_word("postgres");
+                if postgres || self.is_word("sqlite") {
+                    self.bump();
+                }
+                let dialect = if postgres { Dialect::Postgres } else { Dialect::Sqlite };
+                let (path, path_span) = self.string("the path of the directory with the migrations")?;
+                TypeDeclKind::Database(DatabaseDecl { dialect, path, path_span, schema: None })
             }
             "styles" => {
                 if !self.is_word("from") {

@@ -1,10 +1,12 @@
--- What `database Notes from "schema.sql"` needs when the program runs. The
--- compiler has checked the SQL, so this only gives it to SQLite, and brings a
--- file's tables up to date when it opens it.
+-- What `database Notes from "migrations"` needs when the program runs. The compiler has
+-- checked the SQL, so this only gives it to SQLite or Postgres, and brings the tables up to
+-- date when it opens a database. migrations.lua does that, except for a program with a
+-- schema file instead, such as `from "schema.sql"`.
 
 local derive = require("luajoon.derive")
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
+local migrations = require("luajoon.migrations")
 local sqlite = require("luajoon.sqlite")
 
 local database = {}
@@ -46,30 +48,44 @@ local function update(db, name, path, statements)
   end)
 end
 
----See `derive.columns`.
-local function convert(rows, columns) return columns and derive.columns(rows, columns) or rows end
-
 ---@param holder table where to put `open`
 ---@param tag string such as `notes/Notes`
----@param statements string[]
-function database.define(holder, tag, statements)
+---@param spec table the statements of a schema file, or `migrations`, for `postgres` or SQLite
+function database.define(holder, tag, spec)
   local name = tag:match("[^/]*$")
-  -- Files that are up to date. An nginx worker opens them for every request.
+  local isPostgres = spec.postgres
+  local failure = isPostgres and "luajoon.postgres/PostgresError" or "luajoon.sqlite/SqliteError"
+  -- Databases that are up to date. A server opens them for every request.
   local current = {}
 
-  function holder.open(path)
-    local db = sqlite.open(path)
+  local function lasts(path)
+    if not (host or rawget(_G, "ngx")) then return false end
+    return isPostgres or path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
+  end
+
+  ---See `derive.columns`.
+  local function convert(rows, columns) return columns and derive.columns(rows, columns, failure) or rows end
+
+  function holder.open(path, options)
+    options = options or {}
+    local db = (isPostgres and require("luajoon.postgres") or sqlite).open(path, options)
     if not current[path] then
-      update(db, name, path, statements)
-      current[path] = (host or rawget(_G, "ngx")) and path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
+      if spec.migrations then
+        migrations.new(db, isPostgres, spec.migrations).update(options)
+      else
+        update(db, name, path, spec)
+      end
+      current[path] = lasts(path)
     end
+    local function itself() return db end
     return {
       query = function(sql, values, columns) return convert(db.query(sql, values), columns) end,
       first = function(sql, values, columns) return convert(db.query(sql, values), columns)[1] end,
       execute = db.execute,
       transaction = db.transaction,
       unchecked = db.query,
-      sqlite = function() return db end,
+      sqlite = not isPostgres and itself or nil,
+      postgres = isPostgres and itself or nil,
     }
   end
 end

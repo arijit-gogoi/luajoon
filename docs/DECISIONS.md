@@ -800,7 +800,7 @@ end
 ## Checked SQL
 
 ```
-database Notes from "schema.sql"      -- next to this file
+database Notes from "migrations"      -- a directory next to this file, or "schema.sql"
 
 provide layer Notes => Notes.open("notes.db") in
   local rows = Notes.query("SELECT id, title FROM notes WHERE done = ?", false)
@@ -831,12 +831,74 @@ end
   they sort wrong within a day. `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` is fine.
 - Where a record is expected, a `TEXT` column can fill a field that is a date or derives
   `Text`. A text that doesn't fit is a `SqliteError`.
-- The schema file is also the list of changes. Opening a file runs the statements
+- `from postgres "..."` is for Postgres; `from sqlite "..."` and none are for SQLite. The word is
+  there because the same SQL can mean different things, and the compiler has no address.
+- A schema file is also the list of changes, only for SQLite. It is the older way, and stays
+  for programs that have one. Opening a file runs the statements
   that it hasn't had yet, in one transaction, and notes them in the table
   `luajoon_schema`. So a statement that has run can't be edited; a change goes at
   the end, such as `ALTER TABLE`. Comments and spaces don't count.
 - Only what this compiler writes is checked. Another program can put text into an
   INTEGER column, and the types are then wrong. `Row` checks while running.
+
+## Migrations
+
+They behave like sqlx's, version 0.9, whose command and programs can share a database with
+LuaJoon. Where something isn't mentioned here, do what sqlx does.
+
+- The names of the files, the table `_sqlx_migrations`, the checksums (SHA-384 of the file) and
+  the lock on a Postgres server are sqlx's. So is what is refused: a file that changed
+  after it ran, one that ran and is missing (unless `ignoreMissing`), and a migration that ran only in part.
+- **The compiler reads every migration**, and checks the program against what all of them
+  make together. `.down.sql` files are read against the tables right after their `.up.sql`.
+- What it can't read is an error, unless the line `-- unchecked` is above the statement. A
+  file that already ran can't get that line, because its checksum would change, so
+  a database that another program made can need a LuaJoon program with `unchecked` queries.
+- `open` runs what is pending, as `sqlx::migrate!` does. With `migrate = false` it fails instead,
+  for those who run `luajoon migrate run` when they deploy.
+- **Lock:** on Postgres, a connection of its own holds it, and looks for it at least once a
+  second instead of waiting in Postgres, so that it can be interrupted. Programs with sqlx take the
+  same lock, but sqlx's command takes none. SQLite has none in sqlx; here each
+  migration takes the lock for writing and then looks whether it still has to run.
+- **Different from sqlx:** `revert` refuses a migration without a `.down.sql`, where sqlx's goes on to
+  the one before it. `run` shows what is pending before it begins, with a warning for what drops
+  data, can fail on existing rows, or breaks a program that still runs. `database drop` never
+  creates anything. A migration can't have `BEGIN` or `COMMIT` unless it is `-- no-transaction`.
+- SQLite ignores `PRAGMA foreign_keys` in a transaction, so that is an error without
+  `-- no-transaction`, and dropping a table that others refer to is a warning. After each
+  such migration, foreign keys are on again.
+- **From a schema file to migrations:** `luajoon_schema` has the statements that ran, so opening
+  such a file compares them with those of the migrations, notes the migrations that are covered,
+  and runs the rest of one that is covered in part. The old table stays, so the previous version of the
+  program still works if it has to come back.
+- `src/migrate.lua` does the work of the command, on the server's Lua and with the runtime's
+  `migrations.lua`, so that there is only one version of the rules.
+
+## Postgres
+
+- **Only on the Rust server's Lua**: `luajoon serve`, and `run` and `test`, which use it for a program
+  with Postgres. There, Rust has the connections (`server/src/postgres/`, with the crate
+  `tokio-postgres`), so all cores share one pool. nginx would need a client in Lua, with a pool
+  for each worker; `open` fails there.
+- A pool has at most 10 connections, or `connections`, and a fiber waits up to 30 seconds for one.
+  Unused ones close after 10 minutes and all after 30, as in sqlx. One that rested for 30 seconds is
+  asked whether it is alive.
+- A statement takes any connection for as long as it runs. A transaction has one for itself,
+  which its fibers share in turns; inside another it is a savepoint. `turns.lua` has this for SQLite too.
+- **An interrupt asks Postgres to stop the statement** and waits for that. If the state of a connection
+  isn't certain, it is closed, which undoes its transaction. The same happens to those of a
+  Lua that is stuck.
+- After a failure, Postgres answers `COMMIT` with a rollback and no error. A transaction whose
+  body caught such a failure fails instead, and says why.
+- Statements are prepared, 100 for each connection. One that a migration has made invalid is
+  prepared again, and outside of a transaction also run again.
+- `?` stands for a value, as in SQLite. In a checked query, Postgres's operators with a `?`, for JSON, need
+  their functions, such as `jsonb_exists`.
+- `NUMERIC` and `BIGINT` are numbers, `JSONB`, `UUID` and `INTERVAL` texts, arrays lists, and an enum is a
+  choice of texts. A list with null in it is refused, since Lua's lists can't hold it.
+- **Secure connections** use rustls. `sslmode` works as in libpq: `require` encrypts and doesn't look at
+  the certificate, and `verify-full` does. Messages have the host and the database, and never the password.
+- Not there yet: jobs, sessions and shared limits in Postgres, `LISTEN`, `COPY` and streams of rows.
 
 ## HTML
 

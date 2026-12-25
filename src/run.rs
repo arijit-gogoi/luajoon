@@ -115,15 +115,42 @@ fn quoted_line(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
 
+/// Whether a program needs what only `luajoon serve` has, although it is none for the web.
+fn needs_server(modules: &[Output]) -> bool {
+    modules.iter().any(|m| m.lua.contains("\"luajoon.postgres\"") || m.lua.contains("{ postgres = true, migrations"))
+}
+
+/// Why this can't run such a program.
+fn no_server(lua: Option<&str>) -> Option<String> {
+    if let Some(lua) = lua {
+        return Some(format!("error: a program with Postgres runs on the Lua in `luajoon`, not on `{lua}`\n"));
+    }
+    let missing = "error: Postgres needs the server, and this `luajoon` was built without it\n";
+    (!cfg!(feature = "serve")).then(|| missing.to_string())
+}
+
+#[cfg(feature = "serve")]
+fn run_here(entry: &Path, modules: Vec<Output>, args: &[&str]) -> ExitCode {
+    crate::serve::run_once(entry, modules, args)
+}
+
+#[cfg(not(feature = "serve"))]
+fn run_here(_: &Path, _: Vec<Output>, _: &[&str]) -> ExitCode {
+    ExitCode::FAILURE
+}
+
 /// Compile a program to one Lua file, which removes itself when it starts.
 pub(crate) fn prepare(entry: &Path) -> Result<PathBuf, String> {
+    write_bundle(entry, &compiled(entry)?)
+}
+
+fn write_bundle(entry: &Path, modules: &[Output]) -> Result<PathBuf, String> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
-    let modules = compiled(entry)?;
     let name = format!("luajoon-{}-{}.lua", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
     let path = std::env::temp_dir().join(name);
     let mut file = std::fs::OpenOptions::new();
     let file = file.write(true).create_new(true).open(&path);
-    let written = file.and_then(|mut f| std::io::Write::write_all(&mut f, bundle(entry, &modules).as_bytes()));
+    let written = file.and_then(|mut f| std::io::Write::write_all(&mut f, bundle(entry, modules).as_bytes()));
     written.map_err(|e| format!("error: can't write `{}`: {e}\n", path.display()))?;
     Ok(path)
 }
@@ -142,8 +169,18 @@ pub(crate) fn no_lua(lua: Option<&str>) -> String {
 /// Run a program in place of this one, with the same input and output. With `trace`, it
 /// also writes what `luajoon.log` calls a trace.
 pub fn run(entry: &Path, lua: Option<&str>, trace: bool, args: &[&str]) -> ExitCode {
-    let path = match prepare(entry) {
-        Ok(path) => path,
+    let prepared = compiled(entry).and_then(|modules| match needs_server(&modules) {
+        true => no_server(lua).map_or(Ok(Err(modules)), Err),
+        false => write_bundle(entry, &modules).map(Ok),
+    });
+    let path = match prepared {
+        Ok(Ok(path)) => path,
+        Ok(Err(modules)) => {
+            if trace {
+                std::env::set_var("LUAJOON_TRACE", "tree");
+            }
+            return run_here(entry, modules, args);
+        }
         Err(text) => {
             eprint!("{text}");
             return ExitCode::FAILURE;
@@ -242,19 +279,37 @@ pub(crate) fn finish(mut child: Child, limit: Duration) -> Result<(ExitStatus, S
 
 /// What went wrong in one test, if anything.
 fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
-    let path = prepare(entry)?;
-    let luas = lua.map_or(LUAS.to_vec(), |l| vec![l]);
+    let modules = compiled(entry)?;
+    let mut commands = Vec::new();
+    let mut path = None;
+    if needs_server(&modules) {
+        if let Some(problem) = no_server(lua) {
+            return Err(problem);
+        }
+        // In a process of its own, so that it can be stopped.
+        let this = std::env::current_exe().map_err(|e| format!("error: can't find `luajoon`: {e}\n"))?;
+        let mut command = Command::new(this);
+        command.arg("run").arg(entry);
+        commands.push(command);
+    } else {
+        let file = write_bundle(entry, &modules)?;
+        for name in lua.map_or(LUAS.to_vec(), |l| vec![l]) {
+            let mut command = interpreter(name);
+            command.arg(&file);
+            commands.push(command);
+        }
+        path = Some(file);
+    }
     let mut child = None;
-    for command in luas {
-        let mut command = interpreter(command);
-        command.arg(&path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for mut command in commands {
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Ok(c) = command.spawn() {
             child = Some(c);
             break;
         }
     }
     let Some(child) = child else {
-        let _ = std::fs::remove_file(&path);
+        let _ = path.map(std::fs::remove_file);
         return Err(no_lua(lua) + "\n");
     };
     let (status, out, err) = finish(child, LIMIT)?;

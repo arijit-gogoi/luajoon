@@ -14,6 +14,7 @@ use crate::diag::{Source, Span};
 use crate::lsp::{comment_above, describe};
 use crate::project::{survey, Reader, Survey, Surveyed};
 use crate::run::{find, is_test};
+use crate::sql::{Dialect, Schema};
 use crate::types::{Eff, FnTy, Ty, World};
 
 /// Identifies a node: its file or module, `#`, and its name there.
@@ -290,16 +291,18 @@ impl Graph {
             let mut n = node(kind, &d.name.s, d.name.span, all);
             n.exported = true;
             if let TypeDeclKind::Database(db) = &d.kind {
-                n.shown = format!("database {} from \"{}\"", d.name.s, db.path);
-                let path = Path::new(&m.source.path).with_file_name(&db.path);
-                let sql = read(&path).unwrap_or_default();
+                let word = if db.dialect == Dialect::Postgres { "postgres " } else { "" };
+                n.shown = format!("database {} from {word}\"{}\"", d.name.s, db.path);
+                let files = db.schema.iter().flat_map(|s| &s.files);
+                let files: Vec<_> = files.map(|f| (Path::new(f), read(Path::new(f)).unwrap_or_default())).collect();
                 for t in db.schema.iter().flat_map(|s| &s.tables) {
-                    let table = format!("{}#{}", shown_path(&path), t.name);
+                    let Some((path, sql)) = files.get(t.file) else { continue };
+                    let table = format!("{}#{}", shown_path(path), t.name);
                     let columns: Vec<&str> = t.columns.iter().map(|c| c.name.as_str()).collect();
                     let at = Span { line: sql[..t.at.start].matches('\n').count() as u32 + 1, ..Span::default() };
                     let word = if t.view { "view" } else { "table" };
                     let mut n = node(Kind::Table, &t.name, at, format!("{word} {}({})", t.name, columns.join(", ")));
-                    (n.file, n.about, n.exported) = (shown_path(&path), String::new(), true);
+                    (n.file, n.about, n.exported) = (shown_path(path), String::new(), true);
                     for c in columns {
                         let name = format!("{}.{c}", t.name);
                         let shown = format!("column {name}");
@@ -443,8 +446,10 @@ impl Graph {
             self.note(&m.source, &m.facts, scopes, places, key, *at, short(line, 110), false);
         }
         for q in &m.facts.queries {
-            let Some(path) = schema_of(s, &q.database) else { continue };
+            let Some(schema) = schema_of(s, &q.database) else { continue };
             for u in &q.uses {
+                let Some(path) = schema.table(&u.table).and_then(|t| schema.files.get(t.file)) else { continue };
+                let path = shown_path(Path::new(path));
                 let column = u.column.as_ref().map_or(String::new(), |c| format!(".{c}"));
                 let key = format!("{path}#{}{column}", u.table);
                 self.note(&m.source, &m.facts, scopes, places, &key, q.span, short(&q.sql, 110), u.changes);
@@ -516,13 +521,11 @@ fn route_key(file: &str, at: Span) -> Key {
     format!("{file}#route:{}", at.start)
 }
 
-/// The file that describes a database.
-fn schema_of(s: &Survey, (module, name): &(String, String)) -> Option<String> {
+/// The tables of a database.
+fn schema_of<'s>(s: &'s Survey, (module, name): &(String, String)) -> Option<&'s Schema> {
     let m = s.modules.iter().find(|m| m.name == *module)?;
     m.ast.types.iter().find_map(|d| match &d.kind {
-        TypeDeclKind::Database(db) if d.name.s == *name => {
-            Some(shown_path(&Path::new(&m.source.path).with_file_name(&db.path)))
-        }
+        TypeDeclKind::Database(db) if d.name.s == *name => db.schema.as_deref(),
         _ => None,
     })
 }

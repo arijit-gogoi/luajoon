@@ -1,9 +1,12 @@
 //! Reading SQL.
 
-use super::{problem, unknown, At, Kind, Problem, Res};
+mod postgres;
+
+use super::{problem, unknown, At, Dialect, Kind, Problem, Res};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
+    /// Postgres takes all of these for lower case, so there they are.
     Word(String),
     /// A name in quotes, which is never a keyword.
     Quoted(String),
@@ -27,7 +30,9 @@ const OPS: &[&str] = &[
     "(", ")", ",", ".", ";",
 ];
 
-pub fn lex(sql: &str) -> Res<Vec<Token>> {
+pub fn lex(sql: &str, dialect: Dialect) -> Res<Vec<Token>> {
+    let postgres = dialect == Dialect::Postgres;
+    let ops = if postgres { postgres::OPS } else { OPS };
     let b = sql.as_bytes();
     let peek = |i: usize| b.get(i).copied().unwrap_or(0);
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
@@ -45,8 +50,8 @@ pub fn lex(sql: &str) -> Res<Vec<Token>> {
             i = sql[i..].find('\n').map_or(b.len(), |n| i + n);
             continue;
         } else if sql[i..].starts_with("/*") {
-            match sql[i..].find("*/") {
-                Some(n) => i += n + 2,
+            match if postgres { postgres::comment(&sql[i..]) } else { sql[i..].find("*/").map(|n| n + 2) } {
+                Some(n) => i += n,
                 None => return problem(At { start, end: start + 2 }, "this comment is never closed"),
             }
             continue;
@@ -59,15 +64,23 @@ pub fn lex(sql: &str) -> Res<Vec<Token>> {
         } else if matches!(c, b'x' | b'X') && peek(i + 1) == b'\'' {
             i = quoted(sql, i + 1, '\'')?;
             Tok::Str(None)
+        } else if postgres && matches!(c, b'e' | b'E') && peek(i + 1) == b'\'' {
+            i = postgres::escaped(sql, i + 1)?;
+            Tok::Str(None)
+        } else if postgres && c == b'$' && !peek(i + 1).is_ascii_digit() {
+            let (text, end) = postgres::dollars(sql, i)?;
+            i = end;
+            Tok::Str(Some(text))
         } else if word(c) {
-            while word(peek(i)) {
+            while word(peek(i)) || postgres && peek(i) == b'$' {
                 i += 1;
             }
-            Tok::Word(sql[start..i].to_string())
+            let text = &sql[start..i];
+            Tok::Word(if postgres { text.to_lowercase() } else { text.to_string() })
         } else if c == b'\'' {
             i = quoted(sql, i, '\'')?;
             Tok::Str(Some(sql[start + 1..i - 1].replace("''", "'")))
-        } else if matches!(c, b'"' | b'`' | b'[') {
+        } else if c == b'"' || !postgres && matches!(c, b'`' | b'[') {
             let close = if c == b'[' { ']' } else { c as char };
             i = quoted(sql, i, close)?;
             let twice = close.to_string().repeat(2);
@@ -75,9 +88,9 @@ pub fn lex(sql: &str) -> Res<Vec<Token>> {
         } else if c == b'?' && !peek(i + 1).is_ascii_digit() {
             i += 1;
             Tok::Param
-        } else if matches!(c, b'?' | b':' | b'@' | b'$') {
+        } else if matches!(c, b'?' | b'$') || !postgres && matches!(c, b':' | b'@') {
             return problem(At { start, end: start + 1 }, "write each value as `?`");
-        } else if let Some(op) = OPS.iter().find(|op| sql[i..].starts_with(**op)) {
+        } else if let Some(op) = ops.iter().find(|op| sql[i..].starts_with(**op)) {
             i += op.len();
             Tok::Op(op)
         } else {
@@ -113,11 +126,17 @@ fn quoted(sql: &str, open: usize, close: char) -> Res<usize> {
 pub struct Id {
     pub s: String,
     pub at: At,
+    /// Whether capital letters matter.
+    pub exact: bool,
 }
 
 impl Id {
     pub fn is(&self, other: &str) -> bool {
-        self.s.eq_ignore_ascii_case(other)
+        if self.exact {
+            self.s == other
+        } else {
+            self.s.eq_ignore_ascii_case(other)
+        }
     }
 }
 
@@ -151,8 +170,28 @@ pub enum ExprKind {
     Exists(Box<Select>),
     Select(Box<Select>),
     Case(Option<Box<Expr>>, Vec<(Expr, Expr)>, Option<Box<Expr>>),
-    Cast(Box<Expr>, Kind),
+    Cast(Box<Expr>, Type),
+    /// `= ANY (list)` and the like, by the operator.
+    Any(&'static str, Box<Expr>, Box<Expr>),
+    /// `ARRAY[...]`
+    List(Vec<Expr>),
+    /// One of a list.
+    Item(Box<Expr>, Box<Expr>),
     Call(Call),
+}
+
+/// What a column or a cast says about its values.
+#[derive(Clone, Debug)]
+pub struct Type {
+    pub kind: Kind,
+    pub list: bool,
+    /// A type that the schema creates, which says which texts there are.
+    pub named: Option<Id>,
+    /// Whether a column of it numbers itself: exactly `INTEGER` for a key in SQLite, or
+    /// `serial` in Postgres.
+    pub counts: bool,
+    /// Whether it may take one text for another, as `citext` does.
+    pub loose: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -189,11 +228,20 @@ pub enum Core {
 
 #[derive(Clone, Debug)]
 pub struct Body {
+    pub distinct: Distinct,
     pub cols: Vec<Col>,
     pub from: Vec<Source>,
     pub filter: Option<Expr>,
     pub group: Vec<Expr>,
     pub having: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Distinct {
+    No,
+    Yes,
+    /// `DISTINCT ON (...)`
+    On(Vec<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -213,6 +261,8 @@ pub enum Join {
 
 #[derive(Clone, Debug)]
 pub struct Source {
+    /// Whether it can use the tables before it.
+    pub lateral: bool,
     pub join: Join,
     pub from: From,
     pub alias: Option<Id>,
@@ -223,6 +273,8 @@ pub struct Source {
 #[derive(Clone, Debug)]
 pub enum From {
     Table(Id),
+    /// `generate_series(...)`, which gives one column.
+    Series(Vec<Expr>),
     Select(Box<Select>),
 }
 
@@ -242,6 +294,7 @@ pub enum Rows {
 /// An expression about each row of a table.
 #[derive(Clone, Debug)]
 pub struct Check {
+    pub name: Option<String>,
     pub e: Expr,
     /// Whether it is a `CHECK` that compares texts as they are, so that it can say
     /// which ones a column holds.
@@ -251,15 +304,15 @@ pub struct Check {
 #[derive(Clone, Debug)]
 pub struct ColumnDef {
     pub name: Id,
-    pub kind: Kind,
-    /// Exactly `INTEGER`, whose primary key numbers itself.
-    pub integer: bool,
+    pub of: Type,
     pub not_null: bool,
     pub key: bool,
     pub default: bool,
     /// The default itself.
     pub start: Option<Expr>,
     pub generated: bool,
+    /// `GENERATED ... AS IDENTITY`, which gives it a number.
+    pub identity: bool,
     /// Whether it has a `COLLATE`, which may take "A" for "a".
     pub collated: bool,
 }
@@ -302,11 +355,14 @@ pub enum Statement {
         with: With,
         table: Id,
         alias: Option<Id>,
+        /// What `USING` adds.
+        from: Vec<Source>,
         filter: Option<Expr>,
         returning: Vec<Col>,
     },
     CreateTable(TableDef),
-    CreateView(Id, Vec<Id>, Box<Select>),
+    /// Whether it can replace another one.
+    CreateView(Id, Vec<Id>, Box<Select>, bool),
     CreateIndex(Id, Vec<Expr>),
     AddColumn(Id, ColumnDef, Vec<Check>, Vec<(Id, Vec<Id>)>),
     DropColumn(Id, Id),
@@ -315,6 +371,26 @@ pub enum Statement {
     /// Whether it is `IF EXISTS`.
     DropTable(Id, bool),
     DropIndex,
+    /// Several changes in one, as Postgres has them.
+    All(Vec<Statement>),
+    /// Something only if the table exists, or the column.
+    Maybe(Id, Option<Id>, Box<Statement>),
+    /// Whether a column can be null from now on.
+    Nullable(Id, Id, bool),
+    /// Whether it has a default from now on.
+    Default(Id, Id, Option<Expr>),
+    Retype(Id, Id, Type, Option<Expr>),
+    /// Conditions, and foreign keys with the table's own columns first.
+    AddConstraint(Id, Vec<Check>, Vec<Id>, Vec<(Id, Vec<Id>)>, Vec<Vec<Id>>),
+    DropConstraint(Id, String),
+    RenameConstraint(Id, String, String),
+    CreateEnum(Id, Vec<String>),
+    /// A type gets a new text, maybe in place of another one.
+    ChangeEnum(Id, String, Option<String>),
+    RenameEnum(Id, Id),
+    DropEnum(Id, bool),
+    /// Something that changes no table, such as a function.
+    Other,
 }
 
 // The parser ------------------------------------------------------------------------
@@ -393,6 +469,7 @@ const RESERVED: &[&str] = &[
 const MAX_DEPTH: u32 = 100;
 
 pub struct Parser<'a> {
+    dialect: Dialect,
     toks: &'a [Token],
     pos: usize,
     pub params: usize,
@@ -434,8 +511,16 @@ fn column_kind(name: &str) -> Option<Kind> {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(toks: &'a [Token]) -> Parser<'a> {
-        Parser { toks, pos: 0, params: 0, depth: 0, collated: false }
+    pub fn new(toks: &'a [Token], dialect: Dialect) -> Parser<'a> {
+        Parser { dialect, toks, pos: 0, params: 0, depth: 0, collated: false }
+    }
+
+    fn postgres(&self) -> bool {
+        self.dialect == Dialect::Postgres
+    }
+
+    fn id(&self, s: impl Into<String>, at: At) -> Id {
+        Id { s: s.into(), at, exact: self.postgres() }
     }
 
     fn tok(&self) -> &'a Tok {
@@ -511,22 +596,36 @@ impl<'a> Parser<'a> {
     fn free_name(&self) -> bool {
         match self.tok() {
             Tok::Quoted(_) => true,
-            Tok::Word(w) => !RESERVED.iter().any(|r| r.eq_ignore_ascii_case(w)),
+            Tok::Word(w) => {
+                let more = if self.postgres() { postgres::RESERVED } else { &[] };
+                !RESERVED.iter().chain(more).any(|r| r.eq_ignore_ascii_case(w))
+            }
             _ => false,
         }
     }
 
     fn name(&mut self, what: &str) -> Res<Id> {
         match self.tok() {
-            Tok::Word(s) | Tok::Quoted(s) if self.free_name() => Ok(Id { s: s.clone(), at: self.bump() }),
+            Tok::Word(s) | Tok::Quoted(s) if self.free_name() => {
+                let at = self.bump();
+                Ok(self.id(s.clone(), at))
+            }
+            Tok::Word(s) if self.postgres() && postgres::RESERVED.iter().any(|r| r.eq_ignore_ascii_case(s)) => {
+                let msg = format!("`{s}` is one of Postgres's own words; as a name, write it in quotes: `\"{s}\"`");
+                problem(self.at(), msg)
+            }
             _ => self.unexpected(what),
         }
     }
 
     fn table_name(&mut self) -> Res<Id> {
+        if self.postgres() && self.eat("PUBLIC") {
+            self.op(".")?;
+        }
         let name = self.name("a table")?;
         if self.is_op(".") {
-            return unknown(name.at, "tables of an attached database");
+            let what = if self.postgres() { "schemas other than `public`" } else { "tables of an attached database" };
+            return unknown(name.at, what);
         }
         Ok(name)
     }
@@ -567,11 +666,16 @@ impl<'a> Parser<'a> {
     }
 
     fn statement(&mut self) -> Res<Statement> {
+        if self.postgres() {
+            if let Some(s) = self.postgres_statement()? {
+                return Ok(s);
+            }
+        }
         let with = self.with()?;
         if self.is("SELECT") || self.is("VALUES") {
             return Ok(Statement::Select(Box::new(self.select(with)?)));
         }
-        if self.is("INSERT") || self.is("REPLACE") {
+        if self.is("INSERT") || self.is("REPLACE") && !self.postgres() {
             return self.insert(with);
         }
         if self.eat("UPDATE") {
@@ -588,8 +692,9 @@ impl<'a> Parser<'a> {
             self.word("FROM")?;
             let table = self.table_name()?;
             let alias = self.alias()?;
+            let from = if self.postgres() && self.eat("USING") { self.sources()? } else { Vec::new() };
             let filter = self.optional("WHERE")?;
-            return Ok(Statement::Delete { with, table, alias, filter, returning: self.returning()? });
+            return Ok(Statement::Delete { with, table, alias, from, filter, returning: self.returning()? });
         }
         if with.tables.is_empty() {
             if self.eat("CREATE") {
@@ -654,11 +759,19 @@ impl<'a> Parser<'a> {
         }
         let order = if self.eat("ORDER BY") { self.order()? } else { Vec::new() };
         let mut limit = Vec::new();
+        if self.postgres() {
+            self.locks()?;
+        }
         if self.eat("LIMIT") {
             limit.push(self.expr()?);
-            if self.eat("OFFSET") || self.eat_op(",") {
+            if self.eat("OFFSET") || !self.postgres() && self.eat_op(",") {
                 limit.push(self.expr()?);
             }
+        } else if self.postgres() && self.eat("OFFSET") {
+            limit.push(self.expr()?);
+        }
+        if self.postgres() {
+            self.locks()?;
         }
         Ok(Select { at: start.to(self.prev()), with, cores, order, limit })
     }
@@ -687,9 +800,19 @@ impl<'a> Parser<'a> {
             return Ok(Core::Values(rows));
         }
         self.word("SELECT")?;
-        if !self.eat("DISTINCT") {
+        let distinct = if self.eat("DISTINCT") {
+            if self.postgres() && self.eat("ON") {
+                self.op("(")?;
+                let on = self.list(Self::expr)?;
+                self.op(")")?;
+                Distinct::On(on)
+            } else {
+                Distinct::Yes
+            }
+        } else {
             self.eat("ALL");
-        }
+            Distinct::No
+        };
         let cols = self.columns()?;
         let from = if self.eat("FROM") { self.sources()? } else { Vec::new() };
         let filter = self.optional("WHERE")?;
@@ -698,7 +821,7 @@ impl<'a> Parser<'a> {
         if self.is("WINDOW") {
             return unknown(self.at(), "`WINDOW`");
         }
-        Ok(Core::Select(Box::new(Body { cols, from, filter, group, having })))
+        Ok(Core::Select(Box::new(Body { distinct, cols, from, filter, group, having })))
     }
 
     fn columns(&mut self) -> Res<Vec<Col>> {
@@ -715,6 +838,13 @@ impl<'a> Parser<'a> {
                 return Ok(Col::Star(Some(table), at));
             }
             let e = p.expr()?;
+            if let (true, true, Some(Tok::Word(w))) = (p.postgres(), p.is("AS"), p.toks.get(p.pos + 1).map(|t| &t.tok))
+            {
+                // Here any word can be a name.
+                p.bump();
+                let at = p.bump();
+                return Ok(Col::Expr(e, Some(p.id(w.clone(), at))));
+            }
             Ok(Col::Expr(e, p.alias()?))
         })
     }
@@ -751,7 +881,14 @@ impl<'a> Parser<'a> {
     }
 
     fn source(&mut self, join: Join) -> Res<Source> {
-        let from = if self.eat_op("(") {
+        let lateral = self.postgres() && self.eat("LATERAL");
+        let from = if self.postgres() && self.is("GENERATE_SERIES") {
+            self.bump();
+            self.op("(")?;
+            let args = self.list(Self::expr)?;
+            self.op(")")?;
+            From::Series(args)
+        } else if self.eat_op("(") {
             if !self.is("SELECT") && !self.is("WITH") && !self.is("VALUES") {
                 return unknown(self.at(), "joins in parentheses");
             }
@@ -766,19 +903,28 @@ impl<'a> Parser<'a> {
             From::Table(name)
         };
         let alias = self.alias()?;
+        if self.postgres() && alias.is_some() && self.is_op("(") {
+            return unknown(self.at(), "names for the columns here");
+        }
         if self.is("INDEXED") || self.is("NOT") {
             return unknown(self.at(), "`INDEXED BY`");
         }
         let on = self.optional("ON")?;
         let using = if self.eat("USING") { self.names()? } else { Vec::new() };
-        Ok(Source { join, from, alias, on, using })
+        if self.postgres() && alias.is_none() && !matches!(from, From::Table(_)) {
+            return problem(self.prev(), "this needs a name; add one with `AS`");
+        }
+        Ok(Source { lateral, join, from, alias, on, using })
     }
 
     // Changes ------------------------------------------------------------------------
 
     /// `OR REPLACE` and the like.
     fn conflict_word(&mut self) -> Res<()> {
-        if self.eat("OR") && !["REPLACE", "IGNORE", "ABORT", "FAIL", "ROLLBACK"].iter().any(|w| self.eat(w)) {
+        if !self.postgres()
+            && self.eat("OR")
+            && !["REPLACE", "IGNORE", "ABORT", "FAIL", "ROLLBACK"].iter().any(|w| self.eat(w))
+        {
             return self.unexpected("`REPLACE` or `IGNORE`");
         }
         Ok(())
@@ -811,6 +957,9 @@ impl<'a> Parser<'a> {
         let table = self.table_name()?;
         let alias = if self.eat("AS") { Some(self.name("a name")?) } else { None };
         let cols = if self.is_op("(") { Some(self.names()?) } else { None };
+        if self.postgres() && (self.eat("OVERRIDING SYSTEM VALUE") || self.eat("OVERRIDING USER VALUE")) {
+            return unknown(self.prev(), "`OVERRIDING`");
+        }
         let rows = if self.eat("DEFAULT VALUES") {
             Rows::Default
         } else if self.is("SELECT") || self.is("VALUES") || self.is("WITH") {
@@ -824,6 +973,10 @@ impl<'a> Parser<'a> {
             if self.is_op("(") {
                 u.target = self.names()?;
                 u.filters.extend(self.optional("WHERE")?);
+            } else if self.postgres() && self.eat("ON CONSTRAINT") {
+                self.name("a constraint")?;
+            } else if self.postgres() && self.is("DO") && self.word_at(1, "UPDATE") {
+                return problem(self.at(), "Postgres needs the columns that are in conflict, as in `ON CONFLICT (id)`");
             }
             self.word("DO")?;
             if !self.eat("NOTHING") {
@@ -844,6 +997,9 @@ impl<'a> Parser<'a> {
 
     /// The operator that comes next and its strength, if it is a plain one.
     fn operator(&self) -> Option<(&'static str, u8)> {
+        if self.postgres() {
+            return postgres::operator(self.tok());
+        }
         let op = match self.tok() {
             Tok::Op(o) => *o,
             Tok::Word(w) => {
@@ -886,8 +1042,12 @@ impl<'a> Parser<'a> {
                 return unknown(self.at(), &format!("`{op}`"));
             }
             self.bump();
+            if self.postgres() && ["ANY", "SOME", "ALL"].iter().any(|w| self.is(w)) {
+                left = self.any(op, left, start)?;
+                continue;
+            }
             let right = self.deeper(|p| p.binary(strength + 1))?;
-            if matches!(op, "LIKE") && self.eat("ESCAPE") {
+            if matches!(op, "LIKE" | "ILIKE") && self.eat("ESCAPE") {
                 self.unary()?;
             }
             left = Expr { at: start.to(self.prev()), kind: ExprKind::Binary(op, Box::new(left), Box::new(right)) };
@@ -908,11 +1068,21 @@ impl<'a> Parser<'a> {
             if self.eat("NULL") {
                 return Ok(Some(ExprKind::IsNull(subject(), not)));
             }
-            self.eat("DISTINCT FROM");
+            let distinct = self.eat("DISTINCT FROM");
+            if self.postgres() && !distinct {
+                if self.eat("TRUE") || self.eat("FALSE") || self.eat("UNKNOWN") {
+                    let yes = Expr { at: self.prev(), kind: ExprKind::Bool };
+                    return Ok(Some(ExprKind::Binary("IS", subject(), Box::new(yes))));
+                }
+                return self.unexpected("`NULL`, `TRUE`, `FALSE` or `DISTINCT FROM`");
+            }
             let right = self.deeper(|p| p.binary(5))?;
             return Ok(Some(ExprKind::Binary("IS", subject(), Box::new(right))));
         }
-        let not = self.is("NOT") && ["IN", "BETWEEN", "LIKE", "GLOB"].iter().any(|w| self.word_at(1, w));
+        let not = self.is("NOT")
+            && ["IN", "BETWEEN", "LIKE", if self.postgres() { "ILIKE" } else { "GLOB" }]
+                .iter()
+                .any(|w| self.word_at(1, w));
         if not {
             self.bump();
         }
@@ -939,7 +1109,9 @@ impl<'a> Parser<'a> {
         if not {
             // `NOT LIKE` gives the same type as `LIKE`.
             let op = if self.eat("GLOB") { "GLOB" } else { "LIKE" };
-            self.eat("LIKE");
+            if !self.eat("ILIKE") {
+                self.eat("LIKE");
+            }
             let right = self.deeper(|p| p.binary(5))?;
             if self.eat("ESCAPE") {
                 self.unary()?;
@@ -957,7 +1129,10 @@ impl<'a> Parser<'a> {
                 return Ok(Expr { at: start.to(self.prev()), kind: ExprKind::Unary(op, Box::new(inner)) });
             }
         }
-        let e = self.primary()?;
+        let mut e = self.primary()?;
+        if self.postgres() {
+            e = self.after(e, start)?;
+        }
         if self.eat("COLLATE") {
             self.name("a collation")?;
             self.collated = true;
@@ -967,6 +1142,11 @@ impl<'a> Parser<'a> {
 
     fn primary(&mut self) -> Res<Expr> {
         let start = self.at();
+        if self.postgres() {
+            if let Some(kind) = self.postgres_value()? {
+                return Ok(Expr { at: start.to(self.prev()), kind });
+            }
+        }
         let kind = match self.tok().clone() {
             Tok::Num(n) => {
                 self.bump();
@@ -1005,7 +1185,7 @@ impl<'a> Parser<'a> {
             Tok::Word(_) if self.is("CURRENT_DATE") => {
                 self.bump();
                 let today = Expr { at: start, kind: ExprKind::Str(Some("now".into())) };
-                let name = Id { s: "date".into(), at: start };
+                let name = self.id("date", start);
                 ExprKind::Call(Call { name, args: vec![today], star: false, filter: None, over: None })
             }
             Tok::Word(_) if self.eat("CURRENT_TIMESTAMP") || self.eat("CURRENT_TIME") => ExprKind::Str(None),
@@ -1035,17 +1215,17 @@ impl<'a> Parser<'a> {
                 let e = self.expr()?;
                 self.word("AS")?;
                 let at = self.at();
-                let (kind, _) = self.column_type()?;
-                if matches!(kind, Kind::Date | Kind::Time) {
+                let of = self.column_type()?;
+                if matches!(of.kind, Kind::Date | Kind::Time) && !self.postgres() {
                     return problem(at, "SQLite would make this a number; write `date(...)` for a date");
                 }
                 self.op(")")?;
-                ExprKind::Cast(Box::new(e), kind)
+                ExprKind::Cast(Box::new(e), of)
             }
             // Functions that are also keywords.
             Tok::Word(w) if self.word_call(&["REPLACE", "GLOB", "LIKE", "LEFT", "RIGHT"]) => {
                 self.bump();
-                self.call(Id { s: w, at: start })?
+                self.call(self.id(w, start))?
             }
             Tok::Word(_) | Tok::Quoted(_) if self.free_name() => {
                 let name = self.name("a column")?;
@@ -1054,7 +1234,7 @@ impl<'a> Parser<'a> {
                 } else if self.eat_op(".") {
                     let col = self.name("a column")?;
                     if self.is_op(".") {
-                        return unknown(name.at, "tables of an attached database");
+                        return unknown(name.at, "names with three parts");
                     }
                     ExprKind::Col(Some(name), col)
                 } else {
@@ -1110,7 +1290,18 @@ impl<'a> Parser<'a> {
 
     // Tables ----------------------------------------------------------------------------
 
+    /// The rest of a statement that changes no table.
+    fn other(&mut self) -> Statement {
+        while *self.tok() != Tok::End {
+            self.bump();
+        }
+        Statement::Other
+    }
+
     fn create(&mut self) -> Res<Statement> {
+        if self.eat("TRIGGER") {
+            return Ok(self.other());
+        }
         let unique = self.eat("UNIQUE");
         if self.eat("INDEX") {
             self.eat("IF NOT EXISTS");
@@ -1131,7 +1322,7 @@ impl<'a> Parser<'a> {
             let name = self.table_name()?;
             let cols = if self.is_op("(") { self.names()? } else { Vec::new() };
             self.word("AS")?;
-            return Ok(Statement::CreateView(name, cols, Box::new(self.query()?)));
+            return Ok(Statement::CreateView(name, cols, Box::new(self.query()?), false));
         }
         if !self.eat("TABLE") {
             let what = if self.is("VIRTUAL") { "virtual tables" } else { "this kind of `CREATE`" };
@@ -1163,6 +1354,11 @@ impl<'a> Parser<'a> {
             }
         }
         self.op(")")?;
+        if self.postgres() {
+            t.rowid = false;
+            self.table_options()?;
+            return Ok(Statement::CreateTable(t));
+        }
         loop {
             if self.eat("WITHOUT ROWID") {
                 t.rowid = false;
@@ -1175,20 +1371,22 @@ impl<'a> Parser<'a> {
     }
 
     fn table_constraint(&mut self, t: &mut TableDef) -> Res<bool> {
-        if self.eat("CONSTRAINT") {
-            self.name("a name")?;
-        }
+        let name = if self.eat("CONSTRAINT") { Some(self.name("a name")?.s) } else { None };
         if self.eat("PRIMARY KEY") {
             let cols = self.names()?;
             t.mentioned.extend(cols.clone());
             t.keys.push(cols);
             self.conflict_clause()?;
         } else if self.eat("UNIQUE") {
+            if self.postgres() && !self.eat("NULLS NOT DISTINCT") {
+                self.eat("NULLS DISTINCT");
+            }
             let cols = self.names()?;
             t.mentioned.extend(cols);
             self.conflict_clause()?;
         } else if self.eat("CHECK") {
-            t.checks.push(self.check()?);
+            let check = self.check()?;
+            t.checks.push(Check { name, ..check });
         } else if self.eat("FOREIGN KEY") {
             let cols = self.names()?;
             t.mentioned.extend(cols);
@@ -1207,8 +1405,11 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// The kind of a column type, and whether it is exactly `INTEGER`.
-    fn column_type(&mut self) -> Res<(Kind, bool)> {
+    /// What a column's type stands for.
+    fn column_type(&mut self) -> Res<Type> {
+        if self.postgres() {
+            return self.postgres_type();
+        }
         let start = self.at();
         let mut words: Vec<String> = Vec::new();
         while let (Tok::Word(w), true) =
@@ -1223,7 +1424,10 @@ impl<'a> Parser<'a> {
         }
         let name = words.join(" ");
         match column_kind(&name) {
-            Some(kind) => Ok((kind, name.eq_ignore_ascii_case("INTEGER"))),
+            Some(kind) => {
+                let counts = name.eq_ignore_ascii_case("INTEGER");
+                Ok(Type { kind, list: false, named: None, counts, loose: false })
+            }
             None => Err(Problem {
                 at: start.to(self.prev()),
                 msg: format!("what `{name}` holds isn't known"),
@@ -1238,30 +1442,31 @@ impl<'a> Parser<'a> {
         self.collated = false;
         let e = self.expr()?;
         self.op(")")?;
-        Ok(Check { e, exact: !self.collated })
+        Ok(Check { name: None, e, exact: !self.collated })
     }
 
     fn column(&mut self, checks: &mut Vec<Check>, references: &mut Vec<(Id, Vec<Id>)>) -> Res<ColumnDef> {
         let name = self.name("a column")?;
-        let (kind, integer) = self.column_type()?;
+        let of = self.column_type()?;
+        let mut constraint = None;
         let mut c = ColumnDef {
             name,
-            kind,
-            integer,
+            of,
             not_null: false,
             key: false,
             default: false,
             start: None,
             generated: false,
+            identity: false,
             collated: false,
         };
         loop {
             if self.eat("CONSTRAINT") {
-                self.name("a name")?;
+                constraint = Some(self.name("a name")?.s);
             } else if self.eat("PRIMARY KEY") {
                 c.key = true;
                 if self.eat("DESC") {
-                    c.integer = false; // SQLite doesn't number these itself
+                    c.of.counts = false; // SQLite doesn't number these itself
                 }
                 self.eat("ASC");
                 self.conflict_clause()?;
@@ -1273,10 +1478,12 @@ impl<'a> Parser<'a> {
                 self.conflict_clause()?;
             } else if self.eat("NULL") {
             } else if self.eat("CHECK") {
-                checks.push(self.check()?);
+                let check = self.check()?;
+                checks.push(Check { name: constraint.take(), ..check });
+            } else if self.postgres() && self.identity(&mut c)? {
             } else if self.eat("DEFAULT") {
                 c.default = !self.is("NULL");
-                let start = self.unary()?;
+                let start = if self.postgres() { self.deeper(|p| p.binary(5))? } else { self.unary()? };
                 c.start = c.default.then_some(start);
             } else if self.eat("COLLATE") {
                 self.name("a collation")?;
@@ -1316,6 +1523,9 @@ impl<'a> Parser<'a> {
     }
 
     fn alter(&mut self) -> Res<Statement> {
+        if self.postgres() {
+            return self.postgres_alter();
+        }
         let table = self.table_name()?;
         if self.eat("ADD") {
             self.eat("COLUMN");
@@ -1338,6 +1548,9 @@ impl<'a> Parser<'a> {
     }
 
     fn drop(&mut self) -> Res<Statement> {
+        if self.eat("TRIGGER") {
+            return Ok(self.other());
+        }
         if self.eat("INDEX") {
             self.eat("IF EXISTS");
             self.name("an index")?;

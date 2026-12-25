@@ -144,6 +144,9 @@ const SERVER: &[(&str, &str)] = &[
     ("src/lib.rs", include_str!("../../server/src/lib.rs")),
     ("src/options.rs", include_str!("../../server/src/options.rs")),
     ("src/permits.rs", include_str!("../../server/src/permits.rs")),
+    ("src/postgres/mod.rs", include_str!("../../server/src/postgres/mod.rs")),
+    ("src/postgres/tls.rs", include_str!("../../server/src/postgres/tls.rs")),
+    ("src/postgres/values.rs", include_str!("../../server/src/postgres/values.rs")),
     ("src/shared.rs", include_str!("../../server/src/shared.rs")),
     ("src/socket.rs", include_str!("../../server/src/socket.rs")),
     ("src/threads.rs", include_str!("../../server/src/threads.rs")),
@@ -203,10 +206,18 @@ mod tests {
     #[cfg(feature = "serve")]
     #[test]
     fn has_all_of_the_server() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("server/src");
-        for file in std::fs::read_dir(dir).expect("the server") {
-            let name = format!("src/{}", file.expect("a file").file_name().to_string_lossy());
-            assert!(SERVER.iter().any(|(path, _)| *path == name), "{name} isn't in SERVER");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("server");
+        let mut dirs = vec![root.join("src")];
+        while let Some(dir) = dirs.pop() {
+            for file in std::fs::read_dir(dir).expect("the server") {
+                let path = file.expect("a file").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&root).expect("a file of it").display().to_string();
+                assert!(SERVER.iter().any(|(path, _)| *path == name), "{name} isn't in SERVER");
+            }
         }
     }
 }

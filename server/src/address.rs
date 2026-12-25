@@ -30,6 +30,11 @@ fn decode(text: &[u8], plus: bool, mut broken: impl FnMut()) -> Vec<u8> {
     out
 }
 
+/// A value from an address, with `%41` for `A`.
+pub fn unescape(text: &str) -> String {
+    String::from_utf8_lossy(&decode(text.as_bytes(), false, || {})).to_string()
+}
+
 /// The path and the query of what follows the method, as they were sent.
 pub fn split(target: &str) -> (&str, &str) {
     let target = target.split('#').next().unwrap_or_default();

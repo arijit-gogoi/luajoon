@@ -6,7 +6,7 @@ use crate::css::Sheet;
 use crate::datastar::Claims;
 use crate::diag::Span;
 use crate::html::Hole;
-use crate::sql::Schema;
+use crate::sql::{Dialect, Schema};
 
 #[derive(Clone, Debug)]
 pub struct Name {
@@ -345,7 +345,7 @@ pub enum TypeDeclKind {
     Error(Vec<(Name, Type)>),
     Service(Vec<(Name, Type)>),
     Alias(Type),
-    /// `database Notes from "schema.sql"`
+    /// `database Notes from "schema.sql"`, or `from postgres "migrations"`
     Database(DatabaseDecl),
     /// `styles Card from "card.css"`
     Styles(StylesDecl),
@@ -361,6 +361,8 @@ pub struct StylesDecl {
 
 #[derive(Clone, Debug)]
 pub struct DatabaseDecl {
+    pub dialect: Dialect,
+    /// A file with all the tables, or a directory of migrations.
     pub path: String,
     pub path_span: Span,
     /// Filled in when the module is loaded. `None` if the file has errors.

@@ -6,6 +6,7 @@
 //!
 //! - `web.rs` has the connections from visitors. It is the only part that uses Rama.
 //! - `socket.rs` has the connections to other servers.
+//! - `postgres/` has the connections to Postgres.
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
@@ -22,6 +23,7 @@ mod direct;
 mod engine;
 mod options;
 mod permits;
+mod postgres;
 mod shared;
 mod socket;
 mod threads;
@@ -117,6 +119,61 @@ pub fn run(modules: &[(&str, &str, &str)], native: Option<NativeCall>) -> std::p
     }
 }
 
+/// What a program that runs once can hold, and each of its dictionaries, in bytes. Nobody else
+/// needs the computer's memory to be protected from it.
+const SIZES: (usize, usize) = (64 << 30, 10 << 20);
+
+/// Wait for a request to end. Gives the status that says so.
+async fn signal() -> u8 {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            return tokio::select! {
+                _ = tokio::signal::ctrl_c() => 130,
+                _ = terminate.recv() => 143,
+            };
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    130
+}
+
+/// Run a program's `main` once, with the same Lua and connections as in a server, and give its
+/// status. Ctrl+C interrupts it and waits for its cleanup; a second one stops at once.
+pub fn run_once(program: Program, arguments: Vec<String>) -> Result<u8, String> {
+    let wrong = |e: std::io::Error| format!("can't start: {e}");
+    let runtime = runtime().map_err(wrong)?;
+    let common = engine::Common::new(program, runtime.handle(), SIZES, Some(arguments)).map_err(wrong)?;
+    let desk = desks::Desk::new();
+    let events = desk.events.clone();
+    let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let status = interrupted.clone();
+    runtime.spawn(async move {
+        loop {
+            let new = signal().await;
+            if status.swap(new, std::sync::atomic::Ordering::Relaxed) != 0 {
+                std::process::exit(new.into());
+            }
+            let _ = events.send(engine::Event::Stop);
+        }
+    });
+    let engine = engine::Engine::new(common, desk).map_err(|e| engine::message(&e))?;
+    let status = engine.run_once();
+    runtime.shutdown_background();
+    match interrupted.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => Ok(status),
+        signal => Ok(signal),
+    }
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
+        .enable_all()
+        .build()
+}
+
 /// Each connection needs a file descriptor, and systems often allow only 1024 unless a
 /// program asks for more.
 fn allow_many_connections() {
@@ -140,11 +197,7 @@ pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)
     listener.set_nonblocking(true).map_err(problem)?;
     let address = listener.local_addr().map_err(problem)?;
     allow_many_connections();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
-        .enable_all()
-        .build()
-        .map_err(|e| format!("can't start: {e}"))?;
+    let runtime = runtime().map_err(|e| format!("can't start: {e}"))?;
     let engines = Engines::start(program, runtime.handle(), options)?;
     ready(address);
     let served = runtime.block_on(web::serve(listener, engines.clone(), options));

@@ -61,6 +61,27 @@ pub fn serve(request: &Request) -> ExitCode {
     }
 }
 
+/// Run a program's `main` once, on the server's Lua.
+pub fn run_once(entry: &Path, modules: Vec<Output>, args: &[&str]) -> ExitCode {
+    let args = args.iter().map(|a| a.to_string()).collect();
+    match program(entry, modules).and_then(|p| luajoon_server::run_once(p, args)) {
+        Ok(status) => ExitCode::from(status),
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Run a Lua program that comes with the compiler, with one more module. Gives its status.
+pub fn run_lua(name: &str, lua: &str, extra: (&str, String)) -> Result<u8, String> {
+    let new = |name: &str, lua: &str| Module { name: name.to_string(), file: name.to_string(), lua: lua.to_string() };
+    let mut modules: Vec<Module> = RUNTIME.iter().map(|(path, lua)| new(&named(path), lua)).collect();
+    modules.push(new(extra.0, &extra.1));
+    let program = Program { modules, main: new(name, lua), dir: PathBuf::new(), native: None };
+    luajoon_server::run_once(program, Vec::new())
+}
+
 /// Compile a web app into one program in `dir`, with the server, its Rust functions and
 /// the Lua files that it declares. Gives its path.
 pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, String> {

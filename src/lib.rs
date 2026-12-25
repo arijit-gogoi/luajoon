@@ -15,6 +15,7 @@ pub mod impact;
 mod json;
 mod lexer;
 pub mod lsp;
+pub mod migrate;
 mod native;
 mod openapi;
 mod parser;

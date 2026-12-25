@@ -9,7 +9,7 @@ The reference for the language as the compiler has it, on 2026-12-25. It replace
 LuaJoon is a typed Lua dialect. The compiler works out which errors a function can fail with and which services it needs, and rejects a program that forgets one. It writes plain Lua that runs on the LuaJoon runtime.
 
 - **Source files** end in `.joon`, and declarations for Lua code in `.d.joon`. The command, packages and Lua modules are called `luajoon`.
-- **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, password hashing and functions in Rust need LuaJIT.
+- **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, password hashing and functions in Rust need LuaJIT. Postgres works in `luajoon serve`, `run` and `test`.
 - **Calling a function runs it.** To delay, retry or time out work, pass a function.
 - **Nothing is stable yet.** Every module of the library is labelled `unstable`, and the language can still change too.
 
@@ -115,7 +115,7 @@ error     = "error" Name "{" [ list(plain) ] "}"
 service   = "service" Name { Name ":" type [ "," ] } "end"
 alias     = "type" Name [ generics ] [ derives ] "=" type
 const     = "const" Name [ ":" type ] "=" expr
-database  = "database" Name "from" String
+database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
 
 derives   = "derives" Name { "," Name }
@@ -519,10 +519,10 @@ end
 
 ## Checked SQL
 
-`database` declares a service from a file with the tables. This describes SQLite, the only database it knows so far.
+`database` declares a service from a directory of migrations, SQL files that make the tables step by step. After `from`, `postgres` says that it is for Postgres; without it, it is for SQLite.
 
 ```sql
--- file: notes.sql
+-- file: migrations/1_notes.sql
 CREATE TABLE notes (
   id INTEGER PRIMARY KEY,
   title TEXT NOT NULL,
@@ -533,7 +533,7 @@ CREATE TABLE notes (
 ```joon
 import { SqliteError } from "luajoon.sqlite"
 
-database Notes from "notes.sql"
+database Notes from "migrations"
 
 fn titles(): string[] fails SqliteError requires Notes
   local out: string[] = {}
@@ -558,8 +558,30 @@ end
 - `query` gives every row, `first` the first row or nil, and `execute` how many rows changed. The SQL must be one string, written in the call.
 - The compiler works out the type of every `?` and every column. A row has a type of its own, unless a record is expected.
 - `BOOLEAN` columns are booleans, `DATE` is `Date`, `TIMESTAMP` and `DATETIME` are `Time`, and a `CHECK (column IN (...))` makes a column a choice.
-- `transaction(body)` runs `body` as a whole, `unchecked` takes SQL that the compiler doesn't know, and `sqlite()` gives the plain `Sqlite` service.
-- `Notes.open(path)` runs the statements of the file that the database hasn't had yet. So changes go at its end, and a statement that has run can't be edited.
+- `transaction(body)` runs `body` as a whole, and `unchecked` takes SQL that the compiler doesn't know. A transaction inside another can fail alone.
+- `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
+- For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.
+
+### Postgres
+
+```
+database Blog from postgres "migrations"
+```
+
+- Everything fails with `PostgresError` from `luajoon.postgres`, which has the `code` that Postgres gives, and in `constraint` the name of the rule that was broken.
+- `Blog.open(url)` takes an address such as `postgres://user:password@localhost/blog`.
+- Enums and `CHECK (column IN (...))` make choices, arrays are lists, `DATE` is `Date` and `TIMESTAMPTZ` is `Time`.
+- After a failure in a transaction, Postgres accepts nothing more in it, so it can't be kept. What may fail needs a `transaction` of its own inside.
+
+### Migrations
+
+A migration is `<version>_<name>.sql`, or a pair that ends in `.up.sql` and `.down.sql`, where the second undoes the first. The rules, the checksums and the table `_sqlx_migrations` are those of sqlx.
+
+- `open` runs those that the database hasn't had, in the order of their versions. Several programs that start at once do so in turn.
+- Each is a transaction, unless its first line is `-- no-transaction`.
+- One that has run can't change: `open` fails if its checksum no longer fits.
+- The compiler reads them all to know the tables. `-- unchecked` before a statement runs what it can't read.
+- `luajoon migrate` adds, runs, undoes and lists them, and `luajoon database` creates and drops a database. `migrate` warns before it throws data away.
 
 ## Other sources of modules
 

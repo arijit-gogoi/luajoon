@@ -23,6 +23,7 @@ local unpack = unpack or table.unpack
 ---@field answered boolean whether the response has begun
 ---@field streaming boolean whether part of the response has been sent, but not all
 ---@field gone boolean? whether the visitor has left
+---@field stuck boolean? whether nothing could wake `main` anymore
 ---@field background boolean? whether this is no request, but the background work
 local ServerScheduler = {}
 ServerScheduler.__index = ServerScheduler
@@ -74,6 +75,13 @@ function ServerScheduler:after(ms, task)
   local id = host.timer(ms)
   self:expect(id, function() task() end)
   return function() self:forget(id) end
+end
+
+---Keep the request open while it waits for another one. Returns a function that ends
+---this, to be called once.
+function ServerScheduler:hold()
+  self.open = self.open + 1
+  return function() self.open = self.open - 1 end
 end
 
 function ServerScheduler:now() return host.clock() end
@@ -156,12 +164,13 @@ function ServerScheduler:respond(response, method)
   self.streaming = false
 end
 
----The request is over, with this exit or, without one, because nothing can wake it.
+---The request is over, with this exit or, without one, because nothing can wake it, not
+---even to clean up.
 function ServerScheduler:finish(exit)
   requests[self.id] = nil
   count = count - 1
   local problem
-  if not exit then
+  if not exit or self.stuck and Cause.hasInterruptsOnly(exit.cause) then
     problem = "main is waiting for something that never happens"
   elseif exit._op ~= "Success" then
     if not (self.gone and Cause.hasInterruptsOnly(exit.cause)) then problem = Cause.pretty(exit.cause) end
@@ -184,7 +193,13 @@ end
 
 ---Look after a request when something of it has run.
 local function settle(self)
-  if self.open == 0 and requests[self.id] and not self.fiber.exit then self:finish() end
+  -- All background work has the same number, so what has crashed is not in `requests` as itself.
+  if self.open > 0 or requests[self.id] ~= self or self.fiber.exit then return end
+  if self.stuck then return self:finish() end
+  -- Let it clean up, also because another request may wait for it.
+  self.stuck = true
+  self.fiber:interruptUnsafe()
+  if self.open == 0 then self:finish() end
 end
 
 ---Run a program's `main` for the request that just came.

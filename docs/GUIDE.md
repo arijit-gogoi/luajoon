@@ -556,6 +556,13 @@ end
 - An empty one needs a type, as `seen` has here. They are made only by these functions.
 - Loop with `each()`. `toList()`, and `keys()` and `values()` of a map, give lists.
 - A record is found again only by the same table, so use its id as the key.
+- Fill a cache with `load`, not with `get` and then `set`. If many ask for the same key at the
+  same time, one does the work and all get its result, or its error:
+
+  ```joon
+  local page = pages:load(req.path, fn() => render(req.path), 600)
+  ```
+
 - **In a web app**, one made inside a request is gone after it. To keep one, `export` it
   from a module that `main.joon` imports; `main.joon` itself runs anew each time.
   Each processor core (in nginx, each worker) then has its own copy, which the others don't

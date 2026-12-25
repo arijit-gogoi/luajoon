@@ -559,6 +559,45 @@ fn keeps_what_modules_hold() {
     app.expect("GET", "/short", "", 200, "\r\n\r\nnew");
 }
 
+#[test]
+fn loads_once_for_several_requests() {
+    let Some(app) = App::start("load", "tests/openresty/load.joon") else { return };
+    // The first asks a little before the others, and all wait for what it loads.
+    let ask = |path: &'static str, status: u16, wanted: &'static str| {
+        std::thread::scope(|s| {
+            s.spawn(|| app.expect("GET", &format!("{path}?by=first"), "", status, wanted));
+            std::thread::sleep(Duration::from_millis(100));
+            for _ in 0..3 {
+                s.spawn(|| app.expect("GET", &format!("{path}?by=other"), "", status, wanted));
+            }
+        });
+    };
+    let loads = |path: &str| app.log().matches(&format!("load {path} for")).count();
+    ask("/page", 200, "\r\n\r\nloaded by first");
+    app.expect("GET", "/page", "", 200, "\r\n\r\nloaded by first");
+    assert_eq!(loads("/page"), 1, "{}", app.log());
+    ask("/broken", 200, "\r\n\r\nloaded by broken");
+    assert_eq!(loads("/broken"), 1, "{}", app.log());
+
+    // When the first leaves, another one loads.
+    let first = app.connect("GET", "/left?by=first", "");
+    std::thread::sleep(Duration::from_millis(100));
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| app.expect("GET", "/left?by=other", "", 200, "\r\n\r\nloaded by other"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        drop(first);
+    });
+    assert_eq!(loads("/left"), 2, "{}", app.log());
+
+    // A request that nothing can wake doesn't keep the others waiting forever.
+    ask("/stuck", 500, "");
+    assert_eq!(loads("/stuck"), 4, "{}", app.log());
+    assert_eq!(app.log().matches("something that never happens").count(), 4, "{}", app.log());
+    app.expect("GET", "/after", "", 200, "loaded by");
+}
+
 /// Serve `main` with threads for SQLite, or without. The directory `data` is for
 /// databases: the worker may run as another user, who also adds files next to them.
 fn with_sqlite(name: &str, main: &str, threads: bool) -> Option<App> {

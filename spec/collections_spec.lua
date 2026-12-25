@@ -189,6 +189,122 @@ describe("collections", function()
     end)
   end)
 
+  describe("loading into a cache", function()
+    local T = require("spec.helper")
+    local Effect, Exit = T.L.Effect, T.L.Exit
+    local cache, calls
+
+    before_each(function() cache, calls = C.newCache(5), 0 end)
+
+    ---Loads "a" in 10 ms, as "a1", "a2" and so on.
+    local function slow()
+      calls = calls + 1
+      local call = calls
+      Effect.run(Effect.sleep(10))
+      return "a" .. call
+    end
+
+    local function load(body)
+      return Effect.gen(function() return cache:load("a", body or slow) end)
+    end
+
+    it("does it once for all who ask meanwhile", function()
+      local all = {}
+      for i = 1, 5 do all[i] = Effect.sleep(i):andThen(load()) end
+      assert.same({ "a1", "a1", "a1", "a1", "a1" }, T.value(Effect.all(all, { concurrency = "unbounded" })))
+      assert.equal("a1", T.value(load()))
+      assert.equal(1, calls)
+      assert.is_nil(next(cache.loads))
+    end)
+
+    it("doesn't hold up other keys", function()
+      local other = Effect.gen(function() return cache:load("b", function() return "b" end) end)
+      local _, s = T.run(Effect.all({ load(), other }, { concurrency = 2 }))
+      assert.equal(10, s:now())
+      assert.equal("b", cache:get("b"))
+    end)
+
+    it("gives all of them its failure, and keeps none", function()
+      local function fails()
+        slow()
+        Effect.run(Effect.fail("no " .. calls))
+      end
+      local both = Effect.all({ load(fails):exit(), load(fails):exit() }, { concurrency = 2 })
+      for _, exit in ipairs(T.value(both)) do assert.equal("no 1", exit.cause.reasons[1].error) end
+      assert.is_false(cache:has("a"))
+      assert.equal("a2", T.value(load()))
+
+      cache:clear()
+      local bug = load(function() error("a bug", 0) end)
+      assert.equal("Die", T.reasons(T.run(bug)))
+      assert.equal("Die", T.reasons(T.run(load(function() return nil end))))
+      assert.is_nil(next(cache.loads))
+    end)
+
+    it("lets the next one load if the first is interrupted", function()
+      local first, s = T.start(load())
+      s:advance(5)
+      local second = Effect.runFork(load(), s)
+      local third = Effect.runFork(load(), s)
+      s:advance(1)
+      first:interruptUnsafe()
+      s:runAll()
+      assert.equal("Interrupt", T.reasons(first.exit))
+      assert.equal("a2", second.exit.value)
+      assert.equal("a2", third.exit.value)
+      assert.equal(2, calls)
+      assert.equal(16, s:now())
+    end)
+
+    it("goes on if one who waits is interrupted", function()
+      local first, s = T.start(load())
+      s:advance(5)
+      local second = Effect.runFork(load(), s)
+      s:advance(1)
+      second:interruptUnsafe()
+      s:runAll()
+      assert.equal("Interrupt", T.reasons(second.exit))
+      assert.equal("a1", first.exit.value)
+    end)
+
+    it("doesn't keep what was changed meanwhile", function()
+      for _, change in ipairs({
+        function() cache:remove("a") end,
+        function() cache:clear() end,
+        function() cache:set("a", "new") end,
+      }) do
+        cache:clear()
+        calls = 0
+        local first, s = T.start(load())
+        s:advance(5)
+        change()
+        local kept = cache:get("a")
+        local second = Effect.runFork(load(), s)
+        s:runAll()
+        assert.equal("a1", first.exit.value)
+        assert.equal(kept or "a2", second.exit.value)
+        assert.equal(kept or "a2", cache:get("a"))
+      end
+    end)
+
+    it("notices when it waits for itself", function()
+      local itself = load(function() return cache:load("a", slow) end)
+      assert.matches("waits for itself", tostring(T.run(itself).cause.reasons[1].defect))
+      -- One loads x and then y, the other y and then x.
+      local function pair(x, y)
+        return Effect.gen(function()
+          return cache:load(x, function()
+            Effect.run(Effect.sleep(1))
+            return cache:load(y, slow)
+          end)
+        end):exit()
+      end
+      local exits = T.value(Effect.all({ pair("x", "y"), pair("y", "x") }, { concurrency = 2 }))
+      assert.matches("waits for itself", tostring(exits[1].cause.reasons[1].defect))
+      assert.matches("waits for itself", tostring(exits[2].cause.reasons[1].defect))
+    end)
+  end)
+
   it("takes what comes first, and equals in the order they were added", function()
     math.randomseed(1)
     for _ = 1, 50 do

@@ -1,0 +1,25 @@
+-- Requests that wait for what another one loads, for tests/openresty.rs.
+
+import { slow } from "keeper"
+import { logInfo } from "luajoon.log"
+import { Request, Response, serve, text } from "luajoon.openresty"
+import { async, sleep } from "luajoon.std"
+
+error Broken {}
+
+fn handle(req: Request): Response requires Fiber
+  local by = req.query.by or ""
+  local loaded = slow:load(req.path, fn()
+    logInfo("load " .. req.path .. " for " .. by)
+    sleep(300)
+    if req.path == "/broken" then fail Broken {} end
+    -- Nothing ever calls `resume`.
+    if req.path == "/stuck" then async(fn(resume: fn(value: number)) => nil) end
+    return by
+  end) catch Broken => "broken"
+  return text(200, "loaded by " .. loaded)
+end
+
+fn main()
+  serve(handle)
+end

@@ -52,7 +52,7 @@ extern module "luajoon.fs"
 end
 
 -- Data structures, for when a list or a map isn't enough. They work everywhere, and
--- nothing in them waits. In a web app, each processor core has its own copy: what all must
+-- only `load` of a cache waits. In a web app, each processor core has its own copy: what all must
 -- agree on belongs in `luajoon.shared`, Redis or a database. None can hold nil, and a
 -- record is found again only by the same table, not by an equal one.
 -- Stability: unstable
@@ -135,6 +135,10 @@ extern module "luajoon.collections"
     fn get(key: K): V?,
     -- With `seconds`, the entry is gone after that time, instead of the cache's own.
     fn set(key: K, value: V, seconds: number?),
+    -- The entry or, if it is missing, what `body` gives, which is then kept as by `set`. Those
+    -- who ask for it meanwhile, also in other requests, wait and get the same value or error.
+    -- Errors aren't kept, so the next one to ask tries again.
+    fn load<fails e, requires r>(key: K, body: fn(): V fails e requires r, seconds: number?): V fails e requires r & Fiber,
     -- Doesn't count as use.
     fn has(key: K): boolean,
     -- Says whether it was there.

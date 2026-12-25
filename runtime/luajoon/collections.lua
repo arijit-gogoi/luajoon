@@ -1,6 +1,9 @@
--- Data structures for .joon programs, declared in lib/luajoon.d.joon. Nothing here
--- waits, so other fibers never see one half changed.
+-- Data structures for .joon programs, declared in lib/luajoon.d.joon. Only `load` of a
+-- cache waits, so other fibers never see one half changed.
 
+local Cause = require("luajoon.cause")
+local Effect = require("luajoon.effect")
+local Exit = require("luajoon.exit")
 local host = require("luajoon.host")
 local json = require("luajoon.json")
 
@@ -244,15 +247,26 @@ function collections.newCache(limit, seconds)
   if limit < 1 or limit % 1 ~= 0 then error("a cache needs a whole number of at least 1 as its limit", 2) end
   local self = entries(cacheMeta)
   self.limit, self.seconds = limit, lifetime(seconds)
+  -- What `load` is loading, by key.
+  self.loads = {}
   return self
 end
 
-Cache.clear = clear
+-- A change of an entry also counts for one that is being loaded: what comes of that may
+-- be from before the change, so it isn't kept.
+
+function Cache:clear()
+  self.loads = {}
+  clear(self)
+end
 
 -- This doesn't count as use.
 function Cache:has(k) return fresh(self, k) ~= nil end
 
-function Cache:remove(k) return fresh(self, k) ~= nil and remove(self, k) end
+function Cache:remove(k)
+  if k ~= nil and self.loads[k] then self.loads[k] = nil end
+  return fresh(self, k) ~= nil and remove(self, k)
+end
 
 function Cache:size()
   -- Without a time limit there is nothing to look for.
@@ -277,6 +291,7 @@ function Cache:set(k, value, seconds)
   local node = self.nodes[key(k, "a cache")]
   present(value, "a cache")
   seconds = lifetime(seconds) or self.seconds
+  self.loads[k] = nil
   if node then
     node.value = value
     used(self, node)
@@ -286,6 +301,81 @@ function Cache:set(k, value, seconds)
   end
   node.expires = seconds and clock() + seconds
   if seconds then self.timed = true end
+end
+
+---Which load a fiber waits for.
+local waitsFor = setmetatable({}, { __mode = "k" })
+
+---An effect that gives the exit of a load that another fiber does, maybe one of another
+---request.
+local function outcome(load)
+  return Effect.withFiber(function(fiber)
+    return Effect.async(function(resume)
+      if load.exit then return resume(Exit.succeed(load.exit)) end
+      -- Otherwise the request would end, because nothing of its own can wake it. A program
+      -- that waits for itself has to end like that.
+      local scheduler, release = fiber.scheduler, nil
+      if scheduler ~= load.fiber.scheduler and scheduler.hold then release = scheduler:hold() end
+      waitsFor[fiber] = load
+      local at = #load.waiting + 1
+      local function stop()
+        if not load.waiting[at] then return end
+        load.waiting[at] = false
+        waitsFor[fiber] = nil
+        if release then release() end
+      end
+      load.waiting[at] = function()
+        resume(Exit.succeed(load.exit))
+        stop()
+      end
+      return stop
+    end)
+  end)
+end
+
+---An effect that loads an entry and tells those who wait for it.
+local function start(self, k, body, seconds)
+  -- Not yet in `loads`: the fiber could be interrupted before this begins.
+  local load = { waiting = {} }
+  return Effect.onExit(Effect.gen(function()
+    -- Others may have run meanwhile.
+    if self.loads[k] or fresh(self, k) then return Cache.load(self, k, body, seconds) end
+    load.fiber = Effect.currentFiber()
+    self.loads[k] = load
+    local value = present(body(), "a cache")
+    if self.loads[k] == load then self:set(k, value, seconds) end
+    return value
+  end), function(exit)
+    load.exit = exit
+    if self.loads[k] == load then self.loads[k] = nil end
+    for _, wake in ipairs(load.waiting) do
+      if wake then wake() end
+    end
+  end)
+end
+
+---The entry, or what `body` gives, which is kept. Those who ask meanwhile wait for it
+---and get the same value or failure. If the fiber that loads is interrupted, because
+---its visitor left, the next of them loads.
+function Cache:load(k, body, seconds)
+  key(k, "a cache")
+  lifetime(seconds)
+  while true do
+    local node = fresh(self, k)
+    if node then
+      used(self, node)
+      return node.value
+    end
+    local load = self.loads[k]
+    if not load then return Effect.run(start(self, k, body, seconds)) end
+    local own, other = Effect.currentFiber(), load
+    while other do
+      if other.fiber == own then error("loading an entry of a cache waits for itself", 2) end
+      other = waitsFor[other.fiber]
+    end
+    local exit = Effect.run(outcome(load))
+    if exit._op == "Success" or not Cause.hasInterrupts(exit.cause) then return Effect.run(exit) end
+  end
 end
 
 -- Queue ------------------------------------------------------------------------------

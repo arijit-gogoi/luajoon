@@ -433,7 +433,7 @@ added only when a program needs them.
 - Records are the same key only if they are the same table, as in Lua's own maps.
 - `encode` writes them as lists, and an ordered map as an object in its order. Records that
   derive `Json` can't have them as fields; use a list there.
-- They never wait, so fibers can share one. Between a `get` and a later `set` others can run,
+- Except for `load`, they never wait, so fibers can share one. Between a `get` and a later `set` others can run,
   if there is something in between that waits.
 - **A cache can have a time limit**, for all entries (`newCache(100, 600)`) or for one (the
   third argument of `set`), in seconds as in `luajoon.shared`. It counts from `set`: `get`
@@ -444,6 +444,19 @@ added only when a program needs them.
   entry before it. No timers are needed, and a cache that isn't used costs nothing.
 - 0 seconds is a defect. It means "forever" in nginx, but "not at all" is as good a guess.
   `math.huge` is forever.
+- **`load` does the work once** for all who ask for a key at the same time, as Effect's
+  `Cache` does, also for other requests of the same Lua. Each Lua does its own.
+- The fiber that asks first does the work, with its services. If it is interrupted, because
+  its visitor left or its `timeout` ended, one of those who wait starts over.
+- An error goes to all who wait, and isn't kept. Effect keeps it, but then one failed
+  connection would be an error for as long as an entry lasts.
+- If `set`, `remove` or `clear` changes the entry meanwhile, what was loaded still goes to those
+  who wait, but isn't kept, since it may be from before the change.
+- A load that asks for its own key, also through the loads of others, is a defect. This
+  isn't noticed if a `timeout`, `all` or `start` is in between: those run on fibers of
+  their own.
+- A request that nothing can wake is interrupted before it ends, so that it cleans up and
+  others don't wait for it forever. `ngx.exit` inside a load still does that to them.
 - Without `luv`, nginx or `luajoon serve`, Lua's only real clock counts whole seconds, so an
   entry can end up to a second early or late.
 

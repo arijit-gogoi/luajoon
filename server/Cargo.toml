@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 mlua = { version = "0.12.3", features = ["luajit", "vendored"] }
+# Lua and Rust both allocate a lot, which was a quarter of the time for a page with glibc.
+mimalloc = { version = "0.1", default-features = false }
 # Only src/web.rs knows about Rama.
 rama = { version = "0.5.0", default-features = false, features = ["http-backend", "tcp"] }
 rustls-native-certs = "0.8"

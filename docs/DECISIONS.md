@@ -225,6 +225,8 @@ OpenResty stays the main server until this one has been tried more.
 - The Luas can't see each other's variables, like nginx's workers. What all must agree on
   belongs in `luajoon.shared`, whose calls are each done as a whole, but not several
   together. `add` can be used as a lock, as `examples/poll` does.
+- Rust and Lua use mimalloc instead of glibc's `malloc`. A page is mostly small texts and
+  tables, and it costs about 13 MB more memory.
 - `receive` of a dictionary waits in Rust, which wakes every receiver of that queue. One
   gets the value and the others wait again, so none is lost with a receiver that gave up.
 - **LuaJIT, in the compiler too**, because one program can hold only one Lua, and because

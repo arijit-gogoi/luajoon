@@ -183,17 +183,27 @@ fn runs_programs_with_several_modules() {
 /// Every example in the guide compiles, and prints what its comments say.
 #[test]
 fn guide_examples() {
-    let guide = read(&root().join("docs/GUIDE.md")).expect("guide");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide-source");
+    document_examples("GUIDE.md", "guide");
+}
+
+/// The same for those in the spec that are marked as `joon`.
+#[test]
+fn spec_examples() {
+    document_examples("SPEC.md", "spec");
+}
+
+fn document_examples(file: &str, name: &str) {
+    let document = read(&root().join("docs").join(file)).expect("document");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-source"));
     // The language of each block, and what is in it.
-    let blocks: Vec<(&str, &str)> = guide
+    let blocks: Vec<(&str, &str)> = document
         .split("\n```")
         .skip(1)
         .step_by(2)
         .filter_map(|b| b.split_once('\n'))
-        .filter(|(lang, _)| matches!(*lang, "joon" | "lua" | "rust"))
+        .filter(|(lang, _)| matches!(*lang, "joon" | "lua" | "rust" | "sql"))
         .collect();
-    assert!(blocks.len() >= 8);
+    assert!(blocks.len() >= 8, "{file}");
     for (i, (lang, block)) in blocks.iter().enumerate() {
         if let Some(path) = block.strip_prefix("// file: ").and_then(|b| b.split(',').next()) {
             write(&dir, path, block);
@@ -207,9 +217,9 @@ fn guide_examples() {
             // It prints how long something took, or needs Cargo, as in native.rs.
             compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         } else if block.contains("luajoon.sqlite") {
-            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("guide-{i}"));
+            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("{name}-{i}"));
         } else if *lang == "joon" && block.contains("fn main()") {
-            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
+            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("{name}-{i}"));
         }
     }
 }

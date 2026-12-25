@@ -1,8 +1,9 @@
 # LuaJoon: fiber and interruption design
 
 Status: implemented in `runtime/luajoon/`. This is Ari's original fiber design,
-renamed from Leffect and renumbered to the milestones in [SPEC.md](SPEC.md)
-(fibers are now M2; `gen` and services moved ahead to M1). Changes made while
+renamed from Leffect and renumbered to the milestones that the runtime was built in:
+M0 effects as data and the run loop, M1 `gen`, `catchTag` and services, M2 fibers,
+M3 scopes, `all` and `forEach`, M4 luv, layers and fiber references. Changes made while
 building it are marked “Changed”.
 
 This was the proposal for Milestone M2. It is based on Effect v4's runtime

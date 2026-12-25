@@ -382,7 +382,7 @@ fakes for the shell, the files and the clock.
 ## Read more
 
 - [docs/GUIDE.md](docs/GUIDE.md): how to write programs, for people and coding agents
-- [docs/SPEC.md](docs/SPEC.md): the language and the build order
-- [docs/DECISIONS.md](docs/DECISIONS.md): choices the spec leaves open
+- [docs/SPEC.md](docs/SPEC.md): the reference for the language
+- [docs/DECISIONS.md](docs/DECISIONS.md): why it is so, and details
 - [docs/DESIGN-fibers.md](docs/DESIGN-fibers.md): how the runtime works
 - [CLAUDE.md](CLAUDE.md): layout, commands, and what is done

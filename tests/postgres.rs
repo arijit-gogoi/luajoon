@@ -105,20 +105,22 @@ fn works_with_postgres() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let urls = ["program", "together", "site"].map(empty);
+    let urls = ["program", "together", "site", "jobs", "work"].map(empty);
     std::thread::scope(|s| {
-        s.spawn(|| runs_a_program(&urls[0]));
+        s.spawn(|| runs_a_program("database.joon", &urls[0]));
+        s.spawn(|| runs_a_program("jobs.joon", &urls[3]));
+        s.spawn(|| servers_share_jobs(&urls[4]));
         s.spawn(|| starts_many_at_once(&urls[1]));
         s.spawn(|| serves_a_site(&urls[2]));
         s.spawn(|| migrates(&server.url("shop")));
     });
 }
 
-fn runs_a_program(url: &str) {
-    let source = std::fs::read_to_string(here().join("database.joon")).expect("the program");
+fn runs_a_program(name: &str, url: &str) {
+    let source = std::fs::read_to_string(here().join(name)).expect("the program");
     let expected: Vec<&str> = source.lines().filter_map(|l| Some(l.split_once("--> ")?.1.trim_end())).collect();
     let url = format!("{url}?sslmode=disable");
-    let out = luajoon(&here(), &["run", "database.joon", &url]).output().expect("luajoon");
+    let out = luajoon(&here(), &["run", name, &url]).output().expect("luajoon");
     assert_eq!(text(&out).lines().collect::<Vec<_>>(), expected);
     assert!(out.status.success());
 }
@@ -146,17 +148,25 @@ fn starts_many_at_once(url: &str) {
 }
 
 fn get(port: u16, path: &str) -> String {
+    ask("GET", port, path, "")
+}
+
+fn ask(method: &str, port: u16, path: &str, body: &str) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(30))).expect("a limit");
-    write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").expect("send");
+    let length = body.len();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}")
+        .expect("send");
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
     out.split_once("\r\n\r\n").map_or(out.clone(), |(_, body)| body.to_string())
 }
 
-fn serves_a_site(url: &str) {
-    let mut server = luajoon(&here(), &["serve", "serve.joon", "--listen", "0"])
+/// Start a server, and give its port and what will be its log.
+fn serve(name: &str, url: &str) -> (Child, u16, std::thread::JoinHandle<String>) {
+    let mut server = luajoon(&here(), &["serve", name, "--listen", "0"])
         .env("DATABASE_URL", url)
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .expect("luajoon");
@@ -164,12 +174,61 @@ fn serves_a_site(url: &str) {
     let mut first = String::new();
     lines.read_line(&mut first).expect("a line");
     let port = first.split("http://127.0.0.1:").nth(1).and_then(|p| p.split(' ').next()?.parse().ok());
-    let port: u16 = port.unwrap_or_else(|| panic!("it didn't start: {first}"));
-    let rest = std::thread::spawn(move || {
+    let port = port.unwrap_or_else(|| panic!("it didn't start: {first}"));
+    let log = std::thread::spawn(move || {
         let mut all = String::new();
         let _ = lines.read_to_string(&mut all);
         all
     });
+    (server, port, log)
+}
+
+/// Two servers do the jobs of one database, and one of them is killed.
+fn servers_share_jobs(url: &str) {
+    // Both start with an empty database.
+    let ((mut one, first, _), (mut two, second, log)) = (serve("work.joon", url), serve("work.joon", url));
+    let await_answer = |port: u16, path: &str, wanted: &str| {
+        let begin = Instant::now();
+        loop {
+            let answer = get(port, path);
+            if answer.contains(wanted) {
+                return answer;
+            }
+            assert!(begin.elapsed() < Duration::from_secs(20), "no `{wanted}` at {path} in: {answer}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let begin = Instant::now();
+    for _ in 0..30 {
+        assert_eq!(ask("POST", first, "/?ms=50", "mail"), "added");
+    }
+    await_answer(second, "/mail", "n=30 ");
+    assert!(get(second, "/mail-began").starts_with("n=30 "));
+    // More slow jobs than one server does at once, so each has some of them.
+    for _ in 0..8 {
+        assert_eq!(ask("POST", first, "/?ms=2500", "slow"), "added");
+    }
+    await_answer(second, "/slow-began", "n=8 ");
+    one.kill().expect("kill");
+    let _ = one.wait();
+    // The other one's go on, and those of the killed one come back after their lease.
+    await_answer(second, "/slow", "n=8 ");
+    let began = get(second, "/slow-began");
+    let began: u32 = began.split(['=', ' ']).nth(1).and_then(|n| n.parse().ok()).expect("a number");
+    assert!((9..=12).contains(&began), "{began} began");
+    // The regular job ran no more often than its schedule says.
+    let ticks = get(second, "/tick");
+    let ticks: u128 = ticks.split(['=', ' ']).nth(1).and_then(|n| n.parse().ok()).expect("a number");
+    // The servers started a little before `begin`.
+    assert!(ticks >= 3 && ticks <= begin.elapsed().as_millis() / 600 + 5, "{ticks} ticks");
+    let _ = Command::new("kill").arg(two.id().to_string()).status();
+    let _ = two.wait();
+    let log = log.join().expect("the log");
+    assert!(!log.contains("secret") && !log.contains("problem"), "{log}");
+}
+
+fn serves_a_site(url: &str) {
+    let (mut server, port, log) = serve("serve.joon", url);
     // More visitors than connections, and one in a transaction who leaves, as many times as there are
     // connections. None of these may stay taken.
     let ask = |path: &str| {
@@ -195,7 +254,7 @@ fn serves_a_site(url: &str) {
     assert_eq!(get(port, "/"), "41");
     let _ = Command::new("kill").arg(server.id().to_string()).status();
     let _ = server.wait();
-    let log = rest.join().expect("the log");
+    let log = log.join().expect("the log");
     assert!(!log.contains("secret"), "{log}");
 }
 

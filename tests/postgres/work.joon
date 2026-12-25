@@ -1,0 +1,52 @@
+-- Background work and jobs in Postgres, for tests/postgres.rs, which also kills a server.
+
+import { Jobs, newJobs, work } from "luajoon.postgres_jobs"
+import { Request, Response, serveAndRun, text } from "luajoon.openresty"
+import { every } from "luajoon.schedule"
+import { dictionary, SharedFull } from "luajoon.shared"
+import { Postgres, PostgresError } from "luajoon.postgres"
+import { sleep } from "luajoon.std"
+
+database Counts from postgres "counts"
+
+record Task derives Json { name: string, ms: number }
+local tasks: Jobs<Task> = newJobs("tasks", Task.toJson, Task.fromJson)
+
+-- Notes in the file that a task began or ended, so that this outlasts the server.
+fn count(name: string) fails PostgresError requires Counts
+  Counts.execute("INSERT INTO counts (name, n) VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET n = counts.n + 1", name)
+end
+
+fn handle(req: Request): Response fails PostgresError requires Counts & Postgres & Fiber
+  if req.method == "POST" then
+    tasks:add(Task { name = req.body, ms = tonumber(req.query.ms or "") or 0 })
+    return text(200, "added")
+  end
+  local row = Counts.first("SELECT n FROM counts WHERE name = ?", req.path:sub(2))
+  return text(200, "n=" .. (row and row.n or 0) .. " waiting=" .. tasks:waiting())
+end
+
+fn background() requires Counts & Postgres & Fiber
+  local starts = dictionary("test").increment("starts") catch SharedFull => 0
+  print("background " .. starts)
+  if os.getenv("CRASH") and starts == 1 then error("a bug at the start") end
+  work(tasks, fn(task)
+    count(task.name .. "-began")
+    sleep(task.ms)
+    count(task.name)
+  end, {
+    lease = 1500,
+    regular = { { name = "tick", when = every(600), job = Task { name = "tick", ms = 0 } } },
+  })
+end
+
+fn main()
+  local path = os.getenv("DATABASE_URL") or ""
+  run(path) catch PostgresError e => error("the database: " .. e.message)
+end
+
+fn run(path: string) fails PostgresError requires Fiber
+  provide layer Counts => Counts.open(path), layer Postgres => Counts.postgres() in
+    serveAndRun(fn(req) => handle(req) catch PostgresError e => text(500, e.message), background)
+  end
+end

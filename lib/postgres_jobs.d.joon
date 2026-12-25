@@ -1,0 +1,39 @@
+-- Lasting work for programs with Postgres, which comes with the LuaJoon runtime.
+
+import { FailedJob, AddOptions, WorkOptions } from "luajoon.jobs"
+import { JsonError } from "luajoon.json"
+import { Postgres, PostgresError } from "luajoon.postgres"
+
+-- The same as `luajoon.jobs`, which explains it, but in Postgres, so that programs on
+-- several computers can share the jobs. `AddOptions`, `WorkOptions`, `Regular` and
+-- `FailedJob` are from `luajoon.jobs`.
+--
+--   local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+--   provide layer Blog => Blog.open(url), layer Postgres => Blog.postgres() in ... end
+--
+-- A job that is added inside `Blog.transaction` then exists only if that succeeds. The
+-- tables `luajoon_jobs` and `luajoon_schedules` are made when they are first needed.
+-- Stability: unstable
+extern module "luajoon.postgres_jobs"
+  record Jobs<T> {
+    -- Gives the job's number, or nil if there is one with this key.
+    fn add(job: T, options: AddOptions?): number? fails PostgresError requires Postgres & Fiber,
+    -- How many are waiting or running.
+    fn waiting(): number fails PostgresError requires Postgres & Fiber,
+    -- The newest first, and at most 100 unless `limit` says otherwise.
+    fn failed(limit: number?): FailedJob[] fails PostgresError requires Postgres & Fiber,
+    -- Tries a failed job again from the beginning. Says whether there was one.
+    fn retry(id: number): boolean fails PostgresError requires Postgres & Fiber,
+    -- Forgets a job that is waiting or has failed. Says whether there was one.
+    fn remove(id: number): boolean fails PostgresError requires Postgres & Fiber,
+  }
+  -- `write` and `read` turn a job into text and back.
+  newJobs: fn<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
+  -- Does the jobs as they come due, and never ends. New ones begin within a second. What goes
+  -- wrong is in the log. When it is stopped, so are its jobs, and they start again next time.
+  work: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
+    requires r & Postgres & Fiber
+  -- Does what is due now, one after the other, and gives how many jobs that were. For tests.
+  runDue: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
+    fails PostgresError requires r & Postgres & Fiber
+end

@@ -30,6 +30,7 @@ pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
 pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
+pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
@@ -62,6 +63,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/host.lua", include_str!("../runtime/luajoon/host.lua")),
     ("luajoon/http.lua", include_str!("../runtime/luajoon/http.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
+    ("luajoon/job_queue.lua", include_str!("../runtime/luajoon/job_queue.lua")),
+    ("luajoon/postgres_jobs.lua", include_str!("../runtime/luajoon/postgres_jobs.lua")),
     ("luajoon/jobs.lua", include_str!("../runtime/luajoon/jobs.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
     ("luajoon/limits.lua", include_str!("../runtime/luajoon/limits.lua")),
@@ -488,6 +491,7 @@ impl<'a> Loader<'a> {
             ("clients.d.joon", CLIENTS_LIB),
             ("schedule.d.joon", SCHEDULE_LIB),
             ("jobs.d.joon", JOBS_LIB),
+            ("postgres_jobs.d.joon", POSTGRES_JOBS_LIB),
             ("bench.d.joon", BENCH_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
         ] {

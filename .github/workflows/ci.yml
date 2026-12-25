@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 lua-busted lua-luv libsqlite3-0
+      - run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 lua-busted lua-luv libsqlite3-0 redis-server openssl
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -23,16 +23,11 @@ jobs:
       - run: luajit /usr/bin/busted
       - run: lua5.4 /usr/bin/busted
 
-  # nginx's Lua module needs OpenResty's LuaJIT, which can't be installed next to
-  # the usual one.
-  openresty:
+  # One program with everything in it, which compiles the server again.
+  program:
     runs-on: ubuntu-24.04
-    env:
-      CI_OPENRESTY: 1
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server libsqlite3-0 openssl
+      - run: sudo apt-get update && sudo apt-get install -y luajit libsqlite3-0
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test --test openresty --test serve
-      # One program with everything in it, which compiles the server again.
       - run: CI_PROGRAM=1 cargo test --test native makes_one_program

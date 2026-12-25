@@ -24,7 +24,7 @@ function rt.catch(body, handlers)
 end
 
 ---A value that no case of a `match` takes. The types rule this out, unless a
----declaration or a cast is wrong.
+---declaration is wrong.
 function rt.unmatched(tag)
   error("no case of this `match` takes " .. (type(tag) == "string" and string.format("%q", tag) or tostring(tag)), 2)
 end
@@ -61,6 +61,12 @@ function rt.derive(...) require("luajoon.derive").define(...) end
 
 ---The same for a union of records.
 function rt.deriveUnion(...) require("luajoon.derive").union(...) end
+
+---Describe the types that `as` checks; see derive.lua.
+function rt.kinds(all) return require("luajoon.derive").kinds(all) end
+
+---`value as T`: gives a `T`, or fails with a `CastError`.
+function rt.cast(kind, value) return require("luajoon.derive").cast(kind, value) end
 
 ---Let a function of the program check a field; see derive.lua.
 function rt.check(...) require("luajoon.derive").check(...) end

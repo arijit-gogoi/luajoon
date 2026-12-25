@@ -1,0 +1,6 @@
+local x: unknown = 1
+local n = x as number --! code outside functions can't fail
+
+fn main()
+  print(x as number) --! write `x as T catch CastError e => ...`
+end

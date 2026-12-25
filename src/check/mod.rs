@@ -5,6 +5,7 @@
 //! module is checked once in source order, which is when errors are reported and
 //! the [`Notes`] for the emitter are taken.
 
+mod cast;
 mod consts;
 mod database;
 mod datastar;
@@ -96,6 +97,10 @@ pub struct Notes {
     /// Types that are also values: the name, the function of lang.lua that adds
     /// its members, and more arguments for that.
     pub made: Vec<(String, &'static str, String)>,
+    /// The type that each `x as T` checks: a word for `derive.cast`, or one of `kinds`.
+    pub casts: HashMap<ExprId, CastTo>,
+    /// Descriptions of types for lang.lua, which refer to each other by number.
+    pub kinds: Vec<String>,
     /// For each call that runs checked SQL, which columns to convert, as Lua for
     /// `derive.columns`.
     pub queries: HashMap<ExprId, Vec<String>>,
@@ -134,6 +139,14 @@ pub struct Notes {
     pub values: HashMap<usize, String>,
     pub has_main: bool,
     pub datastar: crate::datastar::Notes,
+}
+
+#[derive(Clone, Debug)]
+pub enum CastTo {
+    /// Such as `"string"`, with quotes.
+    Word(String),
+    /// Counted from 1, as in Lua.
+    Kind(usize),
 }
 
 /// Where the running program finds the functions of a record.
@@ -336,6 +349,8 @@ pub struct Checker<'a> {
     uses: BTreeMap<usize, BTreeSet<usize>>,
     /// The module and place that define each imported name and each type.
     places: HashMap<String, (String, Span)>,
+    /// The types behind `Notes::kinds`.
+    kinds: Vec<Ty>,
     /// Unions that are written, to be checked once every record has its fields.
     unions: Vec<(Span, Ty)>,
     /// The next call sets signals of a page.
@@ -437,6 +452,7 @@ impl<'a> Checker<'a> {
             notes: Notes::default(),
             uses: BTreeMap::new(),
             places: HashMap::new(),
+            kinds: Vec::new(),
             unions: Vec::new(),
             sends: false,
             asked: false,
@@ -728,6 +744,8 @@ impl<'a> Checker<'a> {
                 d = d.note(format!(
                     "the call to `{c}` can fail with `{e}`; catch it, or add `fails {e}` to the signature"
                 ));
+            } else if self.is_cast_error(*id) {
+                d = d.note("`as` fails if the value doesn't fit; catch it, or add `fails CastError` to the signature");
             }
             out.push(d);
         }
@@ -787,6 +805,8 @@ impl<'a> Checker<'a> {
             let mut d = Diag::new(o.span, format!("`main` can fail with `{e}`, which nothing catches"));
             if let Some(c) = &o.callee {
                 d = d.note(format!("the call to `{c}` can fail with `{e}`"));
+            } else if self.is_cast_error(*id) {
+                d = d.note("`as` fails if the value doesn't fit; write `x as T catch CastError e => ...`");
             }
             self.report(d);
         }

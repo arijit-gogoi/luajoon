@@ -116,7 +116,7 @@ impl Checker<'_> {
                 Ty::Bad
             }
             ExprKind::Fail(value) => self.fail(e, value),
-            ExprKind::Cast(inner, ty) => self.cast(inner, ty),
+            ExprKind::Cast(inner, ty) => self.cast(e, inner, ty),
             ExprKind::Fn(def) => self.lambda(e.id, def, want),
             ExprKind::Layer(name, def) => self.layer(e.id, name, def),
             ExprKind::Layers(all) => self.layers(e.id, all),
@@ -1112,16 +1112,6 @@ impl Checker<'_> {
             state
         };
         (state(is), state(isnt))
-    }
-
-    fn cast(&mut self, inner: &Expr, ty: &Type) -> Ty {
-        let from = self.check(inner, None);
-        let to = self.resolve(ty);
-        if !matches!(self.shallow(&from), Ty::Unknown | Ty::Bad) && to != Ty::Bad {
-            let msg = format!("`as` only works on `unknown`, and this is `{}`", self.world.show(&self.apply(&from)));
-            self.error(inner.span, msg);
-        }
-        to
     }
 
     // Effects ----------------------------------------------------------------------------

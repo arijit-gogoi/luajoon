@@ -1,0 +1,37 @@
+import { Set } from "luajoon.collections"
+import { Html } from "luajoon.html"
+
+record Plain { id: number }
+record Handler { name: string, run: fn(): string }
+record Outer { inner: Handler? }
+interface Named { name: string }
+error Oops { why: string }
+service Db find: fn(): string end
+record Grows<T> { more: Grows<T[]>? }
+
+fn casts(x: unknown)
+  local a = x as fn(): string --! `as` can't check whether this is `fn(): string`
+  local b = x as Handler --! `run` is `fn(): string`; nothing tells what a function takes and gives
+  local c = x as Outer[] --! describe it in a `.d.joon` file
+  local d = x as Named --! many records can be the interface `Named`
+  local e = x as Set<number> --! `Set` comes with a library
+  local f = x as Html --! `Html` comes with a library
+  local g = x as Oops --! an error comes from `fail`
+  local h = x as Db --! can't recognize `Db`
+  local i: string? = x as nil --! compare it with `nil`
+  local j = x as unknown --! this is `unknown` already
+  local k = x as {[Plain]: number} --! the names in a map are text, numbers or booleans
+  local l = x as Grows<number> --! contains itself with other types
+end
+
+fn generic<T>(x: unknown): T
+  return x as T --! `T` can be any type
+end
+
+fn silent(x: unknown): Plain
+  return x as Plain --! add `fails CastError`
+end
+
+fn undeclared(x: unknown): Plain fails CastError --! add `import { CastError } from "luajoon.std"`
+  return x as Plain --! `undeclared` can fail with `CastError`
+end

@@ -169,8 +169,9 @@ end
   statement, a case can be `Circle c => do ... end`, with `return` inside.
 - A plain table such as `{ id = 1 }` needs a record that it can be. Name it, as in
   `User { ... }`, or give the variable a type.
-- `unknown` is for values from outside. Better than casting with `as`: `derives Json`,
-  below.
+- `unknown` is for values from outside. For JSON, use `derives Json`,
+  below. For a value that is in Lua already, `x as User` checks it and gives a `User`, or
+  fails with `CastError` of `luajoon.std`.
 
 ### Functions
 

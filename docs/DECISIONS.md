@@ -1,6 +1,6 @@
 # Decisions made while building
 
-The spec leaves these open. Each can still change.
+Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leaves out. Each can still change.
 
 ## Language
 
@@ -168,7 +168,7 @@ function call, kept until it succeeded.
 ## Errors that aren't known by name
 
 - `catch _ err` also works where the errors include a parameter such as `fails e`,
-  which the spec rejects (effect rule 7). `err` then has the type `e`, or
+  which the first draft of the spec rejected. `err` then has the type `e`, or
   `Busy | e` with other errors. It can be passed on or given to `fail`, but has
   no fields.
 - `e` can be written as a type, as in `again: fn(e): boolean`. The errors are
@@ -188,7 +188,7 @@ function call, kept until it succeeded.
 
 ## Layers
 
-A layer is a recipe for building services. The spec doesn't have them.
+A layer is a recipe for building services.
 
 ```
 local database = layer Db => openDb()          -- layer Db fails Refused requires Config
@@ -576,7 +576,7 @@ added only when a program needs them.
 ## JSON
 
 - `decode` gives `unknown`. `asString`, `asMap` and the others check a value when
-  the program runs, unlike `as`.
+  the program runs, and give nil if it is something else. `as` fails instead.
 - An empty table is written as `[]`, because Lua can't tell an empty list from an
   empty map and the types are gone by then.
 - `null` in an object is left out. In a list it keeps its place, and every `as...`
@@ -605,6 +605,31 @@ Note.fromRow(row)        -- fails SqliteError; takes 1 and 0 for a boolean
   runtime, and importing it imports that value.
 - Records with type parameters can't derive anything.
 - `url as "html_url": string` is a field that JSON, or a table, calls `html_url`.
+
+## `as`
+
+```
+fn load(x: unknown): User fails CastError
+  return x as User
+end
+```
+
+- Ari chose that `as` parses: an `unknown` goes in, and a `User` or a typed error comes out.
+  Before, it only told the compiler what to believe, as in TypeScript. `CastError` has the
+  same `message` and `problems` as `JsonError`, and is in `luajoon.std`.
+- **It gives a copy**, with only the parts that the type has, as `fromJson` does. Otherwise
+  whoever has the original could change it and make the type wrong. A `Date`, a `Time` and a
+  `Secret` stay the same value, since they can't be changed. A table that contains itself does so
+  in the copy as well.
+- Rules on fields count, with the functions after `check =`. Names are those of the program, and
+  not those written with `as` in the record, because the value isn't JSON. For the same
+  reason a `Date` has to be one already, and isn't read from text.
+- Any record will do, also one that derives nothing or has type parameters. The compiler
+  describes the types on the first line of the output, once each.
+- The compiler refuses what a running program can't check: functions, interfaces, services, errors,
+  type parameters, and records with methods or without fields from Lua libraries. A `.d.joon`
+  file is the place to say what those are.
+- `null` in a list from `decode` counts as nil.
 
 ## Rules on fields
 
@@ -764,7 +789,7 @@ end
   `match` is a statement.
 - It becomes a chain of `if`, without a function around it where it is a statement,
   is returned, or is the only value of a variable. At its end, a value that no case
-  takes stops the program: only a cast or a wrong declaration can cause one.
+  takes stops the program: only a wrong declaration can cause one.
 - Choices can be in JSON and rows, and be the names of a map. A union has `fromJson`
   with `type Link derives Json = Page | Video`, if its records derive it too.
 - `column TEXT CHECK (column IN ('a', 'b'))` in a schema gives a column its choice.
@@ -1159,7 +1184,7 @@ it returns become members, such as `Signup.fromForm`.
   `number` type, so the compiler can't tell them apart.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
-- Entries read with brackets, such as `t[k]`, aren't narrowed. Copy them to a local.
+- Entries whose key is worked out, such as `xs[i + 1]`, aren't narrowed. Copy them to a local.
 - Something started in an outer scope can outlive a `provide` it was started in,
   and use a service whose layer has already been released.
 - A file with a mistake whose meaning isn't clear, such as a missing `end`, has only its

@@ -298,8 +298,9 @@ impl Checker<'_> {
             return;
         }
         for (i, top) in stats.iter().enumerate() {
-            let names = crate::scan::Scan::stat(&top.stat).names;
-            if self.notes.made.iter().any(|(n, ..)| names.contains(n)) {
+            let scan = crate::scan::Scan::stat(&top.stat);
+            let names = scan.names;
+            if scan.casts || self.notes.made.iter().any(|(n, ..)| names.contains(n)) {
                 self.uses.entry(i).or_default().extend(&checks);
             }
         }

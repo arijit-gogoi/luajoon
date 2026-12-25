@@ -183,17 +183,27 @@ fn runs_programs_with_several_modules() {
 /// Every example in the guide compiles, and prints what its comments say.
 #[test]
 fn guide_examples() {
-    let guide = read(&root().join("docs/GUIDE.md")).expect("guide");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide-source");
+    document_examples("GUIDE.md", "guide");
+}
+
+/// The same for those in the spec that are marked as `joon`.
+#[test]
+fn spec_examples() {
+    document_examples("SPEC.md", "spec");
+}
+
+fn document_examples(file: &str, name: &str) {
+    let document = read(&root().join("docs").join(file)).expect("document");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-source"));
     // The language of each block, and what is in it.
-    let blocks: Vec<(&str, &str)> = guide
+    let blocks: Vec<(&str, &str)> = document
         .split("\n```")
         .skip(1)
         .step_by(2)
         .filter_map(|b| b.split_once('\n'))
-        .filter(|(lang, _)| matches!(*lang, "joon" | "lua" | "rust"))
+        .filter(|(lang, _)| matches!(*lang, "joon" | "lua" | "rust" | "sql"))
         .collect();
-    assert!(blocks.len() >= 8);
+    assert!(blocks.len() >= 8, "{file}");
     for (i, (lang, block)) in blocks.iter().enumerate() {
         if let Some(path) = block.strip_prefix("// file: ").and_then(|b| b.split(',').next()) {
             write(&dir, path, block);
@@ -207,9 +217,9 @@ fn guide_examples() {
             // It prints how long something took, or needs Cargo, as in native.rs.
             compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         } else if block.contains("luajoon.sqlite") {
-            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("guide-{i}"));
+            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("{name}-{i}"));
         } else if *lang == "joon" && block.contains("fn main()") {
-            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
+            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("{name}-{i}"));
         }
     }
 }
@@ -255,9 +265,14 @@ fn defects_point_at_the_source_line() {
 
 #[test]
 fn a_match_stops_at_an_unknown_value() {
-    let source = "type S = \"a\" | \"b\"\nfn main()\n  local u: unknown = \"c\" local s = u as S\n  match s {\n    \"a\" => print(1),\n    \"b\" => print(2),\n  }\nend\n";
-    let modules = compile(Path::new("main.joon"), &|_| Some(source.to_string())).expect("compiles");
+    // The Lua file gives something else than its declaration says.
+    let source = "import { letter } from \"letters\"\nfn main()\n  match letter() {\n    \"a\" => print(1),\n    \"b\" => print(2),\n  }\nend\n";
+    let letters = "extern module \"letters\"\n  letter: fn(): \"a\" | \"b\"\nend\n";
+    let files = [("main.joon", source), ("letters.d.joon", letters)];
+    let read = |p: &Path| files.iter().find(|(name, _)| p.ends_with(name)).map(|(_, text)| text.to_string());
+    let modules = compile(Path::new("main.joon"), &read).expect("compiles");
     let dir = out_dir("unmatched");
+    write(&dir, "letters.lua", "return { letter = function() return \"c\" end }\n");
     write(&dir, "main.lua", &modules[0].lua);
     for (path, text) in RUNTIME {
         write(&dir, path, text);
@@ -265,7 +280,7 @@ fn a_match_stops_at_an_unknown_value() {
     for lua in TARGETS {
         let out = Command::new(lua).arg("main.lua").current_dir(&dir).output().expect("run");
         let err = String::from_utf8_lossy(&out.stderr).to_string();
-        assert!(err.starts_with("luajoon: main.lua:6: no case of this `match` takes \"c\""), "{lua}: {err}");
+        assert!(err.starts_with("luajoon: main.lua:5: no case of this `match` takes \"c\""), "{lua}: {err}");
     }
 }
 

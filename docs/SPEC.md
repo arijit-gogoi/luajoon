@@ -1,40 +1,23 @@
-# LuaJoon language spec, first version (draft)
+# LuaJoon language spec
 
-2026-12-24. Copied from the [LuaJoon spec doc](https://claude.ai/artifact/2jFVm1vQtm2sYZF9kGWquy).
-Since then, signatures changed from `!` and `uses` to `fails` and `requires`.
-Where the compiler had to decide something the spec leaves open, see [DECISIONS.md](DECISIONS.md).
+The reference for the language as the compiler has it, on 2026-12-25. It replaces the first draft of 2026-12-24, which was written before there was a compiler. The text is also a [Claude Doc](https://claude.ai/artifact/2jFVm1vQtm2sYZF9kGWquy).
 
-## Scope and decisions
+[GUIDE.md](GUIDE.md) teaches the language, [DECISIONS.md](DECISIONS.md) says why things are as they are, and `luajoon doc` lists what the library offers.
 
-LuaJoon is a typed Lua dialect. Its compiler infers which errors a function can fail with and which services it needs, and emits plain Lua that runs on the LuaJoon runtime. The scope below is a proposal and can still change.
+## Scope
 
-**Settled**
+LuaJoon is a typed Lua dialect. The compiler works out which errors a function can fail with and which services it needs, and rejects a program that forgets one. It writes plain Lua that runs on the LuaJoon runtime.
 
-- The compiler is written in Rust.
-- Calling a function runs it. To delay, retry or time out work, pass a function.
-- Output runs on LuaJIT 2.1 and Lua 5.4.
-- The language and its runtime library are both called LuaJoon (luajoon for the command, packages and repository), and source files end in `.joon`. The runtime was previously planned under the name Leffect.
-- The runtime gets services before concurrent fibers.
+- **Source files** end in `.joon`, and declarations for Lua code in `.d.joon`. The command, packages and Lua modules are called `luajoon`.
+- **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, password hashing and functions in Rust need LuaJIT. Postgres works in `luajoon serve`, `run` and `test`.
+- **Calling a function runs it.** To delay, retry or time out work, pass a function.
+- **Nothing is stable yet.** Every module of the library is labelled `unstable`, and the language can still change too.
 
-**In the first version**
-
-- Functions, locals, `if`, loops, tables, modules and `import`
-- Records, arrays, maps, generics, optional types and tagged errors
-- `fail`, `catch`, `service`, `provide`, and effect signatures with `fails` and `requires`
-- Callbacks that carry their effects through generic functions
-- Declarations for existing Lua code
-- A command-line compiler with `check` and `build`
-
-**Not in the first version**
-
-- Formatter, classes and metatables
-- Custom iterators and `goto`
-- `catch` around a block of statements
-- Concurrency syntax; `timeout` and `all` are declared as ordinary functions once the runtime has fibers
+**Not in the language:** classes and inheritance, metatables written by hand, `goto`, bitwise operators, coroutines, `catch` around a block of statements, and syntax for concurrency, which is ordinary functions in `luajoon.std`. There is no formatter.
 
 ## A complete example
 
-This two-file program prints `Ari` and then `guest`. The Lua below was translated by hand and ran correctly on both targets, using a small stand-in for the runtime.
+This two-file program prints `Ari` and then `guest`. The compiler's tests check that it becomes exactly the Lua shown.
 
 ### users.joon
 
@@ -119,129 +102,517 @@ Two mistakes the compiler must reject:
 
 ## Grammar
 
-The grammar is Lua 5.1's statement and expression syntax with types and seven new forms added. In the notation, `{ x }` repeats, `[ x ]` is optional, and quoted text is literal.
+The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and `list(x)` is `x { "," x } [ "," ]`.
 
 ```
-module    = { import } { decl | stat }
-import    = "import" "{" Name { "," Name } "}" "from" String
-decl      = [ "export" ] ( function | record | error | service | alias | const )
+module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] "local" ... | stat }
+import    = "import" "{" list(Name) "}" "from" String
+decl      = record | interface | error | service | alias | const | database | styles
 
-          | interface
+record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
+interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
+error     = "error" Name "{" [ list(plain) ] "}"
+service   = "service" Name { Name ":" type [ "," ] } "end"
+alias     = "type" Name [ generics ] [ derives ] "=" type
+const     = "const" Name [ ":" type ] "=" expr
+database  = "database" Name "from" ["postgres"] String
+styles    = "styles" Name "from" String
 
-function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" [ signature ] block "end"
+derives   = "derives" Name { "," Name }
+plain     = [ "read" ] Name ":" type
+field     = [ "read" ] Name [ "as" String ] ":" type [ "with" "{" list(option) "}" ]
+option    = Name "=" ( String | [ "-" ] Number | "true" | "false" | Name )
+member    = plain | "fn" Name fntype
+
+function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" signature block "end"
 generics  = "<" generic { "," generic } ">"
 generic   = Name | "fails" Name | "requires" Name
 params    = param { "," param } [ "," rest ] | rest
 param     = Name ":" type [ "=" expr ]
 rest      = "..." Name ":" type
-signature = [ ":" result ] [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
-
+signature = [ ":" result ] effects
+effects   = [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
 result    = type | "(" type "," type { "," type } ")"
-
-record    = "record" Name [ generics ] "{" fields "}"
-interface = "interface" Name [ generics ] "{" member { "," member } [ "," ] "}"
-member    = field | "fn" Name [ generics ] "(" [ tparams ] ")" [ signature ]
-error     = "error" Name "{" [ fields ] "}"
-service   = "service" Name { Name ":" type [ "," ] } "end"
-alias     = "type" Name [ generics ] [ "derives" Name { "," Name } ] "=" type
-const     = "local" Name [ ":" type ] "=" expr
-fields    = field { "," field } [ "," ]
-field     = [ "read" ] Name ":" type
-
-stat      = Lua statements, without goto
-          | "local" Name [ ":" type ] [ "=" expr ]
-          | function
-          | target ( "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "..=" ) expr
-          | "continue"
-          | "fail" expr
-          | "provide" Name "=" expr "in" block "end"
-
-expr      = operand { "catch" ( arm | "{" arm { "," arm } [ "," ] "}" ) }
-arm       = ( Name | "_" ) [ Name ] "=>" operand
-operand   = Lua expressions, where the last argument of a call can be "..." expr
-          | "`" { text | "{" expr "}" } "`"
-          | "fail" operand
-          | operand "as" type
-          | "fn" "(" [ lparams ] ")" ( "=>" expr | [ signature ] block "end" )
-          | "(" expr ")"
-          | "match" expr "{" case { "," case } [ "," ] "}"
-case      = pattern [ Name ] "=>" ( expr | "do" block "end" )
-pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
-lparams   = like params, where each type can be left out
 
 type      = opt { "|" opt }
 opt       = [ "read" ] prim { "[" "]" | "?" }
-prim      = Name [ "<" type { "," type } ">" ]
-          | String
+prim      = "nil" | String
+          | Name [ "<" type { "," type } ">" ]
           | "{" "[" type "]" ":" type "}"
-          | "fn" "(" [ tparams ] ")" signature
+          | "fn" fntype
+          | "layer" Name { "&" Name } effects
           | "(" type ")"
-tparams   = [ Name ":" ] type { "," [ Name ":" ] type } [ "," "..." type ]
+fntype    = [ generics ] "(" [ tparams ] ")" signature
+tparams   = tparam { "," tparam } [ "," "..." tparam ] | "..." tparam
+tparam    = [ Name ":" ] type
+
+stat      = Lua's statements, without `goto` and `local function`
+          | "local" Name [ ":" type ] { "," Name [ ":" type ] } [ "=" exprs ]
+          | function
+          | target ( "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "..=" ) expr
+          | "continue"
+          | "provide" list(given) "in" block "end"
+          | call-like expr
+given     = Name "=" expr | expr
+
+expr      = operand { "catch" ( arm | "{" list(arm) "}" ) }
+arm       = ( Name | "_" ) [ Name ] "=>" operand
+operand   = Lua's expressions, where the last argument of a call can be "..." expr
+          | "fail" operand
+          | Name "{" ... "}"
+          | operand "as" type
+          | "`" { text | "{" expr "}" } "`"
+          | "fn" "(" [ lparams ] ")" ( "=>" expr | signature block "end" )
+          | "match" operand "{" list(case) "}"
+          | "route" Name { "." Name } "{" list(path) "}"
+          | "layer" Name "=>" expr
+          | "layer" "{" list(expr) "}"
+          | HTML
+lparams   = like params, where each type can be left out
+case      = pattern [ Name ] "=>" ( expr | "do" block "end" )
+pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
+path      = ( Method String | "_" ) "=>" expr
+
+declaration file = { import } { "extern" "module" String { decl | Name ":" type [ "," ] } "end" }
 ```
 
 **Rules the grammar can't show**
 
-- `catch` binds more loosely than every operator and groups to the left. A handler that itself needs `catch` must use parentheses.
-- Services are joined with `&`. A comma would be ambiguous inside a parameter list, as in `f: fn() requires A, B: string`.
-- The `(` of a call must be on the same line as the function, which removes Lua's old ambiguity between two statements.
-- `f{...}` only constructs records and errors, and `f"..."` isn't supported.
-- `error`, `record`, `service`, `type`, `import`, `from` and `as` are keywords only where a declaration, import or cast can start, so `error("x")` and `type(x)` still work.
-- `match` is a keyword only before a name on the same line, so `s:match("x")` and a variable called `match` still work. To match a record made there, put it in parentheses.
-- A case with `do ... end` is allowed only where the `match` stands as a statement.
-- In a short function `fn(x) => expr`, the body extends as far right as possible, except inside a handler, where `catch` ends it.
+- **Declarations** stand at the top level of a module, after the imports. Functions can also be defined inside others.
+- **`catch`** binds more loosely than every operator and groups to the left. A handler that needs a `catch` of its own uses parentheses.
+- **`as`** binds tightly: `x as number + 1` is `(x as number) + 1`.
+- **Services** are joined with `&`, since a comma would be ambiguous in a parameter list, as in `f: fn() requires A, b: string`.
+- **Calls** need parentheses: `f"..."` isn't supported, and `Name{...}` makes a record or an error. The `(` must be on the same line as the function. A record that is written out needs parentheses before `:` or `.`, as in `(Box { value = 3 }):get()`.
+- **Short functions:** the body of `fn(x) => expr` extends as far as possible, but inside a handler it ends at a `catch`. It can't have a written result or effects.
+- **A statement** that is an expression must be a call, a `fail`, a `match`, or a `catch` around one of these.
+- **Reserved words** are Lua's, `goto` included, and `catch`, `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These seven still work as names of fields.
+- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `read`, `layer`, `route` or `const`.
+- **`match`** is a keyword only before a name on the same line. So a value made on the spot goes in a `local` first.
+- **`do ... end` in a case** works only where the `match` stands as a statement.
+- **`<` starts HTML** where a value can start, and compares everywhere else.
+- **Text in backticks** takes strings and numbers, and can span lines. A brace is written `\{`.
+
+## Modules and programs
+
+- `import { x } from "db.users"` reads `db/users.joon`, or else `db/users.d.joon`, relative to the program's first file. Modules can't import each other in a cycle.
+- Functions and variables need `export` to be imported. Types, errors and services don't.
+- `"native.pdf"` stands for the Rust file `native/src/pdf.rs`, and `"pets"` also for an API's description in `pets.openapi.json`. See [Other sources of modules](#other-sources-of-modules).
+- A program starts at `fn main()`, which takes and returns nothing. In a web app it runs once for each request.
+- Code outside functions can't fail, use a service or wait.
+- Functions can call functions defined further down in the same module. Variables, and code outside functions, see only what is above them. Inside a function, everything is seen only from its definition on.
+- `string`, `table`, `math`, `os`, `io` and Lua's basic functions need no import. Only what is the same on both targets is there.
 
 ## Types
 
-Checking is local and predictable: parameters are annotated, expected types flow inward to literals and short functions, and results flow outward.
+Checking is local: parameters are annotated, expected types flow inward to tables and short functions, and results flow outward.
 
-- **Basic types:** `nil`, `boolean`, `number`, `string`, `unknown` and `never`. There is one `number` type, because LuaJIT has no separate integer.
-- **Named types:** records, errors and services are nominal. A table literal is accepted where one is expected if its fields match.
-- **Collections:** `T[]` and `{[K]: V}`. Indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Both are invariant, because they can be written to. `read T[]` and `read {[K]: V}` can't be, and take any that fits.
-- **Optional:** `T?` means `T | nil`. It is narrowed by `== nil`, `~= nil`, truthiness, `and`, `or`, `not`, and by a branch that returns or fails. This works on locals, unless a nested function assigns to them, and on fields such as `p.owner`, until the field may have changed. [DECISIONS.md](DECISIONS.md) says when, under "Checks on fields".
-- **Unions:** besides `T?`, a union joins errors, texts such as `"unread" | "done"`, or records that a field tells apart. [DECISIONS.md](DECISIONS.md) has the rules, under "Unions and match".
-- **Casts:** `x as T` is allowed only from `unknown`, and isn’t checked at runtime.
-- **Inference:** a non-exported function with no return type and no effects written is inferred. If any part of the signature is written, all of it is checked. Exported functions are always checked, so an exported function with nothing written returns nothing and has no effects.
+| Type | Values |
+|---|---|
+| `nil`, `boolean`, `number`, `string` | As in Lua. There is one `number`, since LuaJIT has no separate integer. |
+| `unknown` | Anything. `x as T` checks what it is. |
+| `never` | None: the result of a function that doesn't return, such as `error`. |
+| `"open"` | Exactly this text. |
+| `T?` | `T` or nil |
+| `T[]` | A list. It can't hold nil. |
+| `{[K]: V}` | A map |
+| `read T[]`, `read {[K]: V}` | A list or map that can't be changed through this name |
+| A record, error, service or interface | By name, such as `User` or `Box<number>` |
+| `fn(T, U): V fails E requires S` | A function |
+| `layer S fails E requires R` | A recipe for a service |
 
-- **Methods, interfaces and operators:** a record can have functions, and an interface is met by every record that has what it names. [DECISIONS.md](DECISIONS.md) has the rules.
+- **Names count:** two records with the same fields are different types. A table literal is accepted where a record, an error or a service is expected, if its fields match.
+- **Lists and maps:** indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Setting an entry of a map to nil removes it.
+- **What they hold must match exactly**, because they can be written to: a `Page[]` isn't a `Link[]`. It is a `read Link[]`, since nothing can be added through that.
+- **Unions** join texts, records or errors, never a mix. See [Unions and match](#unions-and-match).
+- **`x as T`** works only on `unknown`. The running program checks the value, with the rules on its fields, and gives a copy with the parts that `T` has. It fails with `CastError` of `luajoon.std` if the value doesn't fit. Functions, interfaces, services, errors and type parameters can't be checked, so the compiler refuses them.
+- **`==`** between types that have no value in common is an error.
+- **`a and b or c`** has the type of `b` or `c`. It gives `c` when `b` is nil or false, as in Lua.
+- **An empty table**, and nil, need a type that says what they can hold: `local names: string[] = {}`.
+- **A `type`** can have type parameters, but can't refer to itself. A record can.
+
+### Checks for nil
+
+A value of type `T?` counts as `T` after a check: `== nil`, `~= nil`, plain truth, `and`, `or`, `not`, `assert(x)` as a value, or a branch that returns, fails or stops the program.
+
+- **On a local**, the check lasts until something assigns to it. In a nested function it counts only if nothing in the function around it assigns to the local.
+- **On a field**, such as `user.boss.name`, and on an entry, such as `groups[name]` or `xs[1]`, it ends with a call of one of the program's functions, and with an assignment to a field of the same name, or to any entry. `print`, `table.insert` and Lua's other functions that take no function don't end a check on a field. `table.insert`, `table.remove` and `table.sort` end those on entries of lists.
+- **On a field declared with `read`** in a record, it lasts like one on a local.
+- **A key** can be a variable, a field or a literal. For others, such as `xs[i + 1]`, copy the entry to a local.
+
+## Records
+
+```joon
+record User {
+  read id: number,       -- set when the record is made, and never again
+  name: string,
+  email: string?,        -- can be left out
+}
+
+record Box<T> { value: T, next: Box<T>? }
+
+fn User:greet(greeting: string = "Hello"): string
+  return `{greeting} {self.name}`
+end
+
+fn User.new(name: string): User
+  return User { id = 1, name = name }
+end
+
+fn Box<T>:get(): T return self.value end
+
+fn main()
+  print(User.new("Ann"):greet()) --> Hello Ann
+  local box = Box { value = 3 }
+  print(box:get()) --> 3
+end
+```
+
+- A record is a plain table without a metatable, so one from JSON, SQL or Lua has its methods too.
+- **Methods** stand at the top level of the module that declares the record. Their signatures are written out in full, and they need no `export` or import.
+- `fn User:greet()` has the record as `self`. `fn User.new()` has none. A method can't have the name of a field.
+- As a value, `User.greet` takes the record first.
+
+### Operators
+
+`fn Vec:__add(other: Vec): Vec` makes `a + b` work. The names are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`, `__lt`, `__le`, `__unm` and `__len`.
+
+- The left side decides, so there is no `2 * v`. `a > b` is `b < a`.
+- They can fail or use services, like any method.
+- Without `__eq`, `==` asks whether both are the same table. With it, nil equals only nil.
+
+### Interfaces
+
+`interface Named { read name: string, fn show(): string }` is met by every record, or union, that has all of it. Nothing has to be declared.
+
+- A field without `read` can be assigned, so the record's field must have exactly that type and not be `read` itself.
+- A record gets a metatable when it becomes an interface with methods. That happens to the value itself, so a `User[]` isn't a `Named[]`.
+- A union can't contain an interface, and `match` can't take one apart.
+
+## Functions
+
+- **Signatures:** if nothing of result, `fails` and `requires` is written, the compiler works them all out. If any part is written, all of it is checked. An exported function is always checked, so one with nothing written returns nothing and has no effects.
+- **Defaults:** `n: number = 1` can be left out or be nil, and is a `number` inside. The default is worked out at each call and may use the parameters before it.
+- **Any number of arguments:** `...parts: string` is a list inside the function. `f(...list)` passes a list on, as the last argument, to a function that takes any number.
+- **Several results:** `fn divide(a: number, b: number): (number, number)` ends with `return x, y`. Wherever one value is wanted, only the first counts. Where a function takes any number, as `print` does, a call as the last argument gives all of its results.
+- **Optional parameters:** one of type `T?` can be left out if it comes last.
+- **A function fits a function type** if it takes what the type gives, gives what the type wants, and has no more effects. It may take fewer parameters, but can't give more results.
+- **`for` loops** go over `ipairs(...)`, `pairs(...)`, numbers, or a function that gives nil at the end, such as `s:gmatch(...)` or `set:each()`.
+
+## Unions and match
+
+```joon
+type Status = "open" | "done"
+record Page { kind: "page", title: string, status: Status }
+record Video { kind: "video", title: string, minutes: number }
+type Link = Page | Video
+
+fn label(link: Link): string
+  return match link {
+    Page p => p.title,
+    Video v => `{v.title} ({v.minutes} min)`,
+  }
+end
+
+fn main()
+  local links: Link[] = {
+    Page { title = "Lua", status = "open" },
+    Video { title = "Rust", minutes = 5 },
+  }
+  for _, link in ipairs(links) do print(label(link)) end
+  --> Lua
+  --> Rust (5 min)
+end
+```
+
+- **Texts:** `Status` fits `string`. A `string` doesn't fit `Status` until a `match` has looked at it. A text in the program is a `string` unless a choice is expected there.
+- **Records:** those of a union need a field that is one text, and a different one in each. It can have any name. The compiler fills it in when a record is made by name.
+- **Fields** that all records have, with one type, can be used without a `match`. So can methods that all have with the same parameters.
+- **A union is never guessed:** `flag and page or video` needs a place that expects one.
+- **`if link.kind == "page"`** narrows like a check for nil.
+- **`match`** works on unions, choices, strings and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
+- A `match` can't look for numbers or booleans, nor into the fields of a value.
 
 ## Effects
 
-Every function type carries two sets: the errors it can fail with (`fails`) and the services it needs (`requires`).
+Every function type has two sets: the errors it can fail with (`fails`), and the services it needs from outside (`requires`).
 
 | Expression | Errors | Services |
 |---|---|---|
-| Call to `f` | adds the errors of `f` | adds the services of `f` |
-| `fail e` | adds the error type of `e`; its own type is `never` | adds `Fiber` |
+| Call of `f` | adds the errors of `f` | adds the services of `f` |
+| `fail e` | adds the error `e`; its own type is `never` | adds `Fiber` |
 | `Db.member` | nothing | adds `Db` and `Fiber` |
-| `x catch E => h` | removes `E` from `x`, then adds those of `h` | those of `x` and `h`, plus `Fiber` |
-| `provide S = v in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v` and `Fiber` |
-| `fn ... end` | nothing until it is called | nothing until it is called |
+| `x catch E => h` | removes `E` from `x`, then adds those of `h` | those of `x` and `h`, and `Fiber` |
+| `provide S = v in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v`, and `Fiber` |
+| `provide l in b`, with a layer | those of `l` and `b` | removes what `l` gives from `b`, then adds what `l` needs, and `Fiber` |
+| `fn ... end`, `layer S => x` | nothing until it is called or built | nothing until it is called or built |
 
-### The built-in Fiber service
+### Fiber
 
-`Fiber` means “this function must run inside a LuaJoon fiber”. It exists because empty error and service sets don’t prove that a function is safe as a C callback. A `table.sort` comparator that catches all of its own errors still crashes on both targets, because `catch` itself suspends.
+`Fiber` is a built-in service that means "this must run inside a LuaJoon fiber", a task that can wait. It exists because a function without errors and services isn't always safe as a callback from C: a `table.sort` comparator that catches all of its errors would still crash, because `catch` itself suspends.
 
-- `Fiber` is implied by any other error or service, so people write it only when nothing else shows, as in `sleep: fn(ms: number) requires Fiber`.
-- `catch` and `provide` never remove it. Only the program’s entry point does.
-- It can’t be provided by user code.
+- Any other error or service implies it. So it is written only when nothing else shows, as in `sleep: fn(ms: number) requires Fiber`.
+- `catch` and `provide` never remove it. Only running `main` does, and no program can provide it.
+- `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either.
 
 ### Rules
 
-1. **Assigning functions:** a function with fewer errors and services fits where more are allowed, never the reverse. A function type with nothing written accepts only functions without effects.
-2. **Effect variables:** `fails e` and `requires r` stand for a callback’s sets. At each call they take the smallest sets that fit the arguments. Several variables can appear in one signature, as in `! e1 | e2`.
-3. **Where variables may appear:** each must appear in the signature of at least one callback parameter, otherwise nothing determines it.
-4. **Recursion:** functions that call each other are inferred together, starting from empty sets and repeating until nothing changes. This ends because a module names a finite number of errors and services.
-5. **Catching with an effect variable:** `catch E` removes `E` by name and leaves the variable alone. The result may list an error that can’t happen, but never misses one that can.
-6. **Useless catch:** catching an error that can’t occur is an error, unless the set contains a variable.
-7. **Catch everything:** `catch _ e => h` handles every listed error, and `e` has their union type. It is rejected if the set contains a variable.
-8. **Handlers:** errors raised by a handler are not caught by other arms of the same `catch`.
-9. **Defects:** runtime errors and `error(...)` are not part of any type, and `catch` doesn’t see them.
-10. **Module level:** code outside functions must have no effects, because `require` doesn’t run in a fiber.
-11. **Entry point:** `main` must have no errors left, and no services except `Fiber`.
+1. **Functions as values:** a function with fewer errors and services fits where more are allowed, never the reverse. A function type with nothing written takes only functions without effects.
+2. **Effect variables:** `fails e` and `requires r` in `<...>` stand for the sets of a callback or a layer. At each call they take the smallest sets that fit. A signature can have several, as in `fails e | f | Timeout`.
+3. **Where they may appear:** each must be in the type of at least one callback or layer parameter, since nothing else determines it.
+4. **Recursion:** functions that call each other are worked out together, starting from empty sets, until nothing changes.
+5. **Catching by name** with a variable in the set removes the name and leaves the variable. So the result may list an error that can't happen, but never misses one that can.
+6. **Useless catch:** catching an error that can't happen is an error, unless the set has a variable.
+7. **Catching everything:** `catch _ err => h` takes every error that is left, and `err` has their union type. A variable `e` is part of that as the type `e`: it has no fields, but can be passed on or given to `fail`.
+8. **Handlers:** an error from a handler isn't caught by the other arms of the same `catch`.
+9. **Defects:** Lua's runtime errors, `error(...)` and a failed `assert` are in no type, and `catch` doesn't see them. They end the program, or the request in a web app. `pcall` catches defects only, and a `fail` passes through it.
+10. **Entry point:** `main` must have no errors left, and no services except `Fiber`.
+
+### Services and layers
+
+```joon
+error Refused { url: string }
+service Config get: fn(key: string): string? end
+service Db find: fn(id: string): string end
+
+fn connect(): Db fails Refused requires Config
+  local url = Config.get("db") or fail Refused { url = "" }
+  return { find = fn(id) => `{id}@{url}` }
+end
+
+local database = layer Db => connect()    -- a `layer Db fails Refused requires Config`
+
+fn show(id: string): string requires Db
+  return Db.find(id)
+end
+
+fn run() fails Refused requires Fiber
+  provide database, Config = { get = fn(key) => key } in
+    print(show("ann")) --> ann@db
+  end
+end
+
+fn main()
+  run() catch Refused => print("refused")
+end
+```
+
+- **A service isn't a value.** Only `Db.member` can be written. What stands in for it, such as the table that `connect` gives, is a value of type `Db`.
+- **`layer S => expr`** runs `expr` each time the layer is built. If `expr` uses `Scope`, what it acquires is released when the `provide` ends, last first.
+- **`provide`** takes layers and `Service = value` entries in any order. Each layer gets what it needs from the others, and the rest from outside. The compiler works out the order.
+- **`layer { a, b }`** joins layers in the same way.
+- Two entries for one service, and layers that need each other, are errors. A layer that needs the service it gives gets that from outside.
+- `Service = value` entries are worked out before any layer is built.
+- A layer that is in one `provide` twice, inside others, is built once. A layer also fits a type that lists fewer services, and the others then stay hidden.
+- **`return`** can leave a `provide` only if the `provide` is the last statement of its function. `break` and `continue` can't leave it.
+
+## Data
+
+### Derives
+
+`derives` gives a record members that convert it. The compiler checks that every field can be converted.
+
+| Written | Members |
+|---|---|
+| `derives Json` | `fromJson`, `listFromJson`, `toJson`, `jsonSchema`, `problems` |
+| `derives Row` | `fromRow`, for rows of `luajoon.sqlite`, and `problems` |
+| `derives Text` | Makes the record one text in JSON, rows, settings and forms. It needs `fn Money.fromText(text: string): Money?` and `fn Money:toText(): string`. |
+| `derives F` | What the imported function `F` gives, such as `Config` of `luajoon.config` or `Form` of `luajoon.web` |
+
+- `fromJson` checks everything, and fails with a `JsonError` that has every mistake and where it is. Fields that the record doesn't have are ignored.
+- `url as "html_url": string` is a field with another name outside.
+- A union can derive `Json`, as in `type Link derives Json = Page | Video`, if its records do.
+- `Date` and `Time` of `luajoon.time` can be fields. A record with type parameters can't derive anything.
+- **Own derives** are functions such as `fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError`, from another module. The function runs in the compiler, where a `DeriveError` is a compile error, and again when the program starts.
+
+### Rules on fields
+
+```joon
+import { JsonError } from "luajoon.json"
+
+record Signup derives Json {
+  name: string with { min = 1, max = 80 },
+  age: number with { min = 0, max = 150, whole = true },
+}
+
+fn main()
+  Signup.fromJson('{"name":"","age":200}') catch JsonError e => print(e.message)
+  --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200
+end
+```
+
+| Rule | For | Meaning |
+|---|---|---|
+| `min`, `max` | Numbers; strings, lists and maps | The value; the number of characters or entries |
+| `whole = true` | Numbers | No fraction |
+| `pattern` | Strings | A Lua pattern that the whole text must match |
+| `format` | Strings; `Time` | `"email"`, `"url"` or `"uuid"`; `"seconds"` or `"milliseconds"` since 1970 |
+| `check` | Any | A function that gives a boolean, or a `string?` with what is wrong. It has no effects. |
+| `description` | Any | Text for the JSON Schema |
+
+- Whatever reads a record applies the rules. Making one in the program doesn't, except that numbers and texts written out there are compared while compiling. `Signup.problems(value)` checks the rest.
+- Other names are options for the program's own derives. One that nothing asks for is an error.
+
+### Values worked out while compiling
+
+`const squares = build()`, at the top level of a module, runs `build` in the compiler and writes the result into the Lua.
+
+- It can use imports, the module's functions, and constants above it, but no services. If it fails, that is a compile error.
+- The value must be data or HTML, not a function.
+- The code runs in a sandbox: it can read text files in the program's directory, but can't write, use the network or run for long.
+
+## Web forms of the language
+
+These need `luajoon serve` or OpenResty only where they answer requests. Tests can use them anywhere.
+
+### HTML
+
+```joon
+import { each, Html, render } from "luajoon.html"
+
+fn list(names: string[], note: string?): Html
+  return <section class="names">
+    {note and <p>{note}</p>}
+    <ul>{each(names, fn(name) => <li><a href="/people/{name}">{name}</a></li>)}</ul>
+  </section>
+end
+
+fn main()
+  print(render(list({ "a<b" }, nil)))
+  --> <section class="names"><ul><li><a href="/people/a%3Cb">a&lt;b</a></li></ul></section>
+end
+```
+
+- The value is an `Html`. Braces hold text, a number, a `Date`, `Html`, a list of these, or nothing. Text is always escaped.
+- There are no components: a function that gives `Html` is called in braces.
+- The compiler checks the names of elements and attributes, closing tags, and nesting that a browser would silently repair.
+- An attribute whose value is nil is left out. One like `disabled` takes a boolean.
+- Addresses are checked: `href={url}` lets `https:` and the like through and blocks `javascript:`. Values can't go into `<script>`, `<style>`, or attributes that hold code, such as `onclick`.
+- Attributes of [Datastar](https://data-star.dev), such as `data-on:click`, are known by name. Their addresses are checked against the program's routes, and every `$signal` must be made somewhere.
+
+### Routes
+
+```joon
+import { Request, Response, text } from "luajoon.openresty"
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/notes/:id(number)" => text(200, `note {id + 1}`),
+    GET "/tags/:name" => text(200, name),
+    PUT "/files/*path" => text(200, path),
+  }
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/notes/7", query = {}, headers = {}, body = "" }
+  print(answer(req).body) --> note 8
+end
+```
+
+- The methods are `GET`, which also answers `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
+- `:name` is a string, `:id(number)` a number, and `*path` the rest of the path.
+- The order doesn't matter: text wins over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
+- `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
+
+### CSS
+
+`styles Card from "card.css"` reads a CSS file next to the module. `Card.mainTitle` is the class `.main-title`, as a string. A class that isn't there is an error, and one that nothing uses is a warning. The classes get the file's name in front, so that files can't clash.
+
+## Checked SQL
+
+`database` declares a service from a directory of migrations, SQL files that make the tables step by step. After `from`, `postgres` says that it is for Postgres; without it, it is for SQLite.
+
+```sql
+-- file: migrations/1_notes.sql
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done'))
+);
+```
+
+```joon
+import { SqliteError } from "luajoon.sqlite"
+
+database Notes from "migrations"
+
+fn titles(): string[] fails SqliteError requires Notes
+  local out: string[] = {}
+  for _, row in ipairs(Notes.query("SELECT title FROM notes WHERE state = ?", "open")) do
+    table.insert(out, row.title)
+  end
+  return out
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Notes => Notes.open(":memory:") in
+    Notes.execute("INSERT INTO notes (title) VALUES (?)", "milk")
+    print(table.concat(titles(), ", ")) --> milk
+  end
+end
+
+fn main()
+  run() catch SqliteError e => error(e.message)
+end
+```
+
+- `query` gives every row, `first` the first row or nil, and `execute` how many rows changed. The SQL must be one string, written in the call.
+- The compiler works out the type of every `?` and every column. A row has a type of its own, unless a record is expected.
+- `BOOLEAN` columns are booleans, `DATE` is `Date`, `TIMESTAMP` and `DATETIME` are `Time`, and a `CHECK (column IN (...))` makes a column a choice.
+- `transaction(body)` runs `body` as a whole, and `unchecked` takes SQL that the compiler doesn't know. A transaction inside another can fail alone.
+- `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
+- For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.
+
+### Postgres
+
+```
+database Blog from postgres "migrations"
+```
+
+- Everything fails with `PostgresError` from `luajoon.postgres`, which has the `code` that Postgres gives, and in `constraint` the name of the rule that was broken.
+- `Blog.open(url)` takes an address such as `postgres://user:password@localhost/blog`.
+- Enums and `CHECK (column IN (...))` make choices, arrays are lists, `DATE` is `Date` and `TIMESTAMPTZ` is `Time`.
+- After a failure in a transaction, Postgres accepts nothing more in it, so it can't be kept. What may fail needs a `transaction` of its own inside.
+
+### Migrations
+
+A migration is `<version>_<name>.sql`, or a pair that ends in `.up.sql` and `.down.sql`, where the second undoes the first. The rules, the checksums and the table `_sqlx_migrations` are those of sqlx.
+
+- `open` runs those that the database hasn't had, in the order of their versions. Several programs that start at once do so in turn.
+- Each is a transaction, unless its first line is `-- no-transaction`.
+- One that has run can't change: `open` fails if its checksum no longer fits.
+- The compiler reads them all to know the tables. `-- unchecked` before a statement runs what it can't read.
+- `luajoon migrate` adds, runs, undoes and lists them, and `luajoon database` creates and drops a database. `migrate` warns before it throws data away.
+
+## Other sources of modules
+
+### Lua
+
+A declaration file next to `words.lua`, called `words.d.joon`, describes it. The types are trusted, not checked.
+
+```
+extern module "words"
+  record Counter { fn add(word: string): number }
+  error TooLong { limit: number }
+  counter: fn(limit: number?): Counter
+  each: fn(text: string, f: fn(word: string))
+end
+```
+
+- A callback type with nothing written, such as `f` here, takes only functions without effects. That is right for all Lua code that calls them itself.
+- A Lua error is a defect. For a typed one, write a function that checks the result and uses `fail`.
+- A record can have methods here, which Lua finds itself. Such a record can't be made from a table.
+
+### Rust
+
+`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `requires Fiber`. This needs LuaJIT.
+
+### OpenAPI
+
+`import { getPet, Pet } from "pets"` reads `pets.openapi.json`: a record for each schema, a function for each operation, and one service that sends requests. `luajoon client pets.openapi.json` shows it as LuaJoon.
 
 ## Compilation to Lua
 
-Types are erased, ordinary code stays ordinary Lua, and only the effect forms call the runtime.
+Types are erased, ordinary code stays ordinary Lua, and only the special forms call the runtime. `mod` stands for the module that declares something, so two modules can each have a `NotFound`.
 
 | Source | Lua |
 |---|---|
@@ -249,89 +620,82 @@ Types are erased, ordinary code stays ordinary Lua, and only the effect forms ca
 | `fail E { a = 1 }` | `rt.fail({ _tag = "mod/E", a = 1 })` |
 | `Db.find(id)` | `rt.use("mod/Db").find(id)` |
 | `x catch E e => h` | `rt.catch(function() return x end, { ["mod/E"] = function(e) return h end })` |
+| `catch _ e => h` | the same, with the key `_` |
 | `provide Db = v in b end` | `rt.provide("mod/Db", v, function() b end)` |
+| `provide l, Db = v in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |
+| `layer Db => x` | `rt.layer("mod/Db", function() return x end)` |
 | `fn(x) => y` | `function(x) return y end` |
-| `x as T` | `x` |
+| `x as string` | `rt.cast("string", x)` |
+| `x as User` | `rt.cast(kinds[1], x)`, with the types described on the first line |
+| `user:greet(a)` | `User.greet(user, a)` |
+| `a + b`, with `Vec:__add` | `Vec.__add(a, b)` |
+| `x += 1` | `x = x + 1` |
+| `continue` | `goto continue` |
+| `f(...list)` | `f(rt.unpack(list))` |
 | `match x { Page p => a, _ => b }` | `if x.kind == "page" then local p = x; ... else ... end` |
-| `fn main()` in the entry file | the function, then `rt.main(main)` |
+| `route req { ... }` | `rt.route(req, "1 GET /notes/:id", { function(id) ... end })` |
+| `<p>{x}</p>` | `rt.html("<p>" .. rt.text(x) .. "</p>")` |
+| `Card.title` | `"card__title"` |
+| `const n = f()` | `local n = 42` |
+| `fn main()` in the first file | the function, then `rt.main(main)` |
 
-- **Names:** `mod` is the module that declares the error or service, so two modules can each have a `NotFound`.
-- **Line numbers:** every statement is emitted on its source line. Lua’s own error messages then point to the right place without source maps.
-- **Leaving a `provide` block:** `return` is allowed only when `provide` is the last statement of its function, and compiles to `return rt.provide(...)`. `break` and `continue` can’t cross the block’s edge.
-- **Services aren’t values:** only `Db.member` is allowed, so a service can’t outlive its `provide` block.
-- **Lua limits:** exceeding 200 locals in a function, or 60 captured variables on LuaJIT, is reported as a compile error.
+- **Line numbers:** every statement is written on its source line, so Lua's own messages point to the right place.
+- **`return` in a `provide`** becomes `return rt.provide(...)`.
+- **Several results** of a `catch` or `provide` go through `rt.catchMany`, `rt.provideMany` and `rt.provideAllMany`.
+- **Lua's limits:** more than 200 locals in a function or at the top of a module, or more than 60 variables from outside a function, are compile errors.
 
 ### What the runtime must provide
 
-The output needs one module, `luajoon.lang`, with five functions:
+The output needs the module `luajoon.lang`. Everything else in the runtime is behind it, or is a library that the program imports.
 
-| Function | Behavior | Built from |
-|---|---|---|
-| `rt.fail(err)` | Fails the current fiber and never returns | `run`, `Effect.fail` |
-| `rt.use(id)` | Returns the provided service | `run`, Context |
-| `rt.catch(body, handlers)` | Runs `body`; a failure whose `_tag` is in `handlers` runs that handler outside the `catch` | `run`, `gen`, `catchTag` |
-| `rt.provide(id, impl, body)` | Runs `body` with the service added; the previous one returns afterwards, also on failure | `run`, `gen`, Context |
-| `rt.main(fn)` | Runs `fn` as a fiber and reports defects | `runSync`, later `runCallback` |
+| Function | Behavior |
+|---|---|
+| `rt.fail(err)` | Fails the current fiber and never returns |
+| `rt.use(id)` | Gives the provided service |
+| `rt.catch(body, handlers)` | Runs `body`. A failure whose `_tag` is in `handlers`, or any if there is a `_`, runs that handler outside the `catch`. |
+| `rt.provide(id, impl, body)` | Runs `body` with the service added. The one before returns afterwards, also after a failure. |
+| `rt.layer`, `rt.layers`, `rt.provideAll` | Make a layer, join several, and run a body with what they give, releasing it afterwards |
+| `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
+| `rt.view`, `rt.viewUnion` | Let a record find its methods, where it becomes an interface |
+| `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
+| `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
+| `rt.html`, `rt.text`, `rt.route` and others | HTML, routes, CSS, databases and derives |
 
-None of these needs fibers that run concurrently.
+[DESIGN-fibers.md](DESIGN-fibers.md) describes how fibers, interruption and scopes work.
 
-### Declarations for existing Lua
+## The command
 
-A declaration file describes a Lua module. Its types are trusted, not checked.
+| Command | What it does |
+|---|---|
+| `check`, `build` | Report every error, and write Lua. `--strict` makes warnings errors, and `--json` prints for programs. |
+| `build --program` | Make one program of a web app, with its server |
+| `run`, `serve` | Run a program, or a web app |
+| `test`, `bench` | Run tests, which say what they print in `-->` comments, and measurements |
+| `doc`, `guide` | Show what the library offers, and how to write LuaJoon |
+| `impact`, `map` | Show what a change would reach, and what a program consists of |
+| `client`, `lsp` | Show what an API's description gives, and serve an editor |
 
-```
-extern module "table"
-  sort: fn<T>(xs: T[], less: fn(T, T): boolean)
-  concat: fn(xs: string[], sep: string?): string
-end
+`luajoon` without arguments explains them all.
 
-extern module "luajoon.std"
-  error Timeout {}
-  sleep: fn(ms: number) requires Fiber
-  timeout: fn<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
-end
-```
+## Cases that must hold
 
-- `sort` takes a comparator with no effects, so passing one that suspends is a type error.
-- Declarations may also use `<...>` on function types, several return values as in `: (string?, string?)`, and `...T` for varargs.
-- A Lua function that raises an error produces a defect. To get a typed error, wrap it in a function that checks the result and calls `fail`.
-
-## Build order
-
-The compiler and the runtime can be built side by side. Compiler steps 1 and 2 need no runtime, and step 3 needs runtime milestone M1.
-
-### Compiler steps
-
-1. **Parser and Lua output.** Done when the example compiles to the Lua shown above, statements keep their line numbers, and syntax errors show the source line.
-2. **Types without effects.** Done when records, generics, collections and narrowing are checked, and every rejected program in the test suite gives the expected message.
-3. **Effects.** Done when the example is accepted, both listed mistakes are rejected, and the cases below pass.
-4. **Declarations and messages.** Done when a small program uses `table`, `string` and one third-party library, and effect errors name the call that introduced the error or service.
-
-### Runtime milestones
-
-| Milestone | Contents | Unlocks |
-|---|---|---|
-| M0, effects as data | `succeed`, `fail`, `die`, `sync`, `map`, `flatMap`, `catchAll`, Exit, Cause, `runSync`, on the frame-based run loop | M1 |
-| M1, language runtime | `gen`, `catchTag`, Context, and the five functions of `luajoon.lang` | Compiler step 3 |
-| M2, fibers | Test scheduler, `async`, `fork`, `join`, interruption, `ensuring`, `sleep`, `race`, `timeout` | `sleep` and `timeout` in LuaJoon programs |
-| M3, resources and concurrency | Scope, `acquireRelease`, `all`, `forEach` with limits | `all` in LuaJoon programs |
-| M4, real hosts | luv adapter, `runCallback`, Layer, FiberRef | Programs with real I/O |
-
-### Cases that must pass
+The compiler's tests in `tests/` cover these and many more.
 
 | Case | Expected |
 |---|---|
 | `map(ids, getUser)` | Fails with `NotFound`, needs `Db` |
 | `table.sort` with a comparator that catches all its errors | Rejected: needs `Fiber` |
 | Two functions that call each other, one failing | Both list the error |
-| Handler for `A` fails with `B`, outer `catch B` | Outer handler runs |
+| Handler for `A` fails with `B`, outer `catch B` | The outer handler runs |
 | Handler for `A` fails with `A` in the same `catch` | Error `A` remains |
-| Failure inside an inner `provide`, handled outside | Handler sees the outer service |
-| User `pcall` around a failing call | Failure passes through it |
+| Failure inside an inner `provide`, handled outside | The handler sees the outer service |
+| `pcall` around a failing call | The failure passes through it |
 | 10,000 nested catches | No stack overflow |
 | `break` out of `provide` | Rejected |
+| A `match` on a union without one of its records | Rejected: names the one that is missing |
+| A checked field used after a call that may change it | Rejected: points to the call |
 
-## Open questions
+## Questions from the first draft
 
-1. **Should array indexing return `T?`?** It is safer, but adds nil checks to index-heavy code. The draft says yes.
-2. **Should a generic function be able to catch an error that came from its callback?** The draft allows it, as Effect does. The callback’s `NotFound` can then be handled by a `catch` that was meant for something else.
+1. **Array indexing returns `T?`.** The nil checks are real, but a check on an entry counts afterwards, and `ipairs` needs none.
+2. **A generic function can catch an error that came from its callback**, as in Effect. The callback's `NotFound` can then be handled by a `catch` that was meant for something else. The draft left this open, and it hasn't been looked at again.

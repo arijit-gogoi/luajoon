@@ -7,32 +7,33 @@ previously planned as "Leffect".
 New to the language? Read `docs/GUIDE.md` first. It is what `luajoon guide` prints, for
 agents that write programs in LuaJoon, so keep it short and up to date.
 
-`docs/SPEC.md` is the reference for the language. Where it leaves something
-open, `docs/DECISIONS.md` records the choice; add to it when you make another.
+`docs/SPEC.md` is the reference for the language, so change it together with the
+language. The tests run its examples. `docs/DECISIONS.md` records why things are so, and
+details; add to it when you make another choice.
 
 ## Status
 
 | Part | State |
 |---|---|
 | Compiler steps 1 to 4 (parser, types, effects, declarations) | Done |
-| Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
-| `derives Json, Row` on records, beyond the spec | Done |
-| Rules on fields (`age: number with { min = 0 }`), beyond the spec | Done |
-| JSON Schema of records (`Note.jsonSchema()`), beyond the spec | Done |
-| Records that are text outside (`derives Text`), beyond the spec | Done |
-| Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
-| Checked Postgres (`database Blog from postgres "migrations"`), beyond the spec | Done |
+| Typed layers (`layer`, `provide a, b in`) | Done |
+| `derives Json, Row` on records | Done |
+| Rules on fields (`age: number with { min = 0 }`) | Done |
+| JSON Schema of records (`Note.jsonSchema()`) | Done |
+| Records that are text outside (`derives Text`) | Done |
+| Checked SQL (`database Notes from "schema.sql"`) | Done |
+| Checked Postgres (`database Blog from postgres "migrations"`) | Done |
 | Migrations like sqlx's, for both (`luajoon migrate`, `luajoon database`) | Done |
-| HTML in code (`<p>{text}</p>`), beyond the spec | Done |
-| Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
-| Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
-| Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`), beyond the spec | Done |
-| Values worked out while compiling (`const table = build()`), beyond the spec | Done |
-| Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
-| Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
-| Unions of records and texts, and `match`, beyond the spec | Done |
-| Methods, interfaces, operators, `read` fields and lists, beyond the spec | Done |
-| Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` ``, beyond the spec | Done |
+| HTML in code (`<p>{text}</p>`) | Done |
+| Typed routes (`route req { GET "/notes/:id" => ... }`) | Done |
+| Clients from OpenAPI files (`import { getPet } from "pets"`) | Done |
+| Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`) | Done |
+| Values worked out while compiling (`const table = build()`) | Done |
+| Own derives (`derives Form`, where `Form` is a function) | Done |
+| Checked CSS (`styles Card from "card.css"`) | Done |
+| Unions of records and texts, and `match` | Done |
+| Methods, interfaces, operators, `read` fields and lists | Done |
+| Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
@@ -50,10 +51,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
-That completes the build order in the spec. What comes next is undecided.
-
-Not planned for the first version: formatter, classes and
-metatables, `catch` around a block, concurrency syntax.
+What comes next is undecided. Not planned: a formatter, classes and metatables, `catch`
+around a block, concurrency syntax.
 
 ## Layout
 
@@ -61,6 +60,7 @@ metatables, `catch` around a block, concurrency syntax.
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
+src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres
 src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luajoon/migrations.lua has the rules

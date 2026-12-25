@@ -1,4 +1,4 @@
--- What the app answers. Nothing here knows about nginx, so the test calls it directly.
+-- What the app answers. Nothing here knows about the server, so the test calls it directly.
 
 import { randomToken } from "luajoon.auth"
 import { live, Page, script, signals } from "luajoon.datastar"

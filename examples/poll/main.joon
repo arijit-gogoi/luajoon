@@ -1,4 +1,4 @@
--- A poll that everyone sees change. nginx runs `main` for every request; see nginx.conf.
+-- A poll that everyone sees change. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "app"
 import { serve } from "luajoon.openresty"

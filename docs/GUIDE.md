@@ -821,7 +821,7 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 ## Web apps
 
 `luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
-each request. The same program runs in nginx (OpenResty), so the module is `luajoon.openresty`.
+each request. The same program also runs in OpenResty, an nginx with Lua, so the module is `luajoon.openresty`.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
 ```joon

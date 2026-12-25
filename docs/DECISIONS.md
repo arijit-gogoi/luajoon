@@ -207,7 +207,8 @@ end
 ## The server of `luajoon serve`
 
 `server/` is a package of its own, which gets compiled Lua and doesn't know the compiler.
-OpenResty is the main server for now.
+It is the main server, since one bad request there doesn't harm the others. OpenResty stays
+as the fallback: every program must run on both.
 
 - **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
   keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
@@ -263,7 +264,7 @@ OpenResty is the main server for now.
   connections, since many systems allow 1024 otherwise.
 - **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, limits on how often
   a visitor can ask, and new code without a restart. So a public app needs a server such as
-  nginx or Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
+  Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
   guessing passwords, which `luajoon serve` doesn't. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 

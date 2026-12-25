@@ -316,10 +316,22 @@ as the fallback: every program must run on both.
   256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
   receives nothing for a minute is disconnected. The server asks the system for up to 65536
   connections, since many systems allow 1024 otherwise.
-- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, limits on how often
-  a visitor can ask, and new code without a restart. So a public app needs a server such as
-  Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
-  guessing passwords, which `luajoon serve` doesn't. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
+- **One address can send 6000 requests a minute**, all at once if it wants, and have 1000
+  connections. Rama counts the requests, and after them the answer is 429, before the body is
+  read. More connections are closed without an answer. The numbers are high
+  because in some countries hundreds of phones share one address. They stop one computer from
+  taking all there is, not an attack from many. What fits an app better is `luajoon.limits`.
+- An IPv6 address counts with all others that have the same first 64 bits, since that is
+  what one customer gets. This computer is never limited.
+- **`--proxy`** names the servers in front. From them, `X-Forwarded-For` says who the visitor
+  is: the last address in it that isn't a server named there, because a visitor can make up
+  what is before. From anyone else the header means nothing. Then the 1000 are requests that
+  haven't ended, because the connections are the other server's. If the header comes from a
+  near address and nothing is named, the log says so.
+- Counts are kept for up to 262,144 addresses. When there are more, new ones aren't limited,
+  rather than refused.
+- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, and new code
+  without a restart. So a public app needs a server such as Caddy in front. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
 ## Streams
@@ -461,6 +473,25 @@ They are written here because OpenResty has no HTTP client of its own.
 - **`receive`**, in nginx, looks at the queue again after 1 ms, then less and less often, up
   to every 50 ms, because nginx can't wake one worker from another. Each value
   reaches one receiver; there is no way to reach all workers at once.
+
+## Limits
+
+- **`newLimit`** counts from the first `take` of a key until its time is over, like Effect's
+  "fixed-window", and then starts again. So up to twice the count fits around that
+  moment. In return it is a single `increment`, which nothing can get between.
+- It isn't Effect's service `RateLimiter`, because a limit has to work without setting
+  anything up. It only fails, and never waits. For that, use `retry`.
+- Keys longer than 1000 bytes count by how they begin. When the memory is full, what was used
+  longest ago is forgotten, as with every shared dictionary.
+- **`newCap`** is Effect's semaphore, with a name instead of a value, since the Luas can't
+  share values. `run` is `withPermit` and `tryRun` fails with `Busy`, where Effect gives
+  an `Option`. There are no permits of other sizes than one.
+- In `luajoon serve`, places are in Rust. A Lua that is stuck loses its places when another
+  takes over, so an endless loop doesn't stop everyone's payments.
+- In nginx, each place is a key in the shared dictionary that lasts 20 seconds, and the worker
+  renews those it has every 5. So the places of a worker that crashed come back. Who waits
+  looks again every 50 ms at most, and isn't served in order.
+- Without a server, one Lua counts by itself, so that tests of an app need no setup.
 
 ## SQLite
 
@@ -937,8 +968,9 @@ it returns become members, such as `Signup.fromForm`.
   `Origin`, so forms need no hidden tokens.
 - `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
   threads. A session is a random token, of which the app keeps only a digest.
-- Limiting requests is nginx's job, with `limit_req`, and so is a list of them all, with
-  `access_log`.
+- An app limits guesses with `luajoon.limits`. `examples/bookmarks` counts them for each
+  address and not for each name, since anyone could lock out the owner otherwise.
+- A list of all requests is the job of the server in front.
 - `fetch` takes a `limit` for the size of an answer. It has none by itself.
 
 ## The command line

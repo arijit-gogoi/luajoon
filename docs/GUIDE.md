@@ -559,6 +559,53 @@ end
   must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
   outlast the server or be seen by other servers, use Redis or a database.
 
+## Limits that all visitors share
+
+```joon
+import { Busy, newCap, newLimit, TooMany } from "luajoon.limits"
+
+error WrongPassword {}
+
+local logins = newLimit("login", 5, 60)       -- 5 for each account in 60 seconds
+local payments = newCap("payments", 10)       -- 10 at once, for everyone together
+
+fn logIn(email: string, password: string) fails TooMany | WrongPassword
+  logins.take(email)                          -- counts before the check, so nobody gets past
+  if password ~= "right" then fail WrongPassword {} end
+  logins.reset(email)
+end
+
+fn pay(amount: number): string requires Fiber
+  return payments.run(fn() => `paid {amount}`)    -- waits for a place
+end
+
+fn main()
+  for _ = 1, 6 do
+    logIn("ann@example.com", "guess")
+      catch WrongPassword => print("wrong")
+      catch TooMany e => print(`wait {e.seconds} seconds`)
+  end
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wait 60 seconds
+  print(pay(5)) --> paid 5
+  print(payments.tryRun(fn() => pay(5)) catch Busy => "busy") --> paid 5
+end
+```
+
+- They count for all processor cores together. A restart starts them again, so what must
+  last, such as "3 articles a month", belongs in a database.
+- Anyone can use up the limit of an account and so lock its owner out for a while. To count
+  who asks instead, use `take(visitor(req))`, with a higher number, since many phones can
+  share one address.
+- Answer `TooMany` with status 429 and the header `Retry-After`. To give up waiting for a
+  place, put `run` inside `timeout`, which then also limits the work itself.
+- `luajoon serve` also limits how much one address can ask, before any LuaJoon runs. If
+  Caddy or nginx is in front, start it with `--proxy 127.0.0.1`.
+
 ## Data from outside
 
 ```joon

@@ -142,10 +142,12 @@ const SERVER: &[(&str, &str)] = &[
     ("src/engine.rs", include_str!("../../server/src/engine.rs")),
     ("src/lib.rs", include_str!("../../server/src/lib.rs")),
     ("src/options.rs", include_str!("../../server/src/options.rs")),
+    ("src/permits.rs", include_str!("../../server/src/permits.rs")),
     ("src/shared.rs", include_str!("../../server/src/shared.rs")),
     ("src/socket.rs", include_str!("../../server/src/socket.rs")),
     ("src/threads.rs", include_str!("../../server/src/threads.rs")),
     ("src/value.rs", include_str!("../../server/src/value.rs")),
+    ("src/visitors.rs", include_str!("../../server/src/visitors.rs")),
     ("src/web.rs", include_str!("../../server/src/web.rs")),
 ];
 

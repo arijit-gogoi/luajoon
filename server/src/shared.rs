@@ -161,6 +161,12 @@ impl Dictionary {
         Ok(start + by)
     }
 
+    /// How many seconds something still lasts. 0 is forever, and None if it isn't there.
+    pub fn lasts(&self, key: &[u8]) -> Option<f64> {
+        let ends = self.lock().find(key)?.ends;
+        Some(ends.map_or(0.0, |t| t.saturating_duration_since(Instant::now()).as_secs_f64()))
+    }
+
     /// The most recently used first.
     pub fn keys(&self, limit: usize) -> Vec<Arc<[u8]>> {
         let c = self.lock();
@@ -337,8 +343,11 @@ mod tests {
         let d = Shared::new(10_000).dictionary("d".into());
         d.set(b"a", text("x"), 0.005).expect("room");
         assert_eq!(d.add(b"a", text("y"), 0.0), Err("exists"));
+        assert!(d.lasts(b"a").is_some_and(|s| s > 0.0 && s <= 0.005));
         std::thread::sleep(Duration::from_millis(10));
+        assert_eq!(d.lasts(b"a"), None);
         assert!(d.keys(10).is_empty());
         assert_eq!(d.add(b"a", text("y"), 0.0), Ok(()));
+        assert_eq!(d.lasts(b"a"), Some(0.0));
     }
 }

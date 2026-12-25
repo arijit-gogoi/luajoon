@@ -755,6 +755,35 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
 
+## Functions in Rust
+
+- **Importing `"native.pdf"` reads `native/src/pdf.rs`**, as importing an API's description
+  reads that. Nothing is written that could be out of date. `native` is an ordinary crate,
+  so `cargo test`, `cargo add` and editors work in it.
+- Every `pub fn` is offered, without a mark, because Rust allows no attributes that it doesn't
+  know and a macro would need a crate of ours. The mark for a slow function is a comment
+  for the same reason. A function that LuaJoon can't call is an error only for whoever imports it.
+- LuaJoon reads only the text of the types. Rust's compiler checks the code around the functions
+  (the glue) against them, so an alias that looks like another type doesn't compile.
+- **One call for everything:** `luajoon_call(number, words, ...)` takes and gives a list of
+  64-bit words. The number is a hash of the function's name and types, so a library that
+  doesn't fit the program gives an error and not wrong values.
+- LuaJIT's FFI makes the call, so the same library works in `luajoon run`, `serve` and
+  OpenResty, without the Lua headers. Lua 5.4 has no FFI, and can't call Rust.
+- A whole number that doesn't fit the type in Rust, or in Lua (above 2^53), is an error.
+- A direct call that takes over 20 ms is logged once in `luajoon serve`, with what to write.
+- Slow functions share the 8 threads of SQLite and passwords. In nginx they need
+  `thread_pool luajoon threads=8;`, and otherwise hold up the worker.
+- Rust can't call LuaJoon, and `async fn` isn't supported: there is no runtime for it in a
+  library.
+- **`luajoon build --program`** writes a crate to `target/luajoon/program/`, with the server's
+  source, which `luajoon` contains, and lets Cargo compile it. The first time takes
+  minutes, later ones seconds. SQLite and OpenSSL's crypto library are still loaded from the system by the
+  modules that use them, and the system's C library must not be older than the one it was
+  built with. Lua files with a `.d.joon` are included; what those load themselves isn't.
+- `syn` reads the Rust. Rama and mlua need it anyway, and its places in the text make good
+  messages.
+
 ## Values worked out while compiling
 
 `const primes = sieve(1000)` runs `sieve` while compiling and writes its result into

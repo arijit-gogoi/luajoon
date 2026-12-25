@@ -1,0 +1,8 @@
+-- Shows Markdown as a page, with a Rust library that reads it.
+
+import { handle } from "app"
+import { serve } from "luajoon.openresty"
+
+fn main()
+  serve(handle)
+end

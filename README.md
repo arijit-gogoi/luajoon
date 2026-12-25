@@ -203,6 +203,10 @@ refuses two routes that match the same address.
 
 ## A larger example
 
+`examples/markdown` shows Markdown with a Rust library: every `pub fn` of a crate `native/` next
+to a program can be imported, with its types. `luajoon build --program` puts the Rust, the
+LuaJoon code and the server into one program. `luajoon guide` explains both.
+
 `examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
 checked SQL, HTML, CSS and routes, and runs on your own computer. Its
 [README](examples/bookmarks/README.md) says how.

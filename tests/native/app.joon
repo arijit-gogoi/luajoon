@@ -1,0 +1,27 @@
+-- A web app with Rust functions, which tests/native.rs serves in three ways.
+
+import { add } from "native"
+import { blocks, breaks, doze, Late } from "native.slow"
+import { serve, text } from "luajoon.openresty"
+import { shout } from "words"
+
+fn broken(): string requires Fiber
+  breaks()
+  return ""
+end
+
+fn blocked(ms: number): string
+  blocks(ms)
+  return "blocked"
+end
+
+fn main()
+  serve(fn(req) => route req {
+    GET "/add/:a(number)/:b(number)" => text(200, "" .. add(a, b)),
+    GET "/doze/:ms(number)" => text(200, doze(ms, "woke") catch Late e => "late " .. e.ms),
+    GET "/break" => text(200, broken()),
+    GET "/block/:ms(number)" => text(200, blocked(ms)),
+    -- From a file in Lua.
+    GET "/shout" => text(200, shout("hello")),
+  })
+end

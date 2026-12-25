@@ -1,0 +1,19 @@
+-- Tests the app without a server. The Rust functions are the real ones.
+
+import { handle } from "app"
+import { Request } from "luajoon.openresty"
+
+fn show(method: string, body: string) requires Fiber
+  local headers = { ["content-type"] = "application/x-www-form-urlencoded" }
+  local res = handle(Request { method = method, path = "/", query = {}, headers = headers, body = body })
+  local shown = (res.body:match("</form>%s*(.-)%s*</body>") or ""):gsub("\n", "")
+  print(res.status, shown)
+end
+
+fn main()
+  show("POST", "text=*a*+%3Cscript%3E") --> 200	<section><p><em>a</em> &lt;script&gt;</p><p>2 words</p></section>
+  show("POST", "") --> 400	<p>`text` is missing</p>
+  show("POST", "text=" .. ("a"):rep(200001)) --> 413	<p>That is longer than 200000 bytes.</p>
+  local first = handle(Request { method = "GET", path = "/", query = {}, headers = {}, body = "" })
+  print(first.body:find("<td>1</td>", 1, true) ~= nil) --> true
+end

@@ -414,7 +414,7 @@ impl Engine {
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite and OpenSSL.
         let lua = unsafe { Lua::unsafe_new() };
-        add_modules(&lua, &program.modules)?;
+        add_modules(&lua, &program)?;
         let package: Table = lua.globals().get("package")?;
         let dir = if program.dir.as_os_str().is_empty() { ".".into() } else { program.dir.display().to_string() };
         package.set("path", format!("{dir}/?.lua;{dir}/?/init.lua;{}", package.get::<String>("path")?))?;

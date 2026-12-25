@@ -34,3 +34,5 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server libsqlite3-0 openssl
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --test openresty --test serve
+      # One program with everything in it, which compiles the server again.
+      - run: CI_PROGRAM=1 cargo test --test native makes_one_program

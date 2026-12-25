@@ -1,0 +1,7 @@
+[package]
+name = "native"
+version = "0.1.0"
+edition = "2021"
+
+# The compiler's own workspace has nothing to do with it.
+[workspace]

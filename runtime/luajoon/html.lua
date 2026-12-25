@@ -10,7 +10,11 @@ Html.__index = Html
 
 local SPECIAL = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
 
-local function escape(text) return (text:gsub("[&<>\"']", SPECIAL)) end
+local function escape(text)
+  -- Most texts have nothing to replace, and looking is much faster.
+  if not text:find("[&<>\"']") then return text end
+  return (text:gsub("[&<>\"']", SPECIAL))
+end
 
 local function number(n)
   if n % 1 == 0 and math.abs(n) < 2 ^ 53 then return ("%.0f"):format(n) end

@@ -584,6 +584,52 @@ end
 - `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
   to the other files in `build`.
 
+## Calling Rust
+
+What must be fast, or what a Rust library does already, can be a Rust function. Put a crate
+called `native` next to the program (`cargo init --lib native`). Every `pub fn` in it can be
+imported, and gets its LuaJoon type from the Rust:
+
+```rust
+// file: native/src/words.rs, with `pub mod words;` in native/src/lib.rs
+use std::collections::HashMap;
+
+pub struct TooLong { pub limit: u32 }
+
+/// How often each word is in a text.
+pub fn count(text: &str) -> Result<HashMap<String, u32>, TooLong> {
+    if text.len() > 1_000_000 { return Err(TooLong { limit: 1_000_000 }); }
+    let mut out = HashMap::new();
+    for word in text.split_whitespace() { *out.entry(word.to_lowercase()).or_default() += 1; }
+    Ok(out)
+}
+```
+
+```joon
+import { count, TooLong } from "native.words"
+
+fn main()
+  local words = count("the cat and the dog") catch TooLong e => error("over " .. e.limit)
+  print(words.the) --> 2
+end
+```
+
+- `run`, `serve`, `test` and `build` compile the Rust when it has changed. `check` only reads
+  it. `luajoon doc native.words` shows what LuaJoon sees, and why anything is left out.
+- These types go across, as copies: numbers, `bool`, `String` and `&str`, `Vec<u8>` (any
+  bytes, a string here), `Vec`, `Option`, maps with `String` keys, and structs of the same
+  file with `pub` fields, which are records. A `Result` fails with a struct, or with one of
+  the variants of an enum, such as `Missing` or `Bad { line: u32 }`.
+- A function holds up all other requests of its core until it returns. With the line
+  `/// luajoon: slow` above it, it runs on a thread and `requires Fiber`. Use that from about
+  a millisecond on. Interrupting it doesn't stop the Rust.
+- A call takes about 0.1 microseconds and copies its values, so give Rust a whole list and
+  not one item at a time.
+- A panic is a bug like `error("...")`: it ends the request, and not the server.
+- It needs LuaJIT, so use `luajoon bench --lua luajit`. `const` can't call Rust.
+- `luajoon build --program main.joon` makes one program of a web app: Rust, LuaJoon and the
+  server. `examples/markdown` uses a library from crates.io.
+
 ## Settings and secrets
 
 ```joon
@@ -780,7 +826,7 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 ## Web apps
 
 `luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
-each request. The same program runs in nginx (OpenResty), so the module is `luajoon.openresty`.
+each request. The same program also runs in OpenResty, an nginx with Lua, so the module is `luajoon.openresty`.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
 ```joon

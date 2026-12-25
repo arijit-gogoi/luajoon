@@ -24,6 +24,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
+| Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`), beyond the spec | Done |
 | Values worked out while compiling (`const table = build()`), beyond the spec | Done |
 | Own derives (`derives Form`, where `Form` is a function), beyond the spec | Done |
 | Checked CSS (`styles Card from "card.css"`), beyond the spec | Done |
@@ -34,8 +35,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
-| `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done; to do: own Rust code, comparing it with OpenResty |
-| OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
+| `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
+| Web apps (`luajoon.openresty`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
@@ -61,6 +62,7 @@ src/sql/                          reads a schema and types queries; queries.txt 
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
+src/native/                       reads Rust functions, writes the code around them and runs Cargo; mod.rs explains it
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
@@ -76,7 +78,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app on OpenResty; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; markdown/ uses a Rust library
 ```
 
 ## Commands
@@ -94,8 +96,12 @@ On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 `tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without
 nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the same programs with
 `luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install
-`luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `luajit2` is OpenResty's
+`luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.
+
+GitHub doesn't run `tests/openresty.rs`. When you change the web runtime or anything else it
+covers, run `CI_OPENRESTY=1 cargo test --test openresty` yourself; the variable makes it fail,
+and not skip, when nginx is missing.
 
 ## Compiler rules
 
@@ -106,8 +112,8 @@ LuaJIT: it replaces `luajit`, and everything else runs on it too.
   everywhere.
 - A new check needs a line in `tests/reject/`; new behaviour needs a program in
   `tests/run/`, which runs on both targets.
-- `mlua`, with LuaJIT inside, is the only dependency of the compiler. Keep it that way unless
-  another clearly pays for itself. `server/` has its own, and only `web.rs` there uses Rama.
+- `mlua`, with LuaJIT inside, and `syn`, which reads Rust, are the only dependencies of the
+  compiler. Keep it that way unless another clearly pays for itself. `server/` has its own, and only `web.rs` there uses Rama.
   `cargo build --no-default-features` leaves the server out.
 - Code that the compiler runs may come from anyone's library. Whatever the sandbox
   offers it needs a test in `reports_problems_while_compiling`.

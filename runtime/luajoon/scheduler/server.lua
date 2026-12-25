@@ -10,6 +10,7 @@ local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
 local Fiber = require("luajoon.fiber")
+local ffi = require("ffi")
 local host = require("luajoon.host")
 local secret = require("luajoon.secret")
 
@@ -35,6 +36,10 @@ local requests, count = {}, 0
 local starting
 ---The coroutines of `spawn`.
 local threads = setmetatable({}, { __mode = "k" })
+
+---What runs now: a number that goes up, and the request. The server looks at it to find
+---requests that never end; see server/src/desks.rs.
+local turn = ffi.cast("double *", host.turn)
 
 local function report(problem) host.log("luajoon: " .. secret.hide(problem)) end
 
@@ -211,6 +216,7 @@ function ServerScheduler.tick()
     tasks[at], owners[at] = nil, nil
     head = at + 1
     self.open = self.open - 1
+    turn[0], turn[1] = turn[0] + 1, self.id
     task()
     settle(self)
   end

@@ -10,9 +10,7 @@ local N, R, P = 32768, 8, 3
 
 local auth = {}
 
-local function hex(bytes)
-  return (bytes:gsub(".", function(c) return ("%02x"):format(c:byte()) end))
-end
+local function hex(bytes) return ("%02x"):rep(#bytes):format(bytes:byte(1, -1)) end
 
 local function unhex(text)
   return (text:gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end))

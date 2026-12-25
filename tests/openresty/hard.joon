@@ -1,0 +1,42 @@
+-- A program with bugs that could stop a whole server, for tests/serve.rs.
+
+import { Request, Response, serve, text } from "luajoon.openresty"
+import { sleep } from "luajoon.std"
+
+fn forever(): Response
+  local n = 0
+  while true do n = n + 1 end
+  return text(200, "never")
+end
+
+fn hoard(): Response
+  local all: string[] = {}
+  while true do all[#all + 1] = string.rep("x", 100000) .. #all end
+  return text(200, "never")
+end
+
+fn spin(seconds: number)
+  local stop = os.time() + seconds
+  while os.time() < stop do end
+end
+
+fn slow(): Response requires Fiber
+  sleep(10)
+  spin(7)
+  sleep(10)
+  return text(200, "done")
+end
+
+fn handle(req: Request): Response requires Fiber
+  return route req {
+    GET "/" => text(200, "fine"),
+    GET "/forever" => forever(),
+    GET "/hoard" => hoard(),
+    -- Slow, but it ends.
+    GET "/slow" => slow(),
+  }
+end
+
+fn main()
+  serve(handle)
+end

@@ -67,6 +67,7 @@ end
 
 local function write(level, text)
   text = secret.hide(text)
+  if host then return host.log(text) end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.log then return writeToNginx(ngx, level, text) end
   -- Code that runs in the compiler has nowhere to write to.

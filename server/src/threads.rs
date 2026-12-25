@@ -8,11 +8,13 @@ use mlua::{Function, Lua, MultiValue, Table};
 
 use crate::engine::{Done, Event};
 use crate::value::Plain;
-use crate::Module;
+use crate::{Module, Program};
 
 const THREADS: usize = 8;
 
 pub struct Job {
+    /// Who wants the result.
+    pub events: Sender<Event>,
     pub id: u64,
     pub module: String,
     pub function: String,
@@ -46,7 +48,7 @@ fn run(lua: &Lua, job: &mut Job) -> mlua::Result<Plain> {
     Plain::read(&function.call(arguments)?)
 }
 
-fn work(modules: &[Module], jobs: &Mutex<Receiver<Job>>, events: &Sender<Event>) {
+fn work(program: &Program, jobs: &Mutex<Receiver<Job>>) {
     let mut lua = None;
     loop {
         let next = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
@@ -54,7 +56,7 @@ fn work(modules: &[Module], jobs: &Mutex<Receiver<Job>>, events: &Sender<Event>)
         let lua = lua.get_or_insert_with(|| {
             // SAFETY: the runtime's own modules use the FFI, and are trusted with it.
             let lua = unsafe { Lua::unsafe_new() };
-            add_modules(&lua, modules).map(|()| lua)
+            add_modules(&lua, &program.modules).map(|()| lua)
         });
         let result = match lua {
             Ok(lua) => run(lua, &mut job),
@@ -64,19 +66,18 @@ fn work(modules: &[Module], jobs: &Mutex<Receiver<Job>>, events: &Sender<Event>)
             Ok(value) => Done::Value(value),
             Err(e) => Done::Problem(crate::engine::message(&e), None),
         };
-        if events.send(Event::Done(job.id, done)).is_err() {
-            return;
-        }
+        // Without a receiver, the server is stopping.
+        let _ = job.events.send(Event::Done(job.id, done));
     }
 }
 
 impl Threads {
-    pub fn new(modules: &Arc<Vec<Module>>, events: &Sender<Event>) -> std::io::Result<Threads> {
+    pub fn new(program: &Arc<Program>) -> std::io::Result<Threads> {
         let (jobs, inbox) = channel();
         let inbox = Arc::new(Mutex::new(inbox));
         for _ in 0..THREADS {
-            let (modules, inbox, events) = (modules.clone(), inbox.clone(), events.clone());
-            let body = move || work(&modules, &inbox, &events);
+            let (program, inbox) = (program.clone(), inbox.clone());
+            let body = move || work(&program, &inbox);
             std::thread::Builder::new().name("luajoon-worker".into()).spawn(body)?;
         }
         Ok(Threads { jobs })

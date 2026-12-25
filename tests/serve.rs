@@ -3,6 +3,7 @@
 
 #![cfg(all(unix, feature = "serve"))]
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -420,26 +421,32 @@ fn talks_to_redis() {
 
 #[test]
 fn shares_memory() {
-    let app = App::start_with("tests/openresty/shared.joon", |c| c.args(["--shared-memory", "1"]));
+    let app = App::start_with("tests/openresty/shared.joon", |c| c.args(["--shared-memory", "1", "--threads", "4"]));
     app.expect("GET", "/basics", "", 200, "nil a true false a 5 7 2 1 2 nil nil late full\n");
     app.expect("GET", "/misuse", "", 500, "");
     app.wait_for("shared dictionary `test`: value is a list");
     let last = |answer: String| answer.lines().last().expect("a line").to_string();
-    let answers: std::collections::HashSet<String> = std::thread::scope(|s| {
+    let answers: Vec<String> = std::thread::scope(|s| {
         let waiting: Vec<_> = (0..40).map(|_| s.spawn(|| last(app.expect("GET", "/receive", "", 200, "")))).collect();
-        std::thread::sleep(Duration::from_millis(50));
+        let begin = Instant::now();
+        while !app.send("GET", "/waiting", "").ends_with("\r\n\r\n40") {
+            assert!(begin.elapsed() < Duration::from_secs(10), "the requests didn't arrive");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         for i in 0..40 {
             app.expect("GET", &format!("/push?value={i}"), "", 200, "");
         }
         waiting.into_iter().map(|w| w.join().expect("an answer")).collect()
     });
-    assert_eq!(answers.len(), 40, "every value arrives once: {answers:?}");
+    let part = |at| answers.iter().filter_map(|a| a.split(' ').nth(at)).collect::<HashSet<_>>().len();
+    assert_eq!(part(0), 40, "every value arrives once: {answers:?}");
+    assert_eq!(part(1), 4, "not every Lua answered: {answers:?}");
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
 }
 
 #[test]
 fn keeps_what_modules_hold() {
-    let app = App::start("tests/openresty/kept.joon");
+    let app = App::start_with("tests/openresty/kept.joon", |c| c.args(["--threads", "1"]));
     for (path, answer) in [("/a", "2 1"), ("/b", "2 2"), ("/c", "2 2")] {
         app.expect("GET", path, "", 200, &format!("\r\n\r\n{answer}"));
     }
@@ -491,6 +498,51 @@ fn runs_slow_queries_on_threads() {
     assert!((2000..2500).contains(&took), "took {took} ms");
 }
 
+/// Requests that compute don't hold up each other, or the ones that come later.
+#[test]
+fn uses_several_cores() {
+    let app = App::start_with("tests/openresty/cores.joon", |c| c.args(["--threads", "3"]));
+    let last = |answer: String| answer.lines().last().expect("a line").to_string();
+    std::thread::scope(|s| {
+        let slow: Vec<_> = (0..2).map(|_| s.spawn(|| last(app.expect("GET", "/spin/1000", "", 200, "")))).collect();
+        std::thread::sleep(Duration::from_millis(100));
+        let quick: HashSet<_> = (0..20).map(|_| last(app.expect("GET", "/who", "", 200, ""))).collect();
+        assert!(slow.iter().all(|t| !t.is_finished()), "a quick request waited for a slow one");
+        let slow: HashSet<_> = slow.into_iter().map(|t| t.join().expect("an answer")).collect();
+        assert_eq!((slow.len(), quick.len()), (2, 1));
+        assert!(slow.is_disjoint(&quick));
+    });
+    // Each has a share of the requests that are open at the same time.
+    let app = App::start_with(MAIN, |c| c.args(["--threads", "4"]));
+    std::thread::scope(|s| {
+        for _ in 0..100 {
+            s.spawn(|| app.expect("GET", "/together", "", 200, "1 2 3"));
+        }
+    });
+}
+
+/// Many people vote at once, twice each. Every one of them counts once.
+#[test]
+fn poll_counts_right() {
+    let app = App::start_with("examples/poll/main.joon", |c| c.args(["--threads", "4"]));
+    std::thread::scope(|s| {
+        for voter in 0..60 {
+            for option in [1, 2] {
+                let app = &app;
+                s.spawn(move || {
+                    let vote = format!(
+                        "POST /votes/{option} HTTP/1.1\r\nHost: x\r\nCookie: voter=v{voter}\r\n\
+                         Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    assert!(app.raw(&vote).starts_with("HTTP/1.1 204 "));
+                });
+            }
+        }
+    });
+    let page = app.expect("GET", "/", "", 200, "60 votes, 0 people looking now");
+    assert_eq!(page.matches("class=\"poll__option\"").count(), 3, "{page}");
+}
+
 /// Two visitors of the poll, of whom one watches while the other votes.
 #[test]
 fn poll_example() {
@@ -525,6 +577,7 @@ fn says_what_is_wrong_with_the_command() {
     assert!(run(&["examples/poll/poll.joon"]).contains("has no `fn main()` to run"));
     assert!(run(&[poll, "--listen", "x y"]).contains("`x y` isn't an address to listen on"));
     assert!(run(&[poll, "--shared-memory", "0"]).contains("takes a number of megabytes, not `0`"));
+    assert!(run(&[poll, "--threads", "x"]).contains("takes a number from 1 to 1024, not `x`"));
     let taken = TcpListener::bind("127.0.0.1:0").expect("a free port");
     let port = taken.local_addr().expect("an address").port().to_string();
     assert!(run(&[poll, "--listen", &port]).contains(&format!("can't listen on 127.0.0.1:{port}: ")));

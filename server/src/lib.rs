@@ -1,12 +1,14 @@
 //! Runs LuaJoon programs as web servers.
 //!
-//! One thread runs all of the program's Lua, and never waits for anything but events.
+//! Each processor core has a thread with a Lua of its own, which runs the whole program and
+//! never waits for anything but events. A request stays with one of them.
 //! Everything that takes time happens elsewhere, and ends with an [`Event`]:
 //!
 //! - `web.rs` has the connections from visitors. It is the only part that uses Rama.
 //! - `socket.rs` has the connections to other servers.
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
-//! - `engine.rs` is the loop of the Lua thread, with the timers, and what Lua can call.
+//! - `shared.rs` has what all Luas can reach.
+//! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
 //!
 //! `runtime/luajoon/scheduler/server.lua` is the other half of `engine.rs`: it decides
 //! which fiber goes on when an event comes.
@@ -21,10 +23,9 @@ mod web;
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::mpsc::channel;
 use std::sync::Arc;
 
-use engine::Event;
+use engine::Engines;
 
 /// A Lua module, under the name that `require` takes.
 pub struct Module {
@@ -48,6 +49,8 @@ pub struct Options {
     pub address: SocketAddr,
     /// The size of each of the dictionaries of `luajoon.shared`, in bytes.
     pub shared: usize,
+    /// How many Luas answer requests, each on a thread of its own.
+    pub luas: usize,
 }
 
 /// Serve a program until Ctrl+C or a request to terminate. `ready` gets the address, whose
@@ -62,14 +65,11 @@ pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)
         .enable_all()
         .build()
         .map_err(|e| format!("can't start: {e}"))?;
-    let (events, inbox) = channel();
-    let shared = Arc::new(shared::Shared::new(options.shared));
-    let engine = engine::start(program, runtime.handle().clone(), events.clone(), inbox, shared)?;
+    let engines = Arc::new(Engines::start(program, runtime.handle(), options)?);
     ready(address);
-    let served = runtime.block_on(web::serve(listener, events.clone()));
+    let served = runtime.block_on(web::serve(listener, engines.clone()));
     // What is left can still clean up.
-    let _ = events.send(Event::Stop);
-    let _ = engine.join();
+    engines.stop();
     runtime.shutdown_background();
     served
 }

@@ -29,6 +29,7 @@ Lua 5.4; `--lua <command>` right after them names another. `run --trace` also wr
 every step with its time to stderr, when the program ends.
 
 `serve` listens on 127.0.0.1:8080, unless `--listen <address or port>` names another.
+It uses every processor core, or as many as `--threads <n>` says.
 Each dictionary of `luajoon.shared` holds 10 MB, or what `--shared-memory <MB>` says.
 
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL

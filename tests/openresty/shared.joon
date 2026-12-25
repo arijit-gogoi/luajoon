@@ -45,10 +45,12 @@ fn handle(req: Request): Response fails SharedFull requires Fiber
     return text(200, "")
   end
   if req.path == "/receive" then
+    d.increment("waiting")
     local job = d.receive("jobs")
     d.increment("done")
     return text(200, job .. " " .. worker())
   end
+  if req.path == "/waiting" then return text(200, d.get("waiting") or "") end
   return text(200, d.get("done") or "")
 end
 

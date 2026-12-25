@@ -103,7 +103,7 @@ luajoon serve main.joon                          # on http://127.0.0.1:8080
 luajoon serve main.joon --listen 0.0.0.0:9000    # for other computers too
 ```
 
-It is new, so use OpenResty for an app that others rely on. The same program runs on both:
+It uses every processor core. It is new, so use OpenResty for an app that others rely on. The same program runs on both:
 
 ```nginx
 lua_package_path "$prefix/build/?.lua;$prefix/build/?/init.lua;;";

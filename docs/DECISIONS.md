@@ -207,7 +207,7 @@ end
 ## The server of `luajoon serve`
 
 `server/` is a package of its own, which gets compiled Lua and doesn't know the compiler.
-OpenResty stays the main server until this one has been tried more.
+OpenResty is the main server for now.
 
 - **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
   keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
@@ -244,9 +244,27 @@ OpenResty stays the main server until this one has been tried more.
 - `print` and the log go to stderr, one whole message at a time.
 - After Ctrl+C, requests have 3 seconds to end. Then what is left is interrupted, and
   its cleanup runs.
-- **Limits:** a request's body can be 1 MB and its headers 32 KB. It speaks only HTTP/1.1
-  and without encryption, so a public app needs a server with HTTPS in front. Nothing limits how many visitors are connected, or what all their
-  requests take together. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
+- **A Lua that is stuck is replaced.** Nothing can stop an endless loop from outside: LuaJIT's
+  hooks don't run in machine code, nor in C such as `string.find`. After 5 seconds in which
+  a Lua does the same thing, a new one takes its place and gets the requests that hadn't
+  begun, and the log says which request it was. The old Lua goes on with those it had, so
+  that what is only slow still gets its answer. An endless loop keeps a core busy until
+  the server ends. The variables of modules start anew in the new Lua.
+- **Each Lua can hold 512 MB**, or what `--memory` says. A program that needs more gets an
+  error in the request that asked for it, where otherwise the system would stop the whole
+  server. Lua collects its garbage late, so a program can count on about half of that.
+  mlua makes values more slowly when there is a limit, so requests are made without it.
+- **Requests that other servers could read differently are refused:** an address with a broken
+  `%`, no or a broken `Host`, and an encoding of the body other than `chunked`. `TRACE` and
+  `CONNECT` are refused too. nginx refuses the same.
+- **Limits:** a request's body can be 1 MB and its headers 32 KB. All bodies together can be
+  256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
+  receives nothing for a minute is disconnected. The server asks the system for up to 65536
+  connections, since many systems allow 1024 otherwise.
+- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, limits on how often
+  a visitor can ask, and new code without a restart. So a public app needs a server such as
+  nginx or Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
+  guessing passwords, which `luajoon serve` doesn't. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
 ## Streams

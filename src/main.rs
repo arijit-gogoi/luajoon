@@ -33,6 +33,7 @@ every step with its time to stderr, when the program ends.
 `serve` listens on 127.0.0.1:8080, unless `--listen <address or port>` names another.
 It uses every processor core, or as many as `--threads <n>` says.
 Each dictionary of `luajoon.shared` holds 10 MB, or what `--shared-memory <MB>` says.
+Each core's Lua can hold 512 MB, or what `--memory <MB>` says.
 
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
 table. It and `map` look at every program in a directory (default: here). A

@@ -35,7 +35,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
-| `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done; to do: comparing it with OpenResty |
+| `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
 | OpenResty web apps (`luajoon.openresty`, `luajoon.json`) | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |

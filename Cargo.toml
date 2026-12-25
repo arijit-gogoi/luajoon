@@ -16,6 +16,11 @@ workspace = true
 
 [dependencies]
 mlua = { version = "0.12.3", features = ["luajit", "vendored"] }
+# Read the Rust functions that a program calls, with their places for messages. Rama and
+# mlua need all three anyway.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full"] }
 # Only `luajoon serve` needs it. Without it, `--no-default-features` builds much faster.
 luajoon-server = { path = "server", optional = true }
 

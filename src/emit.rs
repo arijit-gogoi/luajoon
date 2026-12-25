@@ -956,21 +956,33 @@ impl Emitter<'_> {
         self.expr(e);
     }
 
+    /// The name of the class, if that is all that `e` is.
+    fn class(&self, e: &Expr) -> Option<String> {
+        let ExprKind::Field(base, _) = &e.kind else { return None };
+        self.notes.classes.get(&base.id).cloned()
+    }
+
     /// HTML becomes one call with a list of strings.
     fn html(&mut self, parts: &[Part]) {
         self.runtime("html");
         self.put("{ ");
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 {
-                self.put(", ");
-            }
+        // What is known already goes into as few strings as possible.
+        let mut ready = String::new();
+        for part in parts {
             let (kind, e) = match part {
                 Part::Ready(text) => {
-                    self.put(&lua_string(text));
+                    ready += text;
                     continue;
                 }
                 Part::Hole(kind, e) => (kind, e),
             };
+            if let (Hole::Attribute(name), Some(class)) = (kind, self.class(e)) {
+                ready += &format!(" {name}=\"{class}\"");
+                continue;
+            }
+            if !ready.is_empty() {
+                self.put(&format!("{}, ", lua_string(&std::mem::take(&mut ready))));
+            }
             self.space(e.span);
             match kind {
                 Hole::Text | Hole::Part | Hole::Number => self.runtime("text"),
@@ -991,7 +1003,10 @@ impl Emitter<'_> {
                 self.runtime("address");
             }
             self.expr(e);
-            self.put(if address { "))" } else { ")" });
+            self.put(if address { ")), " } else { "), " });
+        }
+        if !ready.is_empty() {
+            self.put(&lua_string(&ready));
         }
         self.put(" })");
     }

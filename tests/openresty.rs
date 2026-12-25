@@ -779,3 +779,28 @@ fn keeps_bookmarks() {
     assert!(answers[0] == "401" && answers[13] == "429", "{answers:?}");
     assert!(send("GET", "/login", "", "").starts_with("HTTP/1.1 200 "));
 }
+
+/// The library comes with the Lua files, and slow functions run on nginx's threads.
+#[test]
+fn calls_rust() {
+    let threads = |conf: String, dir: &Path| {
+        let mut luajoon = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        luajoon.args(["build", "tests/native/app.joon", "-o"]).arg(dir.join("build")).current_dir(root);
+        assert!(luajoon.status().expect("run luajoon").success());
+        std::fs::copy(root.join("tests/native/words.lua"), dir.join("build/words.lua")).expect("copy file");
+        "thread_pool luajoon threads=4;\n".to_string() + &conf
+    };
+    let Some(app) = App::start_with("rust", "tests/native/app.joon", threads) else { return };
+    app.expect("GET", "/add/1/2.5", "", 200, "\r\n\r\n3.5");
+    app.expect("GET", "/shout", "", 200, "HELLO!");
+    std::thread::scope(|s| {
+        let slow = s.spawn(|| app.expect("GET", "/doze/390", "", 200, "woke after 390"));
+        std::thread::sleep(Duration::from_millis(50));
+        let begin = Instant::now();
+        app.expect("GET", "/add/1/1", "", 200, "\r\n\r\n2");
+        assert!(begin.elapsed() < Duration::from_millis(200) && !slow.is_finished(), "the slow one was in the way");
+    });
+    app.expect("GET", "/doze/401", "", 200, "late 401");
+    app.expect("GET", "/break", "", 500, "");
+}

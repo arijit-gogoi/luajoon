@@ -85,7 +85,7 @@ impl App {
     fn wait_for(&self, text: &str) {
         let begin = Instant::now();
         while !self.log().contains(text) {
-            assert!(begin.elapsed() < Duration::from_secs(5), "no `{text}` in: {}", self.log());
+            assert!(begin.elapsed() < Duration::from_secs(15), "no `{text}` in: {}", self.log());
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -167,6 +167,21 @@ fn refuses_broken_requests() {
         "x".repeat(1024 * 1024 + 1)
     );
     assert!(app.raw(&chunked).starts_with("HTTP/1.1 413 "));
+    for (request, status) in [
+        ("GET /a%zz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 400),
+        ("GET /hello HTTP/1.1\r\nConnection: close\r\n\r\n", 400),
+        ("GET /hello HTTP/1.1\r\nHost: a/b\r\nConnection: close\r\n\r\n", 400),
+        ("GET /hello HTTP/1.1\r\nHost: a\r\nHost: b\r\nConnection: close\r\n\r\n", 400),
+        ("TRACE /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 405),
+        ("CONNECT x:80 HTTP/1.1\r\nHost: x:80\r\n\r\n", 405),
+        (
+            "POST /hello HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+            501,
+        ),
+    ] {
+        let answer = app.raw(request);
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{request}\n{answer}");
+    }
     for request in [
         "nonsense\r\n\r\n",
         "GET /hello HTTP/1.1\r\nHost: x\r\nBroken header\r\n\r\n",
@@ -563,6 +578,37 @@ fn uses_several_cores() {
             s.spawn(|| app.expect("GET", "/together", "", 200, "1 2 3"));
         }
     });
+}
+
+/// An endless loop costs only the request that has it, even with a single Lua.
+#[test]
+fn replaces_a_lua_that_is_stuck() {
+    let mut app = App::start_with("tests/openresty/hard.joon", |c| c.args(["--threads", "1"]));
+    app.expect("GET", "/", "", 200, "fine");
+    let _forever = app.connect("GET", "/forever", "");
+    std::thread::sleep(Duration::from_millis(200));
+    // This one waits for the loop, until another Lua takes over.
+    app.expect("GET", "/", "", 200, "fine");
+    app.wait_for("luajoon: GET /forever has run for 5 seconds");
+    // What is only slow still gets its answer, from the Lua that it began in.
+    let slow = app.connect("GET", "/slow", "");
+    app.wait_for("luajoon: GET /slow has run for 5 seconds");
+    app.expect("GET", "/", "", 200, "fine");
+    assert!(read_all(slow).ends_with("done"));
+    let begin = Instant::now();
+    assert_eq!(app.stop(), Some(0));
+    assert!(begin.elapsed() < Duration::from_secs(10), "{:?}", begin.elapsed());
+}
+
+#[test]
+fn limits_the_memory_of_a_lua() {
+    let app = App::start_with("tests/openresty/hard.joon", |c| c.args(["--threads", "1", "--memory", "50"]));
+    for _ in 0..3 {
+        app.expect("GET", "/hoard", "", 500, "");
+        app.expect("GET", "/", "", 200, "fine");
+    }
+    app.wait_for("not enough memory");
+    app.wait_for("inside: GET /hoard");
 }
 
 /// Many people vote at once, twice each. Every one of them counts once.

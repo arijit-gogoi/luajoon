@@ -6,17 +6,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use mlua::{Function, IntoLua, Lua, LuaString, MultiValue, Table, UserData, UserDataMethods, Value, Variadic};
+use mlua::{
+    Function, IntoLua, LightUserData, Lua, LuaString, MultiValue, Table, UserData, UserDataMethods, Value, Variadic,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+use crate::desks::{Desk, Turn};
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
@@ -27,8 +29,7 @@ use crate::{Options, Program};
 /// Events to take at a time, before fibers go on.
 const MAX_EVENTS: usize = 256;
 /// How long to wait for cleanup after the last connection has closed.
-const GRACE: Duration = Duration::from_secs(2);
-const STACK: usize = 8 * 1024 * 1024;
+pub const GRACE: Duration = Duration::from_secs(2);
 
 /// How something ended.
 pub enum Done {
@@ -44,6 +45,8 @@ pub enum Event {
     /// The visitor of a request has left.
     Left(u64),
     Done(u64, Done),
+    /// Another engine has taken this one's place, so it ends with its last request.
+    Retire,
     Stop,
 }
 
@@ -103,7 +106,7 @@ type Waiting = (Arc<Dictionary>, Vec<u8>, u64);
 
 /// What the functions for Lua share.
 struct Host {
-    events: Sender<Event>,
+    desk: Arc<Desk>,
     runtime: Handle,
     next: Cell<u64>,
     timers: RefCell<Timers>,
@@ -124,7 +127,7 @@ impl Host {
     }
 
     fn start(&self, what: impl Future<Output = Done> + Send + 'static) -> u64 {
-        let (id, events) = (self.number(), self.events.clone());
+        let (id, events) = (self.number(), self.desk.events.clone());
         let task = self.runtime.spawn(async move {
             let done = what.await;
             let _ = events.send(Event::Done(id, done));
@@ -185,6 +188,7 @@ impl Host {
 
     /// Forget a request. A stream that isn't `whole` closes the connection.
     fn finish(&self, id: u64, whole: bool) {
+        self.desk.forget(id);
         if let Some(Answering::Streaming(_, finished)) = self.answers.borrow_mut().remove(&id) {
             finished.store(whole, Ordering::Release);
         }
@@ -304,7 +308,7 @@ impl UserData for Memory {
         // Gives a number, like all that takes time. Done when the queue may have something.
         methods.add_method("wait", |_, d, key: LuaString| {
             let (host, key) = (&d.1, key.as_bytes().to_vec());
-            let (id, events) = (host.number(), host.events.clone());
+            let (id, events) = (host.number(), host.desk.events.clone());
             let wake = Box::new(move || drop(events.send(Event::Done(id, Done::Nothing))));
             let number = d.0.wait(&key, wake);
             host.queues.borrow_mut().insert(id, (d.0.clone(), key, number));
@@ -365,7 +369,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let thread = move |_: &Lua, (module, function, arguments): (String, String, Variadic<Value>)| {
         let arguments = arguments.iter().map(Plain::read).collect::<mlua::Result<Vec<_>>>()?;
         let id = h.number();
-        h.threads.start(Job { events: h.events.clone(), id, module, function, arguments });
+        h.threads.start(Job { events: h.desk.events.clone(), id, module, function, arguments });
         Ok(id)
     };
     module.set("thread", lua.create_function(thread)?)?;
@@ -385,8 +389,18 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     Ok(module)
 }
 
+/// Let a Lua hold only so much, so that a program that uses too much memory gets an error,
+/// rather than the whole server being stopped by the system.
+pub fn limit_memory(lua: &Lua, limit: usize) -> mlua::Result<()> {
+    match lua.set_memory_limit(limit) {
+        // On some processors LuaJIT insists on getting memory by itself.
+        Ok(_) | Err(mlua::Error::MemoryControlNotAvailable) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// The program, ready for requests.
-struct Engine {
+pub struct Engine {
     lua: Lua,
     host: Rc<Host>,
     program: Function,
@@ -395,26 +409,45 @@ struct Engine {
     complete: Function,
     tick: Function,
     stop: Function,
-    busy: Arc<AtomicBool>,
+    /// The most that this Lua can hold, in bytes.
+    memory: usize,
+    /// When all garbage was last collected because it was nearly full.
+    cleared: Cell<Option<Instant>>,
 }
 
 /// What all engines have in common.
 #[derive(Clone)]
-struct Common {
+pub struct Common {
     program: Arc<Program>,
     runtime: Handle,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     pool: Arc<Pool>,
+    memory: usize,
+}
+
+impl Common {
+    pub fn new(program: Program, runtime: &Handle, options: &Options) -> std::io::Result<Common> {
+        let program = Arc::new(program);
+        Ok(Common {
+            threads: Arc::new(Threads::new(&program, options.memory)?),
+            program,
+            runtime: runtime.clone(),
+            shared: Arc::new(Shared::new(options.shared)),
+            pool: Arc::default(),
+            memory: options.memory,
+        })
+    }
 }
 
 impl Engine {
-    fn new(common: Common, number: usize, events: Sender<Event>, busy: Arc<AtomicBool>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, pool } = common;
+    pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
+        let Common { program, runtime, threads, shared, pool, memory } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite and OpenSSL.
         let lua = unsafe { Lua::unsafe_new() };
-        add_modules(&lua, &program.modules)?;
+        limit_memory(&lua, memory)?;
+        add_modules(&lua, &program)?;
         let package: Table = lua.globals().get("package")?;
         let dir = if program.dir.as_os_str().is_empty() { ".".into() } else { program.dir.display().to_string() };
         package.set("path", format!("{dir}/?.lua;{dir}/?/init.lua;{}", package.get::<String>("path")?))?;
@@ -427,7 +460,9 @@ impl Engine {
         };
         lua.globals().set("print", lua.create_function(print)?)?;
         // Otherwise every Lua would have the same random numbers.
-        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as usize + number;
+        static LUAS: AtomicU64 = AtomicU64::new(0);
+        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as u64
+            + LUAS.fetch_add(1, Ordering::Relaxed);
         lua.globals().get::<Table>("math")?.get::<Function>("randomseed")?.call::<()>(seed)?;
         let host = Rc::new(Host {
             runtime,
@@ -440,9 +475,10 @@ impl Engine {
             threads,
             shared,
             since: Instant::now(),
-            events,
+            desk: desk.clone(),
         });
         let module = host_module(&lua, &host)?;
+        module.set("turn", LightUserData(std::ptr::from_ref::<Turn>(&desk.turn).cast_mut().cast()))?;
         package.get::<Table>("loaded")?.set("luajoon.host", module)?;
         let require: Function = lua.globals().get("require")?;
         let server: Table = require.call("luajoon.scheduler.server")?;
@@ -456,12 +492,28 @@ impl Engine {
             stop: server.get("stop")?,
             host,
             lua,
-            busy,
+            memory,
+            cleared: Cell::new(None),
         })
+    }
+
+    /// Make values for Lua without its limit, with which each of them takes longer to make.
+    /// What comes from outside has limits of its own.
+    fn without_limit<T>(&self, make: impl FnOnce() -> mlua::Result<T>) -> mlua::Result<T> {
+        limit_memory(&self.lua, 0)?;
+        let made = make();
+        limit_memory(&self.lua, self.memory)?;
+        made
     }
 
     /// Give a request to the program.
     fn begin(&self, r: Request) -> mlua::Result<()> {
+        let request = self.without_limit(|| self.request_table(&r))?;
+        self.host.answers.borrow_mut().insert(r.id, Answering::Waiting(r.answer));
+        self.request.call((r.id, request, &self.program))
+    }
+
+    fn request_table(&self, r: &Request) -> mlua::Result<Table> {
         let text = |t: &[u8]| self.lua.create_string(t);
         let table = |pairs: &mut dyn Iterator<Item = (&[u8], &[u8])>| {
             let t = self.lua.create_table()?;
@@ -471,19 +523,43 @@ impl Engine {
             mlua::Result::Ok(t)
         };
         let request = self.lua.create_table()?;
-        request.set("method", r.method)?;
+        request.set("method", r.method.as_str())?;
         request.set("path", text(&r.path)?)?;
-        request.set("rawPath", r.raw_path)?;
+        request.set("rawPath", r.raw_path.as_str())?;
         request.set("query", table(&mut r.query.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))?)?;
         request.set("headers", table(&mut r.headers.iter().map(|(k, v)| (k.as_bytes(), v.as_slice())))?)?;
         request.set("body", text(&r.body)?)?;
-        self.host.answers.borrow_mut().insert(r.id, Answering::Waiting(r.answer));
-        self.request.call((r.id, request, &self.program))
+        Ok(request)
+    }
+
+    /// The runtime itself failed, as when memory runs out, so nothing else ends the request.
+    fn give_up(&self, id: u64) {
+        let _ = self.left.call::<()>(id);
+        self.host.finish(id, false);
+    }
+
+    /// Collect all garbage if this Lua is nearly full. Lua doesn't do that by itself.
+    fn make_room(&self) {
+        let recent = self.cleared.get().is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        if !recent && self.lua.used_memory() > self.memory / 4 * 3 {
+            let _ = self.lua.gc_collect();
+            self.cleared.set(Some(Instant::now()));
+        }
     }
 
     fn finished(&self, id: u64, done: Done) -> mlua::Result<()> {
         self.host.tasks.borrow_mut().remove(&id);
         self.host.queues.borrow_mut().remove(&id);
+        let result = self.complete(id, done);
+        if let Err(mlua::Error::MemoryError(_)) = &result {
+            // Whoever waits for this has to hear of it.
+            self.lua.gc_collect()?;
+            return self.complete(id, Done::Problem("not enough memory".into(), None));
+        }
+        result
+    }
+
+    fn complete(&self, id: u64, done: Done) -> mlua::Result<()> {
         let lua = &self.lua;
         let mut values = MultiValue::new();
         match done {
@@ -501,19 +577,25 @@ impl Engine {
         self.complete.call((id, values))
     }
 
-    fn run(self, inbox: Receiver<Event>) {
+    pub fn run(self) {
         // Bugs in the program end in the fiber that has them, so this is about bugs in the runtime.
         let check = |result: mlua::Result<()>| {
             if let Err(e) = result {
                 eprintln!("luajoon: {e}");
             }
         };
-        let mut end = None;
+        let inbox = || self.host.desk.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut end, mut retired) = (None, false);
         loop {
             let (busy, open) = self.tick.call::<(bool, usize)>(()).unwrap_or_else(|e| {
                 check(Err(e));
+                self.give_up(self.host.desk.turn.request());
                 (true, 1)
             });
+            self.make_room();
+            if retired && open == 0 {
+                return;
+            }
             if end.is_some_and(|end| open == 0 || Instant::now() > end) {
                 return;
             }
@@ -526,128 +608,40 @@ impl Engine {
                 check(self.finished(id, Done::Nothing));
             }
             let next = [self.host.timers.borrow().next(), end].into_iter().flatten().min();
-            self.busy.store(busy || fired, Ordering::Relaxed);
+            self.host.desk.busy.store(busy || fired, Ordering::Relaxed);
             let mut event = if busy || fired {
-                inbox.try_recv().ok()
+                inbox().try_recv().ok()
             } else if let Some(next) = next {
-                match inbox.recv_timeout(next.saturating_duration_since(now)) {
+                match inbox().recv_timeout(next.saturating_duration_since(now)) {
                     Err(RecvTimeoutError::Disconnected) => return,
                     event => event.ok(),
                 }
             } else {
-                let Ok(event) = inbox.recv() else { return };
+                let Ok(event) = inbox().recv() else { return };
                 Some(event)
             };
-            self.busy.store(true, Ordering::Relaxed);
+            self.host.desk.busy.store(true, Ordering::Relaxed);
             for more in (0..MAX_EVENTS).rev() {
                 let Some(e) = event else { break };
+                self.host.desk.turn.next(if let Event::Request(r) = &e { r.id } else { 0 });
                 check(match e {
-                    Event::Request(r) => self.begin(*r),
+                    Event::Request(r) => {
+                        let id = r.id;
+                        self.begin(*r).inspect_err(|_| self.give_up(id))
+                    }
                     Event::Left(id) => self.left.call(id),
                     Event::Done(id, done) => self.finished(id, done),
+                    Event::Retire => {
+                        retired = true;
+                        Ok(())
+                    }
                     Event::Stop => {
                         end = Some(Instant::now() + GRACE);
                         self.stop.call(())
                     }
                 });
-                event = if more > 0 { inbox.try_recv().ok() } else { None };
+                event = if more > 0 { inbox().try_recv().ok() } else { None };
             }
-        }
-    }
-}
-
-/// How others reach an engine.
-struct Desk {
-    events: Sender<Event>,
-    /// How many requests it has.
-    open: AtomicUsize,
-    /// Whether it runs Lua now.
-    busy: Arc<AtomicBool>,
-}
-
-/// A request's place with one of the engines, until this is dropped.
-pub struct Seat {
-    desk: Arc<Desk>,
-}
-
-impl Seat {
-    pub fn send(&self, event: Event) {
-        // An engine without a receiver has stopped. Who waits for an answer then finds out.
-        let _ = self.desk.events.send(event);
-    }
-}
-
-impl Drop for Seat {
-    fn drop(&mut self) {
-        self.desk.open.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-pub struct Engines {
-    desks: Vec<Arc<Desk>>,
-    /// Held while a request gets its engine. Otherwise two that come at the same time could
-    /// both see the same one with nothing to do.
-    choosing: Mutex<()>,
-    threads: Mutex<Vec<JoinHandle<()>>>,
-}
-
-impl Engines {
-    /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
-    pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Engines, String> {
-        let failed = |e: std::io::Error| format!("can't start a thread: {e}");
-        let program = Arc::new(program);
-        let common = Common {
-            threads: Arc::new(Threads::new(&program).map_err(failed)?),
-            program,
-            runtime: runtime.clone(),
-            shared: Arc::new(Shared::new(options.shared)),
-            pool: Arc::default(),
-        };
-        let (ready, loaded) = sync_channel(options.luas);
-        let (mut desks, mut threads) = (Vec::new(), Vec::new());
-        for number in 0..options.luas {
-            let (events, inbox) = channel();
-            let busy = Arc::new(AtomicBool::new(false));
-            desks.push(Arc::new(Desk { events: events.clone(), open: AtomicUsize::new(0), busy: busy.clone() }));
-            let (common, ready) = (common.clone(), ready.clone());
-            let body = move || match Engine::new(common, number, events, busy) {
-                Ok(engine) => {
-                    let _ = ready.send(Ok(()));
-                    drop(ready);
-                    engine.run(inbox);
-                }
-                Err(e) => drop(ready.send(Err(message(&e)))),
-            };
-            let thread =
-                std::thread::Builder::new().name(format!("luajoon-lua-{number}")).stack_size(STACK).spawn(body);
-            threads.push(thread.map_err(failed)?);
-        }
-        drop(ready);
-        for _ in 0..options.luas {
-            loaded.recv().unwrap_or_else(|_| Err("a thread of the program stopped".into()))?;
-        }
-        Ok(Engines { desks, choosing: Mutex::default(), threads: Mutex::new(threads) })
-    }
-
-    /// Choose the engine for a request: one that has nothing to do now, and of those the one
-    /// with the fewest requests.
-    pub fn seat(&self) -> Seat {
-        let load = |d: &&Arc<Desk>| (d.busy.load(Ordering::Relaxed), d.open.load(Ordering::Relaxed));
-        let _choosing = self.choosing.lock().unwrap_or_else(|e| e.into_inner());
-        let desk = self.desks.iter().min_by_key(load).expect("at least one engine").clone();
-        desk.open.fetch_add(1, Ordering::Relaxed);
-        // It takes a moment to wake up, in which it shouldn't get all others too.
-        desk.busy.store(true, Ordering::Relaxed);
-        Seat { desk }
-    }
-
-    /// Interrupt what is left, and wait until it has cleaned up.
-    pub fn stop(&self) {
-        for desk in &self.desks {
-            let _ = desk.events.send(Event::Stop);
-        }
-        for thread in self.threads.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
-            let _ = thread.join();
         }
     }
 }

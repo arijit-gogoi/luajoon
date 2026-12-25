@@ -203,11 +203,14 @@ end
 - **Limits:** a header can be sent only once, so there can be one `Set-Cookie`.
   `luajoon.fs` holds up the whole worker, because
   nginx has no other way to read files from Lua. Only the content phase works.
+- **GitHub doesn't run the tests in OpenResty**, as Ari asked: `luajoon serve` is the main
+  server. They stay in `tests/openresty.rs`, for whoever changes something that runs there.
 
 ## The server of `luajoon serve`
 
 `server/` is a package of its own, which gets compiled Lua and doesn't know the compiler.
-OpenResty stays the main server until this one has been tried more.
+It is the main server, since one bad request there doesn't harm the others. OpenResty stays
+as the fallback: every program must run on both.
 
 - **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
   keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
@@ -225,6 +228,8 @@ OpenResty stays the main server until this one has been tried more.
 - The Luas can't see each other's variables, like nginx's workers. What all must agree on
   belongs in `luajoon.shared`, whose calls are each done as a whole, but not several
   together. `add` can be used as a lock, as `examples/poll` does.
+- Rust and Lua use mimalloc instead of glibc's `malloc`. A page is mostly small texts and
+  tables, and it costs about 13 MB more memory.
 - `receive` of a dictionary waits in Rust, which wakes every receiver of that queue. One
   gets the value and the others wait again, so none is lost with a receiver that gave up.
 - **LuaJIT, in the compiler too**, because one program can hold only one Lua, and because
@@ -242,9 +247,27 @@ OpenResty stays the main server until this one has been tried more.
 - `print` and the log go to stderr, one whole message at a time.
 - After Ctrl+C, requests have 3 seconds to end. Then what is left is interrupted, and
   its cleanup runs.
-- **Limits:** a request's body can be 1 MB and its headers 32 KB. It speaks only HTTP/1.1
-  and without encryption, so a public app needs a server with HTTPS in front. Nothing limits how many visitors are connected, or what all their
-  requests take together. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
+- **A Lua that is stuck is replaced.** Nothing can stop an endless loop from outside: LuaJIT's
+  hooks don't run in machine code, nor in C such as `string.find`. After 5 seconds in which
+  a Lua does the same thing, a new one takes its place and gets the requests that hadn't
+  begun, and the log says which request it was. The old Lua goes on with those it had, so
+  that what is only slow still gets its answer. An endless loop keeps a core busy until
+  the server ends. The variables of modules start anew in the new Lua.
+- **Each Lua can hold 512 MB**, or what `--memory` says. A program that needs more gets an
+  error in the request that asked for it, where otherwise the system would stop the whole
+  server. Lua collects its garbage late, so a program can count on about half of that.
+  mlua makes values more slowly when there is a limit, so requests are made without it.
+- **Requests that other servers could read differently are refused:** an address with a broken
+  `%`, no or a broken `Host`, and an encoding of the body other than `chunked`. `TRACE` and
+  `CONNECT` are refused too. nginx refuses the same.
+- **Limits:** a request's body can be 1 MB and its headers 32 KB. All bodies together can be
+  256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
+  receives nothing for a minute is disconnected. The server asks the system for up to 65536
+  connections, since many systems allow 1024 otherwise.
+- **What nginx has and this doesn't:** HTTPS and HTTP/2, compression, files, limits on how often
+  a visitor can ask, and new code without a restart. So a public app needs a server such as
+  Caddy in front. The one in `examples/bookmarks/nginx.conf` also slows down
+  guessing passwords, which `luajoon serve` doesn't. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
 ## Streams
@@ -774,6 +797,35 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
 - Only what a program uses is written, because Lua allows 200 locals and a large API
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
+
+## Functions in Rust
+
+- **Importing `"native.pdf"` reads `native/src/pdf.rs`**, as importing an API's description
+  reads that. Nothing is written that could be out of date. `native` is an ordinary crate,
+  so `cargo test`, `cargo add` and editors work in it.
+- Every `pub fn` is offered, without a mark, because Rust allows no attributes that it doesn't
+  know and a macro would need a crate of ours. The mark for a slow function is a comment
+  for the same reason. A function that LuaJoon can't call is an error only for whoever imports it.
+- LuaJoon reads only the text of the types. Rust's compiler checks the code around the functions
+  (the glue) against them, so an alias that looks like another type doesn't compile.
+- **One call for everything:** `luajoon_call(number, words, ...)` takes and gives a list of
+  64-bit words. The number is a hash of the function's name and types, so a library that
+  doesn't fit the program gives an error and not wrong values.
+- LuaJIT's FFI makes the call, so the same library works in `luajoon run`, `serve` and
+  OpenResty, without the Lua headers. Lua 5.4 has no FFI, and can't call Rust.
+- A whole number that doesn't fit the type in Rust, or in Lua (above 2^53), is an error.
+- A direct call that takes over 20 ms is logged once in `luajoon serve`, with what to write.
+- Slow functions share the 8 threads of SQLite and passwords. In nginx they need
+  `thread_pool luajoon threads=8;`, and otherwise hold up the worker.
+- Rust can't call LuaJoon, and `async fn` isn't supported: there is no runtime for it in a
+  library.
+- **`luajoon build --program`** writes a crate to `target/luajoon/program/`, with the server's
+  source, which `luajoon` contains, and lets Cargo compile it. The first time takes
+  minutes, later ones seconds. SQLite and OpenSSL's crypto library are still loaded from the system by the
+  modules that use them, and the system's C library must not be older than the one it was
+  built with. Lua files with a `.d.joon` are included; what those load themselves isn't.
+- `syn` reads the Rust. Rama and mlua need it anyway, and its places in the text make good
+  messages.
 
 ## Values worked out while compiling
 

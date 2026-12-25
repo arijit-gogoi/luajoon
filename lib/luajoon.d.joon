@@ -8,6 +8,9 @@ extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   args: fn(): string[]
   error Timeout {}
+  -- `x as User` fails with this if `x` isn't a `User`. `message` and `problems` are those
+  -- of `JsonError`.
+  error CastError { message: string, problems: Problem[] }
   sleep: fn(ms: number) requires Fiber
   -- Waits for a callback. `start` begins the work and may return a function that
   -- cancels it. Only the first call of `resume` counts.

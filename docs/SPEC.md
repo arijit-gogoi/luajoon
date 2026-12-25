@@ -209,7 +209,7 @@ Checking is local: parameters are annotated, expected types flow inward to table
 | Type | Values |
 |---|---|
 | `nil`, `boolean`, `number`, `string` | As in Lua. There is one `number`, since LuaJIT has no separate integer. |
-| `unknown` | Anything. It has to be checked or cast before use. |
+| `unknown` | Anything. `x as T` checks what it is. |
 | `never` | None: the result of a function that doesn't return, such as `error`. |
 | `"open"` | Exactly this text. |
 | `T?` | `T` or nil |
@@ -224,7 +224,7 @@ Checking is local: parameters are annotated, expected types flow inward to table
 - **Lists and maps:** indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Setting an entry of a map to nil removes it.
 - **What they hold must match exactly**, because they can be written to: a `Page[]` isn't a `Link[]`. It is a `read Link[]`, since nothing can be added through that.
 - **Unions** join texts, records or errors, never a mix. See [Unions and match](#unions-and-match).
-- **`x as T`** works only on `unknown`, and isn't checked at runtime. `fromJson` and the functions of `luajoon.json` do check.
+- **`x as T`** works only on `unknown`. The running program checks the value, with the rules on its fields, and gives a copy with the parts that `T` has. It fails with `CastError` of `luajoon.std` if the value doesn't fit. Functions, interfaces, services, errors and type parameters can't be checked, so the compiler refuses them.
 - **`==`** between types that have no value in common is an error.
 - **`a and b or c`** has the type of `b` or `c`. It gives `c` when `b` is nil or false, as in Lua.
 - **An empty table**, and nil, need a type that says what they can hold: `local names: string[] = {}`.
@@ -603,7 +603,8 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `provide l, Db = v in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |
 | `layer Db => x` | `rt.layer("mod/Db", function() return x end)` |
 | `fn(x) => y` | `function(x) return y end` |
-| `x as T` | `x` |
+| `x as string` | `rt.cast("string", x)` |
+| `x as User` | `rt.cast(kinds[1], x)`, with the types described on the first line |
 | `user:greet(a)` | `User.greet(user, a)` |
 | `a + b`, with `Vec:__add` | `Vec.__add(a, b)` |
 | `x += 1` | `x = x + 1` |
@@ -634,7 +635,8 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.layer`, `rt.layers`, `rt.provideAll` | Make a layer, join several, and run a body with what they give, releasing it afterwards |
 | `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
 | `rt.view`, `rt.viewUnion` | Let a record find its methods, where it becomes an interface |
-| `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a cast or a wrong declaration can cause |
+| `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
+| `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
 | `rt.html`, `rt.text`, `rt.route` and others | HTML, routes, CSS, databases and derives |
 
 [DESIGN-fibers.md](DESIGN-fibers.md) describes how fibers, interruption and scopes work.

@@ -48,7 +48,8 @@ pub struct Module {
 pub struct Program {
     /// Everything that it imports, and the runtime.
     pub modules: Vec<Module>,
-    /// The file with `main`, which runs once for each request.
+    /// The file with `main`, which runs once for each request, and once more if the
+    /// program has background work.
     pub main: Module,
     /// Where to find modules that are written in Lua.
     pub dir: PathBuf,

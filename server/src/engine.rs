@@ -45,6 +45,8 @@ pub enum Event {
     /// The visitor of a request has left.
     Left(u64),
     Done(u64, Done),
+    /// Do the background work, instead of requests.
+    Background,
     /// Another engine has taken this one's place, so it ends with its last request.
     Retire,
     Stop,
@@ -405,6 +407,7 @@ pub struct Engine {
     host: Rc<Host>,
     program: Function,
     request: Function,
+    background: Function,
     left: Function,
     complete: Function,
     tick: Function,
@@ -426,7 +429,17 @@ pub struct Common {
     memory: usize,
 }
 
+/// The function for background work, in `luajoon.openresty`.
+const BACKGROUND: &str = "serveAndRun";
+
 impl Common {
+    /// Whether the program may have background work. If it only mentions the name, it
+    /// runs `main` once more than necessary, which does nothing.
+    pub fn has_background(&self) -> bool {
+        let own = self.program.modules.iter().filter(|m| !m.name.starts_with("luajoon."));
+        own.chain([&self.program.main]).any(|m| m.lua.contains(BACKGROUND))
+    }
+
     pub fn new(program: Program, runtime: &Handle, options: &Options) -> std::io::Result<Common> {
         let program = Arc::new(program);
         Ok(Common {
@@ -486,6 +499,7 @@ impl Engine {
         Ok(Engine {
             program: main,
             request: server.get("request")?,
+            background: server.get("startBackground")?,
             left: server.get("left")?,
             complete: server.get("complete")?,
             tick: server.get("tick")?,
@@ -631,6 +645,7 @@ impl Engine {
                     }
                     Event::Left(id) => self.left.call(id),
                     Event::Done(id, done) => self.finished(id, done),
+                    Event::Background => self.background.call(&self.program),
                     Event::Retire => {
                         retired = true;
                         Ok(())

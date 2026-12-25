@@ -219,6 +219,12 @@ extern module "luajoon.openresty"
   }
   -- Answers the current request with what `handler` gives.
   serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
+  -- The same, and `luajoon serve` also runs `background` once for the whole server, from its
+  -- start, next to the requests: for regular work, and for `work` of `luajoon.jobs`. For that
+  -- it runs `main` one more time, without a request, so `background` has the same services.
+  -- After a crash it starts again. nginx doesn't run it.
+  serveAndRun: fn<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
+    fails e requires r & s & Fiber
   text: fn(status: number, body: string): Response
   html: fn(status: number, page: Html): Response
   -- The CSS of every `styles` in the program. Browsers keep it for a year, so link

@@ -53,6 +53,16 @@ impl Checker<'_> {
         for (name, like) in [("transaction", "transaction"), ("unchecked", "query")] {
             fields.push((name.to_string(), member(self, like).unwrap_or(Ty::Bad)));
         }
+        if let Some(TypeDef::Service(id)) = service {
+            let same = FnTy {
+                generics: Vec::new(),
+                params: Vec::new(),
+                variadic: None,
+                rets: vec![Ty::Svc(*id)],
+                eff: Eff::default(),
+            };
+            fields.push(("sqlite".to_string(), Ty::Fn(Rc::new(same))));
+        }
         let mut statics = Vec::new();
         if let Some(Ty::Fn(f)) = library(self, "open") {
             statics.push(("open".to_string(), Ty::Fn(Rc::new(FnTy { rets: vec![Ty::Svc(id)], ..(*f).clone() }))));

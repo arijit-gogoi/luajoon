@@ -398,7 +398,7 @@ will do, put it in [a Lua file](#calling-lua).
 | do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
 | do a few different things at once, with one type of result | `all({ f, g })` |
 | go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
-| give up after a while, or try again | `timeout`, `retry` |
+| give up after a while, or try again | `timeout`, `retry`, or `retryWith` for [longer and longer waits](#regular-work-and-lasting-jobs) |
 | close something whatever happens | `acquireRelease` in a `scoped` |
 | give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
 
@@ -421,6 +421,94 @@ end
 ```
 
 When a `scoped` ends, it stops what `start` left running in it.
+
+## Regular work, and lasting jobs
+
+A `Schedule` says when something happens again, after a failure or regularly:
+
+```joon
+import { cron, daily, growing, retryWith, runOn, every } from "luajoon.schedule"
+import { parseTime, zone } from "luajoon.time"
+
+error Busy {}
+
+fn main()
+  local tries = 0
+  fn ask(): string fails Busy
+    tries += 1
+    if tries < 3 then fail Busy {} end
+    return "answer " .. tries
+  end
+  -- Waits 1 ms, 2 ms, 4 ms and so on, but no longer than 1000, and for at most a minute.
+  print(retryWith(growing(1):capped(1000):within(60000), ask) catch Busy => "none") --> answer 3
+
+  runOn(every(5):times(2), fn() print("tick") end)
+  --> tick
+  --> tick
+
+  local india = zone("Asia/Kolkata")
+  local start = parseTime("2026-12-24T12:00:00Z") or error("no time")
+  print(daily(india, 2):next(start)) --> 2026-12-24T20:30:00.000Z
+  print(cron("30 9 * * 1-5", india):next(start)) --> 2026-12-25T04:00:00.000Z
+end
+```
+
+`runOn` forgets everything when the program stops. What must happen anyway, such as sending
+an email, is a job. `luajoon.jobs` keeps it in SQLite until it is done, and tries again when
+it fails:
+
+```joon
+import { Jobs, newJobs, runDue } from "luajoon.jobs"
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+
+record Welcome derives Json { kind: "welcome", to: string }
+record Reminder derives Json { kind: "reminder", to: string, days: number }
+type Mail derives Json = Welcome | Reminder
+
+local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+
+fn send(mail: Mail)
+  match mail {
+    Welcome w => print("welcome, " .. w.to),
+    Reminder r => print(`{r.to}: {r.days} days left`),
+  }
+end
+
+fn test() fails SqliteError requires Sqlite & Fiber
+  mails:add(Welcome { to = "Ann" })
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })  -- the first still waits
+  print(runDue(mails, send))  -- for tests; a real program has `work`, as below
+  --> welcome, Ann
+  --> Bo: 3 days left
+  --> 2
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Sqlite => open(":memory:") in test() end
+end
+
+fn main()
+  run() catch SqliteError e => error(e.message)
+end
+```
+
+In a web app, `serveAndRun` instead of `serve` also does the jobs, once for the whole server:
+
+```
+serveAndRun(answer, fn() work(mails, send, {
+  regular = { { name = "reminders", when = daily(india, 8), job = Remind {} } },
+}) end)
+```
+
+- A job can run twice, if the server is killed just before it notes that the job is done.
+  Where twice would be wrong, let the job look first whether its work is done.
+- With `layer Sqlite => Notes.sqlite()`, jobs are in the file of a checked database. One
+  added inside `Notes.transaction` exists only if the transaction succeeds.
+- After 10 attempts within about a day, a job is kept as failed. `mails:failed()` lists these,
+  and `mails:retry(id)` tries again.
+- A regular job that came due while the server was down runs once when it is back.
+- In nginx there is no background work. Run `work` in a program of its own, on the same file.
 
 ## More than lists and maps
 

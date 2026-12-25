@@ -760,3 +760,17 @@ fn calls_rust() {
     app.expect("GET", "/doze/401", "", 200, "late 401");
     app.expect("GET", "/break", "", 500, "");
 }
+
+#[test]
+fn says_that_background_work_needs_serve() {
+    let app = App::start_with("jobs", "tests/openresty/jobs.joon", |conf, dir| {
+        let data = dir.join("data");
+        std::fs::create_dir(&data).expect("create directory");
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+        format!("env JOBS_DB={};\n{conf}", data.join("jobs.db").display())
+    });
+    let Some(app) = app else { return };
+    app.expect("POST", "/", "mail", 200, "added");
+    app.expect("GET", "/mail", "", 200, "n=0 waiting=1");
+    assert_eq!(app.log().matches("doesn't run the background work").count(), 1, "{}", app.log());
+}

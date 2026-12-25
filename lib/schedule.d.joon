@@ -1,0 +1,48 @@
+-- When to do something again, which comes with the LuaJoon runtime.
+
+import { Time, Zone } from "luajoon.time"
+
+-- A `Schedule` says when something happens again: after a failure with `retryWith`, or
+-- regularly with `runOn` and in `luajoon.jobs`. All waits are in milliseconds, as for `sleep`.
+-- Schedules never change; methods give a new one:
+--
+--   growing(500):capped(30000):within(300000)   -- 0.5 s, 1 s, 2 s, ... for at most 5 minutes
+--   daily(zone("Asia/Kolkata"), 2)              -- every night at 2
+-- Stability: unstable
+extern module "luajoon.schedule"
+  record Schedule {
+    -- At most this many times.
+    fn times(n: number): Schedule,
+    -- Ends before the first wait that would go on for longer than this since the beginning.
+    fn within(ms: number): Schedule,
+    -- No wait is longer than this.
+    fn capped(ms: number): Schedule,
+    -- Makes each wait up to a fifth shorter or longer, so that many who failed together
+    -- don't all come back together.
+    fn jittered(): Schedule,
+    -- The first time after this moment, or nil if there is none. For showing and testing.
+    fn next(after: Time): Time?,
+  }
+
+  -- The same wait each time, from when the last run ended.
+  pause: fn(ms: number): Schedule
+  -- At a steady pace, however long the runs take. A run that takes too long skips some.
+  every: fn(ms: number): Schedule
+  -- Waits `ms`, and then each time `factor` times as long, or twice.
+  growing: fn(ms: number, factor: number?): Schedule
+  -- Every day when clocks there show this time.
+  daily: fn(zone: Zone, hour: number, minute: number?): Schedule
+  -- As in Unix: minute, hour, day of the month, month and weekday. "30 9 * * 1-5" is at
+  -- 9:30 from Monday to Friday, and "*/10 * * * *" every ten minutes. Where clocks go
+  -- forward and skip a time, it counts as much later; a time that comes twice counts once,
+  -- unless the hour is `*`. A mistake in it is a defect.
+  cron: fn(text: string, zone: Zone): Schedule
+
+  -- Runs `body` again when it fails, after each wait of the schedule, and then fails with its
+  -- last error. With `again`, only for errors for which that is true.
+  retryWith: fn<T, fails e, requires r>(schedule: Schedule, body: fn(): T fails e requires r, again: (fn(e): boolean)?): T
+    fails e requires r & Fiber
+  -- Waits for the schedule, runs `body`, and so on until the schedule ends, if ever. A
+  -- failure ends it too. It forgets everything when the program stops; `luajoon.jobs` doesn't.
+  runOn: fn<fails e, requires r>(schedule: Schedule, body: fn() fails e requires r) fails e requires r & Fiber
+end

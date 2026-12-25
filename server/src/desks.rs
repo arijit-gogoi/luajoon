@@ -113,6 +113,9 @@ impl Drop for Seat {
 pub struct Engines {
     common: Common,
     desks: Mutex<Vec<Arc<Desk>>>,
+    /// The Lua for background work, if there is any. It gets no requests, so that heavy
+    /// work holds up no visitor.
+    background: Option<Arc<Desk>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -120,16 +123,24 @@ impl Engines {
     /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
         let common = Common::new(program, runtime, options).map_err(|e| format!("can't start a thread: {e}"))?;
-        let engines = Engines { common, desks: Mutex::default(), threads: Mutex::default() };
-        let (ready, loaded) = sync_channel(options.luas);
+        let background = common.has_background().then(Desk::new);
+        let engines = Engines { common, desks: Mutex::default(), background, threads: Mutex::default() };
+        let luas = options.luas + usize::from(engines.background.is_some());
+        let (ready, loaded) = sync_channel(luas);
         for _ in 0..options.luas {
             let desk = Desk::new();
             engines.employ(desk.clone(), ready.clone())?;
             lock(&engines.desks).push(desk);
         }
+        if let Some(desk) = &engines.background {
+            engines.employ(desk.clone(), ready.clone())?;
+        }
         drop(ready);
-        for _ in 0..options.luas {
+        for _ in 0..luas {
             loaded.recv().unwrap_or_else(|_| Err("a thread of the program stopped".into()))?;
+        }
+        if let Some(desk) = &engines.background {
+            let _ = desk.events.send(Event::Background);
         }
         let engines = Arc::new(engines);
         let watched = Arc::downgrade(&engines);
@@ -205,7 +216,7 @@ impl Engines {
 
     /// Interrupt what is left, and wait until it has cleaned up. What is stuck never does.
     pub fn stop(&self) {
-        for desk in lock(&self.desks).iter() {
+        for desk in lock(&self.desks).iter().chain(&self.background) {
             let _ = desk.events.send(Event::Stop);
         }
         let end = Instant::now() + GRACE + Duration::from_millis(500);
@@ -232,15 +243,22 @@ fn watch(engines: &Weak<Engines>) {
     loop {
         std::thread::sleep(LOOK);
         let Some(engines) = engines.upgrade() else { return };
-        let desks = lock(&engines.desks).clone();
+        let mut desks = lock(&engines.desks).clone();
+        desks.extend(engines.background.clone());
         let mut now = Vec::new();
         for desk in desks {
             let count = desk.turn.count.load(Ordering::Relaxed);
             let before = seen.iter().find(|(d, ..)| d.as_ptr() == Arc::as_ptr(&desk));
             let same = before.filter(|(_, c, _)| *c == count && desk.busy.load(Ordering::Relaxed));
             let looks = same.map_or(0, |(.., looks)| looks + 1);
-            if looks < LOOKS {
+            let background = engines.background.as_ref().is_some_and(|b| Arc::ptr_eq(b, &desk));
+            if looks < LOOKS || background {
                 now.push((Arc::downgrade(&desk), count, looks));
+                // A second one could do the same work at the same time.
+                if background && looks == LOOKS {
+                    let seconds = (LOOK * LOOKS).as_secs();
+                    eprintln!("luajoon: the background work has run for {seconds} seconds without waiting for anything, and holds up its other tasks");
+                }
                 continue;
             }
             let about = lock(&desk.about).get(&desk.turn.request()).cloned();

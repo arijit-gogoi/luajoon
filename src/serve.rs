@@ -10,6 +10,8 @@ use crate::project::{join, RUNTIME};
 use crate::run::{compiled, named};
 
 const ADDRESS: &str = "127.0.0.1:8080";
+/// More threads than this are probably a mistake.
+const MAX_THREADS: usize = 1024;
 /// Megabytes for each dictionary of `luajoon.shared`.
 const SHARED: usize = 10;
 
@@ -31,10 +33,17 @@ impl<'a> Request<'a> {
     /// Gives what is wrong with the command, if it isn't just unknown.
     pub fn read(args: &[&'a str]) -> Result<Request<'a>, Option<String>> {
         let (mut file, mut listen, mut shared) = (None, ADDRESS, SHARED);
+        let mut luas = std::thread::available_parallelism().map_or(1, |n| n.get());
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match *arg {
                 "--listen" => listen = args.next().ok_or(None)?,
+                "--threads" => {
+                    let count = args.next().ok_or(None)?;
+                    let fits = |n: &usize| (1..=MAX_THREADS).contains(n);
+                    let wrong = || format!("`--threads` takes a number from 1 to {MAX_THREADS}, not `{count}`");
+                    luas = count.parse().ok().filter(fits).ok_or_else(wrong)?;
+                }
                 "--shared-memory" => {
                     let size = args.next().ok_or(None)?;
                     let fits = |n: &usize| (1..=1024 * 1024).contains(n);
@@ -47,7 +56,7 @@ impl<'a> Request<'a> {
         }
         let wrong = || format!("`{listen}` isn't an address to listen on, such as `{ADDRESS}` or `8080`");
         let address = address(listen).ok_or_else(wrong)?;
-        Ok(Request { file: file.ok_or(None)?, options: Options { address, shared: shared * 1024 * 1024 } })
+        Ok(Request { file: file.ok_or(None)?, options: Options { address, shared: shared * 1024 * 1024, luas } })
     }
 }
 

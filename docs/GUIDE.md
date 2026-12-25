@@ -466,10 +466,10 @@ end
 - A record is found again only by the same table, so use its id as the key.
 - **In a web app**, one made inside a request is gone after it. To keep one, `export` it
   from a module that `main.joon` imports; `main.joon` itself runs anew each time.
-  Each nginx worker then has its own copy, which the others don't see and a reload empties.
-  That is fine for a cache of what can be worked out again and never changes. For what all
-  workers must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
-  outlast nginx or be seen by other servers, use Redis or a database.
+  Each processor core (in nginx, each worker) then has its own copy, which the others don't
+  see. That is fine for a cache of what can be worked out again and never changes. For what all
+  must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
+  outlast the server or be seen by other servers, use Redis or a database.
 
 ## Data from outside
 

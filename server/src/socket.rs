@@ -84,25 +84,27 @@ fn put(place: &Place, connection: Connection) {
     *place.lock().unwrap_or_else(|e| e.into_inner()) = Some(connection);
 }
 
-/// Unused connections, by what they can be used for.
+/// Unused connections, by what they can be used for. All Luas share them.
 #[derive(Default)]
-pub struct Pool(HashMap<String, Vec<(Connection, Instant)>>);
+pub struct Pool(Mutex<HashMap<String, Vec<(Connection, Instant)>>>);
 
 impl Pool {
-    pub fn keep(&mut self, key: String, connection: Connection) {
-        for all in self.0.values_mut() {
+    pub fn keep(&self, key: String, connection: Connection) {
+        let mut pool = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        for all in pool.values_mut() {
             all.retain(|(_, since)| since.elapsed() < IDLE);
         }
-        self.0.retain(|_, all| !all.is_empty());
-        let all = self.0.entry(key).or_default();
+        pool.retain(|_, all| !all.is_empty());
+        let all = pool.entry(key).or_default();
         if all.len() >= MAX_IDLE {
             all.remove(0);
         }
         all.push((connection, Instant::now()));
     }
 
-    pub fn find(&mut self, key: &str) -> Option<Connection> {
-        let all = self.0.get_mut(key)?;
+    pub fn find(&self, key: &str) -> Option<Connection> {
+        let mut pool = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let all = pool.get_mut(key)?;
         while let Some((connection, since)) = all.pop() {
             if since.elapsed() < IDLE && connection.quiet() {
                 return Some(connection);

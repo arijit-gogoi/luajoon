@@ -12,7 +12,8 @@ local function missing(name)
 end
 
 local realPcall, realResume, create, setmeta = pcall, coroutine.resume, coroutine.create, setmetatable
-local pack, unpack = table.pack, table.unpack
+local unpack = unpack
+local function pack(...) return { n = select("#", ...), ... } end
 
 -- Code that ran out of time can't go on by catching the error.
 local function stopped(...)
@@ -30,7 +31,7 @@ local function leave(co, depth, ...)
 end
 
 function pcall(...)
-  local co = coroutine.running()
+  local co = coroutine.running() or "main" -- LuaJIT gives nil there
   local depth = depths[co] or 0
   if depth >= MAX_NESTED then error("too many nested calls of `pcall`", 2) end
   depths[co] = depth + 1
@@ -59,7 +60,17 @@ function setmetatable(t, meta)
   return setmeta(t, meta)
 end
 
-load, loadstring, loadfile, dofile, collectgarbage, string.dump, warn = nil, nil, nil, nil, nil, nil, nil
+load, loadstring, loadfile, dofile, collectgarbage, string.dump = nil, nil, nil, nil, nil, nil
+-- The first can have a finalizer too.
+newproxy, getfenv, setfenv, gcinfo = nil, nil, nil, nil
+
+-- LuaJIT gives an empty text for more than it can count to.
+local rep = string.rep
+function string.rep(text, n, between)
+  if type(n) == "number" and n >= 2 ^ 31 then error("resulting string too large", 2) end
+  return rep(text, n, between)
+end
+
 math.randomseed(0)
 math.randomseed = function() end
 os, io = missing("os"), missing("io")

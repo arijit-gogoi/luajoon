@@ -1,0 +1,73 @@
+-- When things happen again. spec/schedule_spec.lua has the waits, on a clock that jumps.
+
+import { cron, daily, every, growing, pause, retryWith, runOn, Schedule } from "luajoon.schedule"
+import { date, parseTime, Time, utc, zone } from "luajoon.time"
+
+error Busy { n: number }
+error Gone {}
+
+-- The next times, as clocks there show them.
+fn show(schedule: Schedule, from: string, place: string, count: number)
+  local there = zone(place)
+  local at = parseTime(from)
+  for _ = 1, count do
+    if at then at = schedule:next(at) end
+    print(at and at:format("%a %F %H:%M %z", there) or "never")
+  end
+end
+
+fn main()
+  show(daily(zone("Asia/Kolkata"), 2), "2026-12-24T20:29:59Z", "Asia/Kolkata", 2)
+  --> Fri 2026-12-25 02:00 +05:30
+  --> Sat 2026-12-26 02:00 +05:30
+  show(cron("30 9 * * 1-5", utc), "2026-12-25T09:30:00Z", "UTC", 2)
+  --> Mon 2026-12-28 09:30 +00:00
+  --> Tue 2026-12-29 09:30 +00:00
+  show(cron("0 0 13 * fri", utc), "2026-12-25T00:00:00Z", "UTC", 3)
+  --> Fri 2027-01-01 00:00 +00:00
+  --> Fri 2027-01-08 00:00 +00:00
+  --> Wed 2027-01-13 00:00 +00:00
+  show(cron("5,50-59/5 22 1 JAN,7 *", utc), "2026-12-25T00:00:00Z", "UTC", 4)
+  --> Fri 2027-01-01 22:05 +00:00
+  --> Fri 2027-01-01 22:50 +00:00
+  --> Fri 2027-01-01 22:55 +00:00
+  --> Thu 2027-07-01 22:05 +00:00
+  show(cron("0 12 29 2 *", utc), "2096-03-01T00:00:00Z", "UTC", 1) --> Fri 2104-02-29 12:00 +00:00
+  show(cron("0 0 * * 7", utc), "2026-12-25T00:00:00Z", "UTC", 1) --> Sun 2026-12-27 00:00 +00:00
+
+  -- Clocks go from 2:00 to 3:00, so 2:30 is at 3:30 that day.
+  show(daily(zone("Europe/Berlin"), 2, 30), "2027-03-27T12:00:00Z", "Europe/Berlin", 2)
+  --> Sun 2027-03-28 03:30 +02:00
+  --> Mon 2027-03-29 02:30 +02:00
+  -- 2:30 comes twice, and counts once, unless it is every hour.
+  show(daily(zone("Europe/Berlin"), 2, 30), "2027-10-30T12:00:00Z", "Europe/Berlin", 2)
+  --> Sun 2027-10-31 02:30 +02:00
+  --> Mon 2027-11-01 02:30 +01:00
+  show(cron("30 * * * *", zone("Europe/Berlin")), "2027-10-31T00:00:00Z", "Europe/Berlin", 3)
+  --> Sun 2027-10-31 02:30 +02:00
+  --> Sun 2027-10-31 02:30 +01:00
+  --> Sun 2027-10-31 03:30 +01:00
+  show(growing(1500):times(0), "2026-12-24T00:00:00Z", "UTC", 1) --> never
+  print(every(1500):next(date(2026, 12, 24):at(utc))) --> 2026-12-24T00:00:01.500Z
+
+  local tries = 0
+  fn try(): number fails Busy | Gone
+    tries += 1
+    if tries < 3 then fail Busy { n = tries } end
+    if tries > 5 then fail Gone {} end
+    return tries
+  end
+  print(retryWith(growing(1), try) catch { Busy e => 0 - e.n, Gone => 0 }) --> 3
+  tries = 0
+  print(retryWith(pause(1):times(1), try) catch { Busy e => 0 - e.n, Gone => 0 }) --> -2
+  tries = 5
+  print(retryWith(pause(1), try, fn(e) => match e { Busy => true, Gone => false }) catch _ => 0, tries) --> 0	6
+
+  local runs = 0
+  runOn(every(2):times(3), fn() runs += 1 end)
+  print(runs) --> 3
+  runOn(pause(1), fn()
+    runs += 1
+    if runs == 5 then fail Gone {} end
+  end) catch Gone => print("gone", runs) --> gone	5
+end

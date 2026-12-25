@@ -628,3 +628,86 @@ fn says_what_is_wrong_with_the_command() {
     let port = taken.local_addr().expect("an address").port().to_string();
     assert!(run(&[poll, "--listen", &port]).contains(&format!("can't listen on 127.0.0.1:{port}: ")));
 }
+
+const JOBS: &str = "tests/openresty/jobs.joon";
+
+/// Ask until the answer has a text.
+#[track_caller]
+fn await_answer(app: &App, path: &str, wanted: &str) {
+    let begin = Instant::now();
+    loop {
+        let answer = app.send("GET", path, "");
+        if answer.contains(wanted) {
+            return;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(15), "no `{wanted}` in: {answer}\n{}", app.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn runs_background_work_once() {
+    let db = directory("background").join("jobs.db");
+    let app = App::start_with(JOBS, |c| c.args(["--threads", "4"]).env("JOBS_DB", &db));
+    let begin = Instant::now();
+    for _ in 0..8 {
+        app.expect("GET", "/tick", "", 200, "n=");
+    }
+    app.expect("POST", "/", "mail", 200, "added");
+    await_answer(&app, "/mail", "n=1 waiting=0");
+    // Four Luas, but one of each regular job.
+    while begin.elapsed() < Duration::from_millis(3100) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let answer = app.send("GET", "/tick", "");
+    let ticks = answer.split("n=").nth(1).and_then(|t| t.split(' ').next()?.parse::<u32>().ok());
+    assert!(ticks.is_some_and(|n| (2..=5).contains(&n)), "{answer}");
+    assert_eq!(app.log().matches("background ").count(), 1, "{}", app.log());
+}
+
+#[test]
+fn starts_background_work_again_after_a_crash() {
+    let db = directory("crash").join("jobs.db");
+    let app = App::start_with(JOBS, |c| c.env("JOBS_DB", &db).env("CRASH", "1"));
+    app.expect("POST", "/", "mail", 200, "added");
+    app.wait_for("the background work stopped: ");
+    app.wait_for("background 2");
+    await_answer(&app, "/mail", "n=1");
+}
+
+#[test]
+fn jobs_outlast_the_server() {
+    let db = directory("outlast").join("jobs.db");
+    let start = || App::start_with(JOBS, |c| c.env("JOBS_DB", &db));
+    let mut app = start();
+    app.expect("POST", "/?ms=2500", "slow", 200, "added");
+    await_answer(&app, "/slow-began", "n=1");
+    // Killed, so nothing can be noted. The job comes back after its lease.
+    app.server.kill().expect("kill");
+    app.server.wait().expect("an end");
+    let mut app = start();
+    app.expect("GET", "/slow", "", 200, "n=0");
+    await_answer(&app, "/slow-began", "n=2");
+    // Stopped, which gives the job back at once.
+    let begin = Instant::now();
+    assert_eq!(app.stop(), Some(0));
+    let mut app = start();
+    await_answer(&app, "/slow-began", "n=3");
+    assert!(begin.elapsed() < Duration::from_millis(5500), "{:?}", begin.elapsed());
+    // It takes longer than the lease, but nobody else takes it meanwhile.
+    await_answer(&app, "/slow", "n=1");
+    app.expect("GET", "/slow-began", "", 200, "n=3");
+    assert_eq!(app.stop(), Some(0));
+}
+
+#[test]
+fn servers_share_jobs() {
+    let db = directory("share").join("jobs.db");
+    let start = || App::start_with(JOBS, |c| c.env("JOBS_DB", &db));
+    let (one, two) = (start(), start());
+    for _ in 0..30 {
+        one.expect("POST", "/?ms=100", "mail", 200, "added");
+    }
+    await_answer(&two, "/mail", "n=30");
+    two.expect("GET", "/mail-began", "", 200, "n=30");
+}

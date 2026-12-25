@@ -29,6 +29,8 @@ pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
 pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
+pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
+pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
@@ -60,6 +62,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/host.lua", include_str!("../runtime/luajoon/host.lua")),
     ("luajoon/http.lua", include_str!("../runtime/luajoon/http.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
+    ("luajoon/jobs.lua", include_str!("../runtime/luajoon/jobs.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
     ("luajoon/openresty.lua", include_str!("../runtime/luajoon/openresty.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
@@ -67,6 +70,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/native.lua", include_str!("../runtime/luajoon/native.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
     ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
+    ("luajoon/schedule.lua", include_str!("../runtime/luajoon/schedule.lua")),
     ("luajoon/schema.lua", include_str!("../runtime/luajoon/schema.lua")),
     ("luajoon/scope.lua", include_str!("../runtime/luajoon/scope.lua")),
     ("luajoon/shared.lua", include_str!("../runtime/luajoon/shared.lua")),
@@ -471,6 +475,8 @@ impl<'a> Loader<'a> {
             ("luajoon.d.joon", STD_LIB),
             ("observe.d.joon", OBSERVE_LIB),
             ("clients.d.joon", CLIENTS_LIB),
+            ("schedule.d.joon", SCHEDULE_LIB),
+            ("jobs.d.joon", JOBS_LIB),
             ("bench.d.joon", BENCH_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
         ] {

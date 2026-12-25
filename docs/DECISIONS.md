@@ -121,6 +121,50 @@ The spec leaves these open. Each can still change.
   fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
 - **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
 
+## Schedules
+
+`luajoon.schedule` has what Effect calls a Schedule. `retry` in `luajoon.std` stays for the
+simple case.
+
+- **A schedule keeps no state.** It is a function from how often, how long and what time it
+  is to the next wait. So `luajoon.jobs` can apply one across restarts.
+- Effect combines schedules with each other (`both`, `either`). Here methods add a limit,
+  since that is what programs do with it: `growing(500):capped(30000):within(300000)`.
+- **`every` keeps its pace** and leaves out what a slow run misses, as Effect's `fixed`.
+  `pause` counts from the end of the last run, as `spaced`.
+- **`runOn` waits first.** To begin at once, call the function before.
+- `cron` has the five parts of Unix, and its rule that a day of the month and a weekday, if both are
+  given, are alternatives. A mistake is a defect, as for `date`.
+- **When clocks change:** a time that is skipped counts as much later, and one that comes
+  twice counts once. Only with `*` as the hour does it follow real time, so that "every
+  ten minutes" stays that.
+- `capped` and `jittered` can't be used on times of day, which they would move.
+- Waiting for a time of day looks at the clock every minute, because it can be set.
+
+## Lasting jobs
+
+`luajoon.jobs` is small on purpose, where Effect has a whole workflow engine: a job is one
+function call, kept until it succeeded.
+
+- **SQLite, in the app's own file if wanted.** Then a job can be added in the transaction that makes
+  it necessary, and there is never one without the other. That is why every checked
+  database has `sqlite()`. The tables `luajoon_jobs` and `luajoon_schedules` are made when
+  they are first needed.
+- **At least once.** Exactly once isn't possible for something outside the database. A
+  job that is taken gets a lease of 30 seconds, which is renewed while it runs. After a
+  kill, the job comes back when that ends. A server that is stopped normally gives its jobs back at once.
+- An attempt cut short by stopping the server doesn't count. One that ended with the program being
+  killed does, so that a job that brings the server down stops doing so.
+- A job that holds up its Lua for longer than the lease can be taken by another server.
+- **The type of a job is a record or a union that derives `Json`**, so one `match` handles all kinds
+  and the compiler notices a forgotten one. Text that can't be read, such as from an
+  older version, fails at once and is kept.
+- **Regular jobs** have their next time in the file. So one is added once, however many
+  servers there are, and what was missed is made up for once. Changing the schedule starts
+  its times anew. It adds no second job while the last one isn't done.
+- `work` looks for jobs once a second. That is a query on an index, and left out of traces.
+- It never fails: a problem with the database is logged, and it goes on.
+
 ## Errors that aren't known by name
 
 - `catch _ err` also works where the errors include a parameter such as `fails e`,
@@ -251,6 +295,14 @@ as the fallback: every program must run on both.
   begun, and the log says which request it was. The old Lua goes on with those it had, so
   that what is only slow still gets its answer. An endless loop keeps a core busy until
   the server ends. The variables of modules start anew in the new Lua.
+- **Background work** (`serveAndRun`) has a Lua of its own, which gets no requests, so it
+  runs once and holds up no visitor. It runs `main` without a request, and `serveAndRun`
+  then runs the background function. So the services are provided in one place for both.
+  Only a program that mentions `serveAndRun` has this Lua.
+  After a crash it starts again, after 1 second and then up to a minute. When it's stuck
+  the log says so, but nothing takes its place, since both could do the same work.
+  nginx allows threads only while it answers requests, so SQLite would hold up a worker. It
+  therefore doesn't run background work, and logs that.
 - **Each Lua can hold 512 MB**, or what `--memory` says. A program that needs more gets an
   error in the request that asked for it, where otherwise the system would stop the whole
   server. Lua collects its garbage late, so a program can count on about half of that.

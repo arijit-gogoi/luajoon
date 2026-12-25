@@ -271,6 +271,8 @@ function sqlite.open(path)
   return {
     query = function(sql, values) return traced(db, sql, values).rows end,
     execute = function(sql, values) return traced(db, sql, values).changed end,
+    -- Like `query`, for what the runtime looks at all the time, which isn't worth a step.
+    quiet = function(sql, values) return execute(db, sql, values).rows end,
     script = function(sql)
       while sql:find("%S") do sql = request(db, nil, identity, "first", db.address, sql).rest end
     end,

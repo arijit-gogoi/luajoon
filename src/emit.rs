@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{Const, Notes, Table, Test, View};
+use crate::check::{CastTo, Const, Notes, Table, Test, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::scan::Scan;
@@ -36,6 +36,8 @@ struct Emitter<'a> {
     tag: String,
     /// What each of `Notes::tables` is called.
     tables: Vec<String>,
+    /// What the list of `Notes::kinds` is called.
+    kinds: String,
     frames: Vec<Frame>,
     next_local: usize,
     diags: Vec<Diag>,
@@ -79,6 +81,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         rt: runtime_name(text),
         value: unused_name(text, "value"),
         tag: unused_name(text, "tag"),
+        kinds: unused_name(text, "kinds"),
         tables: Vec::new(),
         frames: Vec::new(),
         next_local: 0,
@@ -279,9 +282,10 @@ impl Emitter<'_> {
                 self.notes.value_imports.difference(&self.notes.dropped_imports).cloned().collect()
             }
             Want::Derives | Want::Const(_) => {
-                let used = stats.iter().flat_map(|(_, t)| Scan::stat(&t.stat).names);
-                let used: HashSet<String> = used.collect();
-                let reads = self.notes.made.iter().any(|(n, ..)| used.contains(n));
+                let scans: Vec<Scan> = stats.iter().map(|(_, t)| Scan::stat(&t.stat)).collect();
+                let casts = scans.iter().any(|s| s.casts);
+                let used: HashSet<String> = scans.into_iter().flat_map(|s| s.names).collect();
+                let reads = casts || self.notes.made.iter().any(|(n, ..)| used.contains(n));
                 let checks = self.notes.checks.iter().filter(|_| reads).map(|(.., f)| f.clone()).collect::<Vec<_>>();
                 used.into_iter()
                     .chain(checks)
@@ -323,6 +327,13 @@ impl Emitter<'_> {
             self.put(&format!("{record}, {args}, {function})"));
         }
         self.put_tables(start);
+        if !self.notes.kinds.is_empty() {
+            let name = self.kinds.clone();
+            self.put(&format!("; local {name} = "));
+            self.runtime("kinds");
+            self.put(&format!("{{ {} }})", self.notes.kinds.join(", ")));
+            self.local(&name, start);
+        }
         let is_kept = |n: &&str| {
             stats
                 .iter()
@@ -778,7 +789,21 @@ impl Emitter<'_> {
                 self.expr(value);
                 self.put(")");
             }
-            ExprKind::Cast(inner, _) => self.expr(inner),
+            ExprKind::Cast(inner, _) => {
+                let kinds = self.kinds.clone();
+                let kind = match &self.notes.casts[&e.id] {
+                    CastTo::Word(word) => word.clone(),
+                    CastTo::Kind(n) => {
+                        self.used(&kinds);
+                        format!("{kinds}[{n}]")
+                    }
+                };
+                self.runtime("cast");
+                // The value comes last, since a call may give more than one.
+                self.put(&format!("{kind}, "));
+                self.expr(inner);
+                self.put(")");
+            }
             ExprKind::Fn(def) => {
                 self.put("function");
                 self.function(def);

@@ -46,7 +46,7 @@ const TYPES: &[(&str, &str)] = &[
     ("Boolean", "write `boolean`"),
     ("str", "write `string`"),
     ("String", "write `string`"),
-    ("any", "write `unknown`, and say what it is with `as` where it is used"),
+    ("any", "write `unknown`, and check what it is with `as` where it is used"),
     ("void", "leave the result type out"),
     ("unit", "leave the result type out"),
     ("null", "write `nil`, or `T?` for something that may be nil"),

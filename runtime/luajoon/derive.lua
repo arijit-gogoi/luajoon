@@ -9,6 +9,10 @@
 -- "date" and "time" are what time.lua makes, from text. "seconds" and "milliseconds" are
 -- times that are numbers outside. `{ text = Money, name = "Money" }` is a record that has
 -- its own `fromText` and `toText`.
+--
+-- Only `as` has these: `{ fields = { ... } }` is a record that derives nothing, `names`
+-- says what the names of a map are if not strings, and a number stands for the type in
+-- that place of the module's list, so that records can contain each other.
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
@@ -36,13 +40,13 @@ local WANTED_TEXT = {
   milliseconds = "a time in milliseconds since 1970",
 }
 
-local WANTED = { list = "a list", map = "an object", record = "an object", union = "an object" }
+local WANTED = { list = "a list", map = "an object", record = "an object", union = "an object", fields = "an object" }
 
 ---What a type that isn't optional is called in a `Field`.
 local function nameOf(kind)
   if type(kind) == "string" then return UNITS[kind] or kind end
   -- `keys` and `tag` only add to one of these.
-  for _, name in ipairs({ "text", "list", "map", "record", "choice", "union" }) do
+  for _, name in ipairs({ "text", "list", "map", "record", "choice", "union", "fields" }) do
     if kind[name] then return name end
   end
 end
@@ -429,6 +433,131 @@ local function wantedOf(kind)
   if kind.choice then return oneOf(kind.choice) end
   if kind.text then return "a valid " .. kind.name end
   return WANTED[nameOf(kind)]
+end
+
+-- `value as T` ---------------------------------------------------------------------
+
+---Put the types in place of the numbers that stand for them.
+---@param all table[] what the compiler describes
+function derive.kinds(all)
+  local function link(kind)
+    if type(kind) == "number" then return all[kind] end
+    if type(kind) ~= "table" then return kind end
+    for _, name in ipairs({ "optional", "list", "map" }) do kind[name] = link(kind[name]) end
+    for _, part in ipairs(kind.fields or kind.union or {}) do part[2] = link(part[2]) end
+    return kind
+  end
+  for _, kind in ipairs(all) do link(kind) end
+  return all
+end
+
+local take
+
+---The highest place in a list, and whether all before it are taken. Nil if it isn't one.
+local function places(value)
+  local last, count = 0, 0
+  for i in pairs(value) do
+    if type(i) ~= "number" or i < 1 or i % 1 ~= 0 or i == math.huge then return nil end
+    last, count = math.max(last, i), count + 1
+  end
+  return last, last == count
+end
+
+local function takeList(found, kind, value, path, seen)
+  local last, isWhole = places(value)
+  if not last then return mismatch(found, value, path, WANTED.list) end
+  local out, first = {}, #found + 1
+  if isWhole then
+    for i = 1, last do
+      if isFull(found) then break end
+      out[i] = take(found, kind.list, value[i], path .. "[" .. i .. "]", seen)
+    end
+    return out
+  end
+  -- The last place may be far away, so don't count up to it.
+  local hole = 1
+  while value[hole] ~= nil do hole = hole + 1 end
+  if type(kind.list) ~= "table" or not kind.list.optional then
+    return add(found, path .. "[" .. hole .. "]", "is missing")
+  end
+  for i, item in pairs(value) do
+    if isFull(found) then break end
+    out[i] = take(found, kind.list, item, path .. "[" .. i .. "]", seen)
+  end
+  sortFrom(found, first)
+  return out
+end
+
+local function takeMap(found, kind, value, path, seen)
+  local out, first, names, wrong = {}, #found + 1, kind.names or "string", nil
+  for name, item in pairs(value) do
+    if isFull(found) then break end
+    if type(name) ~= names then
+      -- A list where a map belongs would have many of these.
+      if not wrong then add(found, path, "can't have a " .. type(name) .. " as a name, only a " .. names) end
+      wrong = true
+    else
+      checkName(found, kind, name, path)
+      local at = names == "string" and join(path, name) or path .. "[" .. tostring(name) .. "]"
+      out[name] = take(found, kind.map, item, at, seen)
+    end
+  end
+  sortFrom(found, first)
+  return out
+end
+
+---Check a value that is in Lua already, and copy the parts that the type has. Whoever
+---has the original can then change it without making the type wrong. `seen` has the
+---copies by record and original, since a table can contain itself.
+function take(found, kind, value, path, seen)
+  if kind == "unknown" then return value end
+  -- What `null` in a JSON list is.
+  if value == json.NULL then value = nil end
+  if type(kind) == "table" and kind.optional then
+    if value == nil then return nil end
+    return take(found, kind.optional, value, path, seen)
+  end
+  if value == nil then
+    if path ~= "" then return add(found, path, "is missing") end
+    return add(found, path, "must be " .. (type(kind) == "string" and "a " .. nameOf(kind) or wantedOf(kind)) .. ", but is nil")
+  end
+  if type(kind) == "string" or kind.choice then
+    check(found, kind, value, path)
+    return value
+  end
+  -- These are tables only on the inside.
+  if type(value) ~= "table" or secret.is(value) or time.kind(value) then
+    return mismatch(found, value, path, wantedOf(kind))
+  end
+  if kind.list then return takeList(found, kind, value, path, seen) end
+  if kind.map then return takeMap(found, kind, value, path, seen) end
+  local record = kind.record or kind.text or kind
+  if kind.union then
+    record = pick(found, kind, value, path)
+    if not record then return nil end
+    record = record.record or record.text or record
+  end
+  local copies = seen[record] or {}
+  seen[record] = copies
+  if copies[value] then return copies[value] end
+  local out = {}
+  copies[value] = out
+  for _, field in ipairs(described[record] or record.fields) do
+    if isFull(found) then break end
+    local name, before = field[1], #found
+    local item = take(found, field[2], value[name], join(path, name), seen)
+    out[name] = item
+    if #found == before then obey(found, field, item, join(path, name)) end
+  end
+  return out
+end
+
+---Give the value as this type, or fail with a `CastError`.
+function derive.cast(kind, value)
+  -- Most are one of these, and need no more than this.
+  if type(value) == kind then return value end
+  local found = {}
+  return finish(found, "luajoon.std/CastError", take(found, kind, value, "", {}))
 end
 
 local function fieldsOf(record, options, noteOption)

@@ -58,6 +58,7 @@ around a block, concurrency syntax.
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
+src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema and types queries; queries.txt has examples
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals

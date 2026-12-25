@@ -28,7 +28,7 @@ fn function(param: Ty, ret: Ty, error: Option<u32>) -> Ty {
     Ty::Fn(Rc::new(FnTy { generics: Vec::new(), params: vec![param], variadic: None, rets: vec![ret], eff }))
 }
 
-fn text_list(all: &std::collections::BTreeSet<String>) -> String {
+pub(super) fn text_list(all: &std::collections::BTreeSet<String>) -> String {
     format!("{{ {} }}", all.iter().map(|t| lua_string(t)).collect::<Vec<_>>().join(", "))
 }
 

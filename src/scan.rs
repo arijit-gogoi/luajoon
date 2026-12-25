@@ -33,6 +33,8 @@ pub struct Scan {
     pub fields_set: BTreeMap<String, Span>,
     /// An assignment such as `t[k] = v`.
     pub entry_set: Option<Span>,
+    /// An `x as T`, which may run the functions that check fields.
+    pub casts: bool,
     fn_depth: u32,
     loop_depth: u32,
 }
@@ -192,8 +194,11 @@ impl Scan {
             | ExprKind::Field(a, _)
             | ExprKind::Unary(_, a)
             | ExprKind::Fail(a)
-            | ExprKind::Spread(a)
-            | ExprKind::Cast(a, _) => {
+            | ExprKind::Spread(a) => {
+                self.visit_expr(a);
+            }
+            ExprKind::Cast(a, _) => {
+                self.casts = true;
                 self.visit_expr(a);
             }
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {

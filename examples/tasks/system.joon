@@ -2,6 +2,7 @@
 
 import { fs_mkdir, fs_rmdir, hrtime, kill, new_pipe, spawn, Process, SpawnOptions } from "luv"
 import { FsError, readFile, writeFile } from "luajoon.fs"
+import { asNumber } from "luajoon.json"
 import { acquireRelease, async, Scope } from "luajoon.std"
 import { lines } from "list"
 import { Cache, Clock, Files, LockHeld, Log, Output, Shell, SpawnFailed } from "services"
@@ -50,7 +51,10 @@ fn run(command: string): Output fails SpawnFailed
         finish()
       end
     end)
-    return fn() kill(-(pid as number), "sigterm") end
+    return fn()
+      local group = asNumber(pid)
+      if group then kill(-group, "sigterm") end
+    end
   end)
   return spawned.output or fail SpawnFailed { reason = spawned.problem or "unknown" }
 end

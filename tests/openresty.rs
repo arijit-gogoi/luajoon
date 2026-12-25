@@ -494,11 +494,108 @@ fn lets_workers_communicate() {
 }
 
 #[test]
+fn limits_what_all_do() {
+    let app = App::start_with("limits", "tests/openresty/limits.joon", |conf, _| {
+        conf.replace("events {}", "worker_processes 4;\nevents {}")
+            .replace("http {\n", "http {\nlua_shared_dict test 1m;\nlua_shared_dict luajoon_limits 1m;\n")
+            .replacen(";\n    # Stop", " reuseport;\n    # Stop", 1)
+    });
+    let Some(app) = app else { return };
+    let status = |path: &str| app.send("GET", path, "")[9..12].to_string();
+    // Every one counts, whichever Lua gets it.
+    let answers: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..20).map(|_| s.spawn(|| status("/take?key=ari"))).collect();
+        all.into_iter().map(|a| a.join().expect("an answer")).collect()
+    });
+    assert_eq!(answers.iter().filter(|a| *a == "200").count(), 5, "{answers:?}\n{}", app.log());
+    app.expect("GET", "/take?key=ari", "", 429, "wait ");
+    app.expect("GET", "/take?key=eve", "", 200, "left 4");
+    app.expect("GET", "/left?key=ari", "", 200, "left 0");
+    app.expect("GET", "/reset?key=ari", "", 200, "");
+    app.expect("GET", "/take?key=ari", "", 200, "left 4");
+    app.expect("GET", &format!("/take?key={}", "x".repeat(5000)), "", 200, "left 4");
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/short", "", 429, "wait 1");
+    std::thread::sleep(Duration::from_millis(1100));
+    app.expect("GET", "/short", "", 200, "left 0");
+    app.expect("GET", "/who", "", 200, "127.0.0.1 127.0.0.1");
+
+    std::thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| app.expect("GET", "/work", "", 200, "done"));
+        }
+    });
+    app.expect("GET", "/most", "", 200, "most 3");
+
+    // A visitor who leaves gives the place back.
+    app.expect("GET", "/try", "", 200, "free");
+    let held = app.connect("GET", "/hold", "");
+    let waiting = app.connect("GET", "/hold", "");
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 503, "busy");
+    drop(waiting);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(200));
+    app.expect("GET", "/try", "", 200, "free");
+}
+
+#[test]
+fn says_that_limits_need_memory() {
+    let Some(app) = App::start("no-limits", "tests/openresty/limits.joon") else { return };
+    app.expect("GET", "/take?key=ari", "", 500, "");
+    assert!(app.log().contains("nginx.conf needs `lua_shared_dict luajoon_limits 10m;`"), "{}", app.log());
+}
+
+#[test]
 fn keeps_what_modules_hold() {
     let Some(app) = App::start("kept", "tests/openresty/kept.joon") else { return };
     for (path, answer) in [("/a", "2 1"), ("/b", "2 2"), ("/c", "2 2")] {
         app.expect("GET", path, "", 200, &format!("\r\n\r\n{answer}"));
     }
+    // A cache with a time limit of a second.
+    app.expect("GET", "/short", "", 200, "\r\n\r\nnew");
+    app.expect("GET", "/short", "", 200, "\r\n\r\nknown");
+    std::thread::sleep(Duration::from_millis(1100));
+    app.expect("GET", "/short", "", 200, "\r\n\r\nnew");
+}
+
+#[test]
+fn loads_once_for_several_requests() {
+    let Some(app) = App::start("load", "tests/openresty/load.joon") else { return };
+    // The first asks a little before the others, and all wait for what it loads.
+    let ask = |path: &'static str, status: u16, wanted: &'static str| {
+        std::thread::scope(|s| {
+            s.spawn(|| app.expect("GET", &format!("{path}?by=first"), "", status, wanted));
+            std::thread::sleep(Duration::from_millis(100));
+            for _ in 0..3 {
+                s.spawn(|| app.expect("GET", &format!("{path}?by=other"), "", status, wanted));
+            }
+        });
+    };
+    let loads = |path: &str| app.log().matches(&format!("load {path} for")).count();
+    ask("/page", 200, "\r\n\r\nloaded by first");
+    app.expect("GET", "/page", "", 200, "\r\n\r\nloaded by first");
+    assert_eq!(loads("/page"), 1, "{}", app.log());
+    ask("/broken", 200, "\r\n\r\nloaded by broken");
+    assert_eq!(loads("/broken"), 1, "{}", app.log());
+
+    // When the first leaves, another one loads.
+    let first = app.connect("GET", "/left?by=first", "");
+    std::thread::sleep(Duration::from_millis(100));
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| app.expect("GET", "/left?by=other", "", 200, "\r\n\r\nloaded by other"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        drop(first);
+    });
+    assert_eq!(loads("/left"), 2, "{}", app.log());
+
+    // A request that nothing can wake doesn't keep the others waiting forever.
+    ask("/stuck", 500, "");
+    assert_eq!(loads("/stuck"), 4, "{}", app.log());
+    assert_eq!(app.log().matches("something that never happens").count(), 4, "{}", app.log());
+    app.expect("GET", "/after", "", 200, "loaded by");
 }
 
 /// Serve `main` with threads for SQLite, or without. The directory `data` is for
@@ -736,25 +833,41 @@ fn keeps_bookmarks() {
     assert!(send("GET", "/login", "", "").starts_with("HTTP/1.1 200 "));
 }
 
-/// The lesson in nginx, which keeps where each learner is in a file.
+/// The library comes with the Lua files, and slow functions run on nginx's threads.
 #[test]
-fn goat_example() {
-    let Some(app) = with_sqlite("goat", "examples/goat/main.joon", false) else { return };
-    let send = |method: &str, path: &str| {
-        let mut s = TcpStream::connect(("127.0.0.1", app.port)).expect("connect");
-        write!(
-            s,
-            "{method} {path} HTTP/1.1\r\nHost: x\r\nCookie: learner=ann\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-        )
-        .expect("send");
-        let mut out = String::new();
-        s.read_to_string(&mut out).expect("a response");
-        out
+fn calls_rust() {
+    let threads = |conf: String, dir: &Path| {
+        let mut luajoon = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        luajoon.args(["build", "tests/native/app.joon", "-o"]).arg(dir.join("build")).current_dir(root);
+        assert!(luajoon.status().expect("run luajoon").success());
+        std::fs::copy(root.join("tests/native/words.lua"), dir.join("build/words.lua")).expect("copy file");
+        "thread_pool luajoon threads=4;\n".to_string() + &conf
     };
-    send("POST", "/planks/3");
-    let answer = send("POST", "/planks/6");
-    assert!(answer.contains("on your first try"), "{answer}\n{}", app.log());
-    assert!(send("GET", "/").contains("Perfect fit"), "{}", app.log());
-    let log = app.log();
-    assert!(!log.contains("[error]"), "{log}");
+    let Some(app) = App::start_with("rust", "tests/native/app.joon", threads) else { return };
+    app.expect("GET", "/add/1/2.5", "", 200, "\r\n\r\n3.5");
+    app.expect("GET", "/shout", "", 200, "HELLO!");
+    std::thread::scope(|s| {
+        let slow = s.spawn(|| app.expect("GET", "/doze/390", "", 200, "woke after 390"));
+        std::thread::sleep(Duration::from_millis(50));
+        let begin = Instant::now();
+        app.expect("GET", "/add/1/1", "", 200, "\r\n\r\n2");
+        assert!(begin.elapsed() < Duration::from_millis(200) && !slow.is_finished(), "the slow one was in the way");
+    });
+    app.expect("GET", "/doze/401", "", 200, "late 401");
+    app.expect("GET", "/break", "", 500, "");
+}
+
+#[test]
+fn says_that_background_work_needs_serve() {
+    let app = App::start_with("jobs", "tests/openresty/jobs.joon", |conf, dir| {
+        let data = dir.join("data");
+        std::fs::create_dir(&data).expect("create directory");
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+        format!("env JOBS_DB={};\n{conf}", data.join("jobs.db").display())
+    });
+    let Some(app) = app else { return };
+    app.expect("POST", "/", "mail", 200, "added");
+    app.expect("GET", "/mail", "", 200, "n=0 waiting=1");
+    assert_eq!(app.log().matches("doesn't run the background work").count(), 1, "{}", app.log());
 }

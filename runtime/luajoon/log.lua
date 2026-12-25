@@ -7,6 +7,7 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 local json = require("luajoon.json")
 local secret = require("luajoon.secret")
 
@@ -66,6 +67,7 @@ end
 
 local function write(level, text)
   text = secret.hide(text)
+  if host then return host.log(text) end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.log then return writeToNginx(ngx, level, text) end
   -- Code that runs in the compiler has nowhere to write to.
@@ -74,6 +76,7 @@ end
 
 ---Milliseconds since 1970.
 local function wall()
+  if host then return host.now() end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.now then
     ngx.update_time()
@@ -420,6 +423,12 @@ end
 function log.nameRequest(name)
   local span = current()
   if span and span.root.kind == "server" then span.root.name = name end
+end
+
+---How something failed, in one line such as `FAILED NotFound id=2`.
+function log.describe(cause)
+  local outcome = describe(cause)
+  return secret.hide(outcome.text and outcome.word .. " " .. outcome.text or outcome.word)
 end
 
 ---Whether the environment asks for traces.

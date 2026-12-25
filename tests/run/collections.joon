@@ -2,10 +2,11 @@
 -- spec/collections_spec.lua.
 import { Cache, newCache, newOrderedMap, newPriorityQueue, newQueue, newSet, OrderedMap, Queue, Set } from "luajoon.collections"
 import { encode } from "luajoon.json"
-import { sleep, start, scoped } from "luajoon.std"
+import { all, sleep, start, scoped } from "luajoon.std"
 
 record Job { name: string, due: number }
 record User { id: number, name: string }
+error Missing { id: number }
 
 fn unique<T>(items: T[]): T[]
   return newSet(items):toList()
@@ -70,7 +71,7 @@ fn queues() requires Fiber
   print(#done, work:peek(), work:size()) --> 3	nil	0
 end
 
-fn caches()
+fn caches() requires Fiber
   local users: Cache<number, User> = newCache(2)
   fn find(id: number): User
     local known = users:get(id)
@@ -91,6 +92,34 @@ fn caches()
   --> load 3
   --> load 2
   print(users:size(), users:has(3)) --> 2	false
+  local codes: Cache<string, number> = newCache(10, 3600)
+  codes:set("a", 1)
+  codes:set("b", 2, 0.01)
+  sleep(1100) -- plain Lua's clock counts whole seconds
+  print(codes:get("a"), codes:get("b"), codes:size()) --> 1	nil	1
+
+  -- Three ask at the same time, and one asks the database.
+  local names: Cache<number, string> = newCache(10)
+  fn nameOf(id: number): string fails Missing requires Fiber
+    return names:load(id, fn()
+      print("ask for " .. id)
+      sleep(5)
+      if id > 9 then fail Missing { id = id } end
+      return "name " .. id
+    end, 60)
+  end
+  fn show(id: number) requires Fiber
+    local ask = fn() => nameOf(id)
+    print(table.concat(all({ ask, ask, ask }) catch Missing e => { "no " .. e.id }, ", "))
+  end
+  show(1)
+  show(1)
+  show(10)
+  --> ask for 1
+  --> name 1, name 1, name 1
+  --> name 1, name 1, name 1
+  --> ask for 10
+  --> no 10
 end
 
 fn main()

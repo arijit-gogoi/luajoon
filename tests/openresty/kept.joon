@@ -1,6 +1,6 @@
 -- What a worker keeps between requests, for tests/openresty.rs.
 
-import { seen } from "keeper"
+import { seen, short } from "keeper"
 import { newSet } from "luajoon.collections"
 import { Request, Response, serve, text } from "luajoon.openresty"
 
@@ -8,6 +8,11 @@ import { Request, Response, serve, text } from "luajoon.openresty"
 local own = newSet({ 0 })
 
 fn handle(req: Request): Response
+  if req.path == "/short" then
+    local known = short:get("a")
+    if not known then short:set("a", 1) end
+    return text(200, known and "known" or "new")
+  end
   own:add(1)
   seen:set(req.path, seen:size())
   return text(200, own:size() .. " " .. seen:size())

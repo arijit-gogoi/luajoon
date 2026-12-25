@@ -1,7 +1,8 @@
--- What the app answers. Nothing here knows about nginx, so the tests call it
+-- What the app answers. Nothing here knows about the server, so the tests call it
 -- directly.
 
 import { Html } from "luajoon.html"
+import { newLimit, TooMany, visitor } from "luajoon.limits"
 import { html, Request, Response, stylesheet } from "luajoon.openresty"
 import { SqliteError } from "luajoon.sqlite"
 import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
@@ -34,18 +35,30 @@ end
 
 -- Accounts -----------------------------------------------------------------------
 
+-- For guessing a password, from one address. Not for each name, or anyone could lock the
+-- owner out.
+local guesses = newLimit("bookmarks-login", 10, 60)
+
 fn enter(req: Request, user: User): Response fails SqliteError requires Db
   local token = startSession(user, os.time())
   local secure = req.headers["x-forwarded-proto"] == "https"
   return setCookie(redirect("/"), "session", token, { seconds = sessionLength, secure = secure })
 end
 
-fn logIn(req: Request): Response fails SqliteError requires Db & Fiber
+fn logIn(req: Request): Response fails SqliteError | TooMany requires Db & Fiber
   local sent = form(req)
   local name = trim(sent.name)
+  guesses.take(visitor(req))
   local user = checkLogin(name, sent.password or "")
   if not user then return page(401, "Log in", nil, login(false, name, "The name or password is wrong.")) end
+  guesses.reset(visitor(req))
   return enter(req, user)
+end
+
+fn waitFirst(problem: TooMany): Response
+  local answer = page(429, "Log in", nil, login(false, "", `Too many tries. Wait {problem.seconds} seconds.`))
+  answer.headers["Retry-After"] = tostring(problem.seconds)
+  return answer
 end
 
 fn setUp(req: Request): Response fails SqliteError requires Db & Fiber
@@ -80,7 +93,7 @@ end
 
 fn index(req: Request, user: User): Response fails SqliteError requires Db
   local text = trim(req.query.q)
-  local at = math.max(1, math.floor(tonumber(req.query.page or "") or 1))
+  local at = math.max(1, tonumber((req.query.page or ""):match("^%d+$") or "") or 1)
   if at > 100000 then at = 1 end
   -- One more than fits tells whether there is another page.
   local found = search(user, text, pageSize + 1, (at - 1) * pageSize)
@@ -174,7 +187,7 @@ fn answer(req: Request): Response fails Missing | SqliteError requires Db & Titl
   return route req {
     GET "/app.css" => stylesheet(),
     GET "/login" => page(200, "Log in", nil, login(false, "", nil)),
-    POST "/login" => logIn(req),
+    POST "/login" => logIn(req) catch TooMany e => waitFirst(e),
     GET "/setup" => hasUsers() and redirect("/login") or page(200, "Create your account", nil, login(true, "", nil)),
     POST "/setup" => setUp(req),
     POST "/logout" => logOut(req),

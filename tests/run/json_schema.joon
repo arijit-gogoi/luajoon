@@ -1,0 +1,48 @@
+-- What records look like to other programs, as JSON Schema.
+
+import { Date, Time } from "luajoon.time"
+
+record Money derives Text { cents: number }
+fn Money.fromText(text: string): Money? return Money { cents = tonumber(text) or 0 } end
+fn Money:toText(): string return "" .. self.cents end
+
+record Item derives Json {
+  name: string with { min = 1, max = 80, description = "What the customer sees" },
+  count: number with { min = 1, whole = true },
+  price: Money,
+}
+
+record Order derives Json {
+  id as "order_id": number,
+  on: Date,
+  paid: Time?,
+  made: Time with { format = "seconds", description = "When it was sent" },
+  size: "s" | "m",
+  gift: ("card" | "box")?,
+  items: Item[] with { min = 1 },
+  main: Item?,
+  before: Order?,
+  extra: {[string]: number}? with { max = 5 },
+  email: string? with { format = "email" },
+  code: string with { pattern = "%u%d+", check = isCode },
+  odd: string with { pattern = "%b()" },
+  any: unknown,
+}
+
+record Leaf derives Json { is: "leaf", value: number }
+record Branch derives Json { is: "branch", left: Tree, right: Tree }
+type Tree derives Json = Leaf | Branch
+
+-- It can be worked out while compiling.
+const TREE = Tree.jsonSchema()
+
+fn isCode(code: string): boolean return code ~= "A0" end
+
+fn main()
+  print(Item.jsonSchema())
+  --> {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Item","type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":80,"description":"What the customer sees"},"count":{"type":"integer","minimum":1},"price":{"type":"string","title":"Money"}},"required":["name","count","price"]}
+  print(Order.jsonSchema())
+  --> {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Order","type":"object","properties":{"order_id":{"type":"number"},"on":{"type":"string","format":"date"},"paid":{"type":["string","null"],"format":"date-time"},"made":{"type":"number","description":"When it was sent. Seconds since 1970-01-01T00:00:00Z"},"size":{"type":"string","enum":["m","s"]},"gift":{"type":["string","null"],"enum":["box","card",null]},"items":{"type":"array","items":{"$ref":"#/$defs/Item"},"minItems":1},"main":{"anyOf":[{"$ref":"#/$defs/Item"},{"type":"null"}]},"before":{"anyOf":[{"$ref":"#"},{"type":"null"}]},"extra":{"type":["object","null"],"additionalProperties":{"type":"number"},"maxProperties":5},"email":{"type":["string","null"],"format":"email"},"code":{"type":"string","pattern":"^[A-Z][0-9]+$","$comment":"The program also checks this with isCode."},"odd":{"type":"string","$comment":"It must also match the pattern %b() of Lua."},"any":{}},"required":["order_id","on","made","size","items","code","odd"],"$defs":{"Item":{"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":80,"description":"What the customer sees"},"count":{"type":"integer","minimum":1},"price":{"type":"string","title":"Money"}},"required":["name","count","price"]}}}
+  print(TREE)
+  --> {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Tree","anyOf":[{"$ref":"#/$defs/Leaf"},{"$ref":"#/$defs/Branch"}],"$defs":{"Leaf":{"type":"object","properties":{"is":{"type":"string","enum":["leaf"]},"value":{"type":"number"}},"required":["is","value"]},"Branch":{"type":"object","properties":{"is":{"type":"string","enum":["branch"]},"left":{"anyOf":[{"$ref":"#/$defs/Leaf"},{"$ref":"#/$defs/Branch"}]},"right":{"anyOf":[{"$ref":"#/$defs/Leaf"},{"$ref":"#/$defs/Branch"}]}},"required":["is","left","right"]}}}
+end

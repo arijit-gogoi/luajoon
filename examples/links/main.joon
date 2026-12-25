@@ -1,4 +1,4 @@
--- A link shortener. nginx runs `main` for every request; see nginx.conf.
+-- A link shortener. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "api"
 import { serve } from "luajoon.openresty"

@@ -1,4 +1,4 @@
--- Plays the lesson as a browser would, without nginx and with a database in memory.
+-- Plays the lesson as a browser would, without a server and with a database in memory.
 
 import { handle } from "app"
 import { begin, search, State } from "lesson"

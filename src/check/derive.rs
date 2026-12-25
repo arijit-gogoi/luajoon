@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use super::rules::NO_FN;
 use super::{Checker, TypeDef};
 use crate::ast::*;
 use crate::diag::Diag;
@@ -13,8 +14,14 @@ use crate::types::*;
 pub(super) const KINDS: [&str; 3] = ["Json", "Row", "Text"];
 
 /// Members by what derives them, for a hint when it is missing.
-const MEMBERS: [(&str, &str); 5] =
-    [("fromJson", "Json"), ("listFromJson", "Json"), ("toJson", "Json"), ("problems", "Json"), ("fromRow", "Row")];
+const MEMBERS: [(&str, &str); 6] = [
+    ("fromJson", "Json"),
+    ("listFromJson", "Json"),
+    ("toJson", "Json"),
+    ("jsonSchema", "Json"),
+    ("problems", "Json"),
+    ("fromRow", "Row"),
+];
 
 fn function(param: Ty, ret: Ty, error: Option<u32>) -> Ty {
     let eff = Eff { errs: error.into_iter().collect(), ..Eff::default() }.normal();
@@ -164,7 +171,8 @@ impl Checker<'_> {
         self.world.records[id as usize].statics = statics;
         if !decl.derives.is_empty() {
             let fields: Vec<String> = decl.fields.iter().map(|(n, t)| self.describe_field(d, id, n, t)).collect();
-            self.notes.made.push((decl.name, "derive", format!("{{ {} }}", fields.join(", "))));
+            let args = format!("{{ {} }}, {}", fields.join(", "), lua_string(&decl.tag()));
+            self.notes.made.push((decl.name, "derive", args));
         }
     }
 
@@ -174,6 +182,7 @@ impl Checker<'_> {
             ("fromJson".to_string(), function(Ty::Str, t.clone(), error)),
             ("listFromJson".to_string(), function(Ty::Str, t.clone().array(), error)),
             ("toJson".to_string(), function(t.clone(), Ty::Str, None)),
+            ("jsonSchema".to_string(), Ty::Fn(Rc::new(FnTy { rets: vec![Ty::Str], ..NO_FN }))),
         ]
     }
 
@@ -206,7 +215,8 @@ impl Checker<'_> {
         let mut members = self.json_members(&t);
         members.extend(self.problems_member(&t));
         self.world.unions.insert((self.module.clone(), name.clone()), members);
-        self.notes.made.push((name.clone(), "deriveUnion", self.describe_type(&t)));
+        let args = format!("{}, {}", self.describe_type(&t), lua_string(&format!("{}/{name}", self.module)));
+        self.notes.made.push((name.clone(), "deriveUnion", args));
     }
 
     /// The type of `Link.fromJson` and the like, where `Link` names a union.
@@ -321,13 +331,7 @@ impl Checker<'_> {
             let name = &decl.name;
             let from = decl.statics.iter().find(|(n, _)| n == "fromText").map(|(_, t)| t.clone());
             let to = decl.method("toText").cloned().map(|f| Ty::Fn(Rc::new(f)));
-            let write = Ty::Fn(Rc::new(FnTy {
-                generics: Vec::new(),
-                params: Vec::new(),
-                variadic: None,
-                rets: vec![Ty::Str],
-                eff: Eff::default(),
-            }));
+            let write = Ty::Fn(Rc::new(FnTy { rets: vec![Ty::Str], ..NO_FN }));
             for (member, have, want, sample) in [
                 (
                     "fromText",

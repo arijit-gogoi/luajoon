@@ -24,6 +24,7 @@ record A derives Json {
   p: string with { check = isKnown }, --! it can't fail, wait or use services
   q: string with { check = count }, --! `count` can't check this field
   r: string with { max = limit }, --! `max` takes a value, not a name
+  u: number with { description = 5 }, --! `description` takes text in quotes
   s: string with { label = title }, --! only `check` takes a function
   t: number with { check = sleep }, --! `sleep` can't check this field
 }

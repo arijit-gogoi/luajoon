@@ -65,10 +65,10 @@ rt.scriptText, rt.jsonAttribute = html.scriptText, html.jsonAttribute
 function rt.route(request, routes, bodies) return require("luajoon.route").run(request, routes, bodies) end
 
 ---Add what a record derives; see derive.lua.
-function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
+function rt.derive(...) require("luajoon.derive").define(...) end
 
 ---The same for a union of records.
-function rt.deriveUnion(union, kind) require("luajoon.derive").union(union, kind) end
+function rt.deriveUnion(...) require("luajoon.derive").union(...) end
 
 ---Let a function of the program check a field; see derive.lua.
 function rt.check(...) require("luajoon.derive").check(...) end
@@ -151,10 +151,11 @@ end
 
 ---Run a program's `main` and exit with status 1 if it fails. With luv, Ctrl+C
 ---interrupts `main` and waits for its cleanup; a second one stops at once. In
----OpenResty, `main` runs once for each request.
+---OpenResty and `luajoon serve`, `main` runs once for each request.
 function rt.main(main)
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.thread then return require("luajoon.scheduler.openresty").new(ngx):runMain(gen(main)) end
+  if require("luajoon.host") then return require("luajoon.scheduler.server").runMain(gen(main)) end
   local log = require("luajoon.log")
   if log.tracing() then
     local body = main

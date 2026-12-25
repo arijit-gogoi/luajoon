@@ -14,7 +14,7 @@ local MAX_BUSY = 10
 local MAX_WAIT = 60000
 
 ---@class OpenRestyScheduler: TestScheduler
----@field pending integer how many calls of `spawn` are still running
+---@field pending integer how many calls of `spawn` are still running, and of `hold`
 ---@field watching boolean whether nginx tells when the client leaves
 ---@field streaming boolean whether part of the response has been sent, but not all
 local OpenRestyScheduler = setmetatable({}, { __index = TestScheduler })
@@ -65,6 +65,13 @@ function OpenRestyScheduler:spawn(body, onDone)
   end
 end
 
+---Keep the request open while it waits for another one. Returns a function that ends
+---this, to be called once.
+function OpenRestyScheduler:hold()
+  self.pending = self.pending + 1
+  return function() self.pending = self.pending - 1 end
+end
+
 ---Run until `done()` is true or nothing is left to wait for.
 function OpenRestyScheduler:runUntil(done)
   local since = self:now()
@@ -103,10 +110,18 @@ function OpenRestyScheduler:runMain(eff)
     fiber:interruptUnsafe()
   end
   self.watching = ngx.on_abort(self.leave) ~= nil
-  self:runUntil(function() return fiber.exit ~= nil end)
+  local function done() return fiber.exit ~= nil end
+  self:runUntil(done)
+  local stuck = not fiber.exit
+  if stuck then
+    -- Let it clean up, also because another request may wait for it.
+    fiber:interruptUnsafe()
+    self:runUntil(done)
+  end
   if fiber.exit and fiber.exit._op == "Success" then return end
   if left and fiber.exit and Cause.hasInterruptsOnly(fiber.exit.cause) then return ngx.exit(499) end
-  local problem = fiber.exit and Cause.pretty(fiber.exit.cause) or "main is waiting for something that never happens"
+  local problem = "main is waiting for something that never happens"
+  if fiber.exit and not (stuck and Cause.hasInterruptsOnly(fiber.exit.cause)) then problem = Cause.pretty(fiber.exit.cause) end
   ngx.log(ngx.ERR, "luajoon: ", secret.hide(problem))
   if not ngx.headers_sent then return ngx.exit(500) end
   -- Closes the connection, so that the client can tell that something is missing.

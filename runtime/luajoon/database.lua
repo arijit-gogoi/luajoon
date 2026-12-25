@@ -4,6 +4,7 @@
 
 local derive = require("luajoon.derive")
 local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 local sqlite = require("luajoon.sqlite")
 
 local database = {}
@@ -60,7 +61,7 @@ function database.define(holder, tag, statements)
     local db = sqlite.open(path)
     if not current[path] then
       update(db, name, path, statements)
-      current[path] = rawget(_G, "ngx") and path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
+      current[path] = (host or rawget(_G, "ngx")) and path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
     end
     return {
       query = function(sql, values, columns) return convert(db.query(sql, values), columns) end,
@@ -68,6 +69,7 @@ function database.define(holder, tag, statements)
       execute = db.execute,
       transaction = db.transaction,
       unchecked = db.query,
+      sqlite = function() return db end,
     }
   end
 end

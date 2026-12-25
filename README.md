@@ -84,9 +84,9 @@ Install the [luv](https://github.com/luvit/luv) module for real timers, files an
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
 
-## Web apps on OpenResty
+## Web apps
 
-nginx runs `main` once for each request, and `serve` answers it:
+`main` runs once for each request, and `serve` answers it:
 
 ```
 import { serve, text } from "luajoon.openresty"
@@ -95,6 +95,31 @@ fn main()
   serve(fn(req) => text(200, "You asked for " .. req.path))
 end
 ```
+
+`luajoon serve` runs it, with a server of its own that is written in Rust:
+
+```sh
+luajoon serve main.joon                          # on http://127.0.0.1:8080
+luajoon serve main.joon --listen 0.0.0.0:9000    # for other computers too
+luajoon serve main.joon --proxy 127.0.0.1        # behind Caddy or nginx on this computer
+```
+
+It uses every processor core. It has no HTTPS, so for a public app put a web server such as
+[Caddy](https://caddyserver.com) in front, which gets the certificates by itself. This is its whole `Caddyfile`:
+
+```
+example.com {
+  encode
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Then start the app with `--proxy 127.0.0.1`, so that it knows each visitor's address and not only
+Caddy's. One address can send 6000 requests a minute and have 1000 connections, unless
+`--requests` and `--connections` say otherwise. With Cloudflare in front as well, Caddy's
+`trusted_proxies` and `--proxy` both need [its addresses](https://www.cloudflare.com/ips/).
+
+The same program also runs in OpenResty, after `luajoon build main.joon -o build`:
 
 ```nginx
 lua_package_path "$prefix/build/?.lua;$prefix/build/?/init.lua;;";
@@ -124,7 +149,7 @@ end
 local cache = layer Redis => connect({ host = "10.0.0.5" })
 ```
 
-SQLite also works outside nginx, on LuaJIT:
+SQLite also works outside a server, on LuaJIT:
 
 ```
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
@@ -141,16 +166,20 @@ local database = layer Sqlite => open("/var/lib/app/app.db")
 
 Inside nginx, put `thread_pool luajoon threads=8;` at the top of nginx.conf.
 Queries then run on those threads, and nginx answers other requests meanwhile.
+`luajoon serve` has threads without that.
 
-nginx's workers can share memory, for caches, counters and queues. This allows 100
-requests a minute from each address:
+Requests can share memory, also between nginx's workers, for caches, counters and queues
+(`luajoon.shared`). `luajoon.limits` counts for all visitors together. This allows 5
+logins a minute for each account, and 10 calls to the payment company at once:
 
 ```
-import { dictionary, SharedFull } from "luajoon.shared"
+import { newCap, newLimit } from "luajoon.limits"
 
-fn allowed(address: string): boolean fails SharedFull
-  return dictionary("limits").increment(address, 1, 60) <= 100
-end
+local logins = newLimit("login", 5, 60)
+local payments = newCap("payments", 10)
+
+logins.take(email)                                  -- fails with `TooMany`
+local receipt = payments.run(fn() => charge(order)) -- waits for a place
 ```
 
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
@@ -192,6 +221,10 @@ Here `id` is a number, and an address where it isn't one gives 404. The compiler
 refuses two routes that match the same address.
 
 ## A larger example
+
+`examples/markdown` shows Markdown with a Rust library: every `pub fn` of a crate `native/` next
+to a program can be imported, with its types. `luajoon build --program` puts the Rust, the
+LuaJoon code and the server into one program. `luajoon guide` explains both.
 
 `examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
 checked SQL, HTML, CSS and routes, and runs on your own computer. Its

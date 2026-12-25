@@ -1,16 +1,18 @@
--- A playable lesson on two pointers. nginx runs `main` for every request; see nginx.conf.
+-- A playable lesson on two pointers. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "app"
 import { serve } from "luajoon.openresty"
 import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 
+local path = os.getenv("GOAT_DB") or "data/goat.db"
+
 fn main()
   run() catch SqliteError e => error("the database: " .. e.message)
 end
 
 fn run() fails SqliteError requires Fiber
-  provide layer Db => Db.open("data/goat.db") in
+  provide layer Db => Db.open(path) in
     serve(handle)
   end
 end

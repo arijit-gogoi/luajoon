@@ -191,15 +191,23 @@ fn guide_examples() {
         .skip(1)
         .step_by(2)
         .filter_map(|b| b.split_once('\n'))
-        .filter(|(lang, _)| matches!(*lang, "joon" | "lua"))
+        .filter(|(lang, _)| matches!(*lang, "joon" | "lua" | "rust"))
         .collect();
     assert!(blocks.len() >= 8);
     for (i, (lang, block)) in blocks.iter().enumerate() {
+        if let Some(path) = block.strip_prefix("// file: ").and_then(|b| b.split(',').next()) {
+            write(&dir, path, block);
+            write(&dir, "native/src/lib.rs", "pub mod words;\n");
+            write(&dir, "native/Cargo.toml", "[package]\nname = \"native\"\n");
+            continue;
+        }
         let named = block.strip_prefix("-- file: ").and_then(|b| b.lines().next());
         write(&dir, named.unwrap_or("only.joon"), &format!("{block}\n"));
-        if block.contains("luajoon.bench") {
-            // It prints how long something took.
+        if block.contains("luajoon.bench") || block.contains("from \"native.") {
+            // It prints how long something took, or needs Cargo, as in native.rs.
             compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        } else if block.contains("luajoon.sqlite") {
+            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("guide-{i}"));
         } else if *lang == "joon" && block.contains("fn main()") {
             run_program(&dir.join(named.unwrap_or("only.joon")), &format!("guide-{i}"));
         }
@@ -515,7 +523,20 @@ fn reports_problems_while_compiling() {
         ])
     };
     assert_eq!(lua("return 1"), "");
-    for name in ["load", "loadfile", "dofile", "loadstring", "collectgarbage", "string.dump", "package", "utf8"] {
+    for name in [
+        "load",
+        "loadfile",
+        "dofile",
+        "loadstring",
+        "collectgarbage",
+        "string.dump",
+        "package",
+        "newproxy",
+        "getfenv",
+        "setfenv",
+        "jit",
+        "bit",
+    ] {
         assert_eq!(lua(&format!("assert({name} == nil)")), "", "{name}");
     }
     let cases = [
@@ -533,7 +554,10 @@ fn reports_problems_while_compiling() {
         ),
         ("while true do pcall(coroutine.wrap(function() while true do end end)) end", "it takes too long"),
         ("local t = {} while true do t[#t + 1] = ('x'):rep(1e6) .. #t end", "not enough memory"),
-        ("local function f() local ok, e = pcall(f) return ok and e or error(e, 0) end return f()", "stack overflow"),
+        (
+            "local function f() local ok, e = pcall(f) return ok and e or error(e, 0) end return f()",
+            "too many nested calls",
+        ),
         ("return setmetatable({}, {})", "has a metatable"),
         ("return { [{}] = 1 }", "has a table as a key"),
         ("local t = {} for i = 1, 70000 do t[i] = {} end return t", "LuaJIT allows about 60000"),

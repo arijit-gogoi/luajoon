@@ -2,6 +2,7 @@
 
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
+local host = require("luajoon.host")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
 local log = require("luajoon.log")
@@ -38,6 +39,7 @@ local function readRequest(ngx)
     method = ngx.req.get_method(),
     path = ngx.var.uri,
     rawPath = ngx.var.request_uri:gsub("^%a[%w+.-]*://[^/?]*", ""):match("^[^?]*"),
+    address = ngx.var.remote_addr,
     query = plain(ngx.req.get_uri_args(), function(all) return all[1] end),
     headers = plain(ngx.req.get_headers(), function(all) return table.concat(all, ", ") end),
     body = readBody(ngx),
@@ -89,14 +91,32 @@ end
 
 function openresty.serve(handler)
   local ngx = rawget(_G, "ngx")
-  if not ngx then error("`serve` works only inside OpenResty", 2) end
-  local request = readRequest(ngx)
+  if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
+  local scheduler = Effect.currentFiber().scheduler
+  -- This `main` runs for the sake of the background work, and has no request.
+  if scheduler.background then return end
+  local request = host and scheduler.request or readRequest(ngx)
+  local method = request.method
   -- `route` puts the route in place of the path.
-  log.within(request.method .. " " .. request.path, function()
+  log.within(method .. " " .. request.path, function()
     local response = handler(request)
     log.annotate({ status = response.status })
-    writeResponse(ngx, response, request.method, Effect.currentFiber().scheduler)
+    if host then return scheduler:respond(response, method) end
+    writeResponse(ngx, response, method, scheduler)
   end, { path = request.path }, "server", request.headers.traceparent)
+end
+
+local backgroundWarned = false
+
+function openresty.serveAndRun(handler, background)
+  if host and Effect.currentFiber().scheduler.background then return background() end
+  local ngx = rawget(_G, "ngx")
+  if ngx and not backgroundWarned then
+    backgroundWarned = true
+    ngx.log(ngx.WARN, "luajoon: nginx doesn't run the background work of `serveAndRun`; ",
+      "run it in a program of its own, or use `luajoon serve`")
+  end
+  return openresty.serve(handler)
 end
 
 function openresty.blocking(body)

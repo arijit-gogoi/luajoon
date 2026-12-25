@@ -15,11 +15,14 @@ pub mod impact;
 mod json;
 mod lexer;
 pub mod lsp;
+mod native;
 mod openapi;
 mod parser;
 pub mod project;
 pub mod run;
 mod sandbox;
 mod scan;
+#[cfg(feature = "serve")]
+pub mod serve;
 mod sql;
 mod types;

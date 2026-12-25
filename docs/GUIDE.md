@@ -398,7 +398,7 @@ will do, put it in [a Lua file](#calling-lua).
 | do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
 | do a few different things at once, with one type of result | `all({ f, g })` |
 | go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
-| give up after a while, or try again | `timeout`, `retry` |
+| give up after a while, or try again | `timeout`, `retry`, or `retryWith` for [longer and longer waits](#regular-work-and-lasting-jobs) |
 | close something whatever happens | `acquireRelease` in a `scoped` |
 | give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
 
@@ -421,6 +421,94 @@ end
 ```
 
 When a `scoped` ends, it stops what `start` left running in it.
+
+## Regular work, and lasting jobs
+
+A `Schedule` says when something happens again, after a failure or regularly:
+
+```joon
+import { cron, daily, growing, retryWith, runOn, every } from "luajoon.schedule"
+import { parseTime, zone } from "luajoon.time"
+
+error Busy {}
+
+fn main()
+  local tries = 0
+  fn ask(): string fails Busy
+    tries += 1
+    if tries < 3 then fail Busy {} end
+    return "answer " .. tries
+  end
+  -- Waits 1 ms, 2 ms, 4 ms and so on, but no longer than 1000, and for at most a minute.
+  print(retryWith(growing(1):capped(1000):within(60000), ask) catch Busy => "none") --> answer 3
+
+  runOn(every(5):times(2), fn() print("tick") end)
+  --> tick
+  --> tick
+
+  local india = zone("Asia/Kolkata")
+  local start = parseTime("2026-12-24T12:00:00Z") or error("no time")
+  print(daily(india, 2):next(start)) --> 2026-12-24T20:30:00.000Z
+  print(cron("30 9 * * 1-5", india):next(start)) --> 2026-12-25T04:00:00.000Z
+end
+```
+
+`runOn` forgets everything when the program stops. What must happen anyway, such as sending
+an email, is a job. `luajoon.jobs` keeps it in SQLite until it is done, and tries again when
+it fails:
+
+```joon
+import { Jobs, newJobs, runDue } from "luajoon.jobs"
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+
+record Welcome derives Json { kind: "welcome", to: string }
+record Reminder derives Json { kind: "reminder", to: string, days: number }
+type Mail derives Json = Welcome | Reminder
+
+local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+
+fn send(mail: Mail)
+  match mail {
+    Welcome w => print("welcome, " .. w.to),
+    Reminder r => print(`{r.to}: {r.days} days left`),
+  }
+end
+
+fn test() fails SqliteError requires Sqlite & Fiber
+  mails:add(Welcome { to = "Ann" })
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })  -- the first still waits
+  print(runDue(mails, send))  -- for tests; a real program has `work`, as below
+  --> welcome, Ann
+  --> Bo: 3 days left
+  --> 2
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Sqlite => open(":memory:") in test() end
+end
+
+fn main()
+  run() catch SqliteError e => error(e.message)
+end
+```
+
+In a web app, `serveAndRun` instead of `serve` also does the jobs, once for the whole server:
+
+```
+serveAndRun(answer, fn() work(mails, send, {
+  regular = { { name = "reminders", when = daily(india, 8), job = Remind {} } },
+}) end)
+```
+
+- A job can run twice, if the server is killed just before it notes that the job is done.
+  Where twice would be wrong, let the job look first whether its work is done.
+- With `layer Sqlite => Notes.sqlite()`, jobs are in the file of a checked database. One
+  added inside `Notes.transaction` exists only if the transaction succeeds.
+- After 10 attempts within about a day, a job is kept as failed. `mails:failed()` lists these,
+  and `mails:retry(id)` tries again.
+- A regular job that came due while the server was down runs once when it is back.
+- In nginx there is no background work. Run `work` in a program of its own, on the same file.
 
 ## More than lists and maps
 
@@ -456,6 +544,10 @@ fn main()
   pages:set("/b", "B")
   pages:set("/c", "C")
   print(pages:get("/a"), pages:get("/c")) --> nil	C
+
+  local rates: Cache<string, number> = newCache(100, 600)  -- forgets each after 10 minutes
+  rates:set("EUR", 1.1)
+  rates:set("BTC", 90000, 5)                          -- this one after 5 seconds
 end
 ```
 
@@ -464,12 +556,67 @@ end
 - An empty one needs a type, as `seen` has here. They are made only by these functions.
 - Loop with `each()`. `toList()`, and `keys()` and `values()` of a map, give lists.
 - A record is found again only by the same table, so use its id as the key.
+- Fill a cache with `load`, not with `get` and then `set`. If many ask for the same key at the
+  same time, one does the work and all get its result, or its error:
+
+  ```joon
+  local page = pages:load(req.path, fn() => render(req.path), 600)
+  ```
+
 - **In a web app**, one made inside a request is gone after it. To keep one, `export` it
-  from a module that `main.joon` imports; nginx runs `main.joon` itself anew each time.
-  Each nginx worker then has its own copy, which the others don't see and a reload empties.
-  That is fine for a cache of what can be worked out again and never changes. For what all
-  workers must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
-  outlast nginx or be seen by other servers, use Redis or a database.
+  from a module that `main.joon` imports; `main.joon` itself runs anew each time.
+  Each processor core (in nginx, each worker) then has its own copy, which the others don't
+  see. That is fine for a cache of what can be worked out again, if it never changes or may be
+  a little old: give the cache a time limit then. For what all
+  must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
+  outlast the server or be seen by other servers, use Redis or a database.
+
+## Limits that all visitors share
+
+```joon
+import { Busy, newCap, newLimit, TooMany } from "luajoon.limits"
+
+error WrongPassword {}
+
+local logins = newLimit("login", 5, 60)       -- 5 for each account in 60 seconds
+local payments = newCap("payments", 10)       -- 10 at once, for everyone together
+
+fn logIn(email: string, password: string) fails TooMany | WrongPassword
+  logins.take(email)                          -- counts before the check, so nobody gets past
+  if password ~= "right" then fail WrongPassword {} end
+  logins.reset(email)
+end
+
+fn pay(amount: number): string requires Fiber
+  return payments.run(fn() => `paid {amount}`)    -- waits for a place
+end
+
+fn main()
+  for _ = 1, 6 do
+    logIn("ann@example.com", "guess")
+      catch WrongPassword => print("wrong")
+      catch TooMany e => print(`wait {e.seconds} seconds`)
+  end
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wrong
+  --> wait 60 seconds
+  print(pay(5)) --> paid 5
+  print(payments.tryRun(fn() => pay(5)) catch Busy => "busy") --> paid 5
+end
+```
+
+- They count for all processor cores together. A restart starts them again, so what must
+  last, such as "3 articles a month", belongs in a database.
+- Anyone can use up the limit of an account and so lock its owner out for a while. To count
+  who asks instead, use `take(visitor(req))`, with a higher number, since many phones can
+  share one address.
+- Answer `TooMany` with status 429 and the header `Retry-After`. To give up waiting for a
+  place, put `run` inside `timeout`, which then also limits the work itself.
+- `luajoon serve` also limits how much one address can ask, before any LuaJoon runs. If
+  Caddy or nginx is in front, start it with `--proxy 127.0.0.1`.
 
 ## Data from outside
 
@@ -579,6 +726,52 @@ end
 - `luajoon run` and `luajoon test` find the Lua file. After `luajoon build`, copy it next
   to the other files in `build`.
 
+## Calling Rust
+
+What must be fast, or what a Rust library does already, can be a Rust function. Put a crate
+called `native` next to the program (`cargo init --lib native`). Every `pub fn` in it can be
+imported, and gets its LuaJoon type from the Rust:
+
+```rust
+// file: native/src/words.rs, with `pub mod words;` in native/src/lib.rs
+use std::collections::HashMap;
+
+pub struct TooLong { pub limit: u32 }
+
+/// How often each word is in a text.
+pub fn count(text: &str) -> Result<HashMap<String, u32>, TooLong> {
+    if text.len() > 1_000_000 { return Err(TooLong { limit: 1_000_000 }); }
+    let mut out = HashMap::new();
+    for word in text.split_whitespace() { *out.entry(word.to_lowercase()).or_default() += 1; }
+    Ok(out)
+}
+```
+
+```joon
+import { count, TooLong } from "native.words"
+
+fn main()
+  local words = count("the cat and the dog") catch TooLong e => error("over " .. e.limit)
+  print(words.the) --> 2
+end
+```
+
+- `run`, `serve`, `test` and `build` compile the Rust when it has changed. `check` only reads
+  it. `luajoon doc native.words` shows what LuaJoon sees, and why anything is left out.
+- These types go across, as copies: numbers, `bool`, `String` and `&str`, `Vec<u8>` (any
+  bytes, a string here), `Vec`, `Option`, maps with `String` keys, and structs of the same
+  file with `pub` fields, which are records. A `Result` fails with a struct, or with one of
+  the variants of an enum, such as `Missing` or `Bad { line: u32 }`.
+- A function holds up all other requests of its core until it returns. With the line
+  `/// luajoon: slow` above it, it runs on a thread and `requires Fiber`. Use that from about
+  a millisecond on. Interrupting it doesn't stop the Rust.
+- A call takes about 0.1 microseconds and copies its values, so give Rust a whole list and
+  not one item at a time.
+- A panic is a bug like `error("...")`: it ends the request, and not the server.
+- It needs LuaJIT, so use `luajoon bench --lua luajit`. `const` can't call Rust.
+- `luajoon build --program main.joon` makes one program of a web app: Rust, LuaJoon and the
+  server. `examples/markdown` uses a library from crates.io.
+
 ## Settings and secrets
 
 ```joon
@@ -637,7 +830,7 @@ end
   are steps already.
 - Any function can log, without a change to its signature. Values belong in the fields, not
   in the message. `LUAJOON_LOG=debug` also shows `logDebug`.
-- In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
+- With `luajoon serve`, set `LUAJOON_TRACE=tree` instead. In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
   `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
 
 ### Rules and lists of mistakes
@@ -676,6 +869,9 @@ end
 - `min` and `max` compare a number, or count the characters of a text and the entries of a
   list or map. `whole` is for numbers. `pattern` is a Lua pattern for the whole text.
   `format` is `"email"`, `"url"` or `"uuid"`.
+- `Signup.jsonSchema()` describes the record to other programs, as JSON Schema with these
+  rules in it. Give that to a language model as the form of its answer, and read the answer
+  with `fromJson`. `with { description = "..." }` adds what a field means.
 - Everything that reads a record applies them: `fromJson`, `fromRow`, and `fromEnv` of a
   record that `derives Config`. A record that the program builds isn't checked, except for
   numbers and texts written out in it. Call `Signup.problems(value)` for the rest.
@@ -771,7 +967,8 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 
 ## Web apps
 
-`luajoon.openresty` serves pages from nginx, which runs `main` once for each request.
+`luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
+each request. The same program also runs in OpenResty, an nginx with Lua, so the module is `luajoon.openresty`.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
 ```joon

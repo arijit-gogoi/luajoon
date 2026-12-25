@@ -1,7 +1,8 @@
--- What the network clients (http.lua, redis.lua) share: nginx's sockets, on a
+-- What the network clients (http.lua, redis.lua) share: the server's sockets, on a
 -- thread of their own, with problems thrown to `socket.run`.
 
 local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 local openresty = require("luajoon.openresty")
 
 local socket = {}
@@ -16,14 +17,43 @@ function socket.check(value, message)
   return value
 end
 
----Connect, or take an idle connection from nginx's pool. Returns the socket and
+---The sockets of `luajoon serve`, with the methods of nginx's.
+local Tcp = {}
+Tcp.__index = Tcp
+
+---The sockets that each `socket.run` has opened, by its coroutine.
+local opened = setmetatable({}, { __mode = "k" })
+
+local function wait(id) return require("luajoon.scheduler.server").wait(id) end
+
+function Tcp:connect(address, port, options)
+  local id = self.socket:connect(address, port, options.pool)
+  if not id then return true end -- an idle one
+  return wait(id)
+end
+function Tcp:getreusedtimes() return self.socket:reused() and 1 or 0 end
+function Tcp:sslhandshake(_, name) return wait(self.socket:secure(name)) end
+function Tcp:send(text) return wait(self.socket:send(text)) end
+function Tcp:receive(what) return wait(self.socket:receive(what)) end
+function Tcp:setkeepalive() self.socket:keep() end
+function Tcp:close() self.socket:close() end
+
+local function newTcp()
+  if not host then return ngx.socket.tcp() end
+  local tcp = setmetatable({ socket = host.socket() }, Tcp)
+  local all = opened[coroutine.running()]
+  all[#all + 1] = tcp
+  return tcp
+end
+
+---Connect, or take an idle connection from the server's pool. Returns the socket and
 ---whether it was used before.
 ---@param host string
 ---@param port number
 ---@param tls boolean?
 ---@param key string? tells apart connections that can't replace each other
 function socket.connect(host, port, tls, key)
-  local tcp = socket.check(ngx.socket.tcp())
+  local tcp = socket.check(newTcp())
   local pool = table.concat({ tls and "tls" or "tcp", host, port, key or "" }, "|")
   -- nginx asks a DNS server for names, and those don't know this one.
   local address = host:lower() == "localhost" and "127.0.0.1" or host
@@ -34,7 +64,7 @@ function socket.connect(host, port, tls, key)
     ok, problem = tcp:sslhandshake(nil, host, true)
     if not ok then
       problem = tostring(problem)
-      if problem:find("unable to get local issuer", 1, true) then
+      if not host and problem:find("unable to get local issuer", 1, true) then
         problem = problem .. " (does nginx.conf set `lua_ssl_trusted_certificate`?)"
       end
       tcp:close()
@@ -47,9 +77,15 @@ end
 ---Run `body` while other fibers go on, and give its result. A problem becomes
 ---the failure that `toError(message)` makes.
 function socket.run(toError, body)
-  if not (rawget(_G, "ngx") and ngx.socket) then error("network clients work only inside OpenResty", 0) end
+  if not (host or rawget(_G, "ngx") and ngx.socket) then
+    error("network clients work only in `luajoon serve` and inside OpenResty", 0)
+  end
   local result = openresty.blocking(function()
+    local mine = {}
+    if host then opened[coroutine.running()] = mine end
     local ok, value = pcall(body)
+    -- One that is kept for later no longer belongs to this.
+    for _, tcp in ipairs(mine) do tcp:close() end
     if ok then return { value = value } end
     if type(value) == "table" and value.problem then return value end
     error(value, 0)

@@ -15,10 +15,12 @@
 /examples/bookmarks/*_temp/
 /examples/goat/build/
 /examples/goat/data/
-/examples/goat/nginx.pid
-/examples/goat/logs/
-/examples/goat/*_temp/
 /examples/poll/build/
 /examples/poll/nginx.pid
 /examples/poll/logs/
 /examples/poll/*_temp/
+/examples/markdown/target/
+/examples/markdown/build/
+/tests/native/target/
+/tests/native/native/Cargo.lock
+/tests/native/native/target/

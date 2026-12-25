@@ -2,3 +2,5 @@ import { Cache, newCache } from "luajoon.collections"
 
 -- Modules are loaded once in each worker.
 export local seen: Cache<string, number> = newCache(2)
+export local short: Cache<string, number> = newCache(2, 1)
+export local slow: Cache<string, string> = newCache(10)

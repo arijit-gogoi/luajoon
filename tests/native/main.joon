@@ -1,0 +1,52 @@
+-- Calls Rust functions with every kind of value. tests/native.rs runs it.
+
+import { add } from "native"
+import {
+  Bad, check, count, depth, Empty, first_word, head, huge, largest, Missing, moved, nothing, numbers, panics, Point,
+  reversed, shout, sorted, total, Tree, wrapped,
+} from "native.kinds"
+import { doze, Late } from "native.slow"
+
+fn bug(body: fn())
+  local _, problem = pcall(body)
+  print((tostring(problem):gsub("^[^`]*", "")))
+end
+
+fn main()
+  print(add(1, 2.5)) --> 3.5
+  print(numbers(-1, 2, 3, 4.5)) --> 8
+  print(shout("straße", true), shout("", false) == "") --> STRASSESTRASSE	true
+  print(#reversed("a\0\255"), reversed("abcdefghi")) --> 3	ihgfedcba
+  print(first_word("apple") or "none", first_word("b") == "", first_word(nil) or "none") --> a...	true	none
+  print(table.concat(sorted({ "b", "c", "a" }), ",")) --> a,b,c
+  print(#sorted({}), total({ { 1, 2 }, {}, { 3.5 } })) --> 0	6.5
+  local counted = count({ "a", "b", "a" })
+  print(counted.a, counted.b, counted.c or 0) --> 2	1	0
+  print(largest({ a = 1, b = 7 })) --> 7
+  local p = moved(Point { x = 1, y = 0.5, label = "here" }, 2)
+  print(p.x, p.y, p.label or "") --> 3	0.5	here
+  print(moved({ x = 1, y = 0 }, 1).label or "none") --> none
+  local tree = wrapped({ name = "a", children = { { name = "b", children = {} } } })
+  for _, child in ipairs(tree.children) do print(tree.name, child.name, #child.children, depth(tree)) end
+  --> a!	a	1	3
+  print(head({ 4 }) catch Empty e => 0, head({}) catch Empty e => #e.why) --> 4	13
+  for _, text in ipairs({ "", "x", "y" }) do
+    check(text) catch { Missing => print("missing"), Bad e => print(e.line, e.text) }
+  end
+  --> missing
+  --> 7	x
+  nothing()
+  print(doze(5, "done") catch Late => "late") --> done after 5
+  print(doze(401, "") catch Late e => "late by " .. e.ms) --> late by 401
+  -- Mistakes that the types can't rule out.
+  bug(fn() numbers(1.5, 0, 0, 0) end) --> `native.kinds.numbers`: `a` can't be 1.5: Rust takes `i8` there
+  bug(fn() numbers(1, -1, 0, 0) end) --> `native.kinds.numbers`: `b` can't be -1: Rust takes `u64` there
+  bug(fn() shout("\255", true) end) --> `native.kinds.shout`: `text` isn't UTF-8, and Rust takes a `String` there
+  bug(fn() huge() end) --> `native.kinds.huge`: the result is a whole number that is too large for Lua
+  bug(fn() panics({}) end) --> `native.kinds.panics`: Rust panicked: index out of bounds: the len is 0 but the index is 3
+  local loop: Tree = { name = "a", children = {} }
+  loop.children[1] = loop
+  bug(fn() depth(loop) end) --> `native.kinds.depth`: argument 1: a table is too deep for Rust, or contains itself
+  -- And it still works after them.
+  print(add(1, 1)) --> 2
+end

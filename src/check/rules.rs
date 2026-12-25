@@ -9,13 +9,14 @@ use crate::lexer::unquote;
 use crate::types::*;
 
 /// Every rule, with the types it is for and an example.
-const RULES: [(&str, &str, &str); 6] = [
+const RULES: [(&str, &str, &str); 7] = [
     ("min", "a number, a string, a list or a map", "min = 1"),
     ("max", "a number, a string, a list or a map", "max = 80"),
     ("whole", "a number", "whole = true"),
     ("pattern", "a string", "pattern = \"%u%d+\""),
     ("format", "a string or a `Time`", "format = \"email\""),
     ("check", "any type", "check = isCode"),
+    ("description", "any type", "description = \"in euros\""),
 ];
 
 /// `rules.lua` knows what each means.
@@ -31,7 +32,7 @@ pub fn is_rule(option: &str) -> bool {
 /// Whether a rule makes sense for a type.
 fn fits(rule: &str, t: &Ty) -> bool {
     match (rule, t.readable()) {
-        ("check", _) | (_, Ty::Bad) => true,
+        ("check" | "description", _) | (_, Ty::Bad) => true,
         ("min" | "max", t) => matches!(t, Ty::Num | Ty::Str | Ty::Array(_) | Ty::Map(..)),
         ("whole", t) => t == Ty::Num,
         (_, t) => t == Ty::Str,
@@ -214,6 +215,8 @@ impl Checker<'_> {
                     None => Ok(Some(lua_string(&pattern))),
                 }
             }
+            // For the JSON Schema. It asks nothing of a value.
+            "description" => Ok(Some(lua_string(&text().ok_or("takes text in quotes")?))),
             _ => match text().filter(|t| FORMATS.contains(&t.as_str())) {
                 Some(format) => Ok(Some(lua_string(&format))),
                 None => Err(format!("can be {}", FORMATS.map(|f| format!("\"{f}\"")).join(", "))),
@@ -343,7 +346,7 @@ impl Checker<'_> {
     }
 }
 
-const NO_FN: FnTy = FnTy {
+pub(super) const NO_FN: FnTy = FnTy {
     generics: Vec::new(),
     params: Vec::new(),
     variadic: None,

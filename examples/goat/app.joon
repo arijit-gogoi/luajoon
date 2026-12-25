@@ -1,4 +1,4 @@
--- What the app answers. Nothing here knows about nginx, so the test calls it directly.
+-- What the app answers. Nothing here knows about the server, so the test calls it directly.
 
 import { back, choose, next, quit, State, tapPlank } from "lesson"
 import { randomToken } from "luajoon.auth"
@@ -13,7 +13,8 @@ fn index(req: Request): Response fails SqliteError requires Db
   local learner = cookie(req, "learner")
   local page = html(200, layout(load(learner or "")))
   page.headers["Cache-Control"] = "no-store"
-  return setCookie(page, "learner", learner or randomToken(), { seconds = 86400 * 365 })
+  local secure = req.headers["x-forwarded-proto"] == "https"
+  return setCookie(page, "learner", learner or randomToken(), { seconds = 86400 * 365, secure = secure })
 end
 
 -- Lets `act` change where the learner is, and answers with what the page now shows.

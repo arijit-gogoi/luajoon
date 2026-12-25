@@ -552,6 +552,11 @@ fn keeps_what_modules_hold() {
     for (path, answer) in [("/a", "2 1"), ("/b", "2 2"), ("/c", "2 2")] {
         app.expect("GET", path, "", 200, &format!("\r\n\r\n{answer}"));
     }
+    // A cache with a time limit of a second.
+    app.expect("GET", "/short", "", 200, "\r\n\r\nnew");
+    app.expect("GET", "/short", "", 200, "\r\n\r\nknown");
+    std::thread::sleep(Duration::from_millis(1100));
+    app.expect("GET", "/short", "", 200, "\r\n\r\nnew");
 }
 
 /// Serve `main` with threads for SQLite, or without. The directory `data` is for

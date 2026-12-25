@@ -70,7 +70,7 @@ fn queues() requires Fiber
   print(#done, work:peek(), work:size()) --> 3	nil	0
 end
 
-fn caches()
+fn caches() requires Fiber
   local users: Cache<number, User> = newCache(2)
   fn find(id: number): User
     local known = users:get(id)
@@ -91,6 +91,11 @@ fn caches()
   --> load 3
   --> load 2
   print(users:size(), users:has(3)) --> 2	false
+  local codes: Cache<string, number> = newCache(10, 3600)
+  codes:set("a", 1)
+  codes:set("b", 2, 0.01)
+  sleep(1100) -- plain Lua's clock counts whole seconds
+  print(codes:get("a"), codes:get("b"), codes:size()) --> 1	nil	1
 end
 
 fn main()

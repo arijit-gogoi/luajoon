@@ -541,8 +541,17 @@ added only when a program needs them.
   derive `Json` can't have them as fields; use a list there.
 - They never wait, so fibers can share one. Between a `get` and a later `set` others can run,
   if there is something in between that waits.
-- **A cache has no time limit**, since what is in one worker's memory can't be corrected by
-  the others anyway. `set` in `luajoon.shared` takes `seconds`.
+- **A cache can have a time limit**, for all entries (`newCache(100, 600)`) or for one (the
+  third argument of `set`), in seconds as in `luajoon.shared`. It counts from `set`: `get`
+  doesn't extend it, or an entry in constant use would never be renewed. This also limits how
+  long one worker can miss a change that another made.
+- An entry that is too old is dropped when something looks for it, or by `size()`, which then
+  goes through them all. Until then it takes up a place, so a full cache can drop another
+  entry before it. No timers are needed, and a cache that isn't used costs nothing.
+- 0 seconds is a defect. It means "forever" in nginx, but "not at all" is as good a guess.
+  `math.huge` is forever.
+- Without `luv`, nginx or `luajoon serve`, Lua's only real clock counts whole seconds, so an
+  entry can end up to a second early or late.
 
 ## JSON
 

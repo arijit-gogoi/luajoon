@@ -15,6 +15,8 @@ Usage:
   luajoon check [--json] <file.joon>...  Report errors
   luajoon run <file.joon> [<args>...]    Compile and run a program
   luajoon serve <file.joon>              Compile a web app and serve it
+  luajoon migrate <command>              Change a database's tables: add, info, run, revert
+  luajoon database <command>             Create or delete a database: create, setup, drop, reset
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
   luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
@@ -37,6 +39,9 @@ Each core's Lua can hold 512 MB, or what `--memory <MB>` says.
 One address can send 6000 requests a minute (`--requests <n>`) and have 1000 connections
 (`--connections <n>`). 0 is no limit. If another server such as Caddy is in front, name its
 address with `--proxy 127.0.0.1`, so that each visitor counts and not that server.
+
+`migrate` and `database` work with the files in `migrations/`, and with the database that
+`--database-url` or DATABASE_URL names. `luajoon migrate` shows all their options.
 
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
 table. It and `map` look at every program in a directory (default: here). A
@@ -98,6 +103,7 @@ fn main() -> ExitCode {
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
         ["serve", rest @ ..] => serve(rest),
+        ["migrate" | "database" | "db", ..] => luajoon::migrate::migrate(&args),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
         ["bench", rest @ ..] => match bench::Options::read(rest) {

@@ -25,6 +25,7 @@ local unpack = unpack or table.unpack
 ---@field gone boolean? whether the visitor has left
 ---@field stuck boolean? whether nothing could wake `main` anymore
 ---@field background boolean? whether this is no request, but the background work
+---@field once boolean? whether this is no request, but a program that runs once
 local ServerScheduler = {}
 ServerScheduler.__index = ServerScheduler
 
@@ -173,6 +174,7 @@ function ServerScheduler:finish(exit)
   elseif not self.answered then
     problem = "main ended without calling `serve`"
   end
+  if self.once and problem then host.status(1) end
   if problem then report(self.background and "the background work stopped: " .. problem or problem) end
   if self.background and problem and not stopping then self:again() end
   -- Without an answer, the server sends one with status 500.
@@ -201,6 +203,11 @@ end
 ---Run a program's `main` for the request that just came.
 function ServerScheduler.runMain(eff)
   local self = starting
+  local log = self.once and require("luajoon.log")
+  if log and log.tracing() then
+    local main = eff
+    eff = Effect.gen(function() log.within("main", function() Effect.run(main) end) end)
+  end
   self.fiber = Fiber.fork(self, eff)
   self.fiber:addObserver(function(exit) self:finish(exit) end)
 end
@@ -231,6 +238,12 @@ function ServerScheduler.startBackground(program)
   if stopping then return end
   local self = { id = 1, open = 0, answered = true, streaming = false, background = true }
   self.program, self.since = program, host.clock()
+  begin(setmetatable(self, ServerScheduler), program)
+end
+
+---Run `main` without a request, and tell the server how it ended.
+function ServerScheduler.startOnce(program)
+  local self = { id = 1, open = 0, answered = true, streaming = false, once = true }
   begin(setmetatable(self, ServerScheduler), program)
 end
 

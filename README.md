@@ -321,13 +321,13 @@ record while compiling, for example because a form can't hold a list.
 
 ## Checked SQL
 
-The compiler can check your SQL against a file that creates the tables. It gives
-every `?` and every column its type, and a misspelled column doesn't compile:
+The compiler can check your SQL against the migrations that create the tables, for SQLite and
+Postgres. It gives every `?` and every column its type, and a misspelled column doesn't compile:
 
 ```
 import { SqliteError } from "luajoon.sqlite"
 
-database Notes from "schema.sql"
+database Notes from "migrations"      -- or `from postgres "migrations"`
 
 fn unfinished(after: number): string[] fails SqliteError requires Notes
   local titles: string[] = {}
@@ -340,8 +340,13 @@ end
 local notes = layer Notes => Notes.open("notes.db")
 ```
 
-Opening a file also creates its tables. To change them later, add statements such
-as `ALTER TABLE` at the end of `schema.sql`; each file then gets what it lacks.
+`migrations/` has files such as `1_users.sql`. Opening a database runs those that it hasn't
+had, once, also when several servers start together. `luajoon migrate` makes, shows, runs and
+undoes them by hand, and `luajoon database` creates and deletes databases. All of it works
+like [sqlx](https://github.com/launchbadge/sqlx)'s, and on the same databases.
+
+Postgres works in `luajoon serve`, `run` and `test`, which share its connections between all
+requests.
 
 ## Editors
 

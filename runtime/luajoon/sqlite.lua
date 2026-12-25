@@ -1,17 +1,19 @@
 -- SQLite for .joon programs, declared in lib/clients.d.joon. This part decides
--- which fiber may use a connection when; sqlite_native.lua does the work. In a server,
--- that runs on a pool of threads, so other requests go on meanwhile.
+-- where statements run; turns.lua says which fiber may use a connection when, and
+-- sqlite_native.lua does the work. In a server, that runs on a pool of threads, so
+-- other requests go on meanwhile.
 
 local Effect = require("luajoon.effect")
-local FiberRef = require("luajoon.fiber_ref")
 local host = require("luajoon.host")
 local log = require("luajoon.log")
 local native = require("luajoon.sqlite_native")
 local NULL = require("luajoon.json").NULL
+local turns = require("luajoon.turns")
 local worker = require("luajoon.worker")
 require("luajoon.scope") -- adds acquireRelease
 
 local gen, run = Effect.gen, Effect.run
+local taken, turn, wakeAll = turns.taken, turns.turn, turns.wakeAll
 local unpack = unpack or table.unpack
 
 ---How long to wait for another connection's transaction, in milliseconds.
@@ -25,50 +27,6 @@ local function identity(x) return x end
 
 local function fail(message)
   return Effect.fail({ _tag = "luajoon.sqlite/SqliteError", message = message })
-end
-
--- Taking turns ------------------------------------------------------------------------
--- A transaction belongs to the fiber that began it and those it started. Other
--- fibers with the same connection wait until it ends. A `level` is a transaction,
--- or at the bottom the connection itself; `inner` is the transaction open in it.
--- A connection is `running` while a thread uses it. Levels and connections both
--- have a list of who is `waiting`.
-
-local current = FiberRef.make(false)
-
-local function currentLevel(db)
-  local level = current:now()
-  while level and (level.db ~= db or level.done) do level = level.parent end
-  return level or db.bottom
-end
-
-local function taken(holder) return holder.inner or holder.running end
-
-local function awaitFree(holder, wait)
-  run(wait(Effect.async(function(resume)
-    local function wake() resume(Effect.void) end
-    if not taken(holder) then return wake() end
-    local waiting = holder.waiting
-    waiting[wake] = true
-    return function() waiting[wake] = nil end
-  end)))
-end
-
-local function wakeAll(holder)
-  local waiting = holder.waiting
-  holder.waiting = {}
-  for wake in pairs(waiting) do wake() end
-end
-
----Wait for the right to use the connection, and return the level to use it in:
----`level`, or else the running fiber's.
-local function turn(db, level, wait)
-  while true do
-    if db.closed then return run(fail("the database is closed")) end
-    local at = level or currentLevel(db)
-    if not taken(at) and not taken(db) then return at end
-    awaitFree(taken(at) and at or db, wait)
-  end
 end
 
 -- Doing the work ----------------------------------------------------------------------
@@ -172,57 +130,20 @@ end
 
 -- Transactions --------------------------------------------------------------------------
 
-local function enter(db, wait)
-  local parent = turn(db, nil, wait)
-  parent.inner = { db = db, parent = parent, waiting = {}, inside = parent ~= db.bottom }
-  return parent.inner
-end
-
-local function leave(level)
-  level.done = true
-  level.parent.inner = nil
-  wakeAll(level.parent)
-end
-
-local function begin(level, wait)
-  -- Taking the lock for writing at once avoids a failure halfway.
-  local sql = level.inside and "SAVEPOINT joon" or "BEGIN IMMEDIATE"
-  request(level.db, level, wait, "execute", level.db.address, sql, {})
-  level.begun = true
-end
-
-local function finish(level, exit)
+---What `turns.within` does at the start and the end of a transaction.
+local function act(level, what, wait)
   local db = level.db
-  local function rollback()
-    return Effect.exit(gen(function() request(db, level, identity, "rollback", db.address, level.inside) end))
+  if what == "rollback" then
+    request(db, level, wait, "rollback", db.address, level.inside)
+  elseif what == "commit" then
+    request(db, level, wait, "execute", db.address, level.inside and "RELEASE joon" or "COMMIT", {})
+  else
+    -- Taking the lock for writing at once avoids a failure halfway.
+    request(db, level, wait, "execute", db.address, level.inside and "SAVEPOINT joon" or "BEGIN IMMEDIATE", {})
   end
-  return gen(function()
-    -- A task from `start` can still be in a transaction inside this one.
-    while level.inner do awaitFree(level, identity) end
-    local result = exit
-    if level.begun and exit._op ~= "Success" then
-      result = run(rollback())
-    elseif level.begun then
-      result = run(Effect.exit(gen(function()
-        request(db, level, identity, "execute", db.address, level.inside and "RELEASE joon" or "COMMIT", {})
-      end)))
-      if result._op ~= "Success" then run(rollback()) end
-    end
-    leave(level)
-    if level.begun then run(result) end
-  end)
 end
 
-local function transaction(db, body)
-  return Effect.uninterruptibleMask(function(restore)
-    -- Only the waiting before it can be interrupted, so what begins also ends.
-    return gen(function() return enter(db, restore) end):flatMap(function(level)
-      return gen(function() begin(level, restore) end)
-        :flatMap(function() return restore(current:locally(gen(body), level)) end)
-        :onExit(function(exit) return finish(level, exit) end)
-    end)
-  end)
-end
+local function transaction(db, body) return turns.within(db, body, act) end
 
 -- Connections -----------------------------------------------------------------------------
 
@@ -250,7 +171,8 @@ local function acquire(path)
   local problem = native.load()
   if problem then return run(fail(problem)) end
   local kept = idle[path] and table.remove(idle[path])
-  local db = { path = path, bottom = { waiting = {} }, waiting = {}, threaded = hasThreads() }
+  local db = { path = path, waiting = {}, threaded = hasThreads(), fail = fail }
+  db.bottom = { waiting = {}, line = db }
   if kept then
     db.address, db.guard = kept.address, kept.guard
     return db
@@ -278,7 +200,7 @@ local function release(db)
   else
     native.release(db.guard)
     native.dropStatements(db.address)
-    request(db, { waiting = {} }, identity, "close", db.address)
+    request(db, { waiting = {}, line = db }, identity, "close", db.address)
   end
   db.closed = true
 end

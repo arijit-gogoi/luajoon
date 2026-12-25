@@ -81,9 +81,61 @@ extern module "luajoon.sqlite"
     -- part.
     transaction: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | SqliteError requires r & Fiber
   end
+  -- For `open` of a database with migrations, as in `Notes.open(path, { migrate = false })`.
+  record DatabaseOptions {
+    -- False to fail if there are migrations that haven't run, instead of running them. Then
+    -- `luajoon migrate run` does it.
+    migrate: boolean?,
+    -- Allows migrations in the file that the program doesn't have, such as those of a newer
+    -- version that is being tried.
+    ignoreMissing: boolean?,
+  }
   -- Opens a file, or creates it. `":memory:"` is a new database that is gone
   -- afterwards.
   open: fn(path: string): Sqlite fails SqliteError requires Scope
+end
+
+-- Postgres, only in `luajoon serve`, `run` and `test`. The connections to a database are
+-- shared by everything in the process, and made when they are needed.
+-- Stability: unstable
+extern module "luajoon.postgres"
+  -- `code` is Postgres's own, such as "23505" when a row with the same key is there. For
+  -- what a rule of the tables refused, `constraint` is its name, such as "users_email_key".
+  -- Without a code, the server couldn't be reached or gave no answer.
+  error PostgresError { message: string, code: string?, constraint: string? }
+  record PostgresOptions {
+    -- The most connections to have open at once, 10 unless given. All of them can wait for
+    -- each other, so many aren't faster.
+    connections: number?,
+    -- How many seconds to wait for a free connection, 30 unless given.
+    patience: number?,
+  }
+  -- For `open` of a database that the program declares, as in `Blog.open(url, { connections = 20 })`.
+  record DatabaseOptions {
+    connections: number?, patience: number?,
+    -- False to fail if there are migrations that haven't run, instead of running them. Then
+    -- `luajoon migrate run` does it.
+    migrate: boolean?,
+    -- Allows migrations in the database that the program doesn't have, such as those of a
+    -- newer version that is being tried.
+    ignoreMissing: boolean?,
+  }
+  service Postgres
+    -- Runs one statement and gives its rows, by the names of the columns. Each `?` stands
+    -- for the next of `values`: text, a number, a boolean, a list of these or nil.
+    query: fn(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError requires Fiber
+    -- Runs one statement and gives how many rows it changed.
+    execute: fn(sql: string, values: unknown[]?): number fails PostgresError requires Fiber
+    -- Runs any number of statements, separated by `;`. If one fails, none of them has
+    -- changed anything.
+    script: fn(sql: string) fails PostgresError requires Fiber
+    -- Keeps what `body` changes only if it succeeds. It has a connection for itself, which
+    -- the fibers that it starts share. Inside another transaction, it undoes only its own part.
+    transaction: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | PostgresError requires r & Fiber
+  end
+  -- `url` is such as "postgres://user:password@localhost:5432/shop". Fails if the server
+  -- can't be reached.
+  open: fn(url: string, options: PostgresOptions?): Postgres fails PostgresError requires Scope
 end
 
 -- Memory that requests share, in `luajoon serve` and in OpenResty, there also between

@@ -568,7 +568,9 @@ fn show_tables(g: &Graph, database: &Node) -> String {
     let path = database.shown.split('"').nth(1).unwrap_or("");
     let file = Path::new(&database.file).with_file_name(path).display().to_string().replace('\\', "/");
     let mut out = String::new();
-    for (key, n) in g.nodes.iter().filter(|(_, n)| n.kind == Kind::Table && n.file == file) {
+    // With migrations, each table is in one of the files there.
+    let own = |f: &str| f == file || f.rsplit_once('/').is_some_and(|(dir, _)| dir == file);
+    for (key, n) in g.nodes.iter().filter(|(_, n)| n.kind == Kind::Table && own(&n.file)) {
         out += &format!("    {}\n", n.shown);
         let who = |changes: bool| -> BTreeSet<Key> {
             let all = g.uses.get(key).into_iter().flatten().filter(|u| u.changes == changes);

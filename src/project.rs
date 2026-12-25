@@ -18,7 +18,7 @@ use crate::openapi::generate;
 use crate::parser::{parse, parse_all};
 use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
-use crate::sql::read_schema;
+use crate::sql::{migrations, read_migrations, read_schema, Dialect, Schema};
 use crate::types::{Decl, World};
 
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
@@ -69,6 +69,9 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
     ("luajoon/route.lua", include_str!("../runtime/luajoon/route.lua")),
     ("luajoon/native.lua", include_str!("../runtime/luajoon/native.lua")),
+    ("luajoon/migrations.lua", include_str!("../runtime/luajoon/migrations.lua")),
+    ("luajoon/postgres.lua", include_str!("../runtime/luajoon/postgres.lua")),
+    ("luajoon/turns.lua", include_str!("../runtime/luajoon/turns.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
     ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
     ("luajoon/schedule.lua", include_str!("../runtime/luajoon/schedule.lua")),
@@ -451,6 +454,13 @@ pub fn describe_rust(root: &Path, name: &str, read: Reader) -> Result<String, Ve
     Ok(text)
 }
 
+/// What is wrong in a file with SQL.
+pub(crate) fn sql_problem(text: &str, p: crate::sql::Problem) -> Diag {
+    let mut d = Diag::new(span_in(text, p.at.start..p.at.end), p.msg);
+    d.notes.extend(p.note.map(|n| (None, n)));
+    d
+}
+
 impl<'a> Loader<'a> {
     /// Starts with the modules that every program can use.
     fn new(root: PathBuf, read: Reader<'a>) -> Loader<'a> {
@@ -526,11 +536,23 @@ impl<'a> Loader<'a> {
         });
     }
 
-    /// Read the schema files that a module's databases name.
+    /// Read the schema files and migrations that a module's databases name.
     fn schemas(&mut self, source: &Rc<Source>, ast: &mut Module) {
         for d in &mut ast.types {
             let TypeDeclKind::Database(db) = &mut d.kind else { continue };
             let path = beside(&source.path, &db.path);
+            if path.is_dir() {
+                db.schema = self.migrations(source, db.path_span, &path, db.dialect);
+                continue;
+            }
+            if db.dialect == Dialect::Postgres {
+                let msg = format!("`{}` isn't a directory with migrations", path.display());
+                let d = Diag::new(db.path_span, msg)
+                    .note("make a file such as `migrations/1_users.sql`, or run `luajoon migrate add users`")
+                    .note("the path starts at this file's directory");
+                self.report(source, vec![d]);
+                continue;
+            }
             let Some(text) = (self.read)(&path) else {
                 let msg = format!("can't read `{}`", path.display());
                 self.report(
@@ -539,13 +561,40 @@ impl<'a> Loader<'a> {
                 );
                 continue;
             };
-            match read_schema(&text) {
-                Ok(schema) => db.schema = Some(Rc::new(schema)),
-                Err(p) => {
-                    let mut d = Diag::new(span_in(&text, p.at.start..p.at.end), p.msg);
-                    d.notes.extend(p.note.map(|n| (None, n)));
-                    self.report(&Rc::new(Source { path: path.display().to_string(), text }), vec![d]);
-                }
+            let file = path.display().to_string();
+            match read_schema(&text, db.dialect) {
+                Ok(schema) => db.schema = Some(Rc::new(Schema { files: vec![file], ..schema })),
+                Err(p) => self.wrong_sql(file, text, p),
+            }
+        }
+    }
+
+    fn wrong_sql(&mut self, path: String, text: String, p: crate::sql::Problem) {
+        let d = sql_problem(&text, p);
+        self.report(&Rc::new(Source { path, text }), vec![d]);
+    }
+
+    /// Read a directory of migrations. `None` if something in it is wrong.
+    fn migrations(&mut self, source: &Rc<Source>, at: Span, dir: &Path, dialect: Dialect) -> Option<Rc<Schema>> {
+        let all = match migrations::load(dir, self.read) {
+            Ok(all) if all.is_empty() => {
+                let msg = format!("there are no migrations in `{}`", dir.display());
+                let d = Diag::new(at, msg)
+                    .note("they have names such as `1_users.sql`; `luajoon migrate add users` makes one");
+                self.report(source, vec![d]);
+                return None;
+            }
+            Ok(all) => all,
+            Err((path, msg)) => {
+                self.report(source, vec![Diag::new(at, format!("`{path}`: {msg}"))]);
+                return None;
+            }
+        };
+        match read_migrations(&all, dialect) {
+            (schema, None) => Some(Rc::new(schema)),
+            (_, Some((file, p))) => {
+                self.wrong_sql(all[file].path.clone(), all[file].sql.clone(), p);
+                None
             }
         }
     }

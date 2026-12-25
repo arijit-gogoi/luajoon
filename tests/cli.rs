@@ -253,3 +253,53 @@ fn strict_fails_for_warnings() {
     assert!(luajoon(&here, &["build", "--strict", "main.joon"]).status.success());
     assert!(here.join("build/main.lua").exists());
 }
+
+#[cfg(feature = "serve")]
+#[test]
+fn migrates_a_file() {
+    let here = dir(
+        "migrate",
+        &[("later/3_c.sql", "DROP TABLE a;\nDROP TABLE c;\n"), ("later/4_d.sql", "CREATE TABL d (x);\n")],
+    );
+    let run = |args: &[&str]| -> String {
+        let out = luajoon(&here, args);
+        let all = text(&out.stdout) + &text(&out.stderr);
+        // Without how long it took.
+        all.lines().map(|l| l.split(" (").next().unwrap_or(l).to_string() + "\n").collect()
+    };
+    let write = |name: &str, sql: &str| std::fs::write(here.join("migrations").join(name), sql).expect("write");
+    assert_eq!(run(&["migrate", "add", "make", "a", "-s"]), "Creating migrations/0001_make_a.sql\n");
+    write("0001_make_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);\nCREATE TABLE c (a REFERENCES a);\n");
+    assert_eq!(
+        run(&["migrate", "add", "b", "-r"]),
+        "Creating migrations/0002_b.up.sql\nCreating migrations/0002_b.down.sql\n"
+    );
+    write("0002_b.up.sql", "CREATE TABLE b (id INTEGER PRIMARY KEY);\n");
+    write("0002_b.down.sql", "DROP TABLE b;\n");
+    let on = ["-D", "sqlite:app.db"];
+    let missing = "error: there is no file `app.db`; `luajoon database setup` makes it\n";
+    assert_eq!(run(&["migrate", "run", on[0], on[1]]), missing);
+    assert_eq!(
+        run(&["database", "setup", on[0], on[1]]),
+        "Created `app.db`\n2 migrations to run on `app.db`:\n  1 make a\n  2 b\nApplied 1/migrate make a\nApplied 2/migrate b\n"
+    );
+    assert_eq!(
+        run(&["migrate", "revert", on[0], on[1]]),
+        "1 migration to undo on `app.db`:\n  2 b\nApplied 2/revert b\n"
+    );
+    let stuck = "error: migration 1\n";
+    assert_eq!(run(&["migrate", "revert", on[0], on[1]]), stuck);
+    // One that drops what others refer to, and one that can't be read, which only stops itself.
+    std::fs::rename(here.join("later/3_c.sql"), here.join("migrations/3_c.sql")).expect("move");
+    let shown = run(&["migrate", "run", "--dry-run", on[0], on[1]]);
+    assert!(shown.contains("careful: it drops `a` while other rows refer to it"), "{shown}");
+    std::fs::rename(here.join("later/4_d.sql"), here.join("migrations/4_d.sql")).expect("move");
+    assert!(run(&["migrate", "run", on[0], on[1]]).starts_with("error: migrations/4_d.sql:1:"));
+    let done = run(&["migrate", "run", "--target-version", "3", on[0], on[1]]);
+    assert!(done.ends_with("Applied 2/migrate b\nApplied 3/migrate c\n"), "{done}");
+    write("0001_make_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY, x TEXT);\nCREATE TABLE c (a REFERENCES a);\n");
+    assert!(run(&["migrate", "run", on[0], on[1]]).starts_with("error: migration 1\n"));
+    assert!(run(&["migrate", "info", on[0], on[1]]).starts_with("1/installed\n    ran with: "));
+    assert_eq!(run(&["database", "drop", "-y", on[0], on[1]]), "Deleted `app.db`\n");
+    assert!(run(&["migrate", "run"]).starts_with("error: which database?"));
+}

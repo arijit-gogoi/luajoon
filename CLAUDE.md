@@ -21,6 +21,8 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | JSON Schema of records (`Note.jsonSchema()`), beyond the spec | Done |
 | Records that are text outside (`derives Text`), beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
+| Checked Postgres (`database Blog from postgres "migrations"`), beyond the spec | Done |
+| Migrations like sqlx's, for both (`luajoon migrate`, `luajoon database`) | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), beyond the spec | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`), beyond the spec | Done |
@@ -45,7 +47,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs`), background work in `luajoon serve` | Done |
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
-| Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.shared`) | Done |
+| Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
 That completes the build order in the spec. What comes next is undecided.
@@ -60,7 +62,8 @@ src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
 src/emit.rs                       syntax tree to Lua, keeping line numbers
-src/sql/                          reads a schema and types queries; queries.txt has examples
+src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres
+src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luajoon/migrations.lua has the rules
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
@@ -95,6 +98,7 @@ lua5.4 /usr/bin/busted
 
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
+`tests/postgres.rs` starts a Postgres of its own, and is skipped without the package `postgresql`, unless `CI_POSTGRES=1`.
 `tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without
 nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the same programs with
 `luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install

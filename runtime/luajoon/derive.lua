@@ -377,7 +377,8 @@ end
 ---booleans, which SQLite keeps as 1 and 0, and the types of others by their names.
 ---@param rows table[]
 ---@param columns table
-function derive.columns(rows, columns)
+---@param problem string? the error for a value that doesn't fit, unless it is SQLite's
+function derive.columns(rows, columns, problem)
   local found = {}
   for name, kind in pairs(columns) do
     if type(name) == "number" then name, kind = kind, "boolean" end
@@ -393,7 +394,7 @@ function derive.columns(rows, columns)
       end
     end
   end
-  return finish(found, "luajoon.sqlite/SqliteError", rows)
+  return finish(found, problem or "luajoon.sqlite/SqliteError", rows)
 end
 
 ---@param union table where to put the members

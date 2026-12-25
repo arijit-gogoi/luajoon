@@ -1,0 +1,2 @@
+CREATE TYPE mood AS ENUM ('happy', 'sad');
+CREATE TABLE users (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, email TEXT NOT NULL, mood mood NOT NULL DEFAULT 'happy', tags TEXT[] NOT NULL DEFAULT '{}', about TEXT, born DATE);

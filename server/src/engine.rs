@@ -22,12 +22,13 @@ use tokio::task::AbortHandle;
 use crate::desks::{Desk, Turn};
 use crate::direct;
 use crate::permits::Caps;
+use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
 use crate::value::Plain;
 use crate::web::{Answer, Content, Request};
-use crate::{Options, Program};
+use crate::Program;
 
 /// Events to take at a time, before fibers go on.
 const MAX_EVENTS: usize = 256;
@@ -41,6 +42,11 @@ pub enum Done {
     Value(Plain),
     /// A problem, and what had been received before it.
     Problem(String, Option<Vec<u8>>),
+    Rows(Rows),
+    /// Postgres has given a connection, which has this number from now on.
+    Lease(u64),
+    /// Postgres doesn't want to, or can't be reached.
+    Refused(Refusal),
 }
 
 pub enum Event {
@@ -50,6 +56,8 @@ pub enum Event {
     Done(u64, Done),
     /// Do the background work, instead of requests.
     Background,
+    /// Run `main` once, instead of requests.
+    Once,
     /// Another engine has taken this one's place, so it ends with its last request.
     Retire,
     Stop,
@@ -128,6 +136,8 @@ enum Answering {
     Streaming(mpsc::Sender<Vec<u8>>, Arc<AtomicBool>),
 }
 
+type Stop = oneshot::Receiver<()>;
+
 /// What waits for a queue: the dictionary, the queue, and the number it has there.
 type Waiting = (Arc<Dictionary>, Vec<u8>, u64);
 
@@ -139,8 +149,11 @@ pub struct Host {
     timers: RefCell<Timers>,
     /// What runs on Tokio.
     tasks: RefCell<Numbered<AbortHandle>>,
+    /// Tells what works with Postgres to stop, which then still takes a moment.
+    stops: RefCell<Numbered<oneshot::Sender<()>>>,
     answers: RefCell<Numbered<Answering>>,
     pool: Arc<Pool>,
+    databases: Arc<Pools>,
     queues: RefCell<Numbered<Waiting>>,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
@@ -148,6 +161,8 @@ pub struct Host {
     since: Instant,
     /// When SQLite began with a statement; see direct.rs.
     pub statement: Cell<Option<Instant>>,
+    /// With what status a program ends that runs once.
+    status: Cell<u8>,
 }
 
 impl Host {
@@ -163,6 +178,19 @@ impl Host {
             let _ = events.send(Event::Done(id, done));
         });
         self.tasks.borrow_mut().insert(id, task.abort_handle());
+        id
+    }
+
+    /// The same for what can't just be dropped. `stop` ends it early, and it says when it has ended.
+    fn start_stoppable<F: Future<Output = Done> + Send + 'static>(&self, what: impl FnOnce(u64, Stop) -> F) -> u64 {
+        let (id, events) = (self.number(), self.desk.events.clone());
+        let (stop, stopped) = oneshot::channel();
+        self.stops.borrow_mut().insert(id, stop);
+        let what = what(id, stopped);
+        self.runtime.spawn(async move {
+            let done = what.await;
+            let _ = events.send(Event::Done(id, done));
+        });
         id
     }
 
@@ -350,6 +378,73 @@ impl UserData for Memory {
     }
 }
 
+/// A database on a Postgres server.
+struct Database {
+    host: Rc<Host>,
+    pool: Arc<crate::postgres::Pool>,
+    patience: Duration,
+}
+
+fn ended(ended: Ended<Rows>) -> Done {
+    match ended {
+        Ended::Done(Ok(rows)) => Done::Rows(rows),
+        Ended::Done(Err(why)) => Done::Refused(why),
+        Ended::Stopped => Done::Nothing,
+    }
+}
+
+impl Database {
+    /// Do something with a connection that was taken, or with any.
+    fn work(&self, lease: Option<u64>, work: Work) -> u64 {
+        let (pool, patience, desk) = (self.pool.clone(), self.patience, &self.host.desk);
+        // It is gone if this Lua was stuck.
+        let place = lease.map(|id| desk.lease(id).unwrap_or_default());
+        self.host.start_stoppable(|_, stop| async move {
+            ended(match place {
+                Some(place) => postgres::within(place, work, stop).await,
+                None => pool.once(patience, work, stop).await,
+            })
+        })
+    }
+}
+
+impl UserData for Database {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        // These give a number, like all that takes time. The first argument is the number of a
+        // connection, or nil.
+        methods.add_method("run", |_, d, (lease, sql, values): (Option<u64>, String, Option<Table>)| {
+            let value = |pair: mlua::Result<(usize, Value)>| pair.and_then(|(at, v)| Ok((at, Plain::read(&v)?)));
+            let values = values.iter().flat_map(|v| v.pairs()).map(value).collect::<mlua::Result<_>>()?;
+            Ok(d.work(lease, Work::Run(sql, values)))
+        });
+        methods.add_method("script", |_, d, (lease, sql): (Option<u64>, String)| Ok(d.work(lease, Work::Script(sql))));
+        // Gives a connection to keep, with a transaction if `begin`.
+        methods.add_method("take", |_, d, begin: bool| {
+            let (pool, patience, desk) = (d.pool.clone(), d.patience, d.host.desk.clone());
+            Ok(d.host.start_stoppable(|id, stop| async move {
+                match pool.take(patience, begin, stop).await {
+                    Ended::Done(Ok(lease)) => {
+                        desk.keep(id, lease);
+                        Done::Lease(id)
+                    }
+                    Ended::Done(Err(why)) => Done::Refused(why),
+                    Ended::Stopped => Done::Nothing,
+                }
+            }))
+        });
+        methods.add_method("give", |_, d, (lease, clean): (u64, bool)| {
+            d.host.desk.give(lease, clean);
+            Ok(())
+        });
+        methods.add_method("stop", |_, d, id: u64| {
+            if let Some(stop) = d.host.stops.borrow_mut().remove(&id) {
+                let _ = stop.send(());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// The module `luajoon.host`, which programs have only in this server.
 fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let module = lua.create_table()?;
@@ -396,6 +491,17 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let h = host.clone();
     let dictionary = move |_: &Lua, name: String| Ok(Memory(h.shared.dictionary(name), h.clone()));
     module.set("dictionary", lua.create_function(dictionary)?)?;
+    // A database by its address, how many connections it can have, and how many seconds to wait for
+    // one. Or nil, and what is wrong with the address.
+    let h = host.clone();
+    let database = move |_: &Lua, (url, size, seconds): (String, usize, f64)| {
+        let patience = Duration::try_from_secs_f64(seconds.clamp(0.0, 1e9)).unwrap_or_default();
+        Ok(match h.databases.find(&url, size.clamp(1, 10_000)) {
+            Ok(pool) => (Some(Database { host: h.clone(), pool, patience }), None),
+            Err(problem) => (None, Some(problem)),
+        })
+    };
+    module.set("postgres", lua.create_function(database)?)?;
     // A place under a cap: its number, and whether it is there already. Otherwise it comes, like all
     // that takes time. `release` gives it back, and also takes back the wish for one.
     let h = host.clone();
@@ -427,6 +533,12 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
         Ok(())
     };
     module.set("release", lua.create_function(release)?)?;
+    let h = host.clone();
+    let status = move |_: &Lua, status: u8| {
+        h.status.set(status);
+        Ok(())
+    };
+    module.set("status", lua.create_function(status)?)?;
     // Whole messages, so that those of several Luas don't mix.
     let log = |_: &Lua, text: LuaString| {
         eprintln!("{}", text.to_string_lossy());
@@ -457,6 +569,7 @@ pub struct Engine {
     complete: Function,
     tick: Function,
     stop: Function,
+    once: Function,
     /// The most that this Lua can hold, in bytes.
     memory: usize,
     /// When all garbage was last collected because it was nearly full.
@@ -472,7 +585,10 @@ pub struct Common {
     shared: Arc<Shared>,
     caps: Arc<Caps>,
     pool: Arc<Pool>,
+    databases: Arc<Pools>,
     memory: usize,
+    /// The arguments of a program that runs once, instead of for each request.
+    arguments: Option<Arc<Vec<String>>>,
 }
 
 /// The function for background work, in `luajoon.openresty`.
@@ -486,23 +602,30 @@ impl Common {
         own.chain([&self.program.main]).any(|m| m.lua.contains(BACKGROUND))
     }
 
-    pub fn new(program: Program, runtime: &Handle, options: &Options) -> std::io::Result<Common> {
+    pub fn new(
+        program: Program,
+        runtime: &Handle,
+        (memory, shared): (usize, usize),
+        arguments: Option<Vec<String>>,
+    ) -> std::io::Result<Common> {
         let program = Arc::new(program);
         Ok(Common {
-            threads: Arc::new(Threads::new(&program, options.memory)?),
+            threads: Arc::new(Threads::new(&program, memory)?),
             program,
             runtime: runtime.clone(),
-            shared: Arc::new(Shared::new(options.shared)),
+            shared: Arc::new(Shared::new(shared)),
             caps: Arc::default(),
             pool: Arc::default(),
-            memory: options.memory,
+            databases: Arc::default(),
+            memory,
+            arguments: arguments.map(Arc::new),
         })
     }
 }
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, caps, pool, memory } = common;
+        let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite and OpenSSL.
         let lua = unsafe { Lua::unsafe_new() };
@@ -518,7 +641,14 @@ impl Engine {
             eprintln!("{}", shown.collect::<mlua::Result<Vec<_>>>()?.join("\t"));
             Ok(())
         };
-        lua.globals().set("print", lua.create_function(print)?)?;
+        if let Some(arguments) = &arguments {
+            // It writes to stdout, like any other program.
+            let arg = lua.create_sequence_from(arguments.iter().map(String::as_str))?;
+            arg.set(0, program.main.file.as_str())?;
+            lua.globals().set("arg", arg)?;
+        } else {
+            lua.globals().set("print", lua.create_function(print)?)?;
+        }
         // Otherwise every Lua would have the same random numbers.
         static LUAS: AtomicU64 = AtomicU64::new(0);
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as u64
@@ -529,14 +659,17 @@ impl Engine {
             next: Cell::new(0),
             timers: RefCell::default(),
             tasks: RefCell::default(),
+            stops: RefCell::default(),
             answers: RefCell::default(),
             pool,
+            databases,
             queues: RefCell::default(),
             threads,
             shared,
             caps,
             since: Instant::now(),
             statement: Cell::new(None),
+            status: Cell::new(0),
             desk: desk.clone(),
         });
         let module = host_module(&lua, &host)?;
@@ -553,6 +686,7 @@ impl Engine {
             complete: server.get("complete")?,
             tick: server.get("tick")?,
             stop: server.get("stop")?,
+            once: server.get("startOnce")?,
             host,
             lua,
             memory,
@@ -593,6 +727,7 @@ impl Engine {
 
     fn finished(&self, id: u64, done: Done) -> mlua::Result<()> {
         self.host.tasks.borrow_mut().remove(&id);
+        self.host.stops.borrow_mut().remove(&id);
         self.host.queues.borrow_mut().remove(&id);
         let result = self.complete(id, done);
         if let Err(mlua::Error::MemoryError(_)) = &result {
@@ -617,8 +752,27 @@ impl Engine {
                     values.push_back(Value::String(lua.create_string(part)?));
                 }
             }
+            Done::Rows(rows) => {
+                values.push_back(Value::Table(self.without_limit(|| rows.table(lua))?));
+                values.push_back(Value::Number(rows.changed as f64));
+            }
+            Done::Lease(number) => values.push_back(Value::Number(number as f64)),
+            Done::Refused(why) => {
+                values.push_back(Value::Nil);
+                for text in [Some(why.message), why.code, why.constraint] {
+                    values.push_back(text.into_lua(lua)?);
+                }
+            }
         }
         self.complete.call((id, values))
+    }
+
+    /// Run `main` once. Gives the program's status.
+    pub fn run_once(self) -> u8 {
+        let host = self.host.clone();
+        let _ = host.desk.events.send(Event::Once);
+        self.run();
+        host.status.get()
     }
 
     pub fn run(self) {
@@ -630,6 +784,7 @@ impl Engine {
         };
         let inbox = || self.host.desk.inbox.lock().unwrap_or_else(|e| e.into_inner());
         let (mut end, mut retired) = (None, false);
+        let mut once = false;
         loop {
             let (busy, open) = self.tick.call::<(bool, usize)>(()).unwrap_or_else(|e| {
                 check(Err(e));
@@ -637,7 +792,7 @@ impl Engine {
                 (true, 1)
             });
             self.make_room();
-            if retired && open == 0 {
+            if (retired || once) && open == 0 {
                 return;
             }
             if end.is_some_and(|end| open == 0 || Instant::now() > end) {
@@ -676,12 +831,17 @@ impl Engine {
                     Event::Left(id) => self.left.call(id),
                     Event::Done(id, done) => self.finished(id, done),
                     Event::Background => self.background.call(&self.program),
+                    Event::Once => {
+                        once = true;
+                        self.once.call(&self.program)
+                    }
                     Event::Retire => {
                         retired = true;
                         Ok(())
                     }
                     Event::Stop => {
-                        end = Some(Instant::now() + GRACE);
+                        // A program that runs once can take its time.
+                        end = (!once).then(|| Instant::now() + GRACE);
                         self.stop.call(())
                     }
                 });

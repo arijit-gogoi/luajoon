@@ -1012,13 +1012,69 @@ end
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
   checks such addresses against the routes, and every `$signal`. `examples/poll` is a
   whole app.
-- `database Notes from "schema.sql"` reads the tables from a file, and then
-  `Notes.query("SELECT id, title FROM notes WHERE done = ?", false)` has typed rows. A
-  wrong column doesn't compile.
+- SQL is checked against your tables, see [Databases](#databases).
 - `styles Card from "card.css"` makes `Card.title` out of `.title`.
 - In the compiler's repository, `examples/bookmarks` is a whole app with logins, and
   `docs/DECISIONS.md` has every rule.
 - Values in HTML are escaped. Never build HTML or SQL by joining strings.
+
+## Databases
+
+`database` declares a service from a directory of migrations, which are SQL files that make
+the tables, step by step. The compiler reads them, so a wrong column doesn't compile, and
+rows have types:
+
+```
+import { PostgresError } from "luajoon.postgres"
+
+database Blog from postgres "migrations"      -- without `postgres`, it is SQLite
+
+record Post { id: number, title: string, tags: string[] }
+
+fn tagged(tag: string): Post[] fails PostgresError requires Blog
+  return Blog.query("SELECT id, title, tags FROM posts WHERE ? = ANY(tags)", tag)
+end
+
+fn publish(author: number, title: string): number fails PostgresError requires Blog & Fiber
+  return Blog.transaction(fn()                -- all of it, or nothing
+    Blog.execute("UPDATE users SET posts = posts + 1 WHERE id = ?", author)
+    local new = Blog.first("INSERT INTO posts (author, title) VALUES (?, ?) RETURNING id", author, title)
+    return new and new.id or 0
+  end)
+end
+```
+
+`provide layer Blog => Blog.open(url) in ... end` connects, and first runs the migrations that
+the database hasn't had. The address is such as `postgres://user:password@localhost/blog`,
+or for SQLite the path of a file. Tests can use SQLite's `":memory:"`.
+
+```sh
+luajoon migrate add create users   # makes migrations/<time>_create_users.sql, to fill in
+luajoon migrate add likes -r       # with a .down.sql too, which undoes it
+luajoon migrate info               # which have run on the database that DATABASE_URL names
+luajoon migrate run --dry-run      # what would run, and what it would throw away
+luajoon migrate run                # `migrate revert` undoes the latest
+luajoon database setup             # creates the database, and runs them
+```
+
+- **Never change a migration that has run anywhere else**, not even a comment. Its checksum
+  no longer fits then, and `open` fails. Put what is new in another one.
+- Each migration is a transaction, so one that fails changes nothing. `CREATE INDEX
+  CONCURRENTLY` can't be in one: give it a file whose first line is `-- no-transaction`.
+- The same rules and the same table as in sqlx, so a database can be shared with a Rust
+  program. The line `-- unchecked` before a statement runs what the compiler can't read.
+- `query` gives all rows, `first` the first or nil, and `execute` how many rows changed.
+  `unchecked` takes any SQL, and gives rows without types.
+- `PostgresError` has a `code`, such as "23505" for a second row with the same key, and in
+  `constraint` the name of the rule. After any failure in a transaction, Postgres accepts
+  nothing more in it, so put what may fail into a `transaction` of its own inside.
+- In Postgres, write `TIMESTAMPTZ(3)` for a `Time`, which has milliseconds. Without `(3)`, a time
+  that you read is a little earlier than the one in the table, so `=` doesn't find it.
+  Whole numbers above 2^53 lose their last digits, so read such an id with `::text`.
+- Postgres needs `luajoon serve`, `run` or `test`, and doesn't work in OpenResty.
+- A database can also come from one file, `from "schema.sql"`, only for SQLite. To cross over,
+  make that file `migrations/1_schema.sql`, write `from "migrations"`, and leave it as it is
+  from then on. Files that the program made before keep what they have.
 
 ## In another project
 

@@ -1,0 +1,278 @@
+//! The dictionaries of `luajoon.shared`, with the results and problems of nginx's
+//! `lua_shared_dict`. They are outside of Lua, so that several Luas could share them.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// About what an entry takes besides its key and value.
+const ENTRY: usize = 100;
+
+pub const NO_MEMORY: &str = "no memory";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Text(Vec<u8>),
+    Number(f64),
+}
+
+impl Item {
+    fn size(&self) -> usize {
+        match self {
+            Item::Text(t) => t.len(),
+            Item::Number(_) => 0,
+        }
+    }
+}
+
+enum Held {
+    One(Item),
+    /// The first is the next to be taken.
+    Queue(VecDeque<Item>),
+}
+
+struct Entry {
+    held: Held,
+    size: usize,
+    ends: Option<Instant>,
+    /// Its place in `Contents::used`.
+    turn: u64,
+}
+
+#[derive(Default)]
+struct Contents {
+    all: HashMap<Arc<[u8]>, Entry>,
+    /// The keys, the least recently used first.
+    used: BTreeMap<u64, Arc<[u8]>>,
+    size: usize,
+    turns: u64,
+}
+
+impl Contents {
+    fn remove(&mut self, key: &[u8]) {
+        if let Some(entry) = self.all.remove(key) {
+            self.used.remove(&entry.turn);
+            self.size -= entry.size;
+        }
+    }
+
+    /// The entry, which becomes the most recently used.
+    fn find(&mut self, key: &[u8]) -> Option<&mut Entry> {
+        if self.all.get(key)?.ends.is_some_and(|t| t <= Instant::now()) {
+            self.remove(key);
+            return None;
+        }
+        self.turns += 1;
+        let entry = self.all.get_mut(key)?;
+        let key = self.used.remove(&entry.turn)?;
+        entry.turn = self.turns;
+        self.used.insert(self.turns, key);
+        Some(entry)
+    }
+
+    /// Make room, by dropping what was used least recently.
+    fn room(&mut self, size: usize, limit: usize) -> Result<(), &'static str> {
+        if size > limit {
+            return Err(NO_MEMORY);
+        }
+        while self.size + size > limit {
+            let Some((_, key)) = self.used.pop_first() else { break };
+            self.remove(&key);
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self, key: &[u8], held: Held, size: usize, ends: Option<Instant>) {
+        self.turns += 1;
+        let key: Arc<[u8]> = key.into();
+        self.used.insert(self.turns, key.clone());
+        self.all.insert(key, Entry { held, size, ends, turn: self.turns });
+        self.size += size;
+    }
+}
+
+pub struct Dictionary {
+    contents: Mutex<Contents>,
+    limit: usize,
+}
+
+/// When something that lasts so many seconds ends. 0 is forever.
+fn ends(seconds: f64) -> Option<Instant> {
+    let time = Duration::try_from_secs_f64(seconds).ok().filter(|t| !t.is_zero())?;
+    Instant::now().checked_add(time)
+}
+
+impl Dictionary {
+    fn lock(&self) -> MutexGuard<'_, Contents> {
+        self.contents.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn get(&self, key: &[u8]) -> Result<Option<Item>, &'static str> {
+        match self.lock().find(key).map(|e| &e.held) {
+            None => Ok(None),
+            Some(Held::One(item)) => Ok(Some(item.clone())),
+            Some(Held::Queue(_)) => Err("value is a list"),
+        }
+    }
+
+    pub fn set(&self, key: &[u8], item: Item, seconds: f64) -> Result<(), &'static str> {
+        let mut c = self.lock();
+        let size = ENTRY + key.len() + item.size();
+        c.remove(key);
+        c.room(size, self.limit)?;
+        c.insert(key, Held::One(item), size, ends(seconds));
+        Ok(())
+    }
+
+    pub fn add(&self, key: &[u8], item: Item, seconds: f64) -> Result<(), &'static str> {
+        let mut c = self.lock();
+        if c.find(key).is_some() {
+            return Err("exists");
+        }
+        let size = ENTRY + key.len() + item.size();
+        c.room(size, self.limit)?;
+        c.insert(key, Held::One(item), size, ends(seconds));
+        Ok(())
+    }
+
+    pub fn delete(&self, key: &[u8]) {
+        self.lock().remove(key);
+    }
+
+    pub fn increment(&self, key: &[u8], by: f64, start: f64, seconds: f64) -> Result<f64, &'static str> {
+        let mut c = self.lock();
+        match c.find(key).map(|e| &mut e.held) {
+            Some(Held::One(Item::Number(n))) => {
+                *n += by;
+                return Ok(*n);
+            }
+            Some(_) => return Err("not a number"),
+            None => {}
+        }
+        let size = ENTRY + key.len();
+        c.room(size, self.limit)?;
+        c.insert(key, Held::One(Item::Number(start + by)), size, ends(seconds));
+        Ok(start + by)
+    }
+
+    /// The most recently used first.
+    pub fn keys(&self, limit: usize) -> Vec<Arc<[u8]>> {
+        let c = self.lock();
+        let now = Instant::now();
+        let lasting = |k: &&Arc<[u8]>| c.all.get(*k).is_some_and(|e| e.ends.is_none_or(|t| t > now));
+        c.used.values().rev().filter(lasting).take(limit).cloned().collect()
+    }
+
+    /// Add to the end of a queue. Nothing else is dropped for it.
+    pub fn push(&self, key: &[u8], item: Item) -> Result<usize, &'static str> {
+        let mut c = self.lock();
+        let more = ENTRY + item.size();
+        let full = c.size + more + key.len() > self.limit;
+        if c.find(key).is_none() {
+            if full {
+                return Err(NO_MEMORY);
+            }
+            c.insert(key, Held::Queue(VecDeque::from([item])), more + key.len(), None);
+            return Ok(1);
+        }
+        let Some(entry) = c.all.get_mut(key) else { return Ok(0) };
+        let Held::Queue(queue) = &mut entry.held else { return Err("value not a list") };
+        if full {
+            return Err(NO_MEMORY);
+        }
+        queue.push_back(item);
+        entry.size += more;
+        let length = queue.len();
+        c.size += more;
+        Ok(length)
+    }
+
+    pub fn pop(&self, key: &[u8]) -> Result<Option<Item>, &'static str> {
+        let mut c = self.lock();
+        let Some(entry) = c.find(key) else { return Ok(None) };
+        let Held::Queue(queue) = &mut entry.held else { return Err("value not a list") };
+        let item = queue.pop_front();
+        if queue.is_empty() {
+            c.remove(key);
+        } else if let Some(item) = &item {
+            let less = ENTRY + item.size();
+            entry.size -= less;
+            c.size -= less;
+        }
+        Ok(item)
+    }
+}
+
+/// Every dictionary by its name. The first use of a name makes it.
+pub struct Shared {
+    all: Mutex<HashMap<String, Arc<Dictionary>>>,
+    limit: usize,
+}
+
+impl Shared {
+    pub fn new(limit: usize) -> Shared {
+        Shared { all: Mutex::default(), limit }
+    }
+
+    pub fn dictionary(&self, name: String) -> Arc<Dictionary> {
+        let mut all = self.all.lock().unwrap_or_else(|e| e.into_inner());
+        let new = || Arc::new(Dictionary { contents: Mutex::default(), limit: self.limit });
+        all.entry(name).or_insert_with(new).clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(t: &str) -> Item {
+        Item::Text(t.into())
+    }
+
+    #[test]
+    fn drops_what_was_used_least_recently() {
+        let d = Shared::new(3 * (ENTRY + 2)).dictionary("d".into());
+        for key in ["a", "b", "c"] {
+            assert_eq!(d.set(key.as_bytes(), text("x"), 0.0), Ok(()));
+        }
+        assert_eq!(d.get(b"a"), Ok(Some(text("x"))));
+        assert_eq!(d.set(b"d", text("x"), 0.0), Ok(()));
+        assert_eq!(d.get(b"b"), Ok(None));
+        assert_eq!(d.keys(10).iter().map(|k| k[0]).collect::<Vec<_>>(), [b'd', b'a', b'c']);
+        assert_eq!(d.set(b"e", text(&"x".repeat(1000)), 0.0), Err(NO_MEMORY));
+        assert_eq!(d.push(b"q", text("x")), Err(NO_MEMORY));
+        assert_eq!(d.keys(10).len(), 3);
+    }
+
+    #[test]
+    fn counts_its_size() {
+        let d = Shared::new(10_000).dictionary("d".into());
+        for i in 0..50 {
+            let key = [b'0' + i % 7];
+            d.set(&key, text(&"x".repeat(i as usize)), 0.0).expect("room");
+            d.push(b"q", text("job")).expect("room");
+            d.increment(b"n", 1.0, 0.0, 0.0).expect("a number");
+            if i % 3 == 0 {
+                d.pop(b"q").expect("a queue");
+                d.delete(&key);
+            }
+        }
+        assert_eq!(d.get(b"n"), Ok(Some(Item::Number(50.0))));
+        while d.pop(b"q").expect("a queue").is_some() {}
+        for key in d.keys(100) {
+            d.delete(&key);
+        }
+        let c = d.lock();
+        assert_eq!((c.size, c.all.len(), c.used.len()), (0, 0, 0));
+    }
+
+    #[test]
+    fn forgets_after_a_time() {
+        let d = Shared::new(10_000).dictionary("d".into());
+        d.set(b"a", text("x"), 0.005).expect("room");
+        assert_eq!(d.add(b"a", text("y"), 0.0), Err("exists"));
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(d.keys(10).is_empty());
+        assert_eq!(d.add(b"a", text("y"), 0.0), Ok(()));
+    }
+}

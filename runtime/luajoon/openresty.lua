@@ -2,6 +2,7 @@
 
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
+local host = require("luajoon.host")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
 local log = require("luajoon.log")
@@ -89,13 +90,16 @@ end
 
 function openresty.serve(handler)
   local ngx = rawget(_G, "ngx")
-  if not ngx then error("`serve` works only inside OpenResty", 2) end
-  local request = readRequest(ngx)
+  if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
+  local scheduler = Effect.currentFiber().scheduler
+  local request = host and scheduler.request or readRequest(ngx)
+  local method = request.method
   -- `route` puts the route in place of the path.
-  log.within(request.method .. " " .. request.path, function()
+  log.within(method .. " " .. request.path, function()
     local response = handler(request)
     log.annotate({ status = response.status })
-    writeResponse(ngx, response, request.method, Effect.currentFiber().scheduler)
+    if host then return scheduler:respond(response, method) end
+    writeResponse(ngx, response, method, scheduler)
   end, { path = request.path }, "server", request.headers.traceparent)
 end
 

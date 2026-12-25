@@ -204,6 +204,40 @@ end
   `luajoon.fs` holds up the whole worker, because
   nginx has no other way to read files from Lua. Only the content phase works.
 
+## The server of `luajoon serve`
+
+`server/` is a package of its own, which gets compiled Lua and doesn't know the compiler.
+OpenResty stays the main server until this one has been tried more.
+
+- **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
+  keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
+  programs of `tests/openresty.rs`.
+- **One Lua, and Rust does the waiting.** One thread runs the fibers of all requests.
+  Whatever takes time (timers, sockets, SQLite, passwords) runs elsewhere, and its end is an
+  event for that thread. Lua gets a number for each, and `scheduler/server.lua` knows which
+  fiber goes on with it. So nothing in Rust waits inside a call from Lua.
+- Requests take turns: only what is queued runs before the next events. A fiber that
+  computes for long holds up all of them, as in nginx.
+- **LuaJIT, in the compiler too**, because one program can hold only one Lua, and because
+  SQLite and passwords use its FFI. Before, the compiler had Lua 5.4.
+- **Rama** is used only in `server/src/web.rs`, so that it can be replaced. It ends
+  connections that send their headers too slowly or do nothing.
+- `luajoon.host` is false everywhere else, and there a module with what Rust offers. Runtime
+  modules ask it first, and then for `ngx`.
+- SQLite and passwords have 8 threads, each with a Lua of its own. Nothing has to be set up.
+- A dictionary of `luajoon.shared` comes into being when it is first used, with 10 MB.
+  They are in Rust, so that several Luas could share them.
+- `fetch` looks up names the way other programs do, and trusts the computer's certificates
+  (or those in `SSL_CERT_FILE`).
+- `print` and the log go to stderr.
+- After Ctrl+C, requests have 3 seconds to end. Then what is left is interrupted, and
+  its cleanup runs.
+- **Limits:** a request's body can be 1 MB and its headers 32 KB. It speaks only HTTP/1.1
+  and without encryption, so a public app needs a server with HTTPS in front. It uses one
+  processor core for Lua. Nothing limits how many visitors are connected, or what all their
+  requests take together. `luajoon.fs` holds up all requests, and Lua libraries that need
+  `ngx` don't work.
+
 ## Streams
 
 - **`stream(status, contentType, body)`** gives a `Response` with a function in it,
@@ -723,13 +757,14 @@ the Lua.
 - The value must be a tree of data or HTML. Functions, metatables and tables that
   contain themselves can't be written as Lua.
 - What only constants use, functions and imports, isn't in the program.
-- Numbers are worked out by Lua 5.4. Whole numbers above 2^53 can differ from what
-  LuaJIT would give.
+- Numbers are worked out by LuaJIT. Whole numbers above 2^53 can differ from what
+  Lua 5.4 would give, and `4 / 2` is written as `2`.
 - The editor checks a `const` like other code, but doesn't run it.
 
 ## Code that runs in the compiler
 
-`src/sandbox.rs` runs it in Lua 5.4 through `mlua`. A library's code runs when a
+`src/sandbox.rs` runs it in LuaJIT through `mlua`, without its compiler to machine code,
+which would never stop to count steps. A library's code runs when a
 program that uses it is compiled, so it gets very little:
 
 - No `os`, `io`, `debug`, `load` or `string.dump`, and no compiled Lua.

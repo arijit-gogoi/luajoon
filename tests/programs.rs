@@ -539,7 +539,10 @@ fn reports_problems_while_compiling() {
         ),
         ("while true do pcall(coroutine.wrap(function() while true do end end)) end", "it takes too long"),
         ("local t = {} while true do t[#t + 1] = ('x'):rep(1e6) .. #t end", "not enough memory"),
-        ("local function f() local ok, e = pcall(f) return ok and e or error(e, 0) end return f()", "too many nested calls"),
+        (
+            "local function f() local ok, e = pcall(f) return ok and e or error(e, 0) end return f()",
+            "too many nested calls",
+        ),
         ("return setmetatable({}, {})", "has a metatable"),
         ("return { [{}] = 1 }", "has a table as a key"),
         ("local t = {} for i = 1, 70000 do t[i] = {} end return t", "LuaJIT allows about 60000"),

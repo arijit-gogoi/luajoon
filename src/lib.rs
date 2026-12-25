@@ -21,5 +21,7 @@ pub mod project;
 pub mod run;
 mod sandbox;
 mod scan;
+#[cfg(feature = "serve")]
+pub mod serve;
 mod sql;
 mod types;

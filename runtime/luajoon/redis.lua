@@ -1,7 +1,8 @@
 -- A Redis client for .joon programs, declared in lib/luajoon.d.joon. Every call
--- takes a connection from nginx's pool and puts it back afterwards.
+-- takes a connection from the server's pool and puts it back afterwards.
 
 local NULL = require("luajoon.json").NULL
+local host = require("luajoon.host")
 local log = require("luajoon.log")
 local socket = require("luajoon.socket")
 
@@ -67,7 +68,7 @@ end
 
 local function connect(options)
   local user, password, database = options.username, options.password, options.database or 0
-  local key = table.concat({ database, user or "", password and ngx.md5(password) or "" }, "|")
+  local key = table.concat({ database, user or "", password and (host and password or ngx.md5(password)) or "" }, "|")
   local tcp, reused = socket.connect(options.host or "127.0.0.1", options.port or 6379, options.tls, key)
   if reused then return tcp end
   local hello = {}

@@ -84,9 +84,9 @@ Install the [luv](https://github.com/luvit/luv) module for real timers, files an
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
 
-## Web apps on OpenResty
+## Web apps
 
-nginx runs `main` once for each request, and `serve` answers it:
+`main` runs once for each request, and `serve` answers it:
 
 ```
 import { serve, text } from "luajoon.openresty"
@@ -95,6 +95,15 @@ fn main()
   serve(fn(req) => text(200, "You asked for " .. req.path))
 end
 ```
+
+`luajoon serve` has a server of its own, written in Rust:
+
+```sh
+luajoon serve main.joon                          # on http://127.0.0.1:8080
+luajoon serve main.joon --listen 0.0.0.0:9000    # for other computers too
+```
+
+It is new, so use OpenResty for an app that others rely on. The same program runs on both:
 
 ```nginx
 lua_package_path "$prefix/build/?.lua;$prefix/build/?/init.lua;;";
@@ -124,7 +133,7 @@ end
 local cache = layer Redis => connect({ host = "10.0.0.5" })
 ```
 
-SQLite also works outside nginx, on LuaJIT:
+SQLite also works outside a server, on LuaJIT:
 
 ```
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
@@ -141,8 +150,9 @@ local database = layer Sqlite => open("/var/lib/app/app.db")
 
 Inside nginx, put `thread_pool luajoon threads=8;` at the top of nginx.conf.
 Queries then run on those threads, and nginx answers other requests meanwhile.
+`luajoon serve` has threads without that.
 
-nginx's workers can share memory, for caches, counters and queues. This allows 100
+Requests can share memory, also between nginx's workers, for caches, counters and queues. This allows 100
 requests a minute from each address:
 
 ```

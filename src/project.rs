@@ -56,6 +56,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/scheduler/luv.lua", include_str!("../runtime/luajoon/scheduler/luv.lua")),
     ("luajoon/scheduler/openresty.lua", include_str!("../runtime/luajoon/scheduler/openresty.lua")),
     ("luajoon/html.lua", include_str!("../runtime/luajoon/html.lua")),
+    ("luajoon/host.lua", include_str!("../runtime/luajoon/host.lua")),
     ("luajoon/http.lua", include_str!("../runtime/luajoon/http.lua")),
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
@@ -74,6 +75,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
     ("luajoon/time.lua", include_str!("../runtime/luajoon/time.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
+    ("luajoon/worker.lua", include_str!("../runtime/luajoon/worker.lua")),
+    ("luajoon/scheduler/server.lua", include_str!("../runtime/luajoon/scheduler/server.lua")),
     ("luajoon/scheduler/test.lua", include_str!("../runtime/luajoon/scheduler/test.lua")),
 ];
 

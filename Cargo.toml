@@ -1,3 +1,9 @@
+[workspace]
+members = ["server"]
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
 [package]
 name = "luajoon"
 version = "0.1.0"
@@ -5,11 +11,17 @@ edition = "2021"
 description = "Compiler for LuaJoon, a typed Lua with effects"
 publish = false
 
-[lints.rust]
-unused_must_use = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 mlua = { version = "0.12.3", features = ["luajit", "vendored"] }
+# Only `luajoon serve` needs it. Without it, `--no-default-features` builds much faster.
+luajoon-server = { path = "server", optional = true }
+
+[features]
+default = ["serve"]
+serve = ["dep:luajoon-server"]
 
 # Lua itself is slow without this, and so are the tests of code that never ends.
 [profile.dev.package."*"]

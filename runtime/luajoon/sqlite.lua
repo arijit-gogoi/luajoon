@@ -1,12 +1,14 @@
 -- SQLite for .joon programs, declared in lib/clients.d.joon. This part decides
--- which fiber may use a connection when; sqlite_native.lua does the work. Inside
--- nginx, that runs on a pool of threads, so nginx goes on meanwhile.
+-- which fiber may use a connection when; sqlite_native.lua does the work. In a server,
+-- that runs on a pool of threads, so other requests go on meanwhile.
 
 local Effect = require("luajoon.effect")
 local FiberRef = require("luajoon.fiber_ref")
+local host = require("luajoon.host")
 local log = require("luajoon.log")
 local native = require("luajoon.sqlite_native")
 local NULL = require("luajoon.json").NULL
+local worker = require("luajoon.worker")
 require("luajoon.scope") -- adds acquireRelease
 
 local gen, run = Effect.gen, Effect.run
@@ -16,8 +18,6 @@ local unpack = unpack or table.unpack
 local PATIENCE = 5000
 ---How many unused connections to a file an nginx worker keeps.
 local MAX_IDLE = 8
----The threads, as in `thread_pool luajoon threads=8;` in nginx.conf.
-local POOL = "luajoon"
 
 local sqlite = {}
 
@@ -83,7 +83,7 @@ local function onThread(db, level, name, args)
       if taken(level) or taken(db) then return resume(Effect.succeed(AGAIN)) end
       db.running = true
       fiber.scheduler:spawn(function()
-        local ok, result = ngx.run_worker_thread(POOL, "luajoon.sqlite_native", name, unpack(args, 1, 3))
+        local ok, result = worker.run("luajoon.sqlite_native", name, unpack(args, 1, 3))
         return ok and result or { problem = tostring(result), busy = true }
       end, function(ok, result)
         db.running = false
@@ -215,13 +215,14 @@ local idle = {}
 local threads
 
 local function hasThreads()
-  local ngx = rawget(_G, "ngx")
-  if not (ngx and ngx.run_worker_thread and native.threadsafe()) then return false end
+  if not (worker.possible() and native.threadsafe()) then return false end
+  if host then return true end
   if threads == nil then
-    local ok, problem = ngx.run_worker_thread(POOL, "luajoon.sqlite_native", "threadsafe")
+    local ngx = rawget(_G, "ngx")
+    local ok, problem = worker.run("luajoon.sqlite_native", "threadsafe")
     threads = ok
     if not ok then
-      ngx.log(ngx.WARN, "luajoon: SQLite holds up this worker, without `thread_pool ", POOL, " threads=8;`: ", problem)
+      ngx.log(ngx.WARN, "luajoon: SQLite holds up this worker, without `thread_pool ", worker.POOL, " threads=8;`: ", problem)
     end
   end
   return threads
@@ -252,7 +253,7 @@ local function release(db)
   local path = db.path
   local private = path == "" or path == ":memory:" or path:find("mode=memory", 1, true)
   local kept = idle[path] or {}
-  if rawget(_G, "ngx") and not private and #kept < MAX_IDLE and not native.inTransaction(db.address) then
+  if (host or rawget(_G, "ngx")) and not private and #kept < MAX_IDLE and not native.inTransaction(db.address) then
     idle[path] = kept
     kept[#kept + 1] = { address = db.address, guard = db.guard }
   else

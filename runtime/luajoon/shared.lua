@@ -2,18 +2,23 @@
 -- lib/clients.d.joon.
 
 local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 
 ---The longest pause between two looks at a queue, in milliseconds.
 local MAX_PAUSE = 50
 
 local shared = {}
 
----@param name string as in `lua_shared_dict name 10m;`
-function shared.dictionary(name)
+local function find(name)
+  if host then return host.dictionary(name) end
   local ngx = rawget(_G, "ngx")
-  if not (ngx and ngx.shared) then error("shared dictionaries work only inside OpenResty", 0) end
-  local dict = ngx.shared[name]
-  if not dict then error("nginx.conf needs `lua_shared_dict " .. name .. " 10m;`", 0) end
+  if not (ngx and ngx.shared) then error("shared dictionaries work only in `luajoon serve` and inside OpenResty", 0) end
+  return ngx.shared[name] or error("nginx.conf needs `lua_shared_dict " .. name .. " 10m;`", 0)
+end
+
+---@param name string in nginx, as in `lua_shared_dict name 10m;`
+function shared.dictionary(name)
+  local dict = find(name)
 
   -- Running out of memory can happen to any program. The other problems, such as
   -- using a queue as a text, are bugs.

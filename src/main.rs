@@ -14,6 +14,7 @@ Usage:
   luajoon doc [<module> or <name>]       What the modules that come with it offer
   luajoon check [--json] <file.joon>...  Report errors
   luajoon run <file.joon> [<args>...]    Compile and run a program
+  luajoon serve <file.joon>              Compile a web app and serve it
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
   luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
@@ -26,6 +27,9 @@ The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
 Lua 5.4; `--lua <command>` right after them names another. `run --trace` also writes
 every step with its time to stderr, when the program ends.
+
+`serve` listens on 127.0.0.1:8080, unless `--listen <address or port>` names another.
+Each dictionary of `luajoon.shared` holds 10 MB, or what `--shared-memory <MB>` says.
 
 `impact` takes a function, a type, `Type.field`, a route such as \"GET /notes\", or an SQL
 table. It and `map` look at every program in a directory (default: here). A
@@ -78,6 +82,7 @@ fn main() -> ExitCode {
         ["build", file] => build(file, Path::new("build"), how),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
+        ["serve", rest @ ..] => serve(rest),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
         ["bench", rest @ ..] => match bench::Options::read(rest) {
@@ -115,6 +120,26 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+#[cfg(feature = "serve")]
+fn serve(args: &[&str]) -> ExitCode {
+    match luajoon::serve::Request::read(args) {
+        Ok(request) => luajoon::serve::serve(&request),
+        Err(problem) => {
+            match problem {
+                Some(problem) => eprintln!("error: {problem}"),
+                None => eprint!("{USAGE}"),
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(feature = "serve"))]
+fn serve(_: &[&str]) -> ExitCode {
+    eprintln!("error: this `luajoon` was built without its server");
+    ExitCode::FAILURE
 }
 
 fn read(path: &Path) -> Option<String> {

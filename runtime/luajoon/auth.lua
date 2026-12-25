@@ -2,9 +2,7 @@
 
 local Effect = require("luajoon.effect")
 local native = require("luajoon.auth_native")
-
----nginx's threads, the ones that SQLite uses too.
-local POOL = "luajoon"
+local worker = require("luajoon.worker")
 
 -- What OWASP recommends for scrypt with 32 MB. A hash holds the numbers it was made
 -- with, so these can grow later.
@@ -20,17 +18,16 @@ local function unhex(text)
   return (text:gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end))
 end
 
----On a thread if nginx has some, because this takes about a tenth of a second.
+---On a thread if there are some, because this takes about a tenth of a second.
 local function scrypt(...)
   local args = { ... }
   return Effect.run(Effect.withFiber(function(fiber)
-    local ngx = rawget(_G, "ngx")
-    if not (ngx and ngx.run_worker_thread and fiber.scheduler.spawn) then
+    if not (worker.possible() and fiber.scheduler.spawn) then
       return Effect.sync(function() return native.scrypt(unpack(args, 1, 5)) end)
     end
     return Effect.async(function(resume)
       return fiber.scheduler:spawn(function()
-        local ok, result = ngx.run_worker_thread(POOL, "luajoon.auth_native", "scrypt", unpack(args, 1, 5))
+        local ok, result = worker.run("luajoon.auth_native", "scrypt", unpack(args, 1, 5))
         -- Without `thread_pool` in nginx.conf.
         return ok and result or native.scrypt(unpack(args, 1, 5))
       end, function(ok, result)

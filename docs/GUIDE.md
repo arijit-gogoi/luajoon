@@ -465,7 +465,7 @@ end
 - Loop with `each()`. `toList()`, and `keys()` and `values()` of a map, give lists.
 - A record is found again only by the same table, so use its id as the key.
 - **In a web app**, one made inside a request is gone after it. To keep one, `export` it
-  from a module that `main.joon` imports; nginx runs `main.joon` itself anew each time.
+  from a module that `main.joon` imports; `main.joon` itself runs anew each time.
   Each nginx worker then has its own copy, which the others don't see and a reload empties.
   That is fine for a cache of what can be worked out again and never changes. For what all
   workers must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
@@ -637,7 +637,7 @@ end
   are steps already.
 - Any function can log, without a change to its signature. Values belong in the fields, not
   in the message. `LUAJOON_LOG=debug` also shows `logDebug`.
-- In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
+- With `luajoon serve`, set `LUAJOON_TRACE=tree` instead. In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
   `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
 
 ### Rules and lists of mistakes
@@ -774,7 +774,8 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 
 ## Web apps
 
-`luajoon.openresty` serves pages from nginx, which runs `main` once for each request.
+`luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
+each request. The same program runs in nginx (OpenResty), so the module is `luajoon.openresty`.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
 ```joon

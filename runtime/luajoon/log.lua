@@ -7,6 +7,7 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 local json = require("luajoon.json")
 local secret = require("luajoon.secret")
 
@@ -74,6 +75,7 @@ end
 
 ---Milliseconds since 1970.
 local function wall()
+  if host then return host.now() end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.now then
     ngx.update_time()

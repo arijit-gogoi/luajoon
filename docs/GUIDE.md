@@ -456,6 +456,10 @@ fn main()
   pages:set("/b", "B")
   pages:set("/c", "C")
   print(pages:get("/a"), pages:get("/c")) --> nil	C
+
+  local rates: Cache<string, number> = newCache(100, 600)  -- forgets each after 10 minutes
+  rates:set("EUR", 1.1)
+  rates:set("BTC", 90000, 5)                          -- this one after 5 seconds
 end
 ```
 
@@ -467,7 +471,8 @@ end
 - **In a web app**, one made inside a request is gone after it. To keep one, `export` it
   from a module that `main.joon` imports; `main.joon` itself runs anew each time.
   Each processor core (in nginx, each worker) then has its own copy, which the others don't
-  see. That is fine for a cache of what can be worked out again and never changes. For what all
+  see. That is fine for a cache of what can be worked out again, if it never changes or may be
+  a little old: give the cache a time limit then. For what all
   must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
   outlast the server or be seen by other servers, use Redis or a database.
 

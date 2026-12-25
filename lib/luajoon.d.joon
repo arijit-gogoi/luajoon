@@ -129,11 +129,12 @@ extern module "luajoon.collections"
   newPriorityQueue: fn<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
 
   -- Keeps at most `limit` entries. When it is full, a new one replaces the one that
-  -- `get` or `set` used longest ago. An entry never gets too old by itself, so `remove`
-  -- what has changed.
+  -- `get` or `set` used longest ago. An entry that is too old counts as missing.
   record Cache<K, V> {
+    -- Doesn't make the entry last longer.
     fn get(key: K): V?,
-    fn set(key: K, value: V),
+    -- With `seconds`, the entry is gone after that time, instead of the cache's own.
+    fn set(key: K, value: V, seconds: number?),
     -- Doesn't count as use.
     fn has(key: K): boolean,
     -- Says whether it was there.
@@ -141,7 +142,8 @@ extern module "luajoon.collections"
     fn clear(),
     fn size(): number,
   }
-  newCache: fn<K, V>(limit: number): Cache<K, V>
+  -- `seconds` is how long entries last after `set`. Otherwise they never get too old.
+  newCache: fn<K, V>(limit: number, seconds: number?): Cache<K, V>
 end
 
 -- What a record looks like to a function that gives it members, such as

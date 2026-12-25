@@ -107,6 +107,88 @@ describe("collections", function()
     assert.equal(3, cache:size())
   end)
 
+  describe("a cache with a time limit", function()
+    local now, ngx
+    before_each(function()
+      now, ngx = 1000, rawget(_G, "ngx")
+      rawset(_G, "ngx", { now = function() return now end, update_time = function() end })
+    end)
+    after_each(function() rawset(_G, "ngx", ngx) end)
+
+    it("forgets entries after it", function()
+      local cache = C.newCache(3, 10)
+      cache:set("a", 1)
+      now = now + 9.9
+      assert.equal(1, cache:get("a"))
+      assert.is_true(cache:has("a"))
+      -- Neither made it last longer.
+      now = now + 0.1
+      assert.is_false(cache:has("a"))
+      assert.is_nil(cache:get("a"))
+      assert.is_false(cache:remove("a"))
+      assert.equal(0, cache:size())
+    end)
+
+    it("counts it from the last `set`", function()
+      local cache = C.newCache(3, 10)
+      cache:set("a", 1)
+      now = now + 6
+      cache:set("a", 2)
+      now = now + 6
+      assert.equal(2, cache:get("a"))
+      now = now + 4
+      assert.is_nil(cache:get("a"))
+    end)
+
+    it("lets one entry have its own", function()
+      local cache = C.newCache(5, 10)
+      cache:set("short", 1, 2)
+      cache:set("usual", 1)
+      cache:set("long", 1, 20)
+      cache:set("forever", 1, math.huge)
+      now = now + 2
+      assert.equal(3, cache:size())
+      now = now + 8
+      assert.is_false(cache:has("usual"))
+      -- Without a time of its own, it gets the usual one again.
+      cache:set("long", 2)
+      now = now + 10
+      assert.equal(1, cache:size())
+      assert.is_true(cache:has("forever"))
+
+      local plain = C.newCache(5)
+      plain:set("a", 1, 5)
+      plain:set("b", 1, 5)
+      plain:set("a", 1)
+      now = now + 1e9
+      assert.equal(1, plain:size())
+      assert.is_true(plain:has("a"))
+    end)
+
+    it("still drops what was used longest ago", function()
+      local cache = C.newCache(2, 10)
+      cache:set("a", 1)
+      cache:set("b", 1)
+      cache:get("a")
+      cache:set("c", 1)
+      assert.is_false(cache:has("b"))
+      now = now + 10
+      cache:set("d", 1)
+      assert.equal(1, cache:size())
+      cache:clear()
+      assert.equal(0, cache:size())
+    end)
+
+    it("refuses one that isn't above 0", function()
+      local cache = C.newCache(1)
+      for _, seconds in ipairs({ 0, -1, 0 / 0 }) do
+        assert.has_error(function() C.newCache(1, seconds) end, "a cache keeps entries for more than 0 seconds")
+        assert.has_error(function() cache:set("a", 1, seconds) end, "a cache keeps entries for more than 0 seconds")
+      end
+      assert.equal(0, cache:size())
+    end)
+  end)
+
   it("takes what comes first, and equals in the order they were added", function()
     math.randomseed(1)
     for _ = 1, 50 do

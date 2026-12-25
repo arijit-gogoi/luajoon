@@ -128,23 +128,23 @@ fn plain(status: StatusCode, text: &'static str) -> Response {
     response
 }
 
-/// Read all that a request sends, or give the answer to one that can't be read.
-async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Vec<u8>, Response> {
-    let too_large = || plain(StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
+/// Read all that a request sends, or say what to answer to one that can't be read.
+async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Vec<u8>, (StatusCode, &'static str)> {
+    const TOO_LARGE: (StatusCode, &str) = (StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
     let length = headers.get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     if length.is_some_and(|n| n > MAX_BODY as u64) {
-        return Err(too_large());
+        return Err(TOO_LARGE);
     }
     let mut out = Vec::new();
     loop {
         match tokio::time::timeout(PATIENCE, body.frame()).await {
-            Err(_) => return Err(plain(StatusCode::REQUEST_TIMEOUT, "That took too long.\n")),
+            Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "That took too long.\n")),
             Ok(None) => return Ok(out),
-            Ok(Some(Err(_))) => return Err(plain(StatusCode::BAD_REQUEST, "The request is broken.\n")),
+            Ok(Some(Err(_))) => return Err((StatusCode::BAD_REQUEST, "The request is broken.\n")),
             Ok(Some(Ok(frame))) => {
                 let Ok(data) = frame.into_data() else { continue };
                 if out.len() + data.len() > MAX_BODY {
-                    return Err(too_large());
+                    return Err(TOO_LARGE);
                 }
                 out.extend_from_slice(&data);
             }
@@ -173,7 +173,7 @@ async fn respond(request: rama::http::Request, events: Sender<Event>) -> Respons
     let query = parts.uri.query().map(|q| address::query(&q.as_encoded_str())).unwrap_or_default();
     let body = match read_body(&parts.headers, body).await {
         Ok(body) => body,
-        Err(response) => return response,
+        Err((status, text)) => return plain(status, text),
     };
     let (sender, answer) = oneshot::channel();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);

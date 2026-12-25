@@ -1,0 +1,421 @@
+-- The lesson: its steps, and what happens when a learner taps something. Nothing here
+-- knows about pages or the database.
+
+import { Html } from "luajoon.html"
+
+-- One test of two planks, by their places in the row.
+record Test { a: number, b: number }
+
+record Option { text: string, reply: string, right: boolean }
+
+-- Every pair as a square: the tests made, and the planks thrown away once it is answered.
+record Squares { tests: Test[], out: number[], won: boolean }
+
+-- Choose any two planks until they fit.
+record Pick { kind: "pick", won: fn(a: number, b: number, tries: number): string, nudge: string }
+-- Answer a question.
+record Quiz { kind: "quiz", options: Option[], laid: number[], showRow: boolean, squares: Squares?, crossed: boolean }
+-- Test the two ends and throw one away, `rounds` times or until there is an answer.
+record Walk { kind: "walk", gone: number[], rounds: number?, counts: boolean, last: string, canQuit: boolean }
+-- Fill in the code, one gap after the other.
+record Code { kind: "code", gaps: Option[][] }
+record Recap { kind: "recap" }
+type Task = Pick | Quiz | Walk | Code | Recap
+
+record Step { title: string, lead: Html, row: number[], gap: number, task: Task }
+
+type Mood = "none" | "info" | "bad" | "good"
+
+-- Where a learner is. This is what the database keeps.
+record State derives Json {
+  step: number,
+  laid: number[],    -- the planks over the river, by their places in the row
+  gone: number[],    -- the planks thrown away
+  wrong: number[],   -- the wrong answers tried
+  tests: number,     -- pairs tested so far
+  filled: number,    -- gaps filled in the code
+  turn: number,      -- counts every tap, so that the page can tell two answers apart
+  done: boolean,
+  mood: Mood,
+  say: string,
+}
+
+local small = { 7, 3, 11, 5, 9, 2 }
+local pile = { 2, 6, 7, 9, 13, 15, 16, 19 }
+local jumble = { 9, 16, 4, 15, 7, 11 }
+local lastPile = { 4, 8, 11, 14, 17, 21, 25 }
+
+export fn has(list: read number[], wanted: number): boolean
+  for _, n in ipairs(list) do
+    if n == wanted then return true end
+  end
+  return false
+end
+
+-- What the lesson teaches: the tests that find a pair in a sorted row.
+export fn search(row: read number[], gap: number): Test[]
+  local tests: Test[] = {}
+  local left, right = 1, #row
+  while left < right do
+    table.insert(tests, Test { a = left, b = right })
+    local total = (row[left] or 0) + (row[right] or 0)
+    if total == gap then return tests end
+    if total < gap then left += 1 else right -= 1 end
+  end
+  return tests
+end
+
+fn answer(text: string, reply: string): Option return Option { text = text, reply = reply, right = true } end
+fn miss(text: string, reply: string): Option return Option { text = text, reply = reply, right = false } end
+
+fn quiz(options: Option[], laid: number[], showRow: boolean, squares: Squares?, crossed: boolean = false): Task
+  return Quiz { options = options, laid = laid, showRow = showRow, squares = squares, crossed = crossed }
+end
+
+export local steps: Step[] = {
+  Step {
+    title = "Get the goat across",
+    lead = <p>Tap two planks. End to end, they must fit <b>exactly</b> between the two walls.</p>,
+    row = small, gap = 13,
+    task = Pick {
+      nudge = "Tap a plank to start a new pair.",
+      won = fn(a, b, tries)
+        if tries == 1 then return `{a} + {b} = 13, on your first try. A bigger pile won't be so kind.` end
+        return `{a} + {b} = 13. It took you {tries} tries, and that was a small pile.`
+      end,
+    },
+  },
+  Step {
+    title = "A bigger pile",
+    lead = <p>Now you have 8 planks. If you tried <b>every</b> pair, how many pairs would that be?</p>,
+    row = pile, gap = 24,
+    task = quiz({
+      miss("8", "That's one try for each plank. But 2 alone has 7 possible partners."),
+      answer("28", "Yes. 8 planks with 7 partners each is 56, and that counts every pair twice, so 28. Let's try far fewer."),
+      miss("56", "Close. 8 × 7 counts \"2 with 6\" and \"6 with 2\" as different pairs."),
+    }, {}, true, nil),
+  },
+  Step {
+    title = "Throw one away",
+    lead = <p>The planks are sorted, so test the two ends. They are 3 m short. One plank is now <b>useless</b>. Tap it.</p>,
+    row = pile, gap = 24,
+    task = Walk {
+      gone = {}, rounds = 1, counts = false, canQuit = false,
+      last = "Out goes 2. You tested it with just one partner, though. Are you sure that was safe?",
+    },
+  },
+  Step {
+    title = "Was that safe?",
+    lead = <p>You never tried 2 with 6, or 9, or 16. Why can't any of them work?</p>,
+    row = pile, gap = 24,
+    task = quiz({
+      miss("Because 2 is the shortest plank", "Being short isn't enough. If the gap were 8 m, you'd need the 2, because 2 + 6 = 8."),
+      answer(
+        "Because 2 was too short even with the longest partner",
+        "That's the whole idea. 19 was the best partner 2 could get. Every other one leaves a bigger hole."
+      ),
+      miss(
+        "Because we were lucky with these numbers",
+        "No luck needed. Look at which partner 2 had. Could any other plank have done better?"
+      ),
+    }, { 1, 8 }, false, nil),
+  },
+  Step {
+    title = "What did one test buy you?",
+    lead = <p>Each square is a pair of planks. You tested only the orange one. How many pairs did it rule out?</p>,
+    row = pile, gap = 24,
+    task = quiz({
+      miss("1", "You tested 1 pair, but you threw away a whole plank. Which squares used the 2?"),
+      answer("7", "Yes, the whole top row. One test, 7 pairs gone."),
+      miss("28", "That would be all of them. Pairs like 9 and 15 don't use the 2, so they're still possible."),
+    }, { 1, 8 }, false, Squares { tests = { Test { a = 1, b = 8 } }, out = { 1 }, won = false }),
+  },
+  Step {
+    title = "Now it's too long",
+    lead = <p>The next shortest plank steps in: 6 + 19 is 1 m too long. Which plank is useless <b>this</b> time?</p>,
+    row = pile, gap = 24,
+    task = Walk {
+      gone = { 1 }, rounds = 1, counts = false, canQuit = false,
+      last = "Right, 19. It was too long even with 6, the shortest partner left. Any other partner only makes it worse.",
+    },
+  },
+  Step {
+    title = "Finish the crossing",
+    lead = <p>Keep going. After each test, tap the plank that can't help any more.</p>,
+    row = pile, gap = 24,
+    task = Walk { gone = { 1, 8 }, rounds = nil, counts = true, canQuit = false, last = "" },
+  },
+  Step {
+    title = "Now try 1,000 planks",
+    lead = <p>Here are your 6 tests. No other pair needed one. A pile of 1,000 has 499,500 pairs. How many tests <b>at most</b>?</p>,
+    row = pile, gap = 24,
+    task = quiz({
+      answer("999", "Yes. Every failed test throws out a plank, so after 999 there's only one left and nothing to pair it with."),
+      miss(
+        "250,000",
+        "Far fewer. A failed test doesn't remove one pair, it removes one plank. How many planks are there to remove?"
+      ),
+      miss(
+        "499,500",
+        "That's trying every pair. Each of your tests removed a whole plank. How many planks are there to remove?"
+      ),
+    }, { 4, 6 }, false, Squares { tests = search(pile, 24), out = {}, won = true }, true),
+  },
+  Step {
+    title = "A jumbled row",
+    lead = <p>This row <b>isn't sorted</b>. The two ends, 9 + 11, are 4 m short. Is it safe to throw away the 9?</p>,
+    row = jumble, gap = 24,
+    task = quiz({
+      miss("Safe", "It was safe before because 2 had been tested with the longest plank. Is 11 the longest one here?"),
+      answer("Not safe", "Right. Now prove it, by finding what you would have lost."),
+    }, { 1, 6 }, true, nil),
+  },
+  Step {
+    title = "What would you have lost?",
+    lead = <p>Find the pair that fits this 24 m gap.</p>,
+    row = jumble, gap = 24,
+    task = Pick {
+      nudge = "The question was about the 9. What partner does it need?",
+      won = fn(a, b, _)
+        return `{a} + {b} = 24. You nearly threw away the answer. The 15 was hiding in the middle, so the trick only works on a sorted row.`
+      end,
+    },
+  },
+  Step {
+    title = "Teach it to a computer",
+    lead = <p><b>left</b> and <b>right</b> are the positions of the two ends. Fill in the orange box.</p>,
+    row = pile, gap = 24,
+    task = Code { gaps = {
+      {
+        answer("left += 1", "Too short, so the shortest plank goes, and left moves in."),
+        miss("right -= 1", "That throws away the longest plank. When the pair is too short, which one is useless?"),
+      },
+      {
+        miss("left += 1", "That throws away the shortest plank. When the pair is too long, which one is useless?"),
+        answer("right -= 1", "Too long, so the longest plank goes, and right moves in."),
+      },
+      {
+        miss(
+          "left <= right",
+          "That lets both ends land on the same plank. With a 14 m gap it would use your only 7 twice."
+        ),
+        answer(
+          "left < right",
+          "Yes. You need two different planks, so stop when the ends meet. That's the whole algorithm."
+        ),
+      },
+    } },
+  },
+  Step {
+    title = "One last crossing",
+    lead = <p>A new pile and a 30 m gap. Some gaps can't be crossed at all. Is this one of them?</p>,
+    row = lastPile, gap = 30,
+    task = Walk { gone = {}, rounds = nil, counts = true, canQuit = true, last = "" },
+  },
+  Step {
+    title = "That's two pointers",
+    lead = <p>Interviewers call it that because you keep a finger on each end of the row and move them inwards.</p>,
+    row = pile, gap = 24,
+    task = Recap {},
+  },
+}
+
+export fn stepOf(state: State): Step
+  return steps[state.step] or error("no step " .. state.step)
+end
+
+-- The planks that are left, by their places in the row.
+export fn left(step: Step, state: State): number[]
+  local out: number[] = {}
+  for i in ipairs(step.row) do
+    if not has(state.gone, i) then table.insert(out, i) end
+  end
+  return out
+end
+
+export fn pairsOf(planks: number): number return planks * (planks - 1) / 2 end
+
+fn lengthOf(step: Step, places: read number[]): number
+  local sum = 0
+  for _, i in ipairs(places) do sum += step.row[i] or 0 end
+  return sum
+end
+
+-- How much too long the planks over the river are; negative if they are too short.
+export fn over(state: State): number
+  local step = stepOf(state)
+  return lengthOf(step, state.laid) - step.gap
+end
+
+fn tell(state: State, mood: Mood, say: string)
+  state.mood = mood
+  state.say = say
+end
+
+fn finish(state: State, say: string)
+  state.done = true
+  tell(state, "good", say)
+end
+
+-- Lays the shortest and the longest plank that are left.
+fn layEnds(step: Step, state: State)
+  local all = left(step, state)
+  state.laid = { all[1] or 0, all[#all] or 0 }
+  state.tests += 1
+  if over(state) == 0 then
+    local a, b = step.row[all[1] or 0] or 0, step.row[all[#all] or 0] or 0
+    finish(state, `{a} + {b} = {step.gap}. You found it in {state.tests} tests, and there were {pairsOf(#step.row)} pairs.`)
+  end
+end
+
+-- The beginning of a step.
+export fn begin(number: number, turn: number = 0): State
+  local at = math.max(1, math.min(#steps, number))
+  local state = State {
+    step = at, laid = {}, gone = {}, wrong = {}, tests = 0, filled = 0, turn = turn, done = false, mood = "none", say = "",
+  }
+  local step = stepOf(state)
+  match step.task {
+    Walk w => do
+      for _, i in ipairs(w.gone) do table.insert(state.gone, i) end
+      state.tests = #w.gone
+      layEnds(step, state)
+    end,
+    Quiz q => do state.laid = q.laid end,
+    Recap => do
+      state.laid = { 4, 6 }
+      state.done = true
+    end,
+    _ => do end,
+  }
+  return state
+end
+
+fn pick(step: Step, task: Pick, state: State, i: number)
+  if #state.laid == 2 then
+    state.laid = { i }
+  elseif has(state.laid, i) then
+    state.laid = {}
+  else
+    table.insert(state.laid, i)
+  end
+  if #state.laid < 2 then
+    tell(state, "info", #state.laid == 1 and "Now add a second plank." or "")
+    return
+  end
+  state.tests += 1
+  local a, b = step.row[state.laid[1] or 0] or 0, step.row[state.laid[2] or 0] or 0
+  local d = over(state)
+  if d == 0 then
+    finish(state, task.won(a, b, state.tests))
+  elseif d < 0 then
+    tell(state, "bad", `{a} + {b} is {-d} m short. {task.nudge}`)
+  else
+    tell(state, "bad", `{a} + {b} is {d} m too long. {task.nudge}`)
+  end
+end
+
+fn proved(step: Step, state: State)
+  state.gone = {}
+  for i in ipairs(step.row) do table.insert(state.gone, i) end
+  finish(
+    state,
+    `Proved. No pair of these planks makes {step.gap}, and you showed it in {state.tests} tests without trying all {pairsOf(#step.row)} pairs.`
+  )
+end
+
+fn throwAway(step: Step, task: Walk, state: State, i: number)
+  local all = left(step, state)
+  local first, last = all[1] or 0, all[#all] or 0
+  if not has(all, i) then return end
+  if #all == 2 then return proved(step, state) end
+  local a, b, n = step.row[first] or 0, step.row[last] or 0, step.row[i] or 0
+  local short = over(state) < 0
+  if i ~= first and i ~= last then
+    tell(
+      state,
+      "bad",
+      `You haven't tested {n} yet. This test only used {a} and {b}, so it can only tell you about one of those.`
+    )
+  elseif short and i == last then
+    tell(state, "bad", `{b} might still work. It just needs a longer partner than {a}, and you still have some.`)
+  elseif not short and i == first then
+    tell(state, "bad", `{a} might still work. It just needs a shorter partner than {b}, and you still have some.`)
+  else
+    table.insert(state.gone, i)
+    if task.rounds and #state.gone == #task.gone + task.rounds then return finish(state, task.last) end
+    local pairs = #all == 3 and "both" or `all {#all - 1}`
+    tell(state, "info", `{n} is out, and so are {pairs} pairs that used it.`)
+    layEnds(step, state)
+  end
+end
+
+-- What a learner can do ----------------------------------------------------------
+
+export fn tapPlank(state: State, i: number)
+  local step = stepOf(state)
+  if state.done or step.row[i] == nil then return end
+  state.turn += 1
+  match step.task {
+    Pick p => pick(step, p, state, i),
+    Walk w => throwAway(step, w, state, i),
+    _ => do end,
+  }
+end
+
+-- What can be chosen now.
+export fn optionsOf(state: State): Option[]
+  return match stepOf(state).task {
+    Quiz q => q.options,
+    Code c => c.gaps[state.filled + 1] or {},
+    _ => {},
+  }
+end
+
+export fn choose(state: State, i: number)
+  local option = optionsOf(state)[i]
+  if state.done or option == nil or has(state.wrong, i) then return end
+  state.turn += 1
+  if not option.right then
+    table.insert(state.wrong, i)
+    return tell(state, "bad", option.reply)
+  end
+  match stepOf(state).task {
+    Code c => do
+      state.filled += 1
+      state.wrong = {}
+      tell(state, "good", option.reply)
+      state.done = state.filled == #c.gaps
+    end,
+    _ => finish(state, option.reply),
+  }
+end
+
+-- "It can't be crossed."
+export fn quit(state: State)
+  local step = stepOf(state)
+  if state.done then return end
+  match step.task {
+    Walk w => do
+      if not w.canQuit then return end
+      state.turn += 1
+      local all = #left(step, state)
+      if all == 2 then return proved(step, state) end
+      tell(
+        state,
+        "bad",
+        `Maybe, but {pairsOf(all) - 1} pairs could still do it. Keep throwing planks away until you've proved it.`
+      )
+    end,
+    _ => do end,
+  }
+end
+
+export fn next(state: State): State
+  if not state.done then return state end
+  return begin(state.step == #steps and 1 or state.step + 1, state.turn + 1)
+end
+
+export fn back(state: State): State
+  return begin(state.step - 1, state.turn + 1)
+end

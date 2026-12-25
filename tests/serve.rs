@@ -907,3 +907,23 @@ fn servers_share_jobs() {
     await_answer(&two, "/mail", "n=30");
     two.expect("GET", "/mail-began", "", 200, "n=30");
 }
+
+/// The lesson, which keeps where each learner is in a file. Two taps at once both count.
+#[test]
+fn goat_example() {
+    let file = directory("goat").join("goat.db");
+    let app = App::start_with("examples/goat/main.joon", |c| c.env("GOAT_DB", file));
+    let send = |method: &str, path: &str| {
+        app.raw(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nCookie: learner=ann\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+    };
+    assert!(app.expect("GET", "/", "", 200, "Get the goat across").contains("Set-Cookie: learner="));
+    std::thread::scope(|s| {
+        for path in ["/planks/3", "/planks/6"] {
+            s.spawn(move || assert!(send("POST", path).starts_with("HTTP/1.1 200 ")));
+        }
+    });
+    let page = send("GET", "/");
+    assert!(page.contains("Perfect fit") && page.contains("on your first try"), "{page}\n{}", app.log());
+}

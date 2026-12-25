@@ -72,6 +72,11 @@ fn main()
   </html>))
   --> <!DOCTYPE html><html lang="en"><head><title>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</title><style>a { color: red }</style></head><body><script>if (1 < 2) { go("x") }</script><svg viewBox="0 0 1 1"><path d="M0 0"></path></svg> <my-part any="1"></my-part></body></html>
 
+  -- A function can give a part of a drawing.
+  local dots = { <circle r="1"/>, <g><path d="M0 {on and 1 or 0}"/></g> }
+  print(render(<svg viewBox="0 0 1 1">{dots}</svg>))
+  --> <svg viewBox="0 0 1 1"><circle r="1"></circle><g><path d="M0 1"></path></g></svg>
+
   local rows = { <td>1</td>, <td>2</td> }
   print(render(<table><tr>{rows}</tr></table>)) --> <table><tr><td>1</td><td>2</td></tr></table>
   print(render(<p>{slow(1)}{ on and slow(2) }{ if_not(on) or trusted("<hr>") }</p>)) --> <p><b>1</b><b>2</b><hr></p>

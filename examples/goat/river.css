@@ -1,0 +1,64 @@
+.river {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.river text {
+  font-family: "Baloo 2", system-ui, sans-serif;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+.hill { fill: var(--hill); }
+
+.wave {
+  fill: none;
+  stroke: var(--wave);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.measure {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.legs {
+  stroke: light-dark(#2b2145, #a99bd0);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+
+.plank { animation: drop 0.38s cubic-bezier(0.3, 1.3, 0.5, 1) backwards; }
+.sign { animation: show 0.2s 0.35s backwards; }
+
+.crossing { animation: cross 1.7s 0.75s linear backwards; }
+.crossing .goat { animation: hop 0.34s 0.75s 5; }
+
+@keyframes drop {
+  from { transform: translateY(-70px); opacity: 0; }
+}
+
+@keyframes show {
+  from { opacity: 0; }
+}
+
+@keyframes cross {
+  from { transform: translateX(calc(var(--far) * -1px)); }
+}
+
+@keyframes hop {
+  50% { transform: translateY(-4px); }
+}
+
+@media (max-height: 700px) {
+  .river { max-width: 320px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plank, .sign, .crossing, .crossing .goat { animation: none; }
+}

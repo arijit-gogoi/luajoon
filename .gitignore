@@ -13,6 +13,8 @@
 /examples/bookmarks/*.log
 /examples/bookmarks/logs/
 /examples/bookmarks/*_temp/
+/examples/goat/build/
+/examples/goat/data/
 /examples/poll/build/
 /examples/poll/nginx.pid
 /examples/poll/logs/

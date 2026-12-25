@@ -1,0 +1,105 @@
+-- The drawing of the goat, the river and the planks. The server draws it anew after every
+-- tap, and Datastar changes only what differs. A new plank has a new id, so its animation
+-- in river.css plays.
+
+import { each, Html } from "luajoon.html"
+import { over, State, stepOf } from "lesson"
+
+styles River from "river.css"
+
+-- The drawing is 360 wide, and the scenery goes on to both sides for wide screens.
+local wall, deck, bottom, thick = 66, 72, 150, 18
+
+fn goat(): Html
+  return <g class={River.goat}>
+    <g class={River.legs}><path d="M12 30v13M31 30v13"/><path d="M17 30v13M36 30v13"/></g>
+    <path d="M7 18q-5-2-5-7 5 0 8 5z" fill="#fff"/>
+    <rect x="6" y="15" width="34" height="19" rx="9.5" fill="#fff"/>
+    <path d="M7 27q14 5 32 0-2 7-9 7H15q-6 0-8-7z" fill="#d8d0ea"/>
+    <path d="M30 20 38 3q2-3 6-2l9 6q3 3 0 6l-9 2-3 12z" fill="#fff"/>
+    <path d="M41 2Q38-8 29-8q7 3 7 12z" fill="#f6ab3c"/>
+    <path d="M45 14l1 9 4-9z" fill="#d8d0ea"/>
+    <path d="M38 6q-6 0-8 4 5 2 9-1z" fill="#d8d0ea"/>
+    <circle cx="46" cy="7" r="1.7" fill="#2b2145"/>
+  </g>
+end
+
+record Laid { place: number, length: number, x: number, w: number }
+
+fn plank(p: Laid, step: number): Html
+  return <g id="plank-{step}-{p.place}" class={River.plank}>
+    <rect x={p.x + 0.75} y={deck} width={p.w - 1.5} height={thick} rx="3" fill="var(--wood)"/>
+    <rect x={p.x + 0.75} y={deck + thick - 5} width={p.w - 1.5} height="5" rx="2" fill="var(--wood2)"/>
+    <text x={p.x + p.w / 2} y={deck + 13} font-size="14" fill="var(--woodink)">{p.length}</text>
+  </g>
+end
+
+fn sign(x: number, words: string, good: boolean, turn: number): Html
+  local w = #words * 7.6 + 20
+  local at = math.max(w / 2 + 6, math.min(354 - w / 2, x))
+  return <g id="sign-{turn}" class={River.sign}>
+    <rect x={at - w / 2} y={deck - 50} width={w} height="26" rx="13" fill={good and "#0b6b57" or "#b3242f"}/>
+    <text x={at} y={deck - 32} font-size="15" fill="#fff">{words}</text>
+  </g>
+end
+
+fn describe(gap: number, laid: number, d: number): string
+  if laid < 2 then return `A goat waits at a river. The gap is {gap} metres.` end
+  if d == 0 then return `The planks fit the {gap} metre gap, and the goat can cross.` end
+  return `The planks are {math.abs(d)} metres too {d < 0 and "short" or "long"} for the {gap} metre gap.`
+end
+
+export fn river(state: State): Html
+  local step = stepOf(state)
+  -- Room for the two longest planks where any two can be tried.
+  local widest = step.gap * 1.22
+  if step.task.kind == "pick" then
+    local row: number[] = {}
+    for _, n in ipairs(step.row) do table.insert(row, n) end
+    table.sort(row, fn(a, b) => a > b)
+    widest = math.max(widest, (row[1] or 0) + (row[2] or 0))
+  end
+  local unit = (360 - wall - 10) / widest
+  local span = step.gap * unit
+  local far = wall + span
+
+  local planks: Laid[] = {}
+  local x = wall
+  for _, place in ipairs(state.laid) do
+    local length = step.row[place] or 0
+    table.insert(planks, Laid { place = place, length = length, x = x, w = length * unit })
+    x += length * unit
+  end
+  local d = over(state)
+  local both = #planks == 2
+  local crossed = both and d == 0
+  local tilt = 0
+  if both and d < 0 then tilt = 7 end
+  if both and d > 0 then tilt = -thick / span * 180 / math.pi end
+
+  local waves: string[] = {}
+  for at = math.floor(wall - 6), math.floor(far + 10), 34 do
+    table.insert(waves, `M{at} {deck + 46}q8-6 17 0M{at} {deck + 62}q8-6 17 0`)
+  end
+
+  return <svg id="river" class={River.river} viewBox="0 0 360 150" role="img" aria-label={describe(step.gap, #planks, d)}>
+    <circle cx="290" cy="30" r="17" fill="var(--sun)"/>
+    <path class={River.hill} d="M-900 80V40Q-800 0-700 45T-500 40T-300 50T-90 40Q30 5 140 50T290 38T420 45T620 35T840 50T1300 40V80z"/>
+    <rect x="-2000" y={deck + 6} width="4400" height="90" fill="var(--sky)"/>
+    <rect x="-2000" y={deck + 34} width="4400" height="90" fill="var(--water)"/>
+    <path class={River.wave} d={table.concat(waves, "")}/>
+    <g transform="rotate({tilt} {wall} {deck + thick})">{each(planks, fn(p) => plank(p, state.step))}</g>
+    <rect x="-2000" y={deck} width={2000 + wall} height="90" fill="var(--stone)"/>
+    <rect x={wall - 9} y={deck} width="9" height="90" fill="var(--stone2)"/>
+    <rect x={far} y={deck} width="2000" height="90" fill="var(--stone)"/>
+    <rect x={far} y={deck} width="9" height="90" fill="var(--stone2)"/>
+    <path d="M-2000 {deck - 1}H{wall}v7q-6 5-12 0-8 6-16 0-9 5-18 0H-2000zM{far} {deck - 1}H2400v7H{far + 42}q-9 5-18 0-6 5-12 0-6 5-12 0z" fill="var(--grass)"/>
+    <path class={River.measure} d="M{wall + 5} {bottom - 14}H{far - 5}m-6-5 6 5-6 5M{wall + 11} {bottom - 19}l-6 5 6 5"/>
+    <rect x={wall + span / 2 - 44} y={bottom - 26} width="88" height="24" fill="var(--water)"/>
+    <text x={wall + span / 2} y={bottom - 8} font-size="16" fill="#fff">gap {step.gap} m</text>
+    <g transform="translate({crossed and far + 4 or wall - 60} {deck - 43})">
+      <g id={crossed and `goat-over-{state.step}` or `goat-{state.step}`} class={crossed and River.crossing} style="--far: {far + 64 - wall}">{goat()}</g>
+    </g>
+    {both and sign(crossed and wall + span / 2 or d < 0 and x - d * unit / 2 or far, crossed and "Perfect fit" or `{math.abs(d)} m {d < 0 and "short" or "too long"}`, crossed, state.turn)}
+  </svg>
+end

@@ -165,6 +165,12 @@ fn poll_example() {
     run_program_on(&["luajit"], &root().join("examples/poll/test.joon"), "example-poll");
 }
 
+/// The lesson's tests play it from start to finish.
+#[test]
+fn goat_example() {
+    run_program_on(&["luajit"], &root().join("examples/goat/test.joon"), "example-goat");
+}
+
 #[test]
 fn runs_programs_with_several_modules() {
     for dir in fs::read_dir(root().join("tests/modules")).expect("modules") {
@@ -337,6 +343,7 @@ fn reports_mistakes_in_html() {
         ("<br></br>", "expected"),
         ("<b><br></br></b>", "`<br>` holds nothing"),
         ("<dvi></dvi>", "there is no element `<dvi>`"),
+        ("<p><path/></p>", "`<path>` belongs inside `<svg>`"),
         ("<Div></Div>", "write `<div>` in lower case"),
         ("<p><div></div></p>", "a `<div>` can't be inside a `<p>`"),
         ("<p><b><ul></ul></b></p>", "a `<ul>` can't be inside a `<p>`"),

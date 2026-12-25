@@ -643,6 +643,14 @@ end
   Document it.
 - **`run()` doesn't work inside the user's own coroutines.** The
   `genCoroutines` registry check catches this with a clear error.
+- **Some steps don't leave the coroutine**, because each `run()` costs a yield and a resume:
+  `Effect.use(id)` reads a service, and `Effect.inside(context, body, onExit)` runs `body`
+  with other services. `inside` still pushes the frames of `provideContext` and `onExit`. A
+  failure or interrupt pops them as always, and `inside` itself takes them off when `body`
+  returns. An error in `body` becomes a `Die` right there, before the user's `pcall` could
+  see it. Each such step counts towards `maxOpsBeforeYield`, and when that is reached, or an
+  interrupt is pending, it goes through the run loop. A `catch` needs a coroutine of
+  its own, since a failure abandons the one that it happens in.
 - **Errors in the gen body** become `Die`, with a traceback taken from the
   dead coroutine (`debug.traceback(co, msg)` works after an error on 5.4 and
   LuaJIT).

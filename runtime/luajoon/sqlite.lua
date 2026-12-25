@@ -37,7 +37,7 @@ end
 local current = FiberRef.make(false)
 
 local function currentLevel(db)
-  local level = run(current:get())
+  local level = current:now()
   while level and (level.db ~= db or level.done) do level = level.parent end
   return level or db.bottom
 end
@@ -111,7 +111,13 @@ local function request(db, level, wait, name, ...)
     local at = turn(db, level, wait)
     local result
     if db.threaded then
-      result = run(onThread(db, at, name, args))
+      -- A thread needn't prepare what this Lua keeps.
+      local statement = name == "execute" and host and native.statement(args[1], args[2])
+      if statement then
+        result = run(onThread(db, at, "run", { args[1], statement, args[3] }))
+      else
+        result = run(onThread(db, at, name, args))
+      end
     else
       result = native[name](unpack(args, 1, 3))
     end
@@ -139,8 +145,20 @@ local function plain(values)
   return out
 end
 
+---How many steps of the run loop a statement in this Lua counts for. After about 30 of them,
+---a request lets others go on.
+local STEPS = 64
+
 local function execute(db, sql, values)
-  return request(db, nil, identity, "execute", db.address, sql, plain(values))
+  values = plain(values)
+  if db.threaded and host then
+    Effect.step(Effect.currentFiber(), STEPS)
+    -- Going to a thread and back takes longer than most reads.
+    turn(db, nil, identity)
+    local result = native.short(db.address, sql, values, host)
+    if result then return result end
+  end
+  return request(db, nil, identity, "execute", db.address, sql, values)
 end
 
 ---The same as a step in the trace, which has the statement but never the values.
@@ -242,7 +260,8 @@ local function acquire(path)
   end)
   db.address = run(opened).address
   db.guard = native.guard(db.address)
-  if not db.threaded then native.keepStatements(db.address) end
+  -- nginx's threads can't share them.
+  if host or not db.threaded then native.keepStatements(db.address) end
   -- With this log, readers and the writer don't stand in each other's way.
   execute(db, "PRAGMA journal_mode = WAL")
   execute(db, "PRAGMA foreign_keys = ON")
@@ -258,6 +277,7 @@ local function release(db)
     kept[#kept + 1] = { address = db.address, guard = db.guard }
   else
     native.release(db.guard)
+    native.dropStatements(db.address)
     request(db, { waiting = {} }, identity, "close", db.address)
   end
   db.closed = true

@@ -16,8 +16,10 @@ local function find(name)
   return ngx.shared[name] or error("nginx.conf needs `lua_shared_dict " .. name .. " 10m;`", 0)
 end
 
----@param name string in nginx, as in `lua_shared_dict name 10m;`
-function shared.dictionary(name)
+---Those that this Lua has used, by name.
+local known = {}
+
+local function make(name)
   local dict = find(name)
 
   -- Running out of memory can happen to any program. The other problems, such as
@@ -36,9 +38,12 @@ function shared.dictionary(name)
     return value
   end
 
+  local pointer = host and dict:pointer()
+
   return {
     get = function(key)
-      local value, problem = dict:get(key)
+      local value, problem
+      if pointer then value, problem = host.get(pointer, key) else value, problem = dict:get(key) end
       if value == nil and type(problem) == "string" then check(nil, problem) end
       return value ~= nil and tostring(value) or nil
     end,
@@ -68,6 +73,16 @@ function shared.dictionary(name)
       end
     end,
   }
+end
+
+---@param name string in nginx, as in `lua_shared_dict name 10m;`
+function shared.dictionary(name)
+  local dictionary = known[name]
+  if not dictionary then
+    dictionary = make(name)
+    known[name] = dictionary
+  end
+  return dictionary
 end
 
 return shared

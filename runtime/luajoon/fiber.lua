@@ -40,6 +40,7 @@ function Fiber.new(scheduler, opts)
     scheduler = scheduler,
     context = opts.context or {},
     opCount = 0,
+    maxOps = DEFAULT_MAX_OPS,
   }, Fiber)
 end
 
@@ -111,12 +112,12 @@ function Fiber:runLoop(cur)
   if ok then return res end
   -- A Lua error escaped user code. The frame being processed was already
   -- popped, so restarting with a defect unwinds correctly.
-  return self:runLoop(Exit.die(res.defect, res.trace))
+  return self:runLoop(Exit.die(base.defectOf(res)))
 end
 
 function Fiber:loopBody(cur)
   local maxOps = self.scheduler.maxOpsBeforeYield or DEFAULT_MAX_OPS
-  self.opCount = 0
+  self.opCount, self.maxOps = 0, maxOps
   while true do
     if self.pendingInterrupt then
       self.pendingInterrupt = false

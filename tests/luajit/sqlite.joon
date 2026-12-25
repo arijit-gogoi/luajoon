@@ -43,6 +43,14 @@ fn basics() fails SqliteError requires Sqlite
   print(problem("INSERT INTO people (id, name) VALUES (?, 'Bo')", { 2 })) --> []
 end
 
+-- A statement that ran before sees what has changed since.
+fn changes() fails SqliteError requires Sqlite
+  Sqlite.script("CREATE TABLE grows (a); INSERT INTO grows VALUES (1)")
+  print(encode(Sqlite.query("SELECT * FROM grows"))) --> [{"a":1}]
+  Sqlite.script("ALTER TABLE grows ADD COLUMN b DEFAULT 2")
+  print(encode(Sqlite.query("SELECT * FROM grows"))) --> [{"a":1,"b":2}]
+end
+
 fn transactions() fails SqliteError requires Sqlite
   print(Sqlite.transaction(fn()
     add("Cy")
@@ -104,6 +112,7 @@ end
 fn all() fails SqliteError requires Fiber
   provide layer Sqlite => open(":memory:") in
     basics()
+    changes()
     transactions()
     -- Many different statements, more than are kept.
     for i = 1, 250 do Sqlite.query("SELECT " .. i) end

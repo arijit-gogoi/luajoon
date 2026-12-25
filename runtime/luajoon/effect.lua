@@ -7,7 +7,7 @@ local Exit = require("luajoon.exit")
 local Fiber = require("luajoon.fiber")
 
 local YIELD = base.YIELD
-local captureDefect = base.captureDefect
+local captureDefect, defectOf = base.captureDefect, base.defectOf
 local class = base.class
 local methods = base.methods
 
@@ -243,7 +243,7 @@ function Async:evaluate(fiber)
   s.registering = false
   if not ok then
     s.resumed = true
-    return Exit.die(cancel.defect, cancel.trace)
+    return Exit.die(defectOf(cancel))
   end
   if s.sync then return s.sync end
   fiber.suspension = s
@@ -334,6 +334,69 @@ function Effect.run(eff)
   return coroutines.yield(MARK, eff)
 end
 
+---Count a step that the running code of `fiber` takes without the run loop. Now and
+---then it goes through the loop, which delivers interrupts and lets other fibers run.
+---@param size integer? how many of the loop's steps it is worth
+local function step(fiber, size)
+  local count = fiber.opCount + (size or 1)
+  if count >= fiber.maxOps or fiber.pendingInterrupt then
+    Effect.run(Effect.void)
+  else
+    fiber.opCount = count
+  end
+end
+
+Effect.step = step
+
+---The same as `run(Effect.service(id))`, but mostly without leaving the coroutine.
+function Effect.use(id)
+  local co = coroutine.running()
+  local fiber = co and genCoroutines[co]
+  local impl
+  if fiber then
+    step(fiber)
+    impl = fiber.context[id]
+  end
+  if impl == nil then return Effect.run(Effect.service(id)) end
+  return impl
+end
+
+---The same as `run(gen(body):provideContext(context):onExit(onExit))`, in the running
+---coroutine. The frames are for a failure or interrupt, after which `body` never
+---returns. `onExit` can be left out, and gives no effect.
+---@param context table<string, any>
+---@param body fun(): any
+---@param onExit fun(exit: table)?
+function Effect.inside(context, body, onExit)
+  local co = coroutine.running()
+  local fiber = co and genCoroutines[co]
+  if not fiber then error("run() called outside Effect.gen", 2) end
+  step(fiber)
+  local stack, before = fiber.stack, fiber.context
+  local bottom = #stack
+  if onExit then stack[bottom + 1] = setmetatable({ f = onExit }, OnExit) end
+  stack[#stack + 1] = setmetatable({ context = before }, RestoreContext)
+  fiber.context = context
+  local ok, result = xpcall(body, captureDefect)
+  -- The program's own `pcall` must not see it, as with an effect.
+  if not ok then return Effect.run(Exit.die(defectOf(result))) end
+  -- What `body` pushed is gone when it returns.
+  stack[bottom + 2], stack[bottom + 1] = nil, nil
+  fiber.context = before
+  if onExit then onExit(Exit.succeed(result)) end
+  return result
+end
+
+---The same as `inside`, with one more service.
+function Effect.insideWith(id, impl, body, onExit)
+  local fiber = Effect.currentFiber()
+  if not fiber then error("run() called outside Effect.gen", 2) end
+  local context = {}
+  for k, v in pairs(fiber.context) do context[k] = v end
+  context[id] = impl
+  return Effect.inside(context, body, onExit)
+end
+
 local GenFrame = {}
 GenFrame.__index = GenFrame
 
@@ -350,15 +413,35 @@ function GenFrame:onSuccess(value, fiber)
   return b
 end
 
-local Gen = class("Gen")
-function Gen:evaluate(fiber)
-  local co = coroutines.create(self.body)
+local function start(body, fiber)
+  local co = coroutines.create(body)
   genCoroutines[co] = fiber
   return GenFrame.onSuccess(setmetatable({ co = co }, GenFrame), Effect.run, fiber)
 end
 
+local Gen = class("Gen")
+function Gen:evaluate(fiber) return start(self.body, fiber) end
+
 ---Write effects as straight-line code: `body(run)` calls `run(eff)`.
 function Effect.gen(body) return setmetatable({ body = body }, Gen) end
+
+local Catching = class("Catching")
+function Catching:evaluate(fiber)
+  fiber:push(self)
+  return start(self.body, fiber)
+end
+function Catching:onFailure(cause)
+  local reason = Cause.findFail(cause)
+  if reason then
+    local err, handlers = reason.error, self.handlers
+    local handler = type(err) == "table" and handlers[err._tag] or handlers._
+    if handler then return Effect.gen(function() return handler(err) end) end
+  end
+  return Exit.failCause(cause)
+end
+
+---The same as `gen(body):catchTags(...)`, with handlers that are straight-line code too.
+function Effect.catching(body, handlers) return setmetatable({ body = body, handlers = handlers }, Catching) end
 
 -- Fibers ---------------------------------------------------------------------------
 

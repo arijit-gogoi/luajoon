@@ -131,16 +131,10 @@ function ServerScheduler:leave()
   if self.fiber then self.fiber:interruptUnsafe() end
 end
 
-local function pairsOf(headers)
+---The same headers, all as texts.
+local function texts(headers)
   local out = {}
-  for name, value in pairs(headers) do
-    if name == "Set-Cookie" then
-      -- Several cookies are several headers.
-      for line in value:gmatch("[^\n]+") do out[#out + 1], out[#out + 2] = name, line end
-    else
-      out[#out + 1], out[#out + 2] = name, tostring(value)
-    end
-  end
+  for name, value in pairs(headers) do out[tostring(name)] = tostring(value) end
   return out
 end
 
@@ -153,7 +147,9 @@ function ServerScheduler:respond(response, method)
   elseif response.stream then
     body = method ~= "HEAD" or nil
   end
-  host.answer(self.id, response.status, pairsOf(response.headers), body)
+  local sent, problem = host.answer(self.id, response.status, response.headers, body)
+  if sent == false then sent, problem = host.answer(self.id, response.status, texts(response.headers), body) end
+  if not sent then error(problem, 0) end
   self.answered = true
   if body ~= true then return end
   self.streaming = true

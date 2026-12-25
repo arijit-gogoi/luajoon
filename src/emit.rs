@@ -12,6 +12,9 @@ use crate::scan::Scan;
 /// LuaJIT's limits. Lua 5.4 allows the same locals and more captures.
 const MAX_LOCALS: usize = 200;
 const MAX_CAPTURES: usize = 60;
+/// The most parts of HTML that are joined at once. A list of texts takes 50 registers at most, and
+/// this takes fewer.
+const MAX_JOINED: usize = 20;
 
 /// The locals of one Lua function being written, to notice Lua's limits.
 struct Frame {
@@ -962,10 +965,14 @@ impl Emitter<'_> {
         self.notes.classes.get(&base.id).cloned()
     }
 
-    /// HTML becomes one call with a list of strings.
+    /// HTML becomes one call with a text. A long one is a list of texts, since each part of
+    /// `a .. b .. c` takes one of the 250 registers of a function.
     fn html(&mut self, parts: &[Part]) {
         self.runtime("html");
-        self.put("{ ");
+        let holes = parts.iter().filter(|p| matches!(p, Part::Hole(..))).count();
+        let (open, between, close) = if holes > MAX_JOINED { ("{ ", ", ", " }") } else { ("", " .. ", "") };
+        self.put(open);
+        let mut first = true;
         // What is known already goes into as few strings as possible.
         let mut ready = String::new();
         for part in parts {
@@ -981,8 +988,12 @@ impl Emitter<'_> {
                 continue;
             }
             if !ready.is_empty() {
-                self.put(&format!("{}, ", lua_string(&std::mem::take(&mut ready))));
+                self.put(if first { "" } else { between });
+                self.put(&lua_string(&std::mem::take(&mut ready)));
+                first = false;
             }
+            self.put(if first { "" } else { between });
+            first = false;
             self.space(e.span);
             match kind {
                 Hole::Text | Hole::Part | Hole::Number => self.runtime("text"),
@@ -1003,12 +1014,13 @@ impl Emitter<'_> {
                 self.runtime("address");
             }
             self.expr(e);
-            self.put(if address { ")), " } else { "), " });
+            self.put(if address { "))" } else { ")" });
         }
-        if !ready.is_empty() {
+        if !ready.is_empty() || first {
+            self.put(if first { "" } else { between });
             self.put(&lua_string(&ready));
         }
-        self.put(" })");
+        self.put(&format!("{close})"));
     }
 
     /// The order in which to build a group of layers and services, then the group.

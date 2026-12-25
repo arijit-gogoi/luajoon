@@ -77,7 +77,15 @@ function web.Form(shape)
 end
 
 function web.cookie(request, name)
-  for key, value in (request.headers.cookie or ""):gmatch("([^=;%s]+)=([^;]*)") do
+  local all = request.headers.cookie
+  if not all then return nil end
+  local at = all:find(name .. "=", 1, true)
+  if not at then return nil end
+  -- Mostly it is first, or follows another, and then there is no need to take all apart.
+  if (at == 1 or all:sub(at - 2, at - 1) == "; ") and name ~= "" and not name:find("[=;%s]") then
+    return all:match("^[^;]*", at + #name + 1)
+  end
+  for key, value in all:gmatch("([^=;%s]+)=([^;]*)") do
     if key == name then return value end
   end
   return nil

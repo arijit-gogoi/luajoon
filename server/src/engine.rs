@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -19,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::desks::{Desk, Turn};
+use crate::direct;
 use crate::permits::Caps;
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
@@ -69,7 +71,7 @@ fn wrong(problem: impl Into<String>) -> mlua::Error {
 #[derive(Default)]
 struct Timers {
     order: BTreeSet<(Instant, u64)>,
-    due: HashMap<u64, Instant>,
+    due: Numbered<Instant>,
 }
 
 impl Timers {
@@ -98,6 +100,28 @@ impl Timers {
     }
 }
 
+/// Puts the server's own numbers in a table. They need no protection from who chose them.
+#[derive(Default)]
+struct Spread(u64);
+
+impl Hasher for Spread {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(self.0 ^ u64::from(*byte));
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32);
+    }
+}
+
+type Numbered<T> = HashMap<u64, T, BuildHasherDefault<Spread>>;
+
 /// How far the answer to a request is.
 enum Answering {
     Waiting(oneshot::Sender<Answer>),
@@ -108,20 +132,22 @@ enum Answering {
 type Waiting = (Arc<Dictionary>, Vec<u8>, u64);
 
 /// What the functions for Lua share.
-struct Host {
+pub struct Host {
     desk: Arc<Desk>,
     runtime: Handle,
     next: Cell<u64>,
     timers: RefCell<Timers>,
     /// What runs on Tokio.
-    tasks: RefCell<HashMap<u64, AbortHandle>>,
-    answers: RefCell<HashMap<u64, Answering>>,
+    tasks: RefCell<Numbered<AbortHandle>>,
+    answers: RefCell<Numbered<Answering>>,
     pool: Arc<Pool>,
-    queues: RefCell<HashMap<u64, Waiting>>,
+    queues: RefCell<Numbered<Waiting>>,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     caps: Arc<Caps>,
     since: Instant,
+    /// When SQLite began with a statement; see direct.rs.
+    pub statement: Cell<Option<Instant>>,
 }
 
 impl Host {
@@ -150,24 +176,18 @@ impl Host {
         }
     }
 
-    fn answer(&self, id: u64, status: u16, headers: Vec<LuaString>, body: Value) -> mlua::Result<()> {
-        let pairs: Vec<_> =
-            headers.as_chunks().0.iter().map(|[k, v]| (k.as_bytes().to_vec(), v.as_bytes().to_vec())).collect();
+    /// Send an answer. Without content, `write` gives its parts later.
+    pub fn answer(&self, id: u64, mut answer: Answer, content: Option<Content>) -> Result<(), &'static str> {
         let mut streaming = None;
-        let content = match body {
-            Value::Nil => Content::Nothing,
-            Value::String(text) => Content::Whole(text.as_bytes().to_vec()),
-            _ => {
-                let (sender, parts) = mpsc::channel(1);
-                let finished = Arc::new(AtomicBool::new(false));
-                streaming = Some(Answering::Streaming(sender, finished.clone()));
-                Content::Parts(parts, finished)
-            }
-        };
-        let answer = Answer::new(status, &pairs, content).map_err(wrong)?;
+        answer.content = content.unwrap_or_else(|| {
+            let (sender, parts) = mpsc::channel(1);
+            let finished = Arc::new(AtomicBool::new(false));
+            streaming = Some(Answering::Streaming(sender, finished.clone()));
+            Content::Parts(parts, finished)
+        });
         let mut answers = self.answers.borrow_mut();
         let Some(Answering::Waiting(sender)) = answers.remove(&id) else {
-            return Err(wrong("this request has been answered"));
+            return Err("this request has been answered");
         };
         // Without a receiver, the visitor has left, and an event says so.
         let _ = sender.send(answer);
@@ -191,7 +211,7 @@ impl Host {
     }
 
     /// Forget a request. A stream that isn't `whole` closes the connection.
-    fn finish(&self, id: u64, whole: bool) {
+    pub fn finish(&self, id: u64, whole: bool) {
         self.desk.forget(id);
         if let Some(Answering::Streaming(_, finished)) = self.answers.borrow_mut().remove(&id) {
             finished.store(whole, Ordering::Release);
@@ -284,11 +304,13 @@ fn answered<T>(result: Result<T, &'static str>) -> mlua::Result<Answered<T>> {
 impl UserData for Memory {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("get", |_, d, key: LuaString| {
-            Ok(match d.0.get(&key.as_bytes()) {
+            Ok(match d.0.read(&key.as_bytes(), |item| item.cloned()) {
                 Ok(found) => (found, None),
                 Err(problem) => (None, Some(problem)),
             })
         });
+        // For `get` in direct.rs, which does the same faster.
+        methods.add_method("pointer", |_, d, ()| Ok(LightUserData(Arc::as_ptr(&d.0).cast_mut().cast())));
         methods.add_method("set", |_, d, (key, value, seconds): (LuaString, Value, f64)| {
             answered(d.0.set(&key.as_bytes(), item(&value)?, seconds).map(|()| true))
         });
@@ -354,22 +376,11 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
             Ok(())
         })?,
     )?;
-    let h = host.clone();
-    let answer = move |_: &Lua, (id, status, headers, body): (u64, u16, Vec<LuaString>, Value)| {
-        h.answer(id, status, headers, body)
-    };
-    module.set("answer", lua.create_function(answer)?)?;
+    // SAFETY: an engine drops its Lua before its host.
+    unsafe { direct::add(lua, &module, host)? };
     let h = host.clone();
     let write = move |_: &Lua, (id, text): (u64, LuaString)| h.write(id, text.as_bytes().to_vec());
     module.set("write", lua.create_function(write)?)?;
-    let h = host.clone();
-    module.set(
-        "finish",
-        lua.create_function(move |_, (id, whole): (u64, bool)| {
-            h.finish(id, whole);
-            Ok(())
-        })?,
-    )?;
     let h = host.clone();
     let thread = move |_: &Lua, (module, function, arguments): (String, String, Variadic<Value>)| {
         let arguments = arguments.iter().map(Plain::read).collect::<mlua::Result<Vec<_>>>()?;
@@ -525,6 +536,7 @@ impl Engine {
             shared,
             caps,
             since: Instant::now(),
+            statement: Cell::new(None),
             desk: desk.clone(),
         });
         let module = host_module(&lua, &host)?;
@@ -559,29 +571,9 @@ impl Engine {
 
     /// Give a request to the program.
     fn begin(&self, r: Request) -> mlua::Result<()> {
-        let request = self.without_limit(|| self.request_table(&r))?;
+        let request = self.without_limit(|| direct::request_table(&self.lua, &r))?;
         self.host.answers.borrow_mut().insert(r.id, Answering::Waiting(r.answer));
         self.request.call((r.id, request, &self.program))
-    }
-
-    fn request_table(&self, r: &Request) -> mlua::Result<Table> {
-        let text = |t: &[u8]| self.lua.create_string(t);
-        let table = |pairs: &mut dyn Iterator<Item = (&[u8], &[u8])>| {
-            let t = self.lua.create_table()?;
-            for (k, v) in pairs {
-                t.raw_set(text(k)?, text(v)?)?;
-            }
-            mlua::Result::Ok(t)
-        };
-        let request = self.lua.create_table()?;
-        request.set("method", r.method.as_str())?;
-        request.set("path", text(&r.path)?)?;
-        request.set("rawPath", r.raw_path.as_str())?;
-        request.set("address", r.address.to_string())?;
-        request.set("query", table(&mut r.query.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))?)?;
-        request.set("headers", table(&mut r.headers.iter().map(|(k, v)| (k.as_bytes(), v.as_slice())))?)?;
-        request.set("body", text(&r.body)?)?;
-        Ok(request)
     }
 
     /// The runtime itself failed, as when memory runs out, so nothing else ends the request.

@@ -113,12 +113,18 @@ impl Dictionary {
         self.contents.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn get(&self, key: &[u8]) -> Result<Option<Item>, &'static str> {
+    /// Call `with` with the value of a key, if it has one. Nobody else gets anything meanwhile.
+    pub fn read<T>(&self, key: &[u8], with: impl FnOnce(Option<&Item>) -> T) -> Result<T, &'static str> {
         match self.lock().find(key).map(|e| &e.held) {
-            None => Ok(None),
-            Some(Held::One(item)) => Ok(Some(item.clone())),
+            None => Ok(with(None)),
+            Some(Held::One(item)) => Ok(with(Some(item))),
             Some(Held::Queue(_)) => Err("value is a list"),
         }
+    }
+
+    #[cfg(test)]
+    fn get(&self, key: &[u8]) -> Result<Option<Item>, &'static str> {
+        self.read(key, |item| item.cloned())
     }
 
     pub fn set(&self, key: &[u8], item: Item, seconds: f64) -> Result<(), &'static str> {

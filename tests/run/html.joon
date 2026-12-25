@@ -74,6 +74,9 @@ fn main()
 
   local rows = { <td>1</td>, <td>2</td> }
   print(render(<table><tr>{rows}</tr></table>)) --> <table><tr><td>1</td><td>2</td></tr></table>
+  -- With this many holes, it is put together in another way.
+  local n = 1
+  print(render(<p class={on and "many"}>{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},</p>)) --> <p class="many">1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,</p>
   print(render(<p>{slow(1)}{ on and slow(2) }{ if_not(on) or trusted("<hr>") }</p>)) --> <p><b>1</b><b>2</b><hr></p>
 end
 

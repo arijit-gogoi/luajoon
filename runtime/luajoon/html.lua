@@ -1,6 +1,8 @@
 -- HTML in code. The compiler calls `make` with a list of strings: HTML that it has
 -- checked, and what the functions below make of the values between.
 
+local host = require("luajoon.host")
+
 local html = {}
 
 ---@class luajoon.Html
@@ -15,15 +17,19 @@ local function escape(text)
   if not text:find("[&<>\"']") then return text end
   return (text:gsub("[&<>\"']", SPECIAL))
 end
+if host then escape = host.escape end
 
 local function number(n)
   if n % 1 == 0 and math.abs(n) < 2 ^ 53 then return ("%.0f"):format(n) end
   return ("%.14g"):format(n)
 end
 
----@param parts string[]
+---@param parts string|string[]
 ---@return luajoon.Html
-function html.make(parts) return setmetatable({ table.concat(parts) }, Html) end
+function html.make(parts)
+  if type(parts) == "table" then parts = table.concat(parts) end
+  return setmetatable({ parts }, Html)
+end
 
 ---What a value looks like between tags, or inside a quoted attribute.
 function html.text(value)

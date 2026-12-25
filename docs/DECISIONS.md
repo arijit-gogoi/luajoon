@@ -283,6 +283,13 @@ as the fallback: every program must run on both.
 - `luajoon.host` is false everywhere else, and there a module with what Rust offers. Runtime
   modules ask it first, and then for `ngx`.
 - SQLite and passwords have 8 threads, each with a Lua of its own. Nothing has to be set up.
+- **Short reads from SQLite run in the Lua that asks**, since going to a thread and back takes
+  longer than most of them. SQLite stops one after half a millisecond, and it starts again on a
+  thread. The next one like it goes there at once, and only now and then is it tried in the Lua
+  again. Only statements that begin with `SELECT` do this. Writes wait for the disk, so they
+  always go to a thread, but with the statement that the Lua has prepared.
+- What every request needs from Rust is in `direct.rs`, written against Lua's C API. mlua's
+  conversions took longer than the work itself.
 - A dictionary of `luajoon.shared` comes into being when it is first used, with 10 MB.
   They are in Rust, where all Luas reach them. So are unused connections to other servers,
   which any Lua can go on with; nginx keeps them for each worker.
@@ -506,8 +513,8 @@ They are written here because OpenResty has no HTTP client of its own.
 - Waiting for another connection's transaction never holds up anything else.
 - Each connection runs one statement at a time. Fibers of the same request share
   a connection, so their queries take turns; those of other requests don't.
-- Prepared statements are kept only when there are no threads, because a thread
-  can't hand them to the next.
+- Prepared statements are kept with their connection, but not in nginx when it has threads,
+  because one can't hand them to the next.
 - After 5 seconds of waiting for a lock, a statement fails with "database is
   locked".
 - `open` turns on foreign keys and the write-ahead log, which adds two files next

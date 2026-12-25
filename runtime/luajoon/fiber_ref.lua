@@ -21,6 +21,14 @@ function FiberRef:get()
   end)
 end
 
+---The value in the fiber that runs the calling code, without an effect.
+function FiberRef:now()
+  local fiber = Effect.currentFiber()
+  local value = fiber and fiber.context[self]
+  if value == nil then value = self.default end
+  return value
+end
+
 ---Run `eff` with another value.
 function FiberRef:locally(eff, value) return eff:provideService(self, value) end
 

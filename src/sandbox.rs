@@ -212,8 +212,11 @@ fn explain(e: &mlua::Error) -> Problem {
 
 impl Running {
     fn new() -> mlua::Result<Running> {
-        let libs = StdLib::COROUTINE | StdLib::TABLE | StdLib::STRING | StdLib::MATH;
+        // `coroutine` comes with the base library.
+        let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::JIT;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
+        // Machine code never calls the hook below, so nothing could stop it.
+        lua.load("jit.off() jit.flush() jit = nil").set_name("=compiler").exec()?;
         lua.set_memory_limit(MAX_MEMORY)?;
         let limits = Rc::new(Limits { steps: Cell::new(0), since: Cell::new(Instant::now()) });
         let l = limits.clone();

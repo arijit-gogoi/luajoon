@@ -474,8 +474,8 @@ record Signup derives Json {
 
 - Ari chose `with { ... }` over a condition such as `age: number where age <= 150`. The
   compiler can check rules written like this, and other code can read them: a derive of
-  the program with `field.option("max")`, and later a JSON Schema.
-- The names `min`, `max`, `whole`, `pattern`, `format` and `check` belong to rules. All
+  the program with `field.option("max")`, and the JSON Schema.
+- The names `min`, `max`, `whole`, `pattern`, `format`, `check` and `description` belong to rules. All
   others are options for the program's own derives. One that nobody knows is an error.
 - `min` and `max` count characters, not bytes. `pattern` has to match the whole text, with
   or without `^` and `$`, because forgetting them lets anything through. The compiler
@@ -497,7 +497,27 @@ record Signup derives Json {
   error in each place. The compiler compares numbers and texts written out in the
   program with `min`, `max` and `whole`, and `Signup.problems(value)` checks everything.
   Its paths have the program's names for fields, not those written with `as`.
-- Still to do: a JSON Schema. It can start from the description that `derive.lua` gets.
+
+## JSON Schema
+
+```
+Signup.jsonSchema()   -- a string; also for a union, such as `Tree.jsonSchema()`
+```
+
+- Everything that derives `Json` has it, without new syntax. It works in a `const`, too.
+- It is draft 2020-12, and describes what `fromJson` takes: an optional field may be null
+  or missing, and names that the record doesn't have are allowed. Fields have their names
+  outside, as written with `as`.
+- Records inside go to `$defs`, so that a record can contain itself. Two of the same name
+  from different modules are called by their modules as well.
+- `pattern` becomes a regular expression. A few of Lua's patterns have none, such as `%b()`,
+  or a `.` that stands for one byte. Those, and a `check`, are named in `$comment`.
+  So other programs may let through what `fromJson` refuses. It still has to read the data.
+- **`description`** in `with { ... }` is only for the schema, and asks nothing of a value.
+- `derives Text` gives a string with the record's name as `title`, since the compiler can't
+  know which texts its `fromText` takes.
+- `luajoon.json` reads `{}` as an empty list and `[]` as an empty record or map. The schema
+  doesn't allow that.
 
 ## Dates and types that are text outside
 

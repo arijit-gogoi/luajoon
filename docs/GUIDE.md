@@ -676,6 +676,9 @@ end
 - `min` and `max` compare a number, or count the characters of a text and the entries of a
   list or map. `whole` is for numbers. `pattern` is a Lua pattern for the whole text.
   `format` is `"email"`, `"url"` or `"uuid"`.
+- `Signup.jsonSchema()` describes the record to other programs, as JSON Schema with these
+  rules in it. Give that to a language model as the form of its answer, and read the answer
+  with `fromJson`. `with { description = "..." }` adds what a field means.
 - Everything that reads a record applies them: `fromJson`, `fromRow`, and `fromEnv` of a
   record that `derives Config`. A record that the program builds isn't checked, except for
   numbers and texts written out in it. Call `Signup.problems(value)` for the rest.

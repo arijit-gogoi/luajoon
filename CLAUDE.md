@@ -18,6 +18,7 @@ open, `docs/DECISIONS.md` records the choice; add to it when you make another.
 | Typed layers (`layer`, `provide a, b in`), beyond the spec | Done |
 | `derives Json, Row` on records, beyond the spec | Done |
 | Rules on fields (`age: number with { min = 0 }`), beyond the spec | Done |
+| JSON Schema of records (`Note.jsonSchema()`), beyond the spec | Done |
 | Records that are text outside (`derives Text`), beyond the spec | Done |
 | Checked SQL (`database Notes from "schema.sql"`), beyond the spec | Done |
 | HTML in code (`<p>{text}</p>`), beyond the spec | Done |
@@ -67,7 +68,7 @@ src/serve.rs                      `luajoon serve`, which gives the program to se
 server/                           the web server, a package of its own; lib.rs explains its parts
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
 src/check/probe.rs                checks a program as if a function had a new error or service
-src/check/rules.rs                rules on fields; runtime/luajoon/rules.lua applies them
+src/check/rules.rs                rules on fields; runtime/luajoon/rules.lua applies them, and schema.lua describes them
 src/bench.rs                      `luajoon bench`, which measures with runtime/luajoon/bench.lua
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it

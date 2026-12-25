@@ -21,6 +21,8 @@ local derive = {}
 
 ---Fields by record. Records can contain each other.
 local described = setmetatable({}, { __mode = "k" })
+---What records and unions are called, such as `users/Signup`. For a union, by its type.
+local tags = setmetatable({}, { __mode = "k" })
 
 ---What times are called in a `Field`, whatever they are outside.
 local UNITS = { seconds = "time", milliseconds = "time" }
@@ -340,6 +342,7 @@ local function addJson(target, one)
     local found = {}
     return finish(found, "luajoon.json/JsonError", read(found, many, json.decode(text), ""))
   end
+  function target.jsonSchema() return require("luajoon.schema").text(one, described, tags) end
   function target.toJson(value) return write(one, value) end
   function target.problems(value)
     local found = {}
@@ -350,9 +353,12 @@ end
 
 ---@param record table where to put the members
 ---@param fields table[]
-function derive.define(record, fields)
-  described[record] = fields
-  addJson(record, { record = record })
+---@param tag string such as `users/Signup`
+function derive.define(record, fields, tag)
+  described[record], tags[record] = fields, tag
+  local kind = { record = record }
+  tags[kind] = tag
+  addJson(record, kind)
   function record.fromRow(row) return readRow(record, row) end
 end
 
@@ -392,7 +398,11 @@ end
 
 ---@param union table where to put the members
 ---@param kind table with `union` and `tag`
-function derive.union(union, kind) addJson(union, kind) end
+---@param tag string such as `links/Link`
+function derive.union(union, kind, tag)
+  tags[kind] = tag
+  addJson(union, kind)
+end
 
 -- Functions of the program that records derive ----------------------------------
 

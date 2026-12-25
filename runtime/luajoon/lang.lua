@@ -65,10 +65,10 @@ rt.scriptText, rt.jsonAttribute = html.scriptText, html.jsonAttribute
 function rt.route(request, routes, bodies) return require("luajoon.route").run(request, routes, bodies) end
 
 ---Add what a record derives; see derive.lua.
-function rt.derive(record, fields) require("luajoon.derive").define(record, fields) end
+function rt.derive(...) require("luajoon.derive").define(...) end
 
 ---The same for a union of records.
-function rt.deriveUnion(union, kind) require("luajoon.derive").union(union, kind) end
+function rt.deriveUnion(...) require("luajoon.derive").union(...) end
 
 ---Let a function of the program check a field; see derive.lua.
 function rt.check(...) require("luajoon.derive").check(...) end

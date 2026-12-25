@@ -15,6 +15,7 @@
 
 mod address;
 mod engine;
+mod options;
 mod shared;
 mod socket;
 mod threads;
@@ -26,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use engine::Engines;
+pub use options::OPTIONS;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -46,7 +48,13 @@ pub struct Program {
     pub main: Module,
     /// Where to find modules that are written in Lua.
     pub dir: PathBuf,
+    /// Calls the Rust functions that are part of the program, if there are some.
+    /// Otherwise the module `luajoon.native_library` says which library has them.
+    pub native: Option<NativeCall>,
 }
+
+/// See `luajoon_call` in src/native/glue.rs of the compiler.
+pub type NativeCall = unsafe extern "C" fn(u32, *const u64, usize, *mut *const u64, *mut usize) -> u32;
 
 pub struct Options {
     pub address: SocketAddr,
@@ -54,6 +62,40 @@ pub struct Options {
     pub shared: usize,
     /// How many Luas answer requests, each on a thread of its own.
     pub luas: usize,
+}
+
+/// Run a program that `luajoon build --program` made. Each module has its name, its file
+/// and its Lua, and the first one has `main`.
+pub fn run(modules: &[(&str, &str, &str)], native: Option<NativeCall>) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let options = match Options::read(&arguments) {
+        Ok((options, rest)) if rest.is_empty() => options,
+        other => {
+            if let Err(Some(problem)) = other {
+                eprintln!("error: {problem}");
+            }
+            eprintln!("This is a web server. It takes:\n{OPTIONS}");
+            return ExitCode::from(2);
+        }
+    };
+    let module = |(name, file, lua): &(&str, &str, &str)| Module {
+        name: name.to_string(),
+        file: file.to_string(),
+        lua: lua.to_string(),
+    };
+    let mut modules = modules.iter().map(module);
+    let Some(main) = modules.next() else { return ExitCode::FAILURE };
+    let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
+    let program = Program { main, modules: modules.collect(), dir, native };
+    match serve(program, &options, |address| eprintln!("Serving on http://{address} until Ctrl+C")) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Serve a program until Ctrl+C or a request to terminate. `ready` gets the address, whose

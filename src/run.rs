@@ -7,6 +7,7 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::native::cargo;
 use crate::project::{compile_messages, join, Output, RUNTIME};
 
 /// Interpreters to look for, best first.
@@ -78,11 +79,40 @@ pub(crate) fn compiled(entry: &Path) -> Result<Vec<Output>, String> {
         let texts: Vec<String> = all.iter().map(|m| m.text.clone()).collect();
         texts.join("\n") + &count(all.len(), "error") + "\n"
     })?;
-    let modules = modules.0;
+    let mut modules = modules.0;
     if !modules.iter().any(|m| m.runs) {
         return Err(format!("error: `{}` has no `fn main()` to run\n", entry.display()));
     }
+    if let Some(path) = library(entry, &modules).map_err(|e| format!("error: {e}\n"))? {
+        modules.push(native_library(format!("return {}\n", quoted_line(&path.display().to_string()))));
+    }
     Ok(modules)
+}
+
+/// Compile the Rust functions of a program, if it has some, and give the library's path.
+pub fn library(entry: &Path, modules: &[Output]) -> Result<Option<PathBuf>, String> {
+    let rust: Vec<_> = modules.iter().filter_map(|m| m.rust.clone()).collect();
+    if rust.is_empty() {
+        return Ok(None);
+    }
+    cargo::library(entry.parent().unwrap_or(Path::new("")), &rust).map(Some)
+}
+
+/// The module that says where the library is; see runtime/luajoon/native.lua.
+fn native_library(lua: String) -> Output {
+    Output { path: "luajoon/native_library.lua".into(), lua, runs: false, rust: None }
+}
+
+/// The same for a library with this name beside that module.
+pub fn native_library_beside(name: &str) -> Output {
+    native_library(format!(
+        "local here = debug.getinfo(1, \"S\").source:match(\"^@(.*[/\\\\])\") or \"./\"\nreturn here .. \"{name}\"\n"
+    ))
+}
+
+/// Text as a Lua string on one line.
+fn quoted_line(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
 
 /// Compile a program to one Lua file, which removes itself when it starts.

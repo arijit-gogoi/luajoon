@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::ast::{Module, StatKind, TypeDeclKind};
+use crate::ast::{Module, Name, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, is_rule, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::Program;
@@ -13,6 +13,7 @@ use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, runtime_name, Want};
 use crate::json::{object, Json};
 use crate::lexer::{lex, Tok};
+use crate::native::{self, Glue};
 use crate::openapi::generate;
 use crate::parser::{parse, parse_all};
 use crate::sandbox::{Problem, Sandbox};
@@ -63,6 +64,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/openresty.lua", include_str!("../runtime/luajoon/openresty.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
     ("luajoon/route.lua", include_str!("../runtime/luajoon/route.lua")),
+    ("luajoon/native.lua", include_str!("../runtime/luajoon/native.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
     ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
     ("luajoon/schema.lua", include_str!("../runtime/luajoon/schema.lua")),
@@ -87,6 +89,8 @@ pub struct Output {
     /// Whether running it does something, because it is the program's first file
     /// and has a `main`.
     pub runs: bool,
+    /// For a module of Rust functions, what makes them callable.
+    pub(crate) rust: Option<Glue>,
 }
 
 /// Rendered messages, one per error.
@@ -173,6 +177,11 @@ struct Loader<'a> {
     problems: Vec<(Rc<Source>, Diag)>,
     /// CSS files by path. `None` for one with errors.
     sheets: Vec<(PathBuf, Rc<Source>, Option<Rc<Sheet>>)>,
+    /// Modules made from Rust files.
+    rust: Vec<Output>,
+    /// Functions in them that can't be called, with the file they are in and the reason
+    /// until it was reported.
+    left_out: HashMap<(String, String), (Rc<Source>, Option<Diag>)>,
 }
 
 /// What an editor needs to know about one module.
@@ -302,7 +311,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
         match run_early(&mut sandbox, u).and_then(|()| emit(&u.name, &u.ast, &u.notes, &u.source.text, want)) {
             Ok(lua) => {
                 sandbox.add(&u.name, &lua);
-                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs });
+                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs, rust: None });
             }
             // What imports this module may need it to run.
             Err(diags) => {
@@ -312,6 +321,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
         }
     }
     if l.problems.is_empty() {
+        out.append(&mut l.rust);
         Ok((out, l.unused_classes()))
     } else {
         Err(l.rendered())
@@ -417,6 +427,25 @@ pub fn describe(path: &Path, read: Reader) -> Result<String, String> {
     generate(&text, name)
 }
 
+/// The LuaJoon that importing a Rust file gives, such as `native.pdf`.
+pub fn describe_rust(root: &Path, name: &str, read: Reader) -> Result<String, Vec<Message>> {
+    let mut l = Loader::new(root.to_path_buf(), read);
+    if let Err(Some(d)) = l.rust(name, Span::default()) {
+        let notes = d.notes.iter().map(|(_, n)| format!("; {n}")).collect::<String>();
+        return Err(vec![Message::plain(d.msg + &notes)]);
+    }
+    if !l.problems.is_empty() {
+        return Err(l.rendered());
+    }
+    let mut text = l.sources[name].text.clone();
+    let mut left_out: Vec<_> = l.left_out.into_iter().filter_map(|((_, f), (_, d))| Some((f, d?.msg))).collect();
+    left_out.sort();
+    for (function, why) in left_out {
+        text += &format!("-- Not `{function}`: {why}.\n");
+    }
+    Ok(text)
+}
+
 impl<'a> Loader<'a> {
     /// Starts with the modules that every program can use.
     fn new(root: PathBuf, read: Reader<'a>) -> Loader<'a> {
@@ -431,6 +460,8 @@ impl<'a> Loader<'a> {
             sources: HashMap::new(),
             problems: Vec::new(),
             sheets: Vec::new(),
+            rust: Vec::new(),
+            left_out: HashMap::new(),
         };
         for (file, text) in [
             ("lua.d.joon", LUA_LIB),
@@ -604,6 +635,7 @@ impl<'a> Loader<'a> {
         let mut ok = true;
         for imp in &ast.imports {
             if self.modules.contains_key(&imp.from) {
+                ok &= self.callable(&imp.from, &imp.names);
                 continue;
             }
             if self.failed.contains_key(&imp.from) {
@@ -615,8 +647,73 @@ impl<'a> Loader<'a> {
                 self.problems.extend(msg.map(|d| (source.clone(), d)));
                 ok = false;
             }
+            ok &= self.callable(&imp.from, &imp.names);
         }
         ok
+    }
+
+    /// Whether everything that is imported from a Rust file can be called. Others can use the rest
+    /// of the file, so that is no problem until someone wants it.
+    fn callable(&mut self, module: &str, names: &[Name]) -> bool {
+        let mut ok = true;
+        for name in names {
+            let Some((source, why)) = self.left_out.get_mut(&(module.to_string(), name.s.clone())) else { continue };
+            ok = false;
+            let source = source.clone();
+            self.problems.extend(why.take().map(|d| (source, d)));
+        }
+        ok
+    }
+
+    /// Load a Rust file of the crate `native` as a module.
+    fn rust(&mut self, name: &str, span: Span) -> Result<(), Option<Diag>> {
+        let dir = join(&self.root, native::CRATE);
+        let manifest = dir.join("Cargo.toml");
+        if (self.read)(&manifest).is_none() {
+            let d = Diag::new(span, format!("`{name}` would be Rust code, but there is no `{}`", manifest.display()));
+            return Err(Some(d.note("`cargo init --lib native`, next to the program's first file, makes one")));
+        }
+        let mut path = join(&dir, "src/lib.rs");
+        let missing = |p: &Path| Diag::new(span, format!("can't read `{}`", p.display()));
+        let mut text = (self.read)(&path).ok_or_else(|| Some(missing(&path)))?;
+        let mut inside = "src".to_string();
+        for part in name.split('.').skip(1) {
+            let above = path;
+            inside = format!("{inside}/{part}");
+            path = join(&dir, &format!("{inside}.rs"));
+            let folder = join(&dir, &format!("{inside}/mod.rs"));
+            let parent = text;
+            text = match (self.read)(&path) {
+                Some(text) => text,
+                None => {
+                    let text = (self.read)(&folder).ok_or_else(|| Some(missing(&path)))?;
+                    path = folder;
+                    text
+                }
+            };
+            native::opens(&parent, part).map_err(|line| {
+                let d = Diag::new(span, format!("nothing outside of the crate can use `{}`", path.display()));
+                Some(d.note(format!("write `{line}` in `{}`", above.display())))
+            })?;
+        }
+        let shown = path.display().to_string();
+        let source = Rc::new(Source { path: shown.clone(), text });
+        let found = match native::read(&source.text, name) {
+            Ok(found) => found,
+            Err(d) => {
+                self.report(&source, vec![d]);
+                return Err(None);
+            }
+        };
+        for (function, why) in found.left_out {
+            self.left_out.insert((name.to_string(), function), (source.clone(), Some(why)));
+        }
+        if !self.externs(Rc::new(Source { path: format!("{shown} (as LuaJoon)"), text: found.declaration })) {
+            return Err(None);
+        }
+        let path = format!("{}.lua", name.replace('.', "/"));
+        self.rust.push(Output { path, lua: found.lua, runs: false, rust: Some(found.glue) });
+        Ok(())
     }
 
     /// Load a module by name. `Err(None)` means its own errors were reported.
@@ -670,6 +767,9 @@ impl<'a> Loader<'a> {
         if [".openapi.yaml", ".openapi.yml"].iter().any(|e| (self.read)(&file(e)).is_some()) {
             let d = Diag::new(span, format!("the description of `{name}` must be in JSON, not YAML"));
             return Err(Some(d.note("most converters can do that, such as `yq -o json`")));
+        }
+        if name.split('.').next() == Some(native::CRATE) {
+            return self.rust(name, span);
         }
         let d = Diag::new(span, format!("module `{name}` can't be found"));
         if name == "coroutine" {

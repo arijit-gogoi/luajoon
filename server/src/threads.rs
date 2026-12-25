@@ -4,11 +4,11 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use mlua::{Function, Lua, MultiValue, Table};
+use mlua::{Function, LightUserData, Lua, MultiValue, Table};
 
 use crate::engine::{Done, Event};
 use crate::value::Plain;
-use crate::{Module, Program};
+use crate::Program;
 
 const THREADS: usize = 8;
 
@@ -26,14 +26,18 @@ pub struct Threads {
 }
 
 /// Prepare a Lua that finds the modules.
-pub fn add_modules(lua: &Lua, modules: &[Module]) -> mlua::Result<()> {
+pub fn add_modules(lua: &Lua, program: &Program) -> mlua::Result<()> {
     let preload: Table = lua.globals().get::<Table>("package")?.get("preload")?;
-    for m in modules {
+    for m in &program.modules {
         let (file, text) = (format!("@{}", m.file), m.lua.clone());
         let load = move |lua: &Lua, name: String| {
             lua.load(text.as_str()).set_name(file.as_str()).into_function()?.call::<MultiValue>(name)
         };
         preload.set(m.name.as_str(), lua.create_function(load)?)?;
+    }
+    if let Some(call) = program.native {
+        let address = move |_: &Lua, ()| Ok(LightUserData(call as *mut std::ffi::c_void));
+        preload.set("luajoon.native_library", lua.create_function(address)?)?;
     }
     Ok(())
 }
@@ -56,7 +60,7 @@ fn work(program: &Program, jobs: &Mutex<Receiver<Job>>) {
         let lua = lua.get_or_insert_with(|| {
             // SAFETY: the runtime's own modules use the FFI, and are trusted with it.
             let lua = unsafe { Lua::unsafe_new() };
-            add_modules(&lua, &program.modules).map(|()| lua)
+            add_modules(&lua, program).map(|()| lua)
         });
         let result = match lua {
             Ok(lua) => run(lua, &mut job),

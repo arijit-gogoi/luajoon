@@ -1,10 +1,10 @@
 //! The `luajoon` command.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use luajoon::project::{compile_messages, describe, json_report, Message, RUNTIME};
+use luajoon::project::{compile_messages, describe, describe_rust, json_report, Message, Output, RUNTIME};
 use luajoon::run::count;
 use luajoon::{bench, doc, impact, run};
 
@@ -18,6 +18,8 @@ Usage:
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
   luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
+  luajoon build --program <file.joon> [-o <dir>]
+                                         Make one program of a web app, with its server
   luajoon impact [--json] <name> [<path>] What a change to it would reach, before you make it
   luajoon map [--json] [<path>]          The modules of a program, with what each offers
   luajoon client <file.openapi.json>     Show what importing an API's description gives
@@ -38,6 +40,10 @@ file narrows the question down to what is in it.
 
 `bench` runs on both LuaJIT and Lua 5.4, unless `--lua <command>` names one. `--save`
 keeps the results, and later runs say what got faster or slower. It takes `--json` too.
+
+`build --program` needs Rust. The program runs without LuaJoon, and takes the options of
+`serve`. Functions in Rust, in a crate `native/` next to the program, work with `run`,
+`serve`, `test` and `build` too; `luajoon doc native.<file>` shows what a file offers.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
 With `--strict`, `build` and `check` treat warnings as errors: they fail, and `build` writes
@@ -61,7 +67,11 @@ fn main() -> ExitCode {
     if strict {
         args.retain(|a| *a != "--strict");
     }
-    let how = How { json, strict };
+    let program = args[..own.min(args.len())].contains(&"--program") && args[0] == "build";
+    if program {
+        args.retain(|a| *a != "--program");
+    }
+    let how = How { json, strict, program };
     // Before the file of `run`, `--trace` can stand on either side of `--lua <command>`.
     let mut trace = false;
     if let ["run", rest @ ..] = args.as_slice() {
@@ -101,6 +111,10 @@ fn main() -> ExitCode {
         ["doc"] => show(&doc::list()),
         ["doc", name] => match doc::find(name) {
             Some(text) => show(&text),
+            None if name.split('.').next() == Some("native") => match describe_rust(Path::new(""), name, &read) {
+                Ok(text) => show(&text),
+                Err(errors) => report(true, &errors, how),
+            },
             None => {
                 eprintln!("error: nothing is called `{name}`; `luajoon doc` lists every name");
                 ExitCode::FAILURE
@@ -143,6 +157,19 @@ fn serve(_: &[&str]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+#[cfg(feature = "serve")]
+fn program(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, String> {
+    if !modules.iter().any(|m| m.runs) {
+        return Err(format!("`{}` has no `fn main()` to run", entry.display()));
+    }
+    luajoon::serve::build(entry, modules, dir)
+}
+
+#[cfg(not(feature = "serve"))]
+fn program(_: &Path, _: Vec<Output>, _: &Path) -> Result<PathBuf, String> {
+    Err("this `luajoon` was built without its server".into())
+}
+
 fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
@@ -169,6 +196,8 @@ struct How {
     json: bool,
     /// Warnings count as errors.
     strict: bool,
+    /// Make one program instead of Lua files.
+    program: bool,
 }
 
 /// Print what the compiler said, and turn it into an exit code. Without errors, the
@@ -215,12 +244,39 @@ fn check(files: &[&str], how: How) -> ExitCode {
 }
 
 fn build(file: &str, dir: &Path, how: How) -> ExitCode {
-    let (modules, warnings) = match compile_messages(Path::new(file), &read) {
+    let (mut modules, warnings) = match compile_messages(Path::new(file), &read) {
         Ok(done) => done,
         Err(errors) => return report(true, &errors, how),
     };
     if how.strict && !warnings.is_empty() {
         return report(false, &warnings, how);
+    }
+    let failed = |problem: String| {
+        eprintln!("error: {problem}");
+        ExitCode::FAILURE
+    };
+    if how.program {
+        return match program(Path::new(file), modules, dir) {
+            Ok(path) => {
+                eprintln!("Made {}", path.display());
+                report(false, &warnings, how)
+            }
+            Err(problem) => failed(problem),
+        };
+    }
+    match run::library(Path::new(file), &modules) {
+        Ok(None) => {}
+        Ok(Some(library)) => {
+            let name = format!("native_library{}", std::env::consts::DLL_SUFFIX);
+            let to = dir.join("luajoon").join(&name);
+            // Not over the old one, which a server may still use.
+            let _ = std::fs::remove_file(&to);
+            if let Err(e) = std::fs::create_dir_all(dir.join("luajoon")).and_then(|()| std::fs::copy(library, &to)) {
+                return failed(format!("can't write `{}`: {e}", to.display()));
+            }
+            modules.push(run::native_library_beside(&name));
+        }
+        Err(problem) => return failed(problem),
     }
     let files = modules.iter().map(|m| (m.path.as_str(), m.lua.as_str())).chain(RUNTIME.iter().copied());
     for (path, text) in files {

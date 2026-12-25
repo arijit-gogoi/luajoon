@@ -138,7 +138,7 @@ impl Host {
 
     fn answer(&self, id: u64, status: u16, headers: Vec<LuaString>, body: Value) -> mlua::Result<()> {
         let pairs: Vec<_> =
-            headers.chunks_exact(2).map(|p| (p[0].as_bytes().to_vec(), p[1].as_bytes().to_vec())).collect();
+            headers.as_chunks().0.iter().map(|[k, v]| (k.as_bytes().to_vec(), v.as_bytes().to_vec())).collect();
         let mut streaming = None;
         let content = match body {
             Value::Nil => Content::Nothing,

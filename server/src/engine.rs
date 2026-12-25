@@ -585,6 +585,9 @@ impl Drop for Seat {
 
 pub struct Engines {
     desks: Vec<Arc<Desk>>,
+    /// Held while a request gets its engine. Otherwise two that come at the same time could
+    /// both see the same one with nothing to do.
+    choosing: Mutex<()>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -623,13 +626,14 @@ impl Engines {
         for _ in 0..options.luas {
             loaded.recv().unwrap_or_else(|_| Err("a thread of the program stopped".into()))?;
         }
-        Ok(Engines { desks, threads: Mutex::new(threads) })
+        Ok(Engines { desks, choosing: Mutex::default(), threads: Mutex::new(threads) })
     }
 
     /// Choose the engine for a request: one that has nothing to do now, and of those the one
     /// with the fewest requests.
     pub fn seat(&self) -> Seat {
         let load = |d: &&Arc<Desk>| (d.busy.load(Ordering::Relaxed), d.open.load(Ordering::Relaxed));
+        let _choosing = self.choosing.lock().unwrap_or_else(|e| e.into_inner());
         let desk = self.desks.iter().min_by_key(load).expect("at least one engine").clone();
         desk.open.fetch_add(1, Ordering::Relaxed);
         // It takes a moment to wake up, in which it shouldn't get all others too.

@@ -1,6 +1,6 @@
 # Decisions made while building
 
-The spec leaves these open. Each can still change.
+Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leaves out. Each can still change.
 
 ## Language
 
@@ -168,7 +168,7 @@ function call, kept until it succeeded.
 ## Errors that aren't known by name
 
 - `catch _ err` also works where the errors include a parameter such as `fails e`,
-  which the spec rejects (effect rule 7). `err` then has the type `e`, or
+  which the first draft of the spec rejected. `err` then has the type `e`, or
   `Busy | e` with other errors. It can be passed on or given to `fail`, but has
   no fields.
 - `e` can be written as a type, as in `again: fn(e): boolean`. The errors are
@@ -188,7 +188,7 @@ function call, kept until it succeeded.
 
 ## Layers
 
-A layer is a recipe for building services. The spec doesn't have them.
+A layer is a recipe for building services.
 
 ```
 local database = layer Db => openDb()          -- layer Db fails Refused requires Config
@@ -1097,7 +1097,7 @@ it returns become members, such as `Signup.fromForm`.
   `number` type, so the compiler can't tell them apart.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
-- Entries read with brackets, such as `t[k]`, aren't narrowed. Copy them to a local.
+- Entries whose key is worked out, such as `xs[i + 1]`, aren't narrowed. Copy them to a local.
 - Something started in an outer scope can outlive a `provide` it was started in,
   and use a service whose layer has already been released.
 - A file with a mistake whose meaning isn't clear, such as a missing `end`, has only its

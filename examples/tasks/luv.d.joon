@@ -6,10 +6,10 @@ extern module "luv"
   }
   record Process { close: fn(self: Process) }
   record SpawnOptions { args: string[], stdio: (Pipe?)[], detached: boolean }
-  new_pipe: fn(ipc: boolean): Pipe
-  spawn: fn(path: string, options: SpawnOptions, onExit: fn(code: number, signal: number)): (Process?, unknown)
-  kill: fn(pid: number, signal: string): unknown
-  hrtime: fn(): number
-  fs_mkdir: fn(path: string, mode: number): (boolean?, string?)
-  fs_rmdir: fn(path: string): (boolean?, string?)
+  fn new_pipe(ipc: boolean): Pipe
+  fn spawn(path: string, options: SpawnOptions, onExit: fn(code: number, signal: number)): (Process?, unknown)
+  fn kill(pid: number, signal: string): unknown
+  fn hrtime(): number
+  fn fs_mkdir(path: string, mode: number): (boolean?, string?)
+  fn fs_rmdir(path: string): (boolean?, string?)
 end

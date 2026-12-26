@@ -57,20 +57,20 @@ extern module "luajoon.time"
   record Clock { date: Date, hour: number, minute: number, second: number, offset: number }
 
   -- A day that doesn't exist is a defect; `parseDate` is for what a user writes.
-  date: fn(year: number, month: number, day: number): Date
+  fn date(year: number, month: number, day: number): Date
   -- Takes only the form `2026-12-24`.
-  parseDate: fn(text: string): Date?
+  fn parseDate(text: string): Date?
   -- Takes `2026-12-24T21:31:52Z`, also with a fraction, or with `+05:30` instead of `Z`.
-  parseTime: fn(text: string): Time?
+  fn parseTime(text: string): Time?
   -- Takes `2026-12-24T21:31`, which `<input type="datetime-local">` sends.
-  parseLocal: fn(text: string, zone: Zone): Time?
-  now: fn(): Time
-  today: fn(zone: Zone): Date
-  fromSeconds: fn(seconds: number): Time
+  fn parseLocal(text: string, zone: Zone): Time?
+  fn now(): Time
+  fn today(zone: Zone): Date
+  fn fromSeconds(seconds: number): Time
   -- A place such as "Asia/Kolkata", or an offset such as "+05:30". Places come from the
   -- computer's list, on Linux the package `tzdata`. One it doesn't have is a defect.
-  zone: fn(name: string): Zone
+  fn zone(name: string): Zone
   -- The same for a name that a user gives.
-  findZone: fn(name: string): Zone?
+  fn findZone(name: string): Zone?
   utc: Zone
 end

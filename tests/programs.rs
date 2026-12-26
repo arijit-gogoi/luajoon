@@ -267,7 +267,7 @@ fn defects_point_at_the_source_line() {
 fn a_match_stops_at_an_unknown_value() {
     // The Lua file gives something else than its declaration says.
     let source = "import { letter } from \"letters\"\nfn main()\n  match letter() {\n    \"a\" => print(1),\n    \"b\" => print(2),\n  }\nend\n";
-    let letters = "extern module \"letters\"\n  letter: fn(): \"a\" | \"b\"\nend\n";
+    let letters = "extern module \"letters\"\n  fn letter(): \"a\" | \"b\"\nend\n";
     let files = [("main.joon", source), ("letters.d.joon", letters)];
     let read = |p: &Path| files.iter().find(|(name, _)| p.ends_with(name)).map(|(_, text)| text.to_string());
     let modules = compile(Path::new("main.joon"), &read).expect("compiles");
@@ -315,6 +315,9 @@ fn reports_import_problems() {
     assert!(private.contains("`x` isn't exported from `a`"), "{private}");
     let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
+    const OLD: &str = "extern module \"a\"\n  x: fn(): number\nend\n";
+    let old = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", OLD)]);
+    assert!(old.contains("write a function here as `fn x(...)`"), "{old}");
 }
 
 #[test]
@@ -533,7 +536,7 @@ fn reports_problems_while_compiling() {
     let lua = |body: &str| {
         run(&[
             ("main.joon", "import { f } from \"lib\"\nconst x = f()\n"),
-            ("lib.d.joon", "extern module \"lib\"\n  f: fn(): unknown\nend\n"),
+            ("lib.d.joon", "extern module \"lib\"\n  fn f(): unknown\nend\n"),
             ("lib.lua", &format!("return {{ f = function() {body} end }}")),
         ])
     };

@@ -1,6 +1,6 @@
 extern module "native"
   -- Waits the way the server does it for Lua code, then gives `value`.
-  nginxSleep: fn(seconds: number, value: number): number
+  fn nginxSleep(seconds: number, value: number): number
   -- Which of nginx's workers runs this.
-  worker: fn(): number
+  fn worker(): number
 end

@@ -796,7 +796,7 @@ return M
 ```joon
 -- file: words.d.joon
 extern module "words"
-  each: fn(text: string): (fn(): string?)
+  fn each(text: string): (fn(): string?)
 end
 ```
 

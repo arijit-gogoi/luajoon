@@ -31,15 +31,15 @@ extern module "luajoon.datastar"
   -- changing the page until `body` ends or the visitor leaves. See `stream` in
   -- `luajoon.openresty`. For a single change, `html(200, elements)` and
   -- `json(200, signals)` do as well.
-  live: fn<requires r>(body: fn(page: Page) requires r): Response requires r & Fiber
+  fn live<requires r>(body: fn(page: Page) requires r): Response requires r & Fiber
   -- The signals that Datastar sent, as JSON. A record that derives `Json` reads
   -- them: `Vote.fromJson(signals(req))`.
-  signals: fn(request: Request): string
+  fn signals(request: Request): string
   -- Whether Datastar made the request, rather than a link or an ordinary form.
-  isDatastar: fn(request: Request): boolean
+  fn isDatastar(request: Request): boolean
   -- The script itself, version 1.0.5, for a route such as `GET "/datastar.js"`.
-  script: fn(): Response
+  fn script(): Response
   -- What loads it, for the page's `<head>`: `{scriptTag("/datastar.js")}`. Browsers
   -- keep the script until its version changes.
-  scriptTag: fn(path: string): Html
+  fn scriptTag(path: string): Html
 end

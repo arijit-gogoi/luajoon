@@ -289,7 +289,7 @@ fn number(text: &str) -> u32 {
 impl Function {
     fn declare(&self) -> String {
         let arguments: Vec<String> = self.arguments.iter().map(|(n, t)| format!("{n}: {}", t.t.joon())).collect();
-        let mut out = format!("{}  {}: fn({})", self.about, self.name, arguments.join(", "));
+        let mut out = format!("{}  fn {}({})", self.about, self.name, arguments.join(", "));
         if let Some(t) = &self.result {
             out += &format!(": {}", t.joon());
         }

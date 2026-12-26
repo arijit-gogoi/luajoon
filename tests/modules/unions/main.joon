@@ -22,7 +22,7 @@ fn main()
   print(show(first({ page, video })), show(first({ video })), show(first({}))) --> a done	b 2	none
   print(Link.toJson(video)) --> {"kind":"video","title":"b","minutes":2}
   print(Board.toJson({ links = { page }, status = "unread" })) --> {"links":[{"kind":"page","title":"a","status":"done"}],"status":"unread"}
-  match Any.fromJson('{"kind":"x"}') { ok => nil, JsonError e => print(e.message) } --> `kind` must be one of "page", "video", "audio", but is "x"
+  match Any.fromJson('{"kind":"x"}') { Ok => nil, JsonError e => print(e.message) } --> `kind` must be one of "page", "video", "audio", but is "x"
   print(Page.about()) --> kind:choice(page) title:string() status:choice(done/unread)
   print(Shelf.about()) --> name:string() first:union(kind 3) counts:map(number)
   print(Page.try("done", "page"), Page.try("old", "page")) --> ok	status: `status` must be one of "done", "unread", but is "old"

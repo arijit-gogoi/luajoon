@@ -74,10 +74,10 @@ fn main()
 
   -- A callback can fail, use services and wait. The first failure ends the call.
   provide Prefix = { get = fn() => "#" } in
-    match loadAll({ 1, 2 }) { ok all => print(shown(all)), NotFound e => print("no", e.id) } --> [#1 #2]
-    match loadAll({ 1, 9, 8 }) { ok all => print(shown(all)), NotFound e => print("no", e.id) } --> no	9
+    match loadAll({ 1, 2 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> [#1 #2]
+    match loadAll({ 1, 9, 8 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> no	9
     local ids = { 5, 1 }
-    match ids:find(fn(id) => load(id)? == "#1") { ok _ => print("found"), NotFound e => print("no", e.id) } --> no	5
+    match ids:find(fn(id) => load(id)? == "#1") { Ok _ => print("found"), NotFound e => print("no", e.id) } --> no	5
     print(#(({ 1, 2 }):map(load) expect "they are there")) --> 2
   end
   print(shown(({ 3, 1, 2 }):sortBy(fn(ms)

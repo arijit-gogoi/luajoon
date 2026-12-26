@@ -17,7 +17,7 @@ fn get(req: Request): Response fails HttpError requires Fiber
 end
 
 fn problem(commands: string[][]): string requires Redis & Fiber
-  return match Redis.pipeline(commands) { ok v => encode(v), RedisError e => e.message }
+  return match Redis.pipeline(commands) { Ok v => encode(v), RedisError e => e.message }
 end
 
 fn redis(): string[] fails RedisError requires Redis
@@ -49,7 +49,7 @@ fn redis(): string[] fails RedisError requires Redis
   show(Redis.get("b")?)
   Redis.pipeline({ { "MULTI" }, { "GET", "b" } })?
   show(Redis.get("b")?)
-  show(match timeout(50, fn() => Redis.call({ "BLPOP", "none", "0" })?) { ok v => v, Timeout => "late", RedisError e => fail e })
+  show(match timeout(50, fn() => Redis.call({ "BLPOP", "none", "0" })?) { Ok v => v, Timeout => "late", RedisError e => fail e })
   show(Redis.get("b")?)
   show(#forEach({ 1, 2, 3, 4, 5, 6, 7, 8 }, fn(i) => Redis.increment("many")?)?)
   show(Redis.get("many")?)
@@ -87,7 +87,7 @@ fn slow(path: string, n: number): Response fails SqliteError requires Fiber
       local row = Sqlite.query("SELECT max(n) AS n FROM (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT n FROM c)", { n })?[1]
       Sqlite.execute("DELETE FROM slow")?
       return text(200, encode(row and row.n))
-    end)?) { ok v => v, Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow")? .. " rows"), SqliteError e => fail e }
+    end)?) { Ok v => v, Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow")? .. " rows"), SqliteError e => fail e }
   end
 end
 
@@ -95,7 +95,7 @@ fn route(req: Request): Response fails HttpError | RedisError | SqliteError requ
   local port = tonumber(req.query.port or "")
   if req.path == "/get" then return get(req)? end
   if req.path == "/late" then
-    return match timeout(100, fn() => get(req)?) { ok v => v, Timeout => text(504, "late"), HttpError e => fail e }
+    return match timeout(100, fn() => get(req)?) { Ok v => v, Timeout => text(504, "late"), HttpError e => fail e }
   end
   if req.path == "/twice" then
     get(req)?
@@ -113,7 +113,7 @@ end
 
 fn main()
   serve(fn(req) => match route(req) {
-    ok v => v,
+    Ok v => v,
     HttpError e => text(502, e.message),
     RedisError e => text(503, e.message),
     SqliteError e => text(500, e.message),

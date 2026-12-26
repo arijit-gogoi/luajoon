@@ -26,7 +26,7 @@ export fn About<T>(shape: Shape<T>): Abouts<T>
     try = fn(status, kind)
       local link: {[string]: unknown} = { kind = kind, title = "a", status = status }
       local made: {[string]: unknown} = { name = "x", first = link, counts = { [status] = 1 }, kind = kind, title = "t", status = status }
-      return match tried(shape, made) { ok v => v, ShapeError e => e.field .. ": " .. e.message }
+      return match tried(shape, made) { Ok v => v, ShapeError e => e.field .. ": " .. e.message }
     end,
   }
 end

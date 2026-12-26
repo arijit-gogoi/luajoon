@@ -78,7 +78,7 @@ fn main()
         end
         sleep(60000)
       end)
-    end) { ok => nil, Timeout => print("left") }
+    end) { Ok => nil, Timeout => print("left") }
     --> Tea 0, Coffee 0 | 0 votes, 1 person looking now
     --> 204
     --> Tea 1*, Coffee 0 | 1 vote, 1 person looking now

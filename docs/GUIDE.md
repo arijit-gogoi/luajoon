@@ -60,7 +60,7 @@ fn count(all: string[]): Count[]
 end
 
 fn main()
-  local text = match readFile("/no/such/file") { ok text => text, FsError => "The cat and the dog" }
+  local text = match readFile("/no/such/file") { Ok text => text, FsError => "The cat and the dog" }
   for c in count(words(text)) do
     print(c.word .. " " .. c.times)
   end
@@ -87,8 +87,8 @@ come from `args()` in `luajoon.std`.
 | `a?.b` | `a and a.b` |
 | `` `Hi ${name}` `` | `` `Hi {name}` ``, for strings and numbers |
 | `else if` | `elseif` |
-| `try { f() } catch (e) { g() }` | `match f() { ok => nil, _ e => g() }` |
-| `f()?`, `f().unwrap_or(0)`, `f().expect("why")` in Rust | `f()?`, `match f() { ok n => n, _ => 0 }`, `f() expect "why"` |
+| `try { f() } catch (e) { g() }` | `match f() { Ok => nil, _ e => g() }` |
+| `f()?`, `f().unwrap_or(0)`, `f().expect("why")` in Rust | `f()?`, `match f() { Ok n => n, _ => 0 }`, `f() expect "why"` |
 | `throw`, `error("...")` for expected failures | `fail NotFound { id = id }` |
 | `require("m")` | `import { name } from "m"` |
 | `[1, 2]`, `{ a: 1 }` | `{ 1, 2 }`, `{ a = 1 }` |
@@ -335,10 +335,10 @@ fn greet(id: string): string fails NotFound | Refused
   return "Hello " .. find(id)?
 end
 
--- `match` handles them. `ok` is for a call that didn't fail, and names what it gave.
+-- `match` handles them. `Ok` is for a call that didn't fail, and names what it gave.
 fn show(id: string): string requires Fiber
   return match greet(id) {
-    ok text => text,
+    Ok text => text,
     NotFound e => "no " .. e.id,
     Refused e => e.why,
   }
@@ -347,7 +347,7 @@ end
 fn main()
   print(show("a"), show(""), show("z")) --> Hello Ann	no id	no z
   -- `_` takes every error that is left.
-  print(match greet("z") { ok text => text, _ => "nobody" }) --> nobody
+  print(match greet("z") { Ok text => text, _ => "nobody" }) --> nobody
   -- `expect` stops the program if the call fails, with this text and the error.
   print(greet("a") expect "Ann is always there") --> Hello Ann
 end
@@ -357,9 +357,9 @@ end
   see each place where a function may be left early.
 - `?` goes right after the call, and the rest goes on with the value: `find(id)?:upper()`.
   Put parentheses around `as` and operators: `(x as User)?`, `(a / b)?`.
-- A `match` needs `ok` and a case for every error. To handle some of them, pass the others on
-  with `_ e => fail e`. If nothing is to be done with the value, write `ok => nil`. Two results
-  are `ok a, b => ...`.
+- A `match` needs `Ok` and a case for every error. To handle some of them, pass the others on
+  with `_ e => fail e`. If nothing is to be done with the value, write `Ok => nil`. Two results
+  are `Ok a, b => ...`.
 - Each function handles its own calls: `timeout(50, fn() => find(id)?)?` passes the error out
   of the short function first, and then out of `timeout`.
 - Use `expect` where a failure would be a mistake in the program or its setup, such as missing
@@ -408,8 +408,8 @@ import { inMemory, NotFound, Notes, read } from "notes"
 fn main()
   provide Notes = inMemory() in
     Notes.add("milk")
-    print(match read(1) { ok text => text, NotFound => "nothing" }) --> milk
-    print(match read(2) { ok text => text, NotFound => "nothing" }) --> nothing
+    print(match read(1) { Ok text => text, NotFound => "nothing" }) --> milk
+    print(match read(2) { Ok text => text, NotFound => "nothing" }) --> nothing
   end
 end
 ```
@@ -467,7 +467,7 @@ fn main()
   print(table.concat({ tostring(doubled[1]), tostring(doubled[3]) }, " ")) --> 6 2
   local both = all({ fn() => slow(1), fn() => slow(2) })
   print(#both) --> 2
-  print(match timeout(5, fn() => slow(5000)) { ok n => n, Timeout => -1 }) --> -1
+  print(match timeout(5, fn() => slow(5000)) { Ok n => n, Timeout => -1 }) --> -1
   print(retry(3, fn() => slow(1))) --> 2
 end
 ```
@@ -527,7 +527,7 @@ fn main()
   end
   -- Waits 1 ms, 2 ms, 4 ms and so on, but no longer than 1000, and for at most a minute.
   local patient = growing(1):capped(1000):within(60000)
-  print(match retryWith(patient, ask) { ok answer => answer, Busy => "none" }) --> answer 3
+  print(match retryWith(patient, ask) { Ok answer => answer, Busy => "none" }) --> answer 3
 
   runOn(every(5):times(2), fn() print("tick") end)
   --> tick
@@ -684,7 +684,7 @@ end
 fn main()
   for _ = 1, 6 do
     match logIn("ann@example.com", "guess") {
-      ok => print("welcome"),
+      Ok => print("welcome"),
       WrongPassword => print("wrong"),
       TooMany e => print(`wait {e.seconds} seconds`),
     }
@@ -696,7 +696,7 @@ fn main()
   --> wrong
   --> wait 60 seconds
   print(pay(5)) --> paid 5
-  print(match payments.tryRun(fn() => pay(5)) { ok text => text, Busy => "busy" }) --> paid 5
+  print(match payments.tryRun(fn() => pay(5)) { Ok text => text, Busy => "busy" }) --> paid 5
 end
 ```
 
@@ -720,10 +720,10 @@ record Order derives Json { id: number, items: Item[], customer as "customer_nam
 
 fn main()
   local text = '{"id":1,"customer_name":"Ann","items":[{"name":"tea","price":3}]}'
-  local order = match Order.fromJson(text) { ok order => order, _ => nil }
+  local order = match Order.fromJson(text) { Ok order => order, _ => nil }
   if order then print(order.customer, #order.items) end --> Ann	1
   print(Item.toJson(Item { name = "tea", price = 3 })) --> {"name":"tea","price":3}
-  match Item.fromJson('{"name":"tea","price":"x"}') { ok => nil, JsonError e => print(e.message) }
+  match Item.fromJson('{"name":"tea","price":"x"}') { Ok => nil, JsonError e => print(e.message) }
   --> `price` must be a number, but is a string
 end
 ```
@@ -760,7 +760,7 @@ fn main()
   if invoice.paidAt then print(invoice.paidAt:format("%e %B %Y, %H:%M", india)) end --> 25 December 2026, 03:01
   if today(india) > due then print("late") end
   print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52.000Z","total":"12.50"}
-  match Invoice.fromJson('{"issued":"24.12.26","total":"a"}') { ok => nil, JsonError e => print(e.message) }
+  match Invoice.fromJson('{"issued":"24.12.26","total":"a"}') { Ok => nil, JsonError e => print(e.message) }
   --> `issued` must be a date such as "2026-12-24", but is "24.12.26"; `total` must be a valid Money
 end
 ```
@@ -880,7 +880,7 @@ fn main()
   local settings = Settings.fromMap({ API_KEY = "abc123" }) expect "the settings"
   print(settings.port, settings.apiKey) --> 8080	<secret>
   print(#reveal(settings.apiKey)) --> 6
-  match Settings.fromMap({ PORT = "x" }) { ok => nil, ConfigError e => print(e.message) }
+  match Settings.fromMap({ PORT = "x" }) { Ok => nil, ConfigError e => print(e.message) }
   --> `PORT` must be a number, but is "x"; `API_KEY` is missing
 end
 ```
@@ -907,8 +907,8 @@ fn main()
   -- `capture` gives the steps as text, for tests.
   print(capture(fn()
     logInfo("start", { user = "Ann" })
-    match load(1) { ok => nil, NotFound => nil }
-    match load(2) { ok => nil, NotFound => nil }
+    match load(1) { Ok => nil, NotFound => nil }
+    match load(2) { Ok => nil, NotFound => nil }
   end))
   --> info: start  user=Ann
   --> load  id=1 size=4
@@ -943,9 +943,9 @@ fn isCode(code: string): boolean
 end
 
 fn main()
-  match Signup.fromJson('{"name":"","age":200,"code":"a"}') { ok => nil, JsonError e => print(e.message) }
+  match Signup.fromJson('{"name":"","age":200,"code":"a"}') { Ok => nil, JsonError e => print(e.message) }
   --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200; `code` doesn't pass `isCode`
-  match Signup.fromJson('{"name":"Ann","age":"x"}') { ok => nil, JsonError e => show(e) }
+  match Signup.fromJson('{"name":"Ann","age":"x"}') { Ok => nil, JsonError e => show(e) }
   --> age: must be a number, but is a string
   --> code: is missing
   local zero = 0

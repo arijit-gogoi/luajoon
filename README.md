@@ -14,7 +14,7 @@ end
 
 fn main()
   provide Db = { find = fn(id) => id == "a" and "Ari" or nil } in
-    print(match getName("a") { ok name => name, NotFound => "guest" })
+    print(match getName("a") { Ok name => name, NotFound => "guest" })
   end
 end
 ```
@@ -29,7 +29,7 @@ local database = layer Db => openDb()   -- needs Config and Log
 
 fn main()
   provide database, config, console in
-    print(match getName("a") { ok name => name, NotFound => "guest" })
+    print(match getName("a") { Ok name => name, NotFound => "guest" })
   end
 end
 ```

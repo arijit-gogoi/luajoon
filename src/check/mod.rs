@@ -838,7 +838,7 @@ impl<'a> Checker<'a> {
                 d = d.note(format!("handle what `{c}` can fail with, using `match` or `expect`"));
             } else if self.is_cast_error(*id) {
                 d = d.note(
-                    "`as` fails if the value doesn't fit; write `match x as T { ok v => ..., CastError e => ... }`",
+                    "`as` fails if the value doesn't fit; write `match x as T { Ok v => ..., CastError e => ... }`",
                 );
             }
             self.report(d);

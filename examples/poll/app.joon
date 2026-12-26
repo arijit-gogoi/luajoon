@@ -66,7 +66,7 @@ fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & F
   local voter = cookie(req, "voter") or ""
   return route req {
     GET "/" => index(req),
-    GET "/live" => live(fn(page) match follow(page, voter) { ok => nil, SharedFull => print("the poll's memory is full") } end),
+    GET "/live" => live(fn(page) match follow(page, voter) { Ok => nil, SharedFull => print("the poll's memory is full") } end),
     POST "/votes/:option(number)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option)?,
     POST "/options" => suggest(req)?,
     GET "/app.css" => stylesheet(),
@@ -76,7 +76,7 @@ end
 
 export fn handle(req: Request): Response requires Poll & Fiber
   return match answer(req) {
-    ok res => res,
+    Ok res => res,
     JsonError e => text(400, e.message .. "\n"),
     SharedFull => text(503, "The poll is full.\n"),
   }

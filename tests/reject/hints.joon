@@ -47,5 +47,5 @@ end
 fn risky() fails Missing fail Missing { id = 1 } end
 
 fn handlers() requires Fiber
-  match risky() { ok => nil, e => print("x") } --! there is no record or error `e`
+  match risky() { Ok => nil, e => print("x") } --! there is no record or error `e`
 end

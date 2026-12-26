@@ -57,21 +57,21 @@ fn sorted(ids: string[]) requires Db
     local x = Db.find(a) == nil
     return x
   end)
-  table.sort(ids, fn(a, b) => match late() { ok => true, Timeout => a < b }) --! needs `Fiber`
+  table.sort(ids, fn(a, b) => match late() { Ok => true, Timeout => a < b }) --! needs `Fiber`
   table.sort(ids, fn(a, b) => a < b)
 end
 
 -- A case's own errors aren't handled by the same `match`.
 fn again(): nil
-  local x = match getUser("a") { ok u => u, NotFound => fail NotFound { id = "b" } } --! `again` can fail with `NotFound` --! `again` needs the service `Db`
+  local x = match getUser("a") { Ok u => u, NotFound => fail NotFound { id = "b" } } --! `again` can fail with `NotFound` --! `again` needs the service `Db`
 end
 
 fn useless(): nil
   local x = tostring(1)? --! nothing can fail here, so `?` does nothing
   local y = tostring(1) expect "a text" --! nothing can fail here, so `expect` does nothing
   local z = x? --! it goes right after the call that can fail
-  match tostring(1) { ok text => print(text) } --! nothing can fail here, so `ok` has no meaning
-  match x { ok text => print(text), _ => nil } --! `ok` is for a call that can fail
+  match tostring(1) { Ok text => print(text) } --! nothing can fail here, so `Ok` has no meaning
+  match x { Ok text => print(text), _ => nil } --! `Ok` is for a call that can fail
 end
 
 fn twice(id: string): nil fails NotFound requires Db
@@ -79,7 +79,7 @@ fn twice(id: string): nil fails NotFound requires Db
   local y = tostring(x.name)?? "a" --! LuaJoon has no `??`
 end
 
--- Every error needs a case, and so does `ok`.
+-- Every error needs a case, and so does `Ok`.
 fn some(n: number): string fails NotFound | Timeout
   if n == 1 then fail Timeout {} end
   if n == 2 then fail NotFound { id = "" } end
@@ -87,15 +87,15 @@ fn some(n: number): string fails NotFound | Timeout
 end
 fn nothing() fails Timeout fail Timeout {} end
 fn cases() requires Fiber
-  match some(1) { ok => nil, NotFound => nil } --! this `match` doesn't cover `Timeout`
-  match some(1) { NotFound => nil, Timeout => nil } --! this `match` doesn't cover `ok`
-  match some(1) { ok => nil, NotFound => nil, NotFound => nil, _ => nil } --! already matched
-  match some(1) { ok => nil, ok => nil, _ => nil } --! `ok` is already matched
-  match some(1) { ok a, b => print(a, b), _ => nil } --! the call doesn't give this
-  match nothing() { ok a => print(a), _ => nil } --! the call doesn't give this
+  match some(1) { Ok => nil, NotFound => nil } --! this `match` doesn't cover `Timeout`
+  match some(1) { NotFound => nil, Timeout => nil } --! this `match` doesn't cover `Ok`
+  match some(1) { Ok => nil, NotFound => nil, NotFound => nil, _ => nil } --! already matched
+  match some(1) { Ok => nil, Ok => nil, _ => nil } --! `Ok` is already matched
+  match some(1) { Ok a, b => print(a, b), _ => nil } --! the call doesn't give this
+  match nothing() { Ok a => print(a), _ => nil } --! the call doesn't give this
   match some(1) { "some" => nil, _ => nil } --! this can fail with `NotFound | Timeout`, and no case deals with that
-  match some(1) { ok => nil, "some" => nil, _ => nil } --! the cases here are `ok` and the errors
-  match some(1) { ok => nil, Timeout e => print(e.id), NotFound e => print(e.id) } --! `Timeout` has no field `id`
+  match some(1) { Ok => nil, "some" => nil, _ => nil } --! the cases here are `Ok` and the errors
+  match some(1) { Ok => nil, Timeout e => print(e.id), NotFound e => print(e.id) } --! `Timeout` has no field `id`
 end
 
 -- A failing step of a loop has no place for a `?`.
@@ -104,13 +104,13 @@ fn steps() fails NotFound requires Db
 end
 
 fn unknown<fails e>(f: fn() fails e): nil requires Fiber
-  match f() { ok => nil, _ err => fail err } --! can fail with the errors in `e`
-  match f() { ok => nil, _ err => print(err.id) } --! which errors `e` stands for isn't known here
+  match f() { Ok => nil, _ err => fail err } --! can fail with the errors in `e`
+  match f() { Ok => nil, _ err => print(err.id) } --! which errors `e` stands for isn't known here
 end
 
 -- An error parameter as a type: `accept` must take everything `f` can fail with.
 fn unless<fails e>(accept: fn(e): boolean, f: fn() fails e) fails e requires Fiber
-  match f() { ok => nil, _ err => accept(err) and nil or fail err }
+  match f() { Ok => nil, _ err => accept(err) and nil or fail err }
 end
 fn onlyTimeout(e: Timeout): boolean return true end
 fn mismatched(): nil fails NotFound | Timeout
@@ -119,7 +119,7 @@ end
 
 -- A name leaves the variable alone, so its errors still need a case.
 fn leaves<fails e>(f: fn() fails e): nil requires Fiber
-  match f() { ok => nil, NotFound => nil } --! this `match` needs a `_`
+  match f() { Ok => nil, NotFound => nil } --! this `match` needs a `_`
 end
 
 fn undetermined<fails e>(x: number) end --! nothing determines `e`

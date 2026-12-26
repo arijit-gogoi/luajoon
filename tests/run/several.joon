@@ -75,11 +75,11 @@ fn main()
   print((divide(9, 2))) --> 4
   local only = divide(20, 6)
   print(only) --> 3
-  match checked(7, 2) { ok a, b => print(a, b), DivZero => print("zero") } --> 3	1
-  match checked(7, 0) { ok a, b => print(a, b), DivZero => print("zero") } --> zero
+  match checked(7, 2) { Ok a, b => print(a, b), DivZero => print("zero") } --> 3	1
+  match checked(7, 0) { Ok a, b => print(a, b), DivZero => print("zero") } --> zero
   local e, f = checked(7, 3) expect "not zero"
   print(e, f) --> 2	1
-  print(1 + (match checked(8, 2) { ok v => v, DivZero => 0 })) --> 5
+  print(1 + (match checked(8, 2) { Ok v => v, DivZero => 0 })) --> 5
   print(find({ "x", "y" }, "y")) --> 2	found
   print(find({ "x", "y" }, "z")) --> nil	missing
   local s, n = pair(true)

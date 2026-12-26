@@ -12,7 +12,7 @@ export fn load(learner: string): State fails SqliteError requires Db
   local row = Db.first("SELECT state FROM learners WHERE id = ?", digest(learner))?
   if row == nil then return begin(1) end
   -- After an update of the lesson, an old state may not fit any more.
-  return match State.fromJson(row.state) { ok state => state, JsonError => begin(1) }
+  return match State.fromJson(row.state) { Ok state => state, JsonError => begin(1) }
 end
 
 fn save(learner: string, state: State) fails SqliteError requires Db

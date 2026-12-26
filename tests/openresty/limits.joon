@@ -55,7 +55,7 @@ end
 
 fn main()
   serve(fn(req) => match handle(req) {
-    ok v => v,
+    Ok v => v,
     TooMany e => text(429, `wait {e.seconds}`),
     Busy => text(503, "busy"),
     SharedFull => text(507, "full"),

@@ -28,12 +28,12 @@ end
 
 fn main()
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do os.remove("upgrade.db" .. suffix) end
-  match first() { ok => nil, SqliteError e => print(e.message) }
-  match second() { ok => nil, SqliteError e => print(e.message) }
+  match first() { Ok => nil, SqliteError e => print(e.message) }
+  match second() { Ok => nil, SqliteError e => print(e.message) }
   --> old	2
   --> new	1
-  match first() { ok => nil, SqliteError e => print(e.message) }
+  match first() { Ok => nil, SqliteError e => print(e.message) }
   --> upgrade.db was made with a newer schema of First, which has 3 statements, not 1
-  match third() { ok => nil, SqliteError e => print(e.message) }
+  match third() { Ok => nil, SqliteError e => print(e.message) }
   --> upgrade.db was made with another schema: statement 1 of Third was `CREATE TABLE items ( id INTEGER PRIMARY KEY , name TEXT NOT NULL )`. Statements that have run can't change; add new ones, such as ALTER TABLE, at the end
 end

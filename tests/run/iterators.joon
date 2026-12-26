@@ -53,12 +53,12 @@ fn main()
   --> load	1
   --> load	2
   --> 2
-  match users(ids) { ok all => print(#all), NotFound e => print("no", e.id) }
+  match users(ids) { Ok all => print(#all), NotFound e => print("no", e.id) }
   --> load	1
   --> load	2
   --> load	3
   --> no	3
-  match firstOf(ids:iter():map(load)) { ok name => print(name), NotFound _ => print("none") }
+  match firstOf(ids:iter():map(load)) { Ok name => print(name), NotFound _ => print("none") }
   --> load	1
   --> user 1
 

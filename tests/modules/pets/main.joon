@@ -9,7 +9,7 @@ import { inspect, version } from "inspect"
 
 fn show(name: string, years: string): string requires Fiber
   local pet = match load(name, years) {
-    ok v => v,
+    Ok v => v,
     NotFound => Pet { name = "nobody", age = 0 },
     BadAge e => Pet { name = e.reason, age = -1 },
   }

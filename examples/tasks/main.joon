@@ -54,7 +54,7 @@ fn main()
   local failed = 0
   provide system, fileCache(path .. ".cache") in
     failed = match build(path, goals) {
-      ok count => count,
+      Ok count => count,
       FsError e => problem(e.message),
       SyntaxError e => problem(path .. ":" .. e.line .. ": " .. e.message),
       UnknownTask e => problem("there is no task `" .. e.name .. "`" .. neededBy(e.neededBy)),

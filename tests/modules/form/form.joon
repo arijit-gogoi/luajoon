@@ -72,7 +72,7 @@ export fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
       if bad then
         fail FormError { problems = problems }
       end
-      return match shape.make(values) { ok v => v, ShapeError e => fail FormError { problems = { [e.field] = e.message } } }
+      return match shape.make(values) { Ok v => v, ShapeError e => fail FormError { problems = { [e.field] = e.message } } }
     end,
   }
 end

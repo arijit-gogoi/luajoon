@@ -112,7 +112,7 @@ fn show(tok: &Tok) -> String {
 
 /// Words that start a statement in other languages, and what to write here.
 const FOREIGN: &[(&str, &str)] = &[
-    ("try", "LuaJoon has no `try`; write `load(x)?` to pass an error on, or `match load(x) { ok v => ..., NotFound => ... }`"),
+    ("try", "LuaJoon has no `try`; write `load(x)?` to pass an error on, or `match load(x) { Ok v => ..., NotFound => ... }`"),
     ("switch", "LuaJoon has no `switch`; write `match x { \"a\" => ..., _ => ... }`"),
     (
         "class",
@@ -1580,7 +1580,7 @@ impl Parser<'_> {
                 self.bump();
                 Pattern::Rest
             }
-            Tok::Name(n) if n == "ok" => {
+            Tok::Name(n) if n == "Ok" && !matches!(self.ahead(1), Tok::Op("|")) => {
                 self.bump();
                 Pattern::Ok(Vec::new())
             }

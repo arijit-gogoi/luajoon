@@ -187,7 +187,7 @@ fn answer(req: Request): Response fails Missing | SqliteError requires Db & Titl
   return route req {
     GET "/app.css" => stylesheet(),
     GET "/login" => page(200, "Log in", nil, login(false, "", nil)),
-    POST "/login" => match logIn(req) { ok res => res, TooMany e => waitFirst(e), SqliteError e => fail e },
+    POST "/login" => match logIn(req) { Ok res => res, TooMany e => waitFirst(e), SqliteError e => fail e },
     GET "/setup" => hasUsers()? and redirect("/login") or page(200, "Create your account", nil, login(true, "", nil)),
     POST "/setup" => setUp(req)?,
     POST "/logout" => logOut(req)?,
@@ -197,7 +197,7 @@ end
 
 export fn handle(req: Request): Response fails SqliteError requires Db & Titles
   return match answer(req) {
-    ok res => res,
+    Ok res => res,
     Missing => page(404, "Not found", nil, message("There is nothing here.")),
     SqliteError e => fail e,
   }

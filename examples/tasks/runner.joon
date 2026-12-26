@@ -33,7 +33,7 @@ end
 
 fn runOnce(task: Task): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell
   local out = match timeout(task.timeout, fn() => Shell.run(task.command)?) {
-    ok out => out,
+    Ok out => out,
     Timeout => fail TookTooLong { limit = task.timeout },
     SpawnFailed e => fail e,
   }
@@ -51,7 +51,7 @@ end
 fn attempts(task: Task, attempt: number): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
   if attempt >= task.retries then return runOnce(task)? end
   return match runOnce(task) {
-    ok text => text,
+    Ok text => text,
     CommandFailed e => again(task, attempt, "exit code " .. e.code)?,
     TookTooLong => again(task, attempt, "too slow")?,
     SpawnFailed e => fail e,
@@ -78,7 +78,7 @@ fn runTask(task: Task, blockedBy: string?): Result requires Cache & Clock & File
     return result("ok", lastLine(text))
   end
   return match run() {
-    ok done => done,
+    Ok done => done,
     CommandFailed e => result("failed", "exit code " .. e.code .. ": " .. lastLine(e.text)),
     TookTooLong e => result("failed", "stopped after " .. e.limit .. " ms"),
     SpawnFailed e => result("failed", e.reason),

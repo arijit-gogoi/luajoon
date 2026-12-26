@@ -56,5 +56,5 @@ fn read(url: string): string? fails HttpError requires Fiber
 end
 
 export local titles = layer Titles => {
-  find = fn(url) => match timeout(5000, fn() => read(url)?) { ok title => title, HttpError => nil, Timeout => nil },
+  find = fn(url) => match timeout(5000, fn() => read(url)?) { Ok title => title, HttpError => nil, Timeout => nil },
 }

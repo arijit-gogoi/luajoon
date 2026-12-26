@@ -136,18 +136,28 @@ pub struct Case {
 }
 
 impl Case {
-    /// Whether this is `ok user => user`, which gives what it matched and nothing else.
+    /// Whether this is `Ok user => user`, which gives what it matched and nothing else.
     pub fn is_plain(&self) -> bool {
         match (&self.binding, &self.body) {
             (Some(b), CaseBody::Expr(e)) => matches!(&e.kind, ExprKind::Name(n) if *n == b.s),
             _ => false,
         }
     }
+
+    /// The same case, where `Ok` is the name of a record.
+    pub fn with_record(&self) -> Case {
+        let mut case = self.clone();
+        if matches!(&case.pattern, Pattern::Ok(more) if more.is_empty()) {
+            let at = Span { end: self.span.start + "Ok".len() as u32, ..self.span };
+            case.pattern = Pattern::Names(vec![Name { s: "Ok".to_string(), span: at }]);
+        }
+        case
+    }
 }
 
 #[derive(Clone, Debug)]
 pub enum Pattern {
-    /// `ok user`, for a call that didn't fail. These are names for its second and later
+    /// `Ok user`, for a call that didn't fail. These are names for its second and later
     /// values.
     Ok(Vec<Name>),
     /// Records or errors.

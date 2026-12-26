@@ -108,11 +108,11 @@ fn working() fails SqliteError requires Sqlite & Fiber
     sleep(20)
     running -= 1
     done += 1
-  end, { limit = 2 }) end) { ok => nil, Timeout => nil }
+  end, { limit = 2 }) end) { Ok => nil, Timeout => nil }
   print(most, done, others:waiting()?) --> 2	6	0
   -- A job that is stopped starts again, and this doesn't count as an attempt.
   others:add(Digest { page = 1 })?
-  match timeout(100, fn() work(others, fn(_: Mail) sleep(5000) end) end) { ok => nil, Timeout => nil }
+  match timeout(100, fn() work(others, fn(_: Mail) sleep(5000) end) end) { Ok => nil, Timeout => nil }
   local row = Sqlite.query("SELECT attempts FROM luajoon_jobs WHERE queue = 'others'")?[1]
   print(row and row.attempts) --> 0
   print(runDue(others, fn(_: Mail) sleep(1) end)?) --> 1
@@ -134,7 +134,7 @@ fn together() fails SqliteError requires Notes & Sqlite & Fiber
     Notes.execute("INSERT INTO notes (title) VALUES (?)", "a")?
     mails:add(Digest { page = 1 })?
     fail Stop {}
-  end) { ok => nil, _ => nil }
+  end) { Ok => nil, _ => nil }
   print(mails:waiting()?) --> 0
   Notes.transaction(fn()
     Notes.execute("INSERT INTO notes (title) VALUES (?)", "b")?

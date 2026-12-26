@@ -30,5 +30,5 @@ fn run() fails PostgresError requires Fiber
 end
 
 fn main()
-  match run() { ok => nil, PostgresError e => print(e.message) }
+  match run() { Ok => nil, PostgresError e => print(e.message) }
 end

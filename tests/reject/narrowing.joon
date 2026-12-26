@@ -127,7 +127,7 @@ end
 
 fn inCatch(a: Box): string requires Fiber
   if a.name == nil then return "" end
-  return match risky(a) { ok s => s, _ => a.name } --! expected `string`, found `string?`
+  return match risky(a) { Ok s => s, _ => a.name } --! expected `string`, found `string?`
 end
 
 error Bad {}

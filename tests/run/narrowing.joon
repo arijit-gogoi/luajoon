@@ -133,7 +133,7 @@ fn fields()
   print(state(card)) --> page
   card.link = Video { title = "V", minutes = 3 }
   print(about(card), state(card)) --> 3	VV
-  print(match needed(ann) { ok v => v, Missing => "missing" }, match needed(bob) { ok v => v, Missing => "missing" }) --> missing	Ann
+  print(match needed(ann) { Ok v => v, Missing => "missing" }, match needed(bob) { Ok v => v, Missing => "missing" }) --> missing	Ann
 end
 
 -- Entries -----------------------------------------------------------------------
@@ -190,6 +190,6 @@ fn main()
   print(both(ann, bob), both(ann, nil)) --> AnnBob	one
   print(orElse(nil), orElse(bob)) --> nobody	Bob
   print(closure(bob), reassigned(nil), climb(bob)) --> Bob	new	Ann
-  print(match required(nil) { ok v => v, Missing => "missing" }) --> missing
-  print(match required(bob) { ok v => v, Missing => "missing" }) --> BobBob
+  print(match required(nil) { Ok v => v, Missing => "missing" }) --> missing
+  print(match required(bob) { Ok v => v, Missing => "missing" }) --> BobBob
 end

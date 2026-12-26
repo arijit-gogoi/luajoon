@@ -64,7 +64,7 @@ two</pre>)
       sleep(60000)
     end)
   end)
-  match timeout(10, fn() show(endless) end) { ok => nil, Timeout => print("stopped") }
+  match timeout(10, fn() show(endless) end) { Ok => nil, Timeout => print("stopped") }
   --> cleaned up
   --> stopped
 

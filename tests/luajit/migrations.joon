@@ -14,7 +14,7 @@ fn fresh()
 end
 
 fn problem<fails e, requires r>(body: fn() fails e | SqliteError requires r) fails e requires r & Fiber
-  match body() { ok => nil, SqliteError e => print(e.message), _ e => fail e }
+  match body() { Ok => nil, SqliteError e => print(e.message), _ e => fail e }
 end
 
 fn notes(): string fails SqliteError requires Full

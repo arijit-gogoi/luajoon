@@ -34,7 +34,7 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 - A function with more results than a function type asks for doesn't fit it. The extra
   ones would show up where Lua takes every result, as in `table.insert(xs, f())`.
 - `provide`, `?` and `expect` pass several results on. A `match` names them, as in
-  `ok a, b => ...`, but gives only one value itself.
+  `Ok a, b => ...`, but gives only one value itself.
 - `n: number = 1` can be left out by callers, or be nil; inside it is a `number`. The
   default is worked out at each call, and may use the parameters before it.
 - `...parts: string` is a list inside the function, made at each call. It can't hold nil,
@@ -209,11 +209,13 @@ function call, kept until it succeeded.
   still need. It is reported once, not again for each caller.
 - **`?` passes on all errors** of a call. Rust converts them; here a union of names is enough.
 - **`match` needs every error**, or `_`. Passing on those without a case would hide them, which
-  is what `?` is there to show. `_` never takes `ok`, and `ok` can't be left out, so that a value
+  is what `?` is there to show. `_` never takes `Ok`, and `Ok` can't be left out, so that a value
   isn't lost unseen.
 - **`match f()` looks at the errors** if `f` can fail, and at the value if it can't. Cases for the
   value of a call that can fail are reported, with the `?` that is missing.
-- **`ok` and `expect` aren't reserved.** `ok` means this only as a case of such a `match`.
+- **`Ok` and `expect` aren't reserved.** `Ok` has a capital letter, as in Rust and like the
+  errors beside it. It means this only as a case of such a `match`. A record can be called `Ok`,
+  and a `match` on a value then finds that record; an error can't, since no case could name it.
 - **`?` has to touch the call**, so that `a ? b : c` still gets its own message. After `as` it is
   part of the type, as in `x as number?`, so an `as` that passes its error on needs parentheses.
 - **`expect` takes a text that is written there**, not any expression, so that the report is
@@ -1235,7 +1237,7 @@ it returns become members, such as `Signup.fromForm`.
 - `f(x)?` is just `f(x)`, since an error leaves the function by itself. It costs nothing.
 - `match` and `expect` give the function and its arguments to `rt.try`, so that no closure is
   made for each call. The arguments are worked out before, outside of it.
-- `ok user => user` writes the value straight to where the `match` goes, without a variable.
+- `Ok user => user` writes the value straight to where the `match` goes, without a variable.
 - Functions used before their definition are declared on the first line.
 
 ## Known gaps

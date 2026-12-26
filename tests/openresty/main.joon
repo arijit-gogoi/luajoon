@@ -35,7 +35,7 @@ fn handle(req: Request): Response requires Fiber
     return text(200, table.concat(forEach(out, fn(n) => "" .. n), " "))
   end
   if req.path == "/late" then
-    return match timeout(50, fn() => text(200, blocking(fn() => "" .. nginxSleep(5, 1)))) { ok v => v, Timeout => text(504, "late") }
+    return match timeout(50, fn() => text(200, blocking(fn() => "" .. nginxSleep(5, 1)))) { Ok v => v, Timeout => text(504, "late") }
   end
   -- Lua code that waits without `blocking` works too, one thing at a time.
   if req.path == "/direct" then return text(200, "" .. nginxSleep(0.02, 7)) end

@@ -63,7 +63,7 @@ fn demo() fails SqliteError requires Notes & Fiber
   --> Bread	-
 
   local about: string? = nil
-  match Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, pair(), 3) { ok => nil, SqliteError e => print(e.message) }
+  match Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, pair(), 3) { Ok => nil, SqliteError e => print(e.message) }
   --> CHECK constraint failed: stars BETWEEN 0 AND 5
   print(Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, 5, 3)?) --> 1
 
@@ -92,5 +92,5 @@ end
 
 fn main()
   -- Each `:memory:` is a new database with the same tables.
-  match run() { ok => nil, SqliteError e => print(e.message) }
+  match run() { Ok => nil, SqliteError e => print(e.message) }
 end

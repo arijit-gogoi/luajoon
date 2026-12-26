@@ -280,7 +280,7 @@ end
 
 fn request(operation: string, method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails {api}Error requires {api}
   local answer = match {api}.send(method, path, headers, body) {{
-    ok answer => answer,
+    Ok answer => answer,
     HttpError e => fail {api}Error {{ operation = operation, message = e.message, body = "" }},
   }}
   if answer.status < 200 or answer.status > 299 then
@@ -717,7 +717,7 @@ end
                 (
                     ty,
                     format!(
-                        "match {read} {{ ok result => result.value, JsonError e => broken({}, answer, e)? }}",
+                        "match {read} {{ Ok result => result.value, JsonError e => broken({}, answer, e)? }}",
                         quoted(&name)
                     ),
                 )

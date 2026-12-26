@@ -57,11 +57,11 @@ fn main()
     if tries > 5 then fail Gone {} end
     return tries
   end
-  print(match retryWith(growing(1), try) { ok v => v, Busy e => 0 - e.n, Gone => 0 }) --> 3
+  print(match retryWith(growing(1), try) { Ok v => v, Busy e => 0 - e.n, Gone => 0 }) --> 3
   tries = 0
-  print(match retryWith(pause(1):times(1), try) { ok v => v, Busy e => 0 - e.n, Gone => 0 }) --> -2
+  print(match retryWith(pause(1):times(1), try) { Ok v => v, Busy e => 0 - e.n, Gone => 0 }) --> -2
   tries = 5
-  print(match retryWith(pause(1), try, fn(e) => match e { Busy => true, Gone => false }) { ok v => v, _ => 0 }, tries) --> 0	6
+  print(match retryWith(pause(1), try, fn(e) => match e { Busy => true, Gone => false }) { Ok v => v, _ => 0 }, tries) --> 0	6
 
   local runs = 0
   runOn(every(2):times(3), fn() runs += 1 end)
@@ -69,5 +69,5 @@ fn main()
   match runOn(pause(1), fn()
     runs += 1
     if runs == 5 then fail Gone {} end
-  end) { ok => nil, Gone => print("gone", runs) } --> gone	5
+  end) { Ok => nil, Gone => print("gone", runs) } --> gone	5
 end

@@ -18,11 +18,11 @@ record Book derives Json {
 }
 
 fn read(text: string): string requires Fiber
-  return match Book.fromJson(text) { ok v => Book.toJson(v), JsonError e => e.message }
+  return match Book.fromJson(text) { Ok v => Book.toJson(v), JsonError e => e.message }
 end
 
 fn note(text: string): string requires Fiber
-  return match Note.fromJson(text) { ok v => Note.toJson(v), JsonError e => e.message }
+  return match Note.fromJson(text) { Ok v => Note.toJson(v), JsonError e => e.message }
 end
 
 fn main()
@@ -42,17 +42,17 @@ fn main()
   print(read((book:gsub('"a":1', '"a":"1"')))) --> `next.tags.a` must be a number, but is a string
   print(read((book:gsub("1,2", "1,null")))) --> `grid[1][2]` must be a number, but is null
 
-  local list = match Note.listFromJson('[{"id":1,"title":"a","done":true},{"id":2,"title":"b","done":false}]') { ok v => v, JsonError => {} }
+  local list = match Note.listFromJson('[{"id":1,"title":"a","done":true},{"id":2,"title":"b","done":false}]') { Ok v => v, JsonError => {} }
   print(#list) --> 2
-  match Note.listFromJson("{\"a\":1}") { ok => nil, JsonError e => print(e.message) } --> this must be a list, but is an object
+  match Note.listFromJson("{\"a\":1}") { Ok => nil, JsonError e => print(e.message) } --> this must be a list, but is an object
 
   local convert = Note.toJson
   print(convert({ id = 1.5, title = "", done = true })) --> {"id":1.5,"title":"","done":true}
 
   local row: {[string]: unknown} = { id = 1, title = "a", done = 0, other = "x" }
-  match Note.fromRow(row) { ok note => print(Note.toJson(note)), SqliteError => nil } --> {"id":1,"title":"a","done":false}
+  match Note.fromRow(row) { Ok note => print(Note.toJson(note)), SqliteError => nil } --> {"id":1,"title":"a","done":false}
   row.done = "yes"
-  match Note.fromRow(row) { ok => nil, SqliteError e => print(e.message) } --> `done` must be a boolean, but is a string
+  match Note.fromRow(row) { Ok => nil, SqliteError e => print(e.message) } --> `done` must be a boolean, but is a string
   row.title = nil
-  match Note.fromRow(row) { ok => nil, SqliteError e => print(e.message) } --> `title` is null, or not in the row; `done` must be a boolean, but is a string
+  match Note.fromRow(row) { Ok => nil, SqliteError e => print(e.message) } --> `title` is null, or not in the row; `done` must be a boolean, but is a string
 end

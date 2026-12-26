@@ -33,7 +33,7 @@ fn main()
 
   -- Steps that run at the same time belong to the step that started them.
   print(capture(fn()
-    span("all", fn() => forEach({ 1, 2 }, fn(id) => match find(id) { ok v => v, NotFound => "nothing" }))
+    span("all", fn() => forEach({ 1, 2 }, fn(id) => match find(id) { Ok v => v, NotFound => "nothing" }))
     logWarning("after", { text = "two words", yes = true, none = nil, note = Note { id = 1, tags = { "a" } } })
   end))
   --> all
@@ -42,7 +42,7 @@ fn main()
   --> warning: after  note="{\"id\":1,\"tags\":[\"a\"]}" text="two words" yes=true
 
   print(capture(fn()
-    match span("slow", fn() => timeout(1, fn() => span("wait", fn() sleep(5000) end))?) { ok => nil, Timeout => print("late") }
+    match span("slow", fn() => timeout(1, fn() => span("wait", fn() sleep(5000) end))?) { Ok => nil, Timeout => print("late") }
   end))
   --> late
   --> slow  FAILED Timeout

@@ -39,7 +39,7 @@ fn why()
 end
 
 fn block()
-  match risky() { ok => nil, Bad e do return end } --! expected
+  match risky() { Ok => nil, Bad e do return end } --! expected
 end
 
 fn numbers(a: number): string

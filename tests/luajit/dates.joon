@@ -35,7 +35,7 @@ fn demo() fails SqliteError requires Bills
   if made then print(made.day == made.made:toDate(utc)) end --> true
 
   Bills.execute("UPDATE bills SET total = 'much'")?
-  local wrong: Bill[] = match Bills.query("SELECT id, due, total FROM bills WHERE id = 1") { ok v => v, SqliteError e => failed(e) }
+  local wrong: Bill[] = match Bills.query("SELECT id, due, total FROM bills WHERE id = 1") { Ok v => v, SqliteError e => failed(e) }
   print(#wrong) --> `total` must be a valid Money
   --> 0
 end
@@ -51,7 +51,7 @@ fn run() fails SqliteError requires Fiber
 end
 
 fn main()
-  match run() { ok => nil, SqliteError e => print("failed: " .. e.message) }
+  match run() { Ok => nil, SqliteError e => print("failed: " .. e.message) }
 end
 
 fn raw() fails SqliteError requires Sqlite & Fiber

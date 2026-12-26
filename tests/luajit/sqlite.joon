@@ -19,7 +19,7 @@ fn add(name: string) fails SqliteError requires Sqlite
 end
 
 fn problem(sql: string, values: unknown[]?): string requires Sqlite & Fiber
-  return match Sqlite.query(sql, values) { ok v => encode(v), SqliteError e => e.message }
+  return match Sqlite.query(sql, values) { Ok v => encode(v), SqliteError e => e.message }
 end
 
 fn basics() fails SqliteError requires Sqlite
@@ -60,7 +60,7 @@ fn transactions() fails SqliteError requires Sqlite
     add("lost")?
     print(names()?) --> Ada Bo Cy lost
     fail Stop {}
-  end) { ok => nil, Stop => print("stopped"), SqliteError e => fail e } --> stopped
+  end) { Ok => nil, Stop => print("stopped"), SqliteError e => fail e } --> stopped
   print(names()?) --> Ada Bo Cy
 
   -- One inside another takes back only its own part.
@@ -69,7 +69,7 @@ fn transactions() fails SqliteError requires Sqlite
     match Sqlite.transaction(fn()
       add("lost")?
       fail Stop {}
-    end) { ok => nil, Stop => nil, SqliteError e => fail e }
+    end) { Ok => nil, Stop => nil, SqliteError e => fail e }
     Sqlite.transaction(fn() add("Ed")? end)?
   end)?
   print(names()?) --> Ada Bo Cy Di Ed
@@ -80,7 +80,7 @@ fn transactions() fails SqliteError requires Sqlite
       add("lost")?
       sleep(5000)
     end)?
-  end) { ok => nil, Timeout => print("late"), SqliteError e => fail e } --> late
+  end) { Ok => nil, Timeout => print("late"), SqliteError e => fail e } --> late
   print(names()?) --> Ada Bo Cy Di Ed
 
   -- Fibers of the transaction take part in it, and others wait.
@@ -120,6 +120,6 @@ fn all() fails SqliteError requires Fiber
 end
 
 fn main()
-  match all() { ok => nil, SqliteError e => print("failed: " .. e.message) }
-  match scoped(fn() open("/none/x.db")? end) { ok => nil, SqliteError e => print(e.message) } --> can't open /none/x.db: unable to open database file
+  match all() { Ok => nil, SqliteError e => print("failed: " .. e.message) }
+  match scoped(fn() open("/none/x.db")? end) { Ok => nil, SqliteError e => print(e.message) } --> can't open /none/x.db: unable to open database file
 end

@@ -6,5 +6,5 @@ extern module "bags"
     read size: number,
     all: fn(self: Bag<T>): read T[],
   }
-  newBag: fn<T>(): Bag<T>
+  fn newBag<T>(): Bag<T>
 end

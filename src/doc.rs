@@ -94,7 +94,7 @@ fn modules() -> Vec<Module> {
                 } else if first {
                     let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
                     let word = words.next().unwrap_or("");
-                    let named = matches!(word, "record" | "interface" | "error" | "service" | "type")
+                    let named = matches!(word, "fn" | "record" | "interface" | "error" | "service" | "type")
                         && !text[word.len()..].starts_with(':');
                     let name = if named { words.next().unwrap_or("") } else { word };
                     let mut lines = std::mem::take(&mut above);
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn finds_modules_and_names() {
         let std = find("luajoon.std").expect("a module");
-        assert!(std.contains("timeout: fn<T") && std.contains("service Scope opaque: never end"), "{std}");
+        assert!(std.contains("fn timeout<T") && std.contains("service Scope opaque: never end"), "{std}");
         let one = find("retry").expect("a function");
         assert!(one.starts_with("import { retry } from \"luajoon.std\"\n\n-- Runs `body` again"), "{one}");
         assert!(one.trim_end().ends_with("fails e requires r & Fiber"), "{one}");

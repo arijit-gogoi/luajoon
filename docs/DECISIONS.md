@@ -125,9 +125,10 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 - **Limits:** in LuaJoon programs, `all(tasks)` and `forEach(xs, f)` run
   everything at once unless given a limit. The runtime's own `Effect.all` and
   `Effect.forEach` run one at a time by default, as in Effect TS.
-- **A service writes `fn find(id: string): User?`**, not `find: fn(id: string): User?`. So a
-  signature looks the same where it is asked for and where it is written, and a search for
-  `fn find` leads to both. `fn(...)` without a name is only for types, as in `f: fn(T): U`.
+- **A service and an `extern module` write `fn find(id: string): User?`**, not
+  `find: fn(id: string): User?`. So a signature looks the same where it is asked for and
+  where it is written, and a search for `fn find` leads to both. `fn(...)` without a name is
+  only for types, as in `f: fn(T): U`.
 - **`Scope` is a service**, so the compiler reports a resource acquired outside
   `scoped`. Programs can't provide it themselves.
 - **`release` can't fail.** It can use services, and gets the ones that were

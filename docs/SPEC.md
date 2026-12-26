@@ -112,7 +112,7 @@ decl      = record | interface | error | service | alias | const | database | st
 record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
 error     = "error" Name "{" [ list(plain) ] "}"
-service   = "service" Name { ( Name ":" type | "fn" Name fntype ) [ "," ] } "end"
+service   = "service" Name { named [ "," ] } "end"
 alias     = "type" Name [ generics ] [ derives ] "=" type
 const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
@@ -123,6 +123,7 @@ plain     = [ "read" ] Name ":" type
 field     = [ "read" ] Name [ "as" String ] ":" type [ "with" "{" list(option) "}" ]
 option    = Name "=" ( String | [ "-" ] Number | "true" | "false" | Name )
 member    = plain | "fn" Name fntype
+named     = Name ":" type | "fn" Name fntype
 
 function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" signature block "end"
 generics  = "<" generic { "," generic } ">"
@@ -173,7 +174,7 @@ case      = ( pattern [ Name ] | "ok" [ list(Name) ] ) "=>" ( expr | "do" block 
 pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
 path      = ( Method String | "_" ) "=>" expr
 
-declaration file = { import } { "extern" "module" String { decl | Name ":" type [ "," ] } "end" }
+declaration file = { import } { "extern" "module" String { decl | named [ "," ] } "end" }
 ```
 
 **Rules the grammar can't show**
@@ -443,7 +444,7 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 
 `Fiber` is a built-in service that means "this must run inside a LuaJoon fiber", a task that can wait. It exists because a function without errors and services isn't always safe as a callback from C: a `table.sort` comparator that handles all of its errors would still crash, because handling them suspends.
 
-- Any other error or service implies it. So it is written only when nothing else shows, as in `sleep: fn(ms: number) requires Fiber`.
+- Any other error or service implies it. So it is written only when nothing else shows, as in `fn sleep(ms: number) requires Fiber`.
 - `match`, `expect` and `provide` never remove it. Only running `main` does, and no program can provide it.
 - `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either.
 
@@ -687,8 +688,8 @@ A declaration file next to `words.lua`, called `words.d.joon`, describes it. The
 extern module "words"
   record Counter { fn add(word: string): number }
   error TooLong { limit: number }
-  counter: fn(limit: number?): Counter
-  each: fn(text: string, f: fn(word: string))
+  fn counter(limit: number?): Counter
+  fn each(text: string, f: fn(word: string))
 end
 ```
 

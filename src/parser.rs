@@ -507,10 +507,8 @@ impl Parser<'_> {
         while !self.is_kw("end") {
             if let Some(t) = self.type_decl()? {
                 e.types.push(t);
-            } else if self.at_field_name() {
-                let name = self.field_name()?;
-                self.op(":")?;
-                e.members.push((name, self.ty()?));
+            } else if let Some(member) = self.member()? {
+                e.members.push(member);
             } else {
                 return self.close("end", open, "module").map(|_| e);
             }
@@ -582,7 +580,7 @@ impl Parser<'_> {
             }
             _ => {
                 let mut members = Vec::new();
-                while let Some(member) = self.service_member()? {
+                while let Some(member) = self.member()? {
                     members.push(member);
                     self.eat_op(",");
                 }
@@ -594,8 +592,9 @@ impl Parser<'_> {
         Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, kind }))
     }
 
-    /// `fn find(id: string): User?` or `path: string`, if there is another.
-    fn service_member(&mut self) -> Res<Option<(Name, Type)>> {
+    /// In a service or an `extern module`: `fn find(id: string): User?` or `path: string`,
+    /// if there is another.
+    fn member(&mut self) -> Res<Option<(Name, Type)>> {
         if self.is_kw("fn") {
             let start = self.bump();
             let name = self.field_name()?;
@@ -608,7 +607,7 @@ impl Parser<'_> {
         let name = self.field_name()?;
         let typed = self.eat_op(":");
         if self.is_kw("fn") || !typed && (self.is_op("(") || self.is_op("<")) {
-            return Err(Diag::new(name.span, format!("write a service's function as `fn {}(...)`", name.s)));
+            return Err(Diag::new(name.span, format!("write a function here as `fn {}(...)`", name.s)));
         }
         if !typed {
             return self.unexpected("`:`");

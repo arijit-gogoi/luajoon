@@ -6,40 +6,40 @@ import { Problem } from "luajoon.json"
 -- Stability: unstable
 extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
-  args: fn(): string[]
+  fn args(): string[]
   error Timeout {}
   -- `x as User` fails with this if `x` isn't a `User`. `message` and `problems` are those
   -- of `JsonError`.
   error CastError { message: string, problems: Problem[] }
-  sleep: fn(ms: number) requires Fiber
+  fn sleep(ms: number) requires Fiber
   -- Waits for a callback. `start` begins the work and may return a function that
   -- cancels it. Only the first call of `resume` counts.
-  async: fn<T>(start: fn(resume: fn(value: T)): (fn())?): T requires Fiber
-  timeout: fn<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
+  fn async<T>(start: fn(resume: fn(value: T)): (fn())?): T requires Fiber
+  fn timeout<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
 
   -- Runs `body` again when it fails, at most `times` more, and then fails with
   -- its last error. `delay` gives the milliseconds to wait before each retry,
   -- counting from 1.
-  retry: fn<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: number): number)?): T
+  fn retry<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: number): number)?): T
     fails e requires r & Fiber
 
   -- Runs `body` next to the caller, from when the caller first waits. The result
   -- is a function that waits for it and gives its value, or fails with its error.
   -- The end of the scope stops a task that is still running.
-  start: fn<T, fails e, requires r>(body: fn(): T fails e requires r): (fn(): T fails e requires Fiber) requires r & Scope
+  fn start<T, fails e, requires r>(body: fn(): T fails e requires r): (fn(): T fails e requires Fiber) requires r & Scope
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  all: fn<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
-  forEach: fn<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+  fn all<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+  fn forEach<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.
   service Scope opaque: never end
   -- Releases what `body` acquired when it ends, last first, whatever happens.
-  scoped: fn<T, fails e, requires r>(body: fn(): T fails e requires r & Scope): T fails e requires r & Fiber
+  fn scoped<T, fails e, requires r>(body: fn(): T fails e requires r & Scope): T fails e requires r & Fiber
   -- `acquire` can't be interrupted, and `release` always runs once it succeeds.
-  acquireRelease: fn<T, fails e, requires r, requires s>(
+  fn acquireRelease<T, fails e, requires r, requires s>(
     acquire: fn(): T fails e requires r,
     release: fn(T) requires s
   ): T fails e requires r & s & Scope
@@ -48,10 +48,10 @@ end
 -- Stability: unstable
 extern module "luajoon.fs"
   error FsError { path: string, message: string }
-  readFile: fn(path: string): string fails FsError
+  fn readFile(path: string): string fails FsError
   -- Creates the file, or replaces what it holds.
-  writeFile: fn(path: string, text: string) fails FsError
-  appendFile: fn(path: string, text: string) fails FsError
+  fn writeFile(path: string, text: string) fails FsError
+  fn appendFile(path: string, text: string) fails FsError
 end
 
 -- Data structures, for when a list or a map isn't enough. They work everywhere, and
@@ -78,7 +78,7 @@ extern module "luajoon.collections"
     fn difference(other: Set<T>): Set<T>,
     fn isSubsetOf(other: Set<T>): boolean,
   }
-  newSet: fn<T>(items: T[]?): Set<T>
+  fn newSet<T>(items: T[]?): Set<T>
 
   -- A map that keeps its keys in the order they were added, where `pairs` gives them in
   -- any order.
@@ -96,7 +96,7 @@ extern module "luajoon.collections"
     fn keys(): K[],
     fn values(): V[],
   }
-  newOrderedMap: fn<K, V>(): OrderedMap<K, V>
+  fn newOrderedMap<K, V>(): OrderedMap<K, V>
 
   -- First in, first out. `pop` is as fast for a long queue as for a short one, unlike
   -- `table.remove(list, 1)`.
@@ -112,7 +112,7 @@ extern module "luajoon.collections"
     fn each(): fn(): T?,
     fn toList(): T[],
   }
-  newQueue: fn<T>(items: T[]?): Queue<T>
+  fn newQueue<T>(items: T[]?): Queue<T>
 
   -- Gives the item that comes before all others, whenever it was added. Items that
   -- neither comes before the other keep the order they were added in.
@@ -129,7 +129,7 @@ extern module "luajoon.collections"
   }
   -- `before` compares as for `table.sort`: `newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)`.
   -- Don't change what it looks at while an item is in the queue.
-  newPriorityQueue: fn<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
+  fn newPriorityQueue<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
 
   -- Keeps at most `limit` entries. When it is full, a new one replaces the one that
   -- `get` or `set` used longest ago. An entry that is too old counts as missing.
@@ -150,7 +150,7 @@ extern module "luajoon.collections"
     fn size(): number,
   }
   -- `seconds` is how long entries last after `set`. Otherwise they never get too old.
-  newCache: fn<K, V>(limit: number, seconds: number?): Cache<K, V>
+  fn newCache<K, V>(limit: number, seconds: number?): Cache<K, V>
 end
 
 -- What a record looks like to a function that gives it members, such as
@@ -230,29 +230,29 @@ extern module "luajoon.openresty"
     stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
   }
   -- Answers the current request with what `handler` gives.
-  serve: fn<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
+  fn serve<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   -- The same, and `luajoon serve` also runs `background` once for the whole server, from its
   -- start, next to the requests: for regular work, and for `work` of `luajoon.jobs`. For that
   -- it runs `main` one more time, without a request, so `background` has the same services.
   -- After a crash it starts again. nginx doesn't run it.
-  serveAndRun: fn<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
+  fn serveAndRun<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
     fails e requires r & s & Fiber
-  text: fn(status: number, body: string): Response
-  html: fn(status: number, page: Html): Response
+  fn text(status: number, body: string): Response
+  fn html(status: number, page: Html): Response
   -- The CSS of every `styles` in the program. Browsers keep it for a year, so link
   -- to it with `stylesheetUrl("/app.css")`, which changes when the CSS does.
-  stylesheet: fn(): Response
-  stylesheetUrl: fn(path: string): string
+  fn stylesheet(): Response
+  fn stylesheetUrl(path: string): string
   -- `value` is written as JSON.
-  json: fn(status: number, value: unknown): Response
+  fn json(status: number, value: unknown): Response
   -- Answers bit by bit: the visitor gets each text as soon as `send` has it, and
   -- the answer ends when `body` does. `send` waits while the visitor's connection
   -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`
   -- can't fail, because by then the status is sent. Resources belong in a `scoped`
   -- inside it.
-  stream: fn<requires r>(status: number, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
+  fn stream<requires r>(status: number, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
     requires r & Fiber
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
   -- lets other tasks of the same request go on meanwhile.
-  blocking: fn<T>(body: fn(): T): T requires Fiber
+  fn blocking<T>(body: fn(): T): T requires Fiber
 end

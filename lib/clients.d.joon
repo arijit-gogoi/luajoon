@@ -17,16 +17,16 @@ extern module "luajoon.http"
   record Answer { status: number, headers: {[string]: string}, body: string }
   -- Sends a request, `GET` unless `options` says otherwise. Redirects are
   -- answers like any other. For a deadline, put it inside `timeout`.
-  fetch: fn(url: string, options: Options?): Answer fails HttpError requires Fiber
+  fn fetch(url: string, options: Options?): Answer fails HttpError requires Fiber
   -- Makes any text fit in an address, as in `"/search?q=" .. escape(words)`.
-  escape: fn(text: string): string
+  fn escape(text: string): string
 end
 
 -- What the code made from an OpenAPI description uses.
 -- Stability: unstable
 extern module "luajoon.client"
-  address: fn(template: string, values: unknown[], query: unknown[][]): string
-  headerList: fn(list: unknown[][]): {[string]: string}
+  fn address(template: string, values: unknown[], query: unknown[][]): string
+  fn headerList(list: unknown[][]): {[string]: string}
 end
 
 -- Redis, in `luajoon serve` and in OpenResty.
@@ -56,7 +56,7 @@ extern module "luajoon.redis"
     fn pipeline(commands: string[][]): unknown[] fails RedisError requires Fiber
   end
   -- Doesn't connect until it is used. Connections are kept and shared.
-  connect: fn(options: Options?): Redis
+  fn connect(options: Options?): Redis
 end
 
 -- SQLite, on LuaJIT and in OpenResty. It needs the SQLite library, which most
@@ -92,7 +92,7 @@ extern module "luajoon.sqlite"
   }
   -- Opens a file, or creates it. `":memory:"` is a new database that is gone
   -- afterwards.
-  open: fn(path: string): Sqlite fails SqliteError requires Scope
+  fn open(path: string): Sqlite fails SqliteError requires Scope
 end
 
 -- Postgres, only in `luajoon serve`, `run` and `test`. The connections to a database are
@@ -135,7 +135,7 @@ extern module "luajoon.postgres"
   end
   -- `url` is such as "postgres://user:password@localhost:5432/shop". Fails if the server
   -- can't be reached.
-  open: fn(url: string, options: PostgresOptions?): Postgres fails PostgresError requires Scope
+  fn open(url: string, options: PostgresOptions?): Postgres fails PostgresError requires Scope
 end
 
 -- Memory that requests share, in `luajoon serve` and in OpenResty, there also between
@@ -165,7 +165,7 @@ extern module "luajoon.shared"
   }
   -- In nginx, `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`. `luajoon serve`
   -- makes one for each name.
-  dictionary: fn(name: string): Dictionary
+  fn dictionary(name: string): Dictionary
 end
 
 -- Limits that count for all visitors together, however many processor cores or nginx's
@@ -189,12 +189,12 @@ extern module "luajoon.limits"
   }
   -- Allows `count` for each key in `seconds`, which begin with the first one. Limits with
   -- the same name count together. Make it at the top of a module.
-  newLimit: fn(name: string, count: number, seconds: number): Limit
+  fn newLimit(name: string, count: number, seconds: number): Limit
 
   -- Who to count, by address: `signups.take(visitor(req))`. Someone with IPv6 has many
   -- addresses, so this gives what they have in common. Many phones can share one address
   -- too, so allow far more for a visitor than for an account.
-  visitor: fn(request: Request): string
+  fn visitor(request: Request): string
 
   error Busy { cap: string }
   record Cap {
@@ -207,22 +207,22 @@ extern module "luajoon.limits"
   }
   -- At most `count` run at once, for all visitors together, such as calls to a payment
   -- company. Caps with the same name share their places.
-  newCap: fn(name: string, count: number): Cap
+  fn newCap(name: string, count: number): Cap
 end
 
 -- What web pages need besides HTML.
 -- Stability: unstable
 extern module "luajoon.web"
   -- The fields that a page's form sent. For one sent more than once, the first.
-  form: fn(request: Request): {[string]: string}
+  fn form(request: Request): {[string]: string}
   -- `problems` has the name of each wrong field and what is wrong with it, to show there.
   error FormError { message: string, problems: Problem[] }
   record Forms<T> { fromForm: fn(sent: {[string]: string}): T fails FormError }
   -- For `record Signup derives Form { name: string, born: Date }`, used as
   -- `Signup.fromForm(form(req))`. An empty field is nil, or missing if it has to be there,
   -- except that a `string` can be empty. A checkbox is a boolean.
-  Form: fn<T>(shape: Shape<T>): Forms<T> fails DeriveError
-  cookie: fn(request: Request, name: string): string?
+  fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
+  fn cookie(request: Request, name: string): string?
   record CookieOptions {
     -- How long the browser keeps it. Otherwise until the browser is closed.
     seconds: number?,
@@ -230,13 +230,13 @@ extern module "luajoon.web"
     secure: boolean?,
   }
   -- Scripts can't read the cookie, and other sites can't send it with a form.
-  setCookie: fn(response: Response, name: string, value: string, options: CookieOptions?): Response
-  clearCookie: fn(response: Response, name: string): Response
+  fn setCookie(response: Response, name: string, value: string, options: CookieOptions?): Response
+  fn clearCookie(response: Response, name: string): Response
   -- Sends the browser to another page, also after a form.
-  redirect: fn(path: string): Response
+  fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can
   -- change something. An app with cookies should refuse those.
-  sameSite: fn(request: Request): boolean
+  fn sameSite(request: Request): boolean
 end
 
 -- Passwords and tokens, on LuaJIT and in OpenResty. It needs OpenSSL, which nginx
@@ -245,12 +245,12 @@ end
 -- Stability: unstable
 extern module "luajoon.auth"
   -- What to keep instead of the password. Slow on purpose, about 0.1 seconds.
-  hashPassword: fn(password: string): string requires Fiber
+  fn hashPassword(password: string): string requires Fiber
   -- Without a hash it takes as long and gives false, so that the time doesn't
   -- tell who has an account.
-  checkPassword: fn(password: string, hash: string?): boolean requires Fiber
+  fn checkPassword(password: string, hash: string?): boolean requires Fiber
   -- 64 letters and digits that nobody can guess.
-  randomToken: fn(): string
+  fn randomToken(): string
   -- SHA-256, as 64 letters and digits. For tokens, never for passwords.
-  digest: fn(text: string): string
+  fn digest(text: string): string
 end

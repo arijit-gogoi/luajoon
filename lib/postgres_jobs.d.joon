@@ -28,12 +28,12 @@ extern module "luajoon.postgres_jobs"
     fn remove(id: number): boolean fails PostgresError requires Postgres & Fiber,
   }
   -- `write` and `read` turn a job into text and back.
-  newJobs: fn<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
+  fn newJobs<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
   -- Does the jobs as they come due, and never ends. New ones begin within a second. What goes
   -- wrong is in the log. When it is stopped, so are its jobs, and they start again next time.
-  work: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
+  fn work<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
     requires r & Postgres & Fiber
   -- Does what is due now, one after the other, and gives how many jobs that were. For tests.
-  runDue: fn<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
+  fn runDue<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
     fails PostgresError requires r & Postgres & Fiber
 end

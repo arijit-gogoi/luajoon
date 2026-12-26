@@ -25,24 +25,24 @@ extern module "luajoon.schedule"
   }
 
   -- The same wait each time, from when the last run ended.
-  pause: fn(ms: number): Schedule
+  fn pause(ms: number): Schedule
   -- At a steady pace, however long the runs take. A run that takes too long skips some.
-  every: fn(ms: number): Schedule
+  fn every(ms: number): Schedule
   -- Waits `ms`, and then each time `factor` times as long, or twice.
-  growing: fn(ms: number, factor: number?): Schedule
+  fn growing(ms: number, factor: number?): Schedule
   -- Every day when clocks there show this time.
-  daily: fn(zone: Zone, hour: number, minute: number?): Schedule
+  fn daily(zone: Zone, hour: number, minute: number?): Schedule
   -- As in Unix: minute, hour, day of the month, month and weekday. "30 9 * * 1-5" is at
   -- 9:30 from Monday to Friday, and "*/10 * * * *" every ten minutes. Where clocks go
   -- forward and skip a time, it counts as much later; a time that comes twice counts once,
   -- unless the hour is `*`. A mistake in it is a defect.
-  cron: fn(text: string, zone: Zone): Schedule
+  fn cron(text: string, zone: Zone): Schedule
 
   -- Runs `body` again when it fails, after each wait of the schedule, and then fails with its
   -- last error. With `again`, only for errors for which that is true.
-  retryWith: fn<T, fails e, requires r>(schedule: Schedule, body: fn(): T fails e requires r, again: (fn(e): boolean)?): T
+  fn retryWith<T, fails e, requires r>(schedule: Schedule, body: fn(): T fails e requires r, again: (fn(e): boolean)?): T
     fails e requires r & Fiber
   -- Waits for the schedule, runs `body`, and so on until the schedule ends, if ever. A
   -- failure ends it too. It forgets everything when the program stops; `luajoon.jobs` doesn't.
-  runOn: fn<fails e, requires r>(schedule: Schedule, body: fn() fails e requires r) fails e requires r & Fiber
+  fn runOn<fails e, requires r>(schedule: Schedule, body: fn() fails e requires r) fails e requires r & Fiber
 end

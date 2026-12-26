@@ -1,4 +1,4 @@
 service Db
   path: string
-  find(id: string): string? --! write a service's function as `fn find(...)`
+  find(id: string): string? --! write a function here as `fn find(...)`
 end

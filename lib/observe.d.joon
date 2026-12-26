@@ -13,19 +13,19 @@ import { DeriveError, Shape } from "luajoon.derive"
 extern module "luajoon.log"
   -- `fields` are values that belong to the message, as in
   -- `logInfo("saved", { id = note.id })`. Put them there instead of in the text.
-  logDebug: fn(message: string, fields: {[string]: unknown}?)
-  logInfo: fn(message: string, fields: {[string]: unknown}?)
-  logWarning: fn(message: string, fields: {[string]: unknown}?)
-  logError: fn(message: string, fields: {[string]: unknown}?)
+  fn logDebug(message: string, fields: {[string]: unknown}?)
+  fn logInfo(message: string, fields: {[string]: unknown}?)
+  fn logWarning(message: string, fields: {[string]: unknown}?)
+  fn logError(message: string, fields: {[string]: unknown}?)
   -- Runs `body` as a step with a name, and gives its result. A step knows the one around
   -- it, how long it took and how it failed. Requests, SQL, `fetch` and Redis are steps
   -- already.
-  span: fn<T, fails e, requires r>(name: string, body: fn(): T fails e requires r, fields: {[string]: unknown}?): T
+  fn span<T, fails e, requires r>(name: string, body: fn(): T fails e requires r, fields: {[string]: unknown}?): T
     fails e requires r & Fiber
   -- Adds fields to the innermost step, such as what it found.
-  annotate: fn(fields: {[string]: unknown})
+  fn annotate(fields: {[string]: unknown})
   -- For tests: what `body` logs and which steps it runs, as text without times.
-  capture: fn<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber
+  fn capture<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber
 end
 
 -- Settings from the environment, checked all at once, and values that must stay secret:
@@ -42,15 +42,15 @@ extern module "luajoon.config"
   error ConfigError { message: string }
   -- Text that shows as `<secret>` wherever it is printed, logged or put in JSON.
   record Secret {}
-  secret: fn(text: string): Secret
+  fn secret(text: string): Secret
   -- The text itself, for the one place that needs it. Logs and traces still leave it out,
   -- if it has at least 4 letters.
-  reveal: fn(secret: Secret): string
+  fn reveal(secret: Secret): string
   record Configs<T> {
     fromEnv: fn(): T fails ConfigError,
     -- The same from a table, for tests: `Settings.fromMap({ PORT = "80" })`.
     fromMap: fn(values: {[string]: string}): T fails ConfigError,
   }
   -- What `derives Config` uses. An empty text counts as missing.
-  Config: fn<T>(shape: Shape<T>): Configs<T> fails DeriveError
+  fn Config<T>(shape: Shape<T>): Configs<T> fails DeriveError
 end

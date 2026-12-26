@@ -4,5 +4,5 @@ extern module "luajoon.bench"
   -- Measures how long one call of `body` takes, by calling it many times. Do what
   -- should not count before this. The result of `body` is kept, so return it; work
   -- that nothing uses may be left out by LuaJIT. Waiting doesn't count.
-  bench: fn<T, fails e, requires r>(name: string, body: fn(): T fails e requires r) fails e requires r
+  fn bench<T, fails e, requires r>(name: string, body: fn(): T fails e requires r) fails e requires r
 end

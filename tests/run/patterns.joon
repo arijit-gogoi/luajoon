@@ -1,0 +1,127 @@
+-- Cases of a `match` that look into fields, have a condition, or look for numbers.
+record Home { place: "home", city: string }
+record Shop { place: "shop", name: string, open: boolean }
+type Address = Home | Shop
+record Paid { state: "paid", total: number, express: boolean, to: Address? }
+record Unpaid { state: "unpaid", total: number, reminders: number }
+type Order = Paid | Unpaid
+record User { name: string, email: string?, admin: boolean, role: "editor" | "reader" }
+error NotFound { id: number }
+error Busy { seconds: number }
+
+fn home(city: string): Home return Home { city = city } end
+
+fn ship(order: Order): string
+  return match order {
+    Paid { total, express = true } if total > 1000 => `free and fast {total}`,
+    Paid { to = Home { city = "Pune" | "Goa" } } => "by hand",
+    Paid { to = Shop { name, open = false } } => name .. " is closed",
+    Paid { to = Shop s, total = _ sum } => `{s.name} {sum}`,
+    Paid { to = nil } p => `no address {p.total}`,
+    Paid => "by post",
+    Unpaid { reminders = 0 } => "ask",
+    Unpaid { reminders = _ n } if n < 3 => `ask again {n}`,
+    Unpaid => "give up",
+  }
+end
+
+fn number(n: number): string
+  return match n {
+    0 => "none",
+    1 | 2 => "few",
+    -1 => "minus one",
+    _ small if small < 10 => `some {small}`,
+    _ => "many",
+  }
+end
+
+fn yes(b: boolean?): string
+  return match b { true => "yes", false => "no", nil => "unsure" }
+end
+
+-- All four together are every user, so there is no `_`.
+fn who(user: User): string
+  return match user {
+    User { admin = true, email = nil } => "admin without mail",
+    User { admin = true, email } => "admin " .. email:lower(),
+    User { role = "editor", name } => "editor " .. name,
+    User { role = "reader" } u => "reader " .. u.role,
+  }
+end
+
+fn mail(user: User): string
+  -- After the first case, the mail is there.
+  return match user { User { email = nil } => "-", User u => u.email:upper() }
+end
+
+fn load(id: number): User fails NotFound | Busy
+  if id == 0 then fail NotFound { id = id } end
+  if id < 0 then fail Busy { seconds = -id } end
+  return User { name = `u{id}`, admin = id == 1, role = "reader" }
+end
+
+fn try(id: number): string requires Fiber
+  return match load(id) {
+    Ok { admin = true, name } => name .. "!",
+    Ok user if id > 5 => user.name .. "+",
+    Ok { name } => name,
+    NotFound { id } => `no {id}`,
+    Busy { seconds } if seconds < 3 => "soon",
+    Busy b => `in {b.seconds}`,
+  }
+end
+
+fn first(list: number[]): string
+  for n in list do
+    -- `continue`, `break` and `return` leave from inside a case.
+    match n {
+      1 => do continue end,
+      _ if n > 100 => do break end,
+      _ if n % 7 == 0 => do return `seven {n}` end,
+      _ => do print("skip", n) end,
+    }
+    print("after", n)
+  end
+  return "none"
+end
+
+-- The names of a case can hide what is matched.
+record Pair { left: number, right: number }
+fn swap(left: Pair): number
+  return match left { Pair { left, right } => left * 10 + right }
+end
+
+fn grade(points: number): string
+  local out = match points { _ if points >= 90 => "A", _ if points >= 50 => "B", _ => "C" }
+  return out
+end
+
+fn main()
+  print(ship(Paid { total = 2000, express = true })) --> free and fast 2000
+  print(ship(Paid { total = 20, express = true, to = home("Goa") })) --> by hand
+  print(ship(Paid { total = 20, express = true, to = home("Delhi") })) --> by post
+  print(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = false } })) --> x is closed
+  print(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = true } })) --> x 20
+  print(ship(Paid { total = 20, express = false })) --> no address 20
+  for n in { 0, 2, 3 } do print(ship(Unpaid { total = 1, reminders = n })) end
+  --> ask
+  --> ask again 2
+  --> give up
+  print(number(0), number(2), number(-1), number(7), number(70)) --> none	few	minus one	some 7	many
+  print(yes(true), yes(false), yes(nil)) --> yes	no	unsure
+  print(who(User { name = "a", admin = true, role = "editor" })) --> admin without mail
+  print(who(User { name = "a", admin = true, email = "A@B", role = "editor" })) --> admin a@b
+  print(who(User { name = "a", admin = false, role = "editor" })) --> editor a
+  print(who(User { name = "a", admin = false, role = "reader" })) --> reader reader
+  print(mail(User { name = "a", admin = false, role = "reader" }), mail(User { name = "a", email = "x", admin = false, role = "reader" })) --> -	X
+  print(try(0), try(-1), try(-9), try(1), try(3), try(8)) --> no 0	soon	in 9	u1!	u3	u8+
+  print(first({ 1, 2, 14, 3 }))
+  --> skip	2
+  --> after	2
+  --> seven 14
+  print(first({ 200, 14 })) --> none
+  print(swap(Pair { left = 1, right = 2 })) --> 12
+  print(grade(95), grade(60), grade(3)) --> A	B	C
+  local names = ({ 1, 2, 3 }):map(fn(n) => match n { 1 => "one", _ if n == 2 => "two", _ => "more" })
+  print(table.concat(names, " ")) --> one two more
+end

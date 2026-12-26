@@ -39,7 +39,7 @@ fn fits(rule: &str, t: &Ty) -> bool {
     }
 }
 
-fn number(literal: &str) -> Option<f64> {
+pub(super) fn number(literal: &str) -> Option<f64> {
     let (sign, digits) = literal.strip_prefix('-').map_or((1.0, literal), |rest| (-1.0, rest));
     let hex = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X"));
     let n = match hex {

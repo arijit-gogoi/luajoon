@@ -1,0 +1,4 @@
+record P { x: number }
+fn f(p: P?)
+  match p { P { x > 3 } => print("big"), _ => nil } --! write it after the pattern, as in `Paid { x } if x > 100 => ...`
+end

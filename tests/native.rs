@@ -196,10 +196,17 @@ mod serve {
             return;
         }
         let dir = copy("program");
+        // What Cargo made the last time is kept beside it, so that only what changed is
+        // compiled again. GitHub keeps this directory between runs.
+        let (made, kept) = (dir.join("target"), dir.with_file_name("native-program-target"));
+        if kept.exists() {
+            std::fs::rename(&kept, &made).expect("bring back what Cargo made");
+        }
         expect(&dir, &["build", "--program", "app.joon", "-o", "made"], true, &["Made made/app"]);
         // It needs nothing else.
         let alone = dir.with_file_name("native-program-alone");
         std::fs::rename(dir.join("made/app"), &alone).expect("move");
+        std::fs::rename(&made, &kept).expect("keep what Cargo made");
         std::fs::remove_dir_all(&dir).expect("remove the rest");
         try_all(&App::start(&mut Command::new(&alone)));
         let out = Command::new(&alone).arg("--nope").output().expect("run it");

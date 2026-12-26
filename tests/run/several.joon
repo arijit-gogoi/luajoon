@@ -25,7 +25,7 @@ fn pair(swap: boolean)
 end
 
 fn logged(a: number, b: number): (number, string) requires Fiber
-  provide Log = { write = fn(text) print(text) end } in
+  provide { write = fn(text) print(text) end }: Log in
     Log.write("dividing")
     provide layer Log => { write = fn(text) print("inner " .. text) end } in
       Log.write("too")

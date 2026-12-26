@@ -406,7 +406,7 @@ end
 import { inMemory, NotFound, Notes, read } from "notes"
 
 fn main()
-  provide Notes = inMemory() in
+  provide inMemory(): Notes in
     Notes.add("milk")
     print(match read(1) { Ok text => text, NotFound => "nothing" }) --> milk
     print(match read(2) { Ok text => text, NotFound => "nothing" }) --> nothing
@@ -418,6 +418,8 @@ end
   `db/users.joon`. Imports come first in a file. Functions and variables need `export`;
   types, errors and services don't.
 - Modules can't import each other in a circle. Move what they share to a third one.
+- `provide value: Service in` says what stands in for a service, and several go with commas:
+  `provide inMemory(): Notes, { now = fn() => 0 }: Clock in ... end`.
 - `layer Notes => open()` is a recipe for a service, for one that needs others or must be
   closed: `provide layer Notes => connect(), layer Log => console() in ... end`. The
   compiler works out the order.
@@ -439,13 +441,13 @@ fn report(total: number) requires Console
 end
 
 fn main()
-  provide Console = { write = fn(text) print(text) end } in
+  provide { write = fn(text) print(text) end }: Console in
     report(3) --> Total: 3
   end
 
   -- In a test, keep what was written.
   local written: string[] = {}
-  provide Console = { write = fn(text) table.insert(written, text) end } in
+  provide { write = fn(text) table.insert(written, text) end }: Console in
     report(4)
   end
   print(#written, written[1]) --> 1	Total: 4

@@ -134,7 +134,7 @@ fn main()
 end
 
 fn run(pretend: Titles) fails SqliteError requires Fiber
-  provide layer Db => Db.open(":memory:")?, Titles = pretend in
+  provide layer Db => Db.open(":memory:")?, pretend: Titles in
     accounts()?
     bookmarks()?
     others()?

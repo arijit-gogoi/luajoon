@@ -112,7 +112,7 @@ fn main()
 end
 
 fn mixed() fails Refused requires Log
-  provide Config = { get = fn(key) => "outer" }, storage? in
+  provide { get = fn(key) => "outer" }: Config, storage? in
     print(Db.find("x"), Config.get("db"))
   end
 end

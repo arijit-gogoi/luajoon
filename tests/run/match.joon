@@ -162,7 +162,7 @@ fn main()
   print(show(Ok { value = 5 }, fn(n) => "" .. n), show(Failed { why = "x" }, fn(s: string) => s)) --> 5	failed: x
   print(fetched(0), fetched(1), fetched(2), done(Ok { value = 1 })) --> refused	got 1	failed: big	true
   print(explain(0), explain(1), explain(2)) --> 0	2	100
-  provide Clock = { now = fn() => 41 } in
+  provide { now = fn() => 41 }: Clock in
     print(match effects(page) { Ok v => v, Refused => 0 }, match effects(song) { Ok v => v, Refused => 0 }) --> 42	0
   end
   print(either(true).title, either(false).title) --> a	b

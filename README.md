@@ -13,7 +13,7 @@ fn getName(id: string): string fails NotFound requires Db
 end
 
 fn main()
-  provide Db = { find = fn(id) => id == "a" and "Ari" or nil } in
+  provide { find = fn(id) => id == "a" and "Ari" or nil }: Db in
     print(match getName("a") { Ok name => name, NotFound => "guest" })
   end
 end

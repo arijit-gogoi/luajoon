@@ -23,7 +23,7 @@ fn mixed() requires Fiber
 end
 
 fn fake()
-  provide Scope = {} in --! `Scope` needs the field `opaque`
+  provide {}: Scope in --! `Scope` needs the field `opaque`
     open()
   end
 end

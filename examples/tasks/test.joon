@@ -45,11 +45,11 @@ end
 -- Plans and runs a task file, and gives one line per task.
 fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string requires Fiber
   provide
-    Shell = fakeShell(calls),
-    Files = { read = fn(path) => files[path] },
-    Cache = cache,
-    Log = quiet,
-    Clock = frozen,
+    fakeShell(calls): Shell,
+    { read = fn(path) => files[path] }: Files,
+    cache: Cache,
+    quiet: Log,
+    frozen: Clock,
   in
     return match outcome(text) {
       Ok all => all,

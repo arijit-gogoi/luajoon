@@ -105,7 +105,7 @@ fn route(req: Request): Response fails HttpError | RedisError | SqliteError requ
   if req.path == "/count" then return text(200, "" .. count(req.query.file or "")?) end
   if req.path == "/visit" then return text(200, visit(req.query.file or "")?) end
   if req.path == "/escape" then return text(200, escape("a b&c/é~")) end
-  provide Redis = connect({ port = port, database = 1, password = req.query.password }) in
+  provide connect({ port = port, database = 1, password = req.query.password }): Redis in
     if req.path == "/connections" then return text(200, asString(Redis.call({ "INFO", "stats" })?) or "") end
     return json(200, redis()?)
   end

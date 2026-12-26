@@ -4,14 +4,14 @@ local db: Db = { find = fn(id) => id }
 
 fn leave()
   for i = 1, 3 do
-    provide Db = db in
+    provide db: Db in
       break --! `break` can't leave a `provide` block
     end
   end
 end
 
 fn early(): string requires Fiber
-  provide Db = db in
+  provide db: Db in
     return Db.find("a") or "" --! `return` can't leave this `provide` block
   end
   return "after"
@@ -24,8 +24,10 @@ fn values() requires Db
 end
 
 fn wrong()
-  provide Db = { find = 1 } in end --! expected `fn(string): string?`, found `number`
-  provide Db = {} in end --! `Db` needs the field `find`
-  provide Fiber = db in end --! `Fiber` can't be provided
-  provide Other = db in end --! there is no service `Other`
+  provide { find = 1 }: Db in end --! expected `fn(string): string?`, found `number`
+  provide {}: Db in end --! `Db` needs the field `find`
+  provide db: Fiber in end --! `Fiber` can't be provided
+  provide db in end --! expected a layer, found `Db`
+  provide Other { find = "a" }: Db in end --! expected `Db`, found `Other`
+  provide db: Other in end --! there is no service `Other`
 end

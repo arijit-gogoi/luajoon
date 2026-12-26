@@ -35,8 +35,8 @@ fn load(id: string)
 end
 
 fn main()
-  provide Log = printer in
-    provide Db = db in
+  provide printer: Log in
+    provide db: Db in
       each({ "a", "b", "" }, fn(id)
         local e = "outer"
         local name = match load(id) {
@@ -61,7 +61,7 @@ fn main()
 end
 
 fn tail(x: string): string requires Fiber
-  provide Log = printer in
+  provide printer: Log in
     if x == "x" then return "tail " .. x end
     return "other"
   end

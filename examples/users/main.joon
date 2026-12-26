@@ -8,7 +8,7 @@ fn nameOf(id: string): string requires Db
 end
 
 fn main()
-  provide Db = memoryDb in
+  provide memoryDb: Db in
     for name in map({ "a", "zz" }, nameOf) do print(name) end
   end
 end

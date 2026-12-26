@@ -47,7 +47,7 @@ fn more(maybe: string?)
     if x == 1 then continue end
   until x == 1 --! `continue` may skip its definition
   while true do
-    provide Log = { write = fn(t) print(t) end } in
+    provide { write = fn(t) print(t) end }: Log in
       continue --! `continue` can't leave a `provide` block
     end
   end

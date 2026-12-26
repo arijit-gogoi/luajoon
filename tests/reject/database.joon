@@ -46,7 +46,7 @@ fn members(): unknown requires Notes
 end
 
 fn fake() fails SqliteError requires Fiber
-  provide Notes = { transaction = nil } in --! a table can't stand in for it
+  provide { transaction = nil }: Notes in --! a table can't stand in for it
     print(1)
   end
   Notes.open("x.db")? --! needs the service `Scope`

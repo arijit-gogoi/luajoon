@@ -24,6 +24,8 @@ struct Parser<'a> {
     next_id: ExprId,
     /// Between `match` and its `{`, which doesn't start a record there.
     no_record: bool,
+    /// Whether a `:` can end this expression, as in `provide printer: Mailer in`.
+    service_next: bool,
     /// The next `match` is a statement, so its cases can be blocks.
     match_stat: bool,
     /// Reading a declaration file.
@@ -69,6 +71,7 @@ pub fn parse_all(text: &str, declarations: bool) -> Parsed {
         pos: 0,
         next_id: 0,
         no_record: false,
+        service_next: false,
         match_stat: false,
         declarations,
         depth: 0,
@@ -389,7 +392,7 @@ impl Parser<'_> {
             if let Err(d) = self.items(&mut m, declarations) {
                 self.problems.push(d);
                 *complete = false;
-                (self.no_record, self.match_stat, self.depth) = (false, false, 0);
+                (self.no_record, self.service_next, self.match_stat, self.depth) = (false, false, false, 0);
                 self.crooked = None;
                 if self.pos == start {
                     self.bump();
@@ -944,6 +947,7 @@ impl Parser<'_> {
     /// Statements up to a token that ends a block, which isn't consumed.
     fn block(&mut self) -> Res<Block> {
         let outer_record = std::mem::replace(&mut self.no_record, false);
+        let outer_service = std::mem::replace(&mut self.service_next, false);
         let r = self.deeper(|p| {
             let mut stats = Vec::new();
             loop {
@@ -973,7 +977,7 @@ impl Parser<'_> {
                 }
             }
         });
-        self.no_record = outer_record;
+        (self.no_record, self.service_next) = (outer_record, outer_service);
         r
     }
 
@@ -1006,12 +1010,11 @@ impl Parser<'_> {
                 self.bump();
                 let mut given = Vec::new();
                 while given.is_empty() || !self.is_kw("in") {
-                    given.push(if matches!((self.tok(), self.ahead(1)), (Tok::Name(_), Tok::Op("="))) {
-                        let name = self.name("a service")?;
-                        self.bump();
-                        Given::Value(name, self.expr()?)
+                    let value = self.provided()?;
+                    given.push(if self.eat_op(":") {
+                        Given::Value(value, self.name("a service")?)
                     } else {
-                        Given::Layer(self.expr()?)
+                        Given::Layer(value)
                     });
                     if !self.eat_op(",") {
                         break;
@@ -1346,9 +1349,24 @@ impl Parser<'_> {
     /// An expression in a fresh context, where a record can start with its name.
     fn expr(&mut self) -> Res<Expr> {
         let outer_record = std::mem::replace(&mut self.no_record, false);
+        let outer_service = std::mem::replace(&mut self.service_next, false);
         let r = self.deeper(|p| p.operand(0));
-        self.no_record = outer_record;
+        (self.no_record, self.service_next) = (outer_record, outer_service);
         r
+    }
+
+    /// An expression that `: Service` can follow.
+    fn provided(&mut self) -> Res<Expr> {
+        let outer_record = std::mem::replace(&mut self.no_record, false);
+        let outer_service = std::mem::replace(&mut self.service_next, true);
+        let r = self.deeper(|p| p.operand(0));
+        (self.no_record, self.service_next) = (outer_record, outer_service);
+        r
+    }
+
+    /// Whether a `:` here comes before a service. A method call has parentheses after the name.
+    fn at_service(&self) -> bool {
+        self.service_next && self.is_op(":") && *self.ahead(2) != Tok::Op("(")
     }
 
     /// Lua's binary operators by precedence. `min` is the weakest allowed.
@@ -1793,7 +1811,7 @@ impl Parser<'_> {
                 if self.is_op("{") && self.span().line == start.line && !self.no_record {
                     let items = self.table()?;
                     let span = start.to(self.prev());
-                    if (self.is_op(":") || self.is_op(".")) && self.span().line == span.line {
+                    if (self.is_op(":") || self.is_op(".")) && self.span().line == span.line && !self.at_service() {
                         let d = Diag::new(self.span(), "a record that is written out needs parentheses before this");
                         return Err(d.note(format!("write `({s} {{ ... }})`, or put it in a `local` first")));
                     }
@@ -1833,6 +1851,7 @@ impl Parser<'_> {
                     self.close("]", open, "index")?;
                     ExprKind::Index(Box::new(e), Box::new(index))
                 }
+                Tok::Op(":") if self.at_service() => return self.cast(e),
                 Tok::Op(":") => {
                     self.bump();
                     let name = self.field_name()?;

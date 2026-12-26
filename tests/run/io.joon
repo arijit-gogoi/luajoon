@@ -19,7 +19,7 @@ end
 
 fn main()
   local path = os.tmpname()
-  provide Config = { path = path } in
+  provide { path = path }: Config in
     io.write(match roundTrip() { Ok v => v, FsError e => "failed: " .. e.message .. "\n" })
     --> one
     --> two

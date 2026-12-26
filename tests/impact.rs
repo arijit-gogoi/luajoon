@@ -77,7 +77,7 @@ fn main()
 end
 
 fn run() fails SqliteError requires Fiber
-  provide Names = plain(), layer Db => Db.open("notes.db")? in serve(answer)? end
+  provide plain(): Names, layer Db => Db.open("notes.db")? in serve(answer)? end
 end
 "#;
 const TEST: &str = r#"import { SqliteError } from "luajoon.sqlite"

@@ -24,7 +24,7 @@ fn cycle() requires Fiber
 end
 
 fn twice() requires Fiber
-  provide plainB, B = { get = fn() => "b" } in end --! `B` is provided twice here
+  provide plainB, { get = fn() => "b" }: B in end --! `B` is provided twice here
 end
 
 fn missing() requires Fiber
@@ -46,6 +46,7 @@ end
 
 fn values(thing: Thing) requires Fiber
   provide thing in end --! expected a layer, found `Thing`
+  provide plainB: B in end --! expected `B`, found `layer B`
   provide a, layer { 1 } in end --! expected a layer, found `number`
   local x = layer Thing => thing --! there is no service `Thing`
   local y = layer Fiber => thing --! `Fiber` can't be provided

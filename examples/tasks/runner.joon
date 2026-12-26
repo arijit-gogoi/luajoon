@@ -1,6 +1,5 @@
 -- Runs a plan: each wave in parallel, with timeouts, retries and a cache.
 
-import { find, fold } from "list"
 import { Cache, Clock, Files, Log, Output, Shell, SpawnFailed } from "services"
 import { forEach, sleep, timeout, Timeout } from "luajoon.std"
 import { Task } from "taskfile"
@@ -25,7 +24,7 @@ fn fingerprint(task: Task): string requires Files
     end
   end
   add(task.command)
-  for _, path in ipairs(task.inputs) do
+  for path in task.inputs do
     add(path)
     add(Files.read(path) or "(missing)")
   end
@@ -94,13 +93,13 @@ export fn runAll<fails e, requires r>(waves: Task[][], limit: number, report: fn
   local results: Result[] = {}
 
   fn blocker(task: Task): string?
-    return find(task.needs, fn(need)
+    return task.needs:find(fn(need)
       local r = done[need]
       return r ~= nil and (r.status == "failed" or r.status == "skipped")
     end)
   end
 
-  for _, wave in ipairs(waves) do
+  for wave in waves do
     forEach(wave, fn(task)
       local r = runTask(task, blocker(task))
       done[task.name] = r
@@ -112,5 +111,5 @@ export fn runAll<fails e, requires r>(waves: Task[][], limit: number, report: fn
 end
 
 export fn failures(results: Result[]): number
-  return fold(results, 0, fn(n, r) => r.status == "failed" and n + 1 or n)
+  return results:fold(0, fn(n, r) => r.status == "failed" and n + 1 or n)
 end

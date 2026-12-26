@@ -5,8 +5,8 @@
 //! as it is. The one above a module counts for all of it, except for what has its own.
 
 use crate::project::{
-    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LUA_LIB, OBSERVE_LIB, POSTGRES_JOBS_LIB,
-    SCHEDULE_LIB, STD_LIB, TIME_LIB,
+    BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LISTS_LIB, LUA_LIB, OBSERVE_LIB,
+    POSTGRES_JOBS_LIB, SCHEDULE_LIB, STD_LIB, TIME_LIB,
 };
 
 /// How to write programs, for someone who has never seen LuaJoon.
@@ -60,6 +60,7 @@ fn modules() -> Vec<Module> {
     let mut out: Vec<Module> = Vec::new();
     for file in [
         LUA_LIB,
+        LISTS_LIB,
         STD_LIB,
         TIME_LIB,
         JSON_LIB,
@@ -115,6 +116,8 @@ fn modules() -> Vec<Module> {
 fn heading(module: &str) -> String {
     match module {
         "_G" => "always available:".to_string(),
+        "luajoon.list" => "always available, as `list:name(...)`:".to_string(),
+        "luajoon.iterator" => "always available, as `iterator:name(...)`:".to_string(),
         m if m.starts_with("luajoon.") => format!("import {{ ... }} from \"{m}\""),
         m => format!("always available, as `{m}.name`:"),
     }

@@ -527,8 +527,22 @@ impl Emitter<'_> {
             }
             StatKind::GenFor(names, iter, body) => {
                 let list: Vec<&str> = names.iter().map(|n| n.s.as_str()).collect();
-                self.put(&format!("for {} in ", list.join(", ")));
-                self.expr(iter);
+                if self.notes.over_lists.contains(&iter.id) {
+                    let position = self.unused("_");
+                    self.put(&format!("for {position}, {} in ", list.join(", ")));
+                    // The program may have an `ipairs` of its own.
+                    let hidden = self.frames.iter().any(|f| f.locals.iter().any(|(n, _)| n == "ipairs"));
+                    if hidden {
+                        self.runtime("ipairs");
+                    } else {
+                        self.put("ipairs(");
+                    }
+                    self.expr(iter);
+                    self.put(")");
+                } else {
+                    self.put(&format!("for {} in ", list.join(", ")));
+                    self.expr(iter);
+                }
                 self.for_body(&names.iter().collect::<Vec<_>>(), 4, body);
             }
             StatKind::Fn(def) => {
@@ -753,6 +767,15 @@ impl Emitter<'_> {
                 self.list(args);
                 self.put(")");
             }
+            ExprKind::Method(base, name, args) if self.notes.lists.contains_key(&e.id) => {
+                self.runtime(&format!("{}.{}", self.notes.lists[&e.id], name.s));
+                self.expr(base);
+                if !args.is_empty() {
+                    self.put(", ");
+                    self.list(args);
+                }
+                self.put(")");
+            }
             ExprKind::Method(base, name, args) => {
                 self.expr(base);
                 self.put(&format!(":{}(", name.s));
@@ -886,6 +909,10 @@ impl Emitter<'_> {
             }
             ExprKind::Method(base, name, args) => {
                 match self.notes.sends.get(&e.id) {
+                    _ if self.notes.lists.contains_key(&e.id) => {
+                        self.put(&format!("{rt}.{}.{}, ", self.notes.lists[&e.id], name.s));
+                        self.expr(base);
+                    }
                     Some(view) if view.tag.is_none() => {
                         let table = self.tables[view.table].clone();
                         self.used(&table);

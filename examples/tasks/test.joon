@@ -4,7 +4,6 @@ import { sleep } from "luajoon.std"
 import { Cycle, DuplicateTask, plan, UnknownTask } from "plan"
 import { Result, runAll } from "runner"
 import { Cache, Clock, Files, Log, Output, Shell } from "services"
-import { map } from "list"
 import { parse, SyntaxError } from "taskfile"
 
 local quiet: Log = { line = fn(text) end }
@@ -40,7 +39,7 @@ fn describe(r: Result): string
 end
 
 fn outcome(text: string): string fails SyntaxError | UnknownTask | DuplicateTask | Cycle requires Shell & Files & Cache & Log & Clock
-  return table.concat(map(runAll(plan(parse(text)?, {})?, 2, fn(r) end), describe), ", ")
+  return table.concat(runAll(plan(parse(text)?, {})?, 2, fn(r) end):map(describe), ", ")
 end
 
 -- Plans and runs a task file, and gives one line per task.

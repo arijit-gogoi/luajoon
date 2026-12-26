@@ -73,7 +73,7 @@ end
 
 fn openCache(path: string): Cache requires Fiber
   local known: {[string]: string} = {}
-  for _, line in ipairs(lines(match readFile(path) { ok text => text, FsError => "" })) do
+  for line in lines(match readFile(path) { ok text => text, FsError => "" }) do
     local task, print = line:match("^(%S+) (%S+)$")
     if task and print then known[task] = print end
   end

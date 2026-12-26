@@ -70,7 +70,7 @@ end
 
 fn main()
   provide Db = memoryDb in
-    for _, name in ipairs(map({ "a", "zz" }, nameOf)) do print(name) end
+    for name in map({ "a", "zz" }, nameOf) do print(name) end
   end
 end
 ```
@@ -296,7 +296,51 @@ end
 - **Several results:** `fn divide(a: number, b: number): (number, number)` ends with `return x, y`. Wherever one value is wanted, only the first counts. Where a function takes any number, as `print` does, a call as the last argument gives all of its results.
 - **Optional parameters:** one of type `T?` can be left out if it comes last.
 - **A function fits a function type** if it takes what the type gives, gives what the type wants, and has no more effects. It may take fewer parameters, but can't give more results.
-- **`for` loops** go over `ipairs(...)`, `pairs(...)`, numbers, or a function that gives nil at the end, such as `s:gmatch(...)` or `set:each()`.
+- **`for` loops** go over a list, as in `for post in posts do`, an iterator, or numbers. `ipairs(list)` gives the positions too, and `pairs(map)` the keys and values.
+
+## Lists and iterators
+
+Lists and iterators have the same methods, without an import.
+
+```joon
+record Post { title: string, score: number, tags: string[] }
+
+fn main()
+  local posts: Post[] = {
+    { title = "Lua", score = 3, tags = { "language" } },
+    { title = "Goats", score = 1, tags = { "animals", "climbing" } },
+    { title = "Rust", score = 2, tags = { "language" } },
+  }
+  local best = posts
+    :filter(fn(p) => p.score > 1)
+    :sortBy(fn(p) => p.score)
+    :map(fn(p) => p.title)
+  print(table.concat(best, ", ")) --> Rust, Lua
+
+  -- One item at a time, only until there are two.
+  local tags = posts:iter():flatMap(fn(p) => p.tags):take(2):toList()
+  print(table.concat(tags, ", ")) --> language, animals
+end
+```
+
+| Method | On a list | On an iterator |
+|---|---|---|
+| `map(f)`, `filter(test)`, `take(count)`, `drop(count)` | A new list | An iterator |
+| `flatMap(f)`, where `f` gives a list | One new list | An iterator over the items of each |
+| `sortBy(key)`, `groupBy(key)` | A new list; a map of lists | The same, so these go through all of it |
+| `find(test)` | The first item that passes, or nil | The same |
+| `any(test)`, `all(test)` | A boolean | The same |
+| `fold(start, f)` | What `f(sum, item)` gives in the end | The same |
+| `iter()` | An iterator | |
+| `toList()` | | A list |
+
+- **An iterator** is any function that takes nothing, and gives the next value or nil at the end: `xs:iter()`, `text:gmatch("%a+")`, `set:each()`, or one of the program's own. Its type is `fn(): T?`. If it gives several values, the methods see the first.
+- **A list** goes through each step as a whole: `filter` is done before `map` begins. It is never changed.
+- **An iterator** does nothing until something uses it: a `for` loop, `toList`, `fold` and so on. Then each value goes through all the steps before the next one is made. It can be used once.
+- **Errors and services** of a callback are those of the call, as in `ids:map(load)?`. On an iterator they are part of its type, and show where it is used: `ids:iter():map(load):toList()?`. The first failure ends it.
+- **`map`** can't give nil, which would end the result. `flatMap` with a list of none or one leaves items out.
+- **`sortBy`** takes keys that are numbers, strings, dates or times. Items with the same key keep their order.
+- A result that nothing uses, as in the statement `posts:sortBy(...)`, is an error.
 
 ## Unions and match
 
@@ -318,7 +362,7 @@ fn main()
     Page { title = "Lua", status = "open" },
     Video { title = "Rust", minutes = 5 },
   }
-  for _, link in ipairs(links) do print(label(link)) end
+  for link in links do print(label(link)) end
   --> Lua
   --> Rust (5 min)
 end
@@ -377,7 +421,7 @@ Where nothing can fail, `?`, `expect` and `ok` are errors. So the places where a
 - **To look at the value too**, write `match f()? { ... }`, or another `match` inside `ok v => ...`.
 - **To handle some errors**, pass the others on with `_ e => fail e`.
 - **A layer that can fail** is built by a `provide`, so the `?` stands there: `provide database? in`. One that is written out in the `provide` has it in its own code, as in `provide layer Db => open()? in`.
-- **A `for` loop** has no place for a `?` at each step, so a function that can fail can't be looped over. Call it in a `while true do`.
+- **A `for` loop** has no place for a `?` at each step, so an iterator that can fail can't be looped over. Go over `it:toList()?`, or call what can fail in the body.
 - **`const x = f()?`** fails while compiling.
 
 ## Effects
@@ -586,7 +630,7 @@ database Notes from "migrations"
 
 fn titles(): string[] fails SqliteError requires Notes
   local out: string[] = {}
-  for _, row in ipairs(Notes.query("SELECT title FROM notes WHERE state = ?", "open")?) do
+  for row in Notes.query("SELECT title FROM notes WHERE state = ?", "open")? do
     table.insert(out, row.title)
   end
   return out
@@ -678,6 +722,9 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `x as string` | `rt.cast("string", x)` |
 | `x as User` | `rt.cast(kinds[1], x)`, with the types described on the first line |
 | `user:greet(a)` | `User.greet(user, a)` |
+| `xs:map(f)` | `rt.list.map(xs, f)` |
+| `xs:iter():map(f)` | `rt.iterator.map(rt.list.iter(xs), f)` |
+| `for x in xs do` | `for _, x in ipairs(xs) do` |
 | `a + b`, with `Vec:__add` | `Vec.__add(a, b)` |
 | `x += 1` | `x = x + 1` |
 | `continue` | `goto continue` |
@@ -709,6 +756,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
 | `rt.view`, `rt.viewUnion` | Let a record find its methods, where it becomes an interface |
 | `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
+| `rt.list`, `rt.iterator` | The methods of lists and iterators |
 | `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
 | `rt.html`, `rt.text`, `rt.route` and others | HTML, routes, CSS, databases and derives |
 

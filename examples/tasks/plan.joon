@@ -1,7 +1,6 @@
 -- Puts tasks into waves. Everything in a wave can run at the same time, because
 -- all it needs is in earlier waves.
 
-import { filter, find, map } from "list"
 import { Task } from "taskfile"
 
 error UnknownTask { name: string, neededBy: string? }
@@ -12,7 +11,7 @@ type PlanError = UnknownTask | DuplicateTask | Cycle
 
 fn index(tasks: Task[]): {[string]: Task} fails DuplicateTask
   local byName: {[string]: Task} = {}
-  for _, task in ipairs(tasks) do
+  for task in tasks do
     if byName[task.name] then fail DuplicateTask { name = task.name } end
     byName[task.name] = task
   end
@@ -31,12 +30,12 @@ fn waveOf(
   local known = waves[name]
   if known then return known end
   local task = byName[name] or fail UnknownTask { name = name, neededBy = neededBy }
-  local seen = find(path, fn(p) => p == name)
+  local seen = path:find(fn(p) => p == name)
   table.insert(path, name)
   if seen then fail Cycle { path = path } end
 
   local wave = 1
-  for _, need in ipairs(task.needs) do
+  for need in task.needs do
     wave = math.max(wave, waveOf(need, name, byName, waves, path)? + 1)
   end
   table.remove(path)
@@ -49,15 +48,15 @@ export fn plan(tasks: Task[], goals: string[]): Task[][] fails PlanError
   local byName = index(tasks)?
   local waves: {[string]: number} = {}
   local wanted = goals
-  if #goals == 0 then wanted = map(tasks, fn(t) => t.name) end
+  if #goals == 0 then wanted = tasks:map(fn(t) => t.name) end
 
   local last = 0
-  for _, goal in ipairs(wanted) do
+  for goal in wanted do
     last = math.max(last, waveOf(goal, nil, byName, waves, {})?)
   end
   local out: Task[][] = {}
   for wave = 1, last do
-    out[wave] = filter(tasks, fn(t) => waves[t.name] == wave)
+    out[wave] = tasks:filter(fn(t) => waves[t.name] == wave)
   end
   return out
 end

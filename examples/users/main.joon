@@ -9,6 +9,6 @@ end
 
 fn main()
   provide Db = memoryDb in
-    for _, name in ipairs(map({ "a", "zz" }, nameOf)) do print(name) end
+    for name in map({ "a", "zz" }, nameOf) do print(name) end
   end
 end

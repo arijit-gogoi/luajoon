@@ -61,7 +61,7 @@ fn User:greet(greeting: string = "Hello"): string return `{greeting} {self.name}
 
 interface Greeter { fn greet(greeting: string?): string }
 fn welcome(...all: Greeter)
-  for _, one in ipairs(all) do print(one:greet()) end
+  for one in all do print(one:greet()) end
 end
 ```
 
@@ -331,7 +331,7 @@ database Notes from "migrations"      -- or `from postgres "migrations"`
 
 fn unfinished(after: number): string[] fails SqliteError requires Notes
   local titles: string[] = {}
-  for _, note in ipairs(Notes.query("SELECT title FROM notes WHERE NOT done AND id > ?", after)) do
+  for note in Notes.query("SELECT title FROM notes WHERE NOT done AND id > ?", after) do
     table.insert(titles, note.title)
   end
   return titles

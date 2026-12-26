@@ -11,6 +11,12 @@ local gen, run = Effect.gen, Effect.run
 
 local rt = {}
 
+---The methods of lists and iterators.
+rt.list, rt.iterator = require("luajoon.list"), require("luajoon.iterator")
+
+---For a loop over a list where the program has an `ipairs` of its own.
+rt.ipairs = ipairs
+
 ---Fail the current fiber. Never returns.
 function rt.fail(err) return run(Effect.fail(err)) end
 

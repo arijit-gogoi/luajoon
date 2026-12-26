@@ -241,6 +241,10 @@ fn completes_unfinished_code() {
     assert_eq!(e.complete(&main(&format!("{b}if b.wi|"))), ["height", "width"]);
     assert_eq!(e.complete(&main("local b = Box { | }")), ["height", "width"]);
     assert_eq!(e.complete(&main("Log.|")), ["line"]);
+    let of_list = e.complete(&main("local xs = { 1 } xs:|"));
+    assert!(of_list.contains(&"filter".to_string()) && of_list.contains(&"iter".to_string()), "{of_list:?}");
+    let of_iterator = e.complete(&main("local xs = { 1 } print(xs:iter():|)"));
+    assert!(of_iterator.contains(&"toList".to_string()), "{of_iterator:?}");
     // The function isn't closed yet.
     assert_eq!(e.complete(&format!("{IMPORT}fn main()\n  Log.|\n")), ["line"]);
     assert_eq!(e.complete("import { | } from \"lib.shapes\"\n"), ["Box", "Log", "TooBig", "area"]);

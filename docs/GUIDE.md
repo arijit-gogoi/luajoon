@@ -43,16 +43,12 @@ import { FsError, readFile } from "luajoon.fs"
 record Count { word: string, times: number }
 
 fn words(text: string): string[]
-  local out: string[] = {}
-  for word in text:gmatch("%a+") do
-    table.insert(out, word:lower())
-  end
-  return out
+  return text:gmatch("%a+"):map(fn(word) => word:lower()):toList()
 end
 
 fn count(all: string[]): Count[]
   local times: {[string]: number} = {}
-  for _, word in ipairs(all) do
+  for word in all do
     times[word] = (times[word] or 0) + 1
   end
   local out: Count[] = {}
@@ -65,7 +61,7 @@ end
 
 fn main()
   local text = match readFile("/no/such/file") { ok text => text, FsError => "The cat and the dog" }
-  for _, c in ipairs(count(words(text))) do
+  for c in count(words(text)) do
     print(c.word .. " " .. c.times)
   end
   --> the 2
@@ -97,6 +93,9 @@ come from `args()` in `luajoon.std`.
 | `require("m")` | `import { name } from "m"` |
 | `[1, 2]`, `{ a: 1 }` | `{ 1, 2 }`, `{ a = 1 }` |
 | `xs.length`, `xs.push(x)`, `xs.join(",")` | `#xs`, `table.insert(xs, x)`, `table.concat(xs, ",")` |
+| `for (const x of xs)`, `for _, x in ipairs(xs)` | `for x in xs do`; `for i, x in ipairs(xs) do` with positions |
+| `xs.map(f).filter(g)`, `xs.reduce(f, 0)` | `xs:map(f):filter(g)`, `xs:fold(0, f)`; see [below](#lists-and-iterators) |
+| `xs.some(f)`, `xs.every(f)`, `xs.slice(0, n)` | `xs:any(f)`, `xs:all(f)`, `xs:take(n)` |
 | `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
 | `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
 | `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
@@ -151,7 +150,7 @@ fn main()
   local ann = User { name = "Ann", tags = {} }  -- `age` can be left out
   local bob: User = { name = "Bob", age = 41, tags = { "new" } }
   local shapes: Shape[] = { Circle { radius = 2 }, Square { side = 3 } }
-  for _, shape in ipairs(shapes) do print(area(shape)) end
+  for shape in shapes do print(area(shape)) end
   --> 12
   --> 9
   print(ann.age or 0, bob.age, first(bob.tags, "none"), next("open"))
@@ -180,7 +179,7 @@ end
 -- `sep` can be left out. `words` takes any number of arguments, and is a list here.
 fn join(first: string, sep: string = " ", ...words: string): string
   local out = first
-  for _, word in ipairs(words) do out ..= sep .. word end
+  for word in words do out ..= sep .. word end
   return out
 end
 
@@ -220,7 +219,7 @@ end
 interface Greeter { read name: string, fn greet(greeting: string?): string }
 
 fn welcome(all: Greeter[])
-  for _, one in ipairs(all) do print(one.name, one:greet("Hi")) end
+  for one in all do print(one.name, one:greet("Hi")) end
 end
 
 record Vec { x: number, y: number }
@@ -250,6 +249,46 @@ end
 - Operators are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`,
   `__lt`, `__le`, `__unm` and `__len`. The record comes first: `v * 2`, not `2 * v`.
   Without `__eq`, `==` asks whether both are the same table.
+
+### Lists and iterators
+
+```joon
+error NotFound { id: number }
+record Post { title: string, score: number }
+
+fn load(id: number): Post fails NotFound
+  if id > 3 then fail NotFound { id = id } end
+  return Post { title = `Post {id}`, score = 10 - id }
+end
+
+-- If `load` fails for one, the whole call does.
+fn titles(ids: number[]): string[] fails NotFound
+  local posts = ids:map(load)?
+  return posts:filter(fn(p) => p.score > 7):sortBy(fn(p) => p.score):map(fn(p) => p.title)
+end
+
+fn main()
+  for title in titles({ 1, 2, 3 }) expect "all are there" do print(title) end
+  --> Post 2
+  --> Post 1
+  local total = ({ 1, 2, 3 }):fold(0, fn(sum, n) => sum + n)
+  local even = ({ 1, 2, 3 }):find(fn(n) => n % 2 == 0)
+  print(total, even or 0) --> 6	2
+  -- One word at a time, and no more than needed.
+  local first = ("the cat and the dog"):gmatch("%a+"):filter(fn(w) => w ~= "the"):take(2):toList()
+  print(table.concat(first, " ")) --> cat and
+end
+```
+
+- `map`, `filter`, `flatMap`, `take`, `drop`, `sortBy`, `groupBy`, `find`, `any`, `all` and
+  `fold`. `luajoon doc luajoon.list` explains each. They never change the list.
+- `xs:iter()` gives an iterator, which has the same methods. It takes one item through all
+  steps before the next, makes no lists in between, and stops early. `:toList()` ends it.
+  Use it for long lists; for others, the list's own methods are simpler.
+- Any function that gives nil at the end is an iterator, so `text:gmatch(...)` and
+  `set:each()` have the methods too.
+- `map` can't give nil. To do something with each item, write a `for` loop. To wait for
+  many at once, use `forEach` of `luajoon.std`.
 
 ### Nil
 
@@ -915,7 +954,7 @@ fn main()
 end
 
 fn show(e: JsonError)
-  for _, p in ipairs(e.problems) do print(p.path .. ": " .. p.message) end
+  for p in e.problems do print(p.path .. ": " .. p.message) end
 end
 ```
 
@@ -959,7 +998,7 @@ fn main()
   for i = 1, 1000 do table.insert(numbers, i * 7919 % 1009) end
   bench("copy and sort 1000 numbers", fn()
     local copy: number[] = {}
-    for _, n in ipairs(numbers) do table.insert(copy, n) end
+    for n in numbers do table.insert(copy, n) end
     table.sort(copy)
     return copy
   end)

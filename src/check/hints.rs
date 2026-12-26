@@ -81,9 +81,28 @@ const LIST: &[(&str, &str)] = &[
     ("join", "write `table.concat(list, \", \")`"),
     ("concat", "write `table.concat(list, \", \")`"),
     ("sort", "write `table.sort(list, fn(a, b) => a < b)`"),
-    ("map", "write a loop; `forEach` in `luajoon.std` does it for functions that wait"),
-    ("filter", "write a loop"),
-    ("forEach", "write `for i, value in ipairs(list) do ... end`"),
+    ("first", "write `list[1]`"),
+    ("last", "write `list[#list]`"),
+];
+
+/// What others call the methods that lists and iterators share.
+const EACH: &[(&str, &str)] = &[
+    ("forEach", "write `for value in list do ... end`; `forEach` in `luajoon.std` does all at once"),
+    ("each", "write `for value in list do ... end`"),
+    ("reduce", "write `:fold(0, fn(sum, x) => sum + x)`, with the start first"),
+    ("sum", "write `:fold(0, fn(sum, x) => sum + x)`"),
+    ("some", "write `:any(...)`"),
+    ("every", "write `:all(...)`"),
+    ("contains", "write `:any(fn(x) => x == value)`"),
+    ("includes", "write `:any(fn(x) => x == value)`"),
+    ("skip", "write `:drop(count)`"),
+    ("limit", "write `:take(count)`"),
+    ("slice", "write `:drop(from - 1):take(count)`"),
+    ("where", "write `:filter(...)`"),
+    ("select", "write `:map(...)`"),
+    ("collect", "write `:toList()`"),
+    ("sorted", "write `:sortBy(fn(x) => x)`"),
+    ("filterMap", "write `:map(...)` after `:filter(...)`, or `:flatMap(...)` with a list of none or one"),
 ];
 
 fn look_up(all: &[(&str, &str)], name: &str) -> Option<String> {
@@ -125,7 +144,8 @@ pub(crate) fn closest<'n>(name: &str, all: impl IntoIterator<Item = &'n String>)
 
 impl Checker<'_> {
     fn importable(&self, name: &str, wanted: impl Fn(&ModuleInfo) -> bool) -> Option<String> {
-        let own = |m: &str| m == "_G" || m == self.module || AMBIENT.contains(&m);
+        let methods = ["luajoon.list", "luajoon.iterator"];
+        let own = |m: &str| m == "_G" || m == self.module || AMBIENT.contains(&m) || methods.contains(&m);
         let mut from: Vec<&String> =
             self.modules.iter().filter(|(m, i)| !own(m) && wanted(i)).map(|(m, _)| m).collect();
         from.sort();
@@ -141,6 +161,10 @@ impl Checker<'_> {
         };
         self.importable(name, |m| m.values.contains_key(name) || m.types.contains_key(name))
             .or_else(|| look_up(NAMES, name))
+            .or_else(|| {
+                let known = self.modules.get("luajoon.list").is_some_and(|m| m.values.contains_key(name));
+                known.then(|| format!("it is a method of lists and iterators, as in `list:{name}(...)`"))
+            })
             .or_else(|| close().map(|n| format!("did you mean `{n}`?")))
     }
 
@@ -164,13 +188,28 @@ impl Checker<'_> {
 
     pub(super) fn hint_field(&self, name: &str, of: &Ty) -> Option<String> {
         if let Ty::Array(_) = of.readable() {
-            return look_up(LIST, name)
+            let method = self.modules.get("luajoon.list").is_some_and(|m| m.values.contains_key(name));
+            return self
+                .hint_list(name)
+                .or_else(|| method.then(|| format!("call it with a colon, as in `list:{name}(...)`")))
                 .or_else(|| Some("a list has no fields; read it with `list[1]` or `ipairs`".into()));
         }
         let (fields, methods) = (self.fields_of(of), self.methods_of(of));
         // Nothing can be done with a field that has no values, such as `opaque`.
         let useful = fields.iter().filter(|(_, t)| *t != Ty::Never);
         self.hint_member(name, useful.map(|(n, _)| n).chain(methods.iter().map(|(n, _)| n)))
+    }
+
+    pub(super) fn hint_list(&self, name: &str) -> Option<String> {
+        let own = (name == "toList").then(|| "it is a list already".to_string());
+        own.or_else(|| look_up(LIST, name)).or_else(|| look_up(EACH, name))
+    }
+
+    pub(super) fn hint_iterator(&self, name: &str) -> Option<String> {
+        let own = (name == "iter").then(|| "it is an iterator already".to_string());
+        let list =
+            || look_up(LIST, name).map(|_| format!("make a list first: `:toList()` gives one, which `{name}` needs"));
+        own.or_else(|| look_up(EACH, name)).or_else(list)
     }
 
     /// For something that a module lacks.

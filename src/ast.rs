@@ -83,6 +83,14 @@ impl Expr {
         }
     }
 
+    /// The call inside `load(id)?` or `load(id) expect "why"`.
+    pub fn called(&self) -> &Expr {
+        match &self.bare().kind {
+            ExprKind::Try(e) | ExprKind::Expect(e, _) => e.called(),
+            _ => self.bare(),
+        }
+    }
+
     /// Whether this runs something that may fail: a call, a check with `as`, or an operator,
     /// which a record can define.
     pub fn is_attempt(&self) -> bool {

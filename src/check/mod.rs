@@ -18,6 +18,7 @@ mod graph;
 mod hints;
 mod html;
 mod layers;
+mod lists;
 mod matching;
 mod members;
 mod narrow;
@@ -130,6 +131,10 @@ pub struct Notes {
     pub many: HashSet<u32>,
     /// Each `expect` that gives several values.
     pub many_expected: HashSet<ExprId>,
+    /// Methods of lists and iterators: "list" or "iterator".
+    pub lists: HashMap<ExprId, &'static str>,
+    /// Lists that a `for` loop goes over by themselves.
+    pub over_lists: HashSet<ExprId>,
     pub consts: Vec<Const>,
     /// Statements and imports that only constants need, so the program leaves
     /// them out.

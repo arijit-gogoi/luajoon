@@ -1491,6 +1491,9 @@ impl Checker<'_> {
             self.forget_fields(Lost::Changed(e.span));
             return rets;
         }
+        if let Some(rets) = self.list_method(e, base, &recv, &label, name, args, want) {
+            return rets;
+        }
         let f = if self.lacks_method(&recv, name) {
             Ty::Bad
         } else if recv.plain() == Ty::Str {
@@ -1515,7 +1518,7 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn call(
+    pub(super) fn call(
         &mut self,
         callee: &Ty,
         name: &str,

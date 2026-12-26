@@ -383,6 +383,36 @@ end
   closed: `provide layer Notes => connect(), layer Log => console() in ... end`. The
   compiler works out the order.
 
+### `print`, or a service for output
+
+`print` isn't in a signature. Signatures say what can go wrong and what must be supplied, and
+`print` has neither, so you can add one anywhere while looking for a mistake. It also means
+that a function without `fails` and `requires` may still print, or change a table it was given.
+
+Use `print` for quick output. Where the output is part of what the program does, as in a
+command-line tool, make it a service. Then the signature shows it, and a test can check it:
+
+```joon
+service Console write: fn(text: string) end
+
+fn report(total: number) requires Console
+  Console.write(`Total: {total}`)
+end
+
+fn main()
+  provide Console = { write = fn(text) print(text) end } in
+    report(3) --> Total: 3
+  end
+
+  -- In a test, keep what was written.
+  local written: string[] = {}
+  provide Console = { write = fn(text) table.insert(written, text) end } in
+    report(4)
+  end
+  print(#written, written[1]) --> 1	Total: 4
+end
+```
+
 ## Doing several things at once
 
 ```joon

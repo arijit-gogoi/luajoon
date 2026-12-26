@@ -247,11 +247,12 @@ impl Scan {
                 self.visit_expr(subject);
                 // A variable that only gives its value isn't written at all.
                 for c in cases.iter().filter(|c| !c.is_plain()) {
-                    let more: &[Name] = if let Pattern::Ok(more) = &c.pattern { more } else { &[] };
-                    for name in c.binding.iter().chain(more) {
+                    let more: &[Name] = if let Pattern::Ok(more) = &c.look.pattern { more } else { &[] };
+                    for name in c.look.names().into_iter().chain(more) {
                         self.declare(name);
                         self.bound.insert(name.s.clone());
                     }
+                    c.guard.iter().for_each(|e| self.visit_expr(e));
                     match &c.body {
                         CaseBody::Expr(e) => self.visit_expr(e),
                         CaseBody::Block(b) => self.visit_block(b),

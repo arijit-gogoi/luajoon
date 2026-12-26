@@ -8,6 +8,7 @@
 mod attempt;
 mod cast;
 mod consts;
+mod cover;
 mod database;
 mod datastar;
 mod decls;
@@ -184,6 +185,18 @@ pub struct MatchNote {
     /// For a call that can fail, how many values the program names if it doesn't.
     pub attempt: Option<usize>,
     pub tests: Vec<Test>,
+    /// What each case asks of the parts of the value, besides.
+    pub insides: Vec<Inside>,
+}
+
+/// The fields that a case looks at, by their place in the value, such as `.owner.name`.
+#[derive(Debug, Default)]
+pub struct Inside {
+    /// Each is one of these, as Lua writes them, or anything but nil if there are none.
+    pub tests: Vec<(String, Vec<String>)>,
+    pub names: Vec<(Name, String)>,
+    /// A message has said what is wrong.
+    mistaken: bool,
 }
 
 /// When a case of a `match` applies.
@@ -191,7 +204,7 @@ pub struct MatchNote {
 pub enum Test {
     /// The call didn't fail.
     Ok,
-    /// It is one of these texts.
+    /// It is one of these texts, numbers or booleans, as Lua writes them.
     Texts(Vec<String>),
     Nil,
     /// It is anything but nil.

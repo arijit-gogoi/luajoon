@@ -1576,9 +1576,27 @@ impl Parser<'_> {
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Match(Box::new(subject), cases)))
     }
 
-    fn case(&mut self, blocks: bool) -> Res<Case> {
+    /// A number or a boolean in a pattern, as Lua writes it.
+    fn plain(&mut self) -> Option<Name> {
         let start = self.span();
-        let pattern = match self.tok() {
+        let minus = self.is_op("-") && matches!(self.ahead(1), Tok::Num(_));
+        if minus {
+            self.bump();
+        }
+        let s = match self.tok() {
+            Tok::Num(n) if minus => format!("-{n}"),
+            Tok::Num(n) => n.clone(),
+            Tok::Kw(k @ ("true" | "false")) => k.to_string(),
+            _ => return None,
+        };
+        Some(Name { s, span: start.to(self.bump()) })
+    }
+
+    /// `Page p`, `Paid { total }`, `"a" | "b"` and what else a case can look for. `top` is
+    /// false for the pattern of a field.
+    fn look(&mut self, top: bool) -> Res<Look> {
+        let start = self.span();
+        let mut pattern = match self.tok() {
             Tok::Kw("nil") => {
                 self.bump();
                 Pattern::Nil
@@ -1598,29 +1616,81 @@ impl Parser<'_> {
                 self.bump();
                 Pattern::Rest
             }
-            Tok::Name(n) if n == "Ok" && !matches!(self.ahead(1), Tok::Op("|")) => {
+            Tok::Name(n) if top && n == "Ok" && !matches!(self.ahead(1), Tok::Op("|")) => {
                 self.bump();
                 Pattern::Ok(Vec::new())
             }
-            Tok::Num(_) | Tok::Kw("true" | "false") => {
-                let d = Diag::new(start, "a `match` can't look for numbers or booleans");
-                return Err(d.note("compare them with `if` and `elseif`"));
+            Tok::Num(_) | Tok::Op("-") | Tok::Kw("true" | "false") => {
+                let mut all = Vec::new();
+                loop {
+                    let Some(one) = self.plain() else { return self.unexpected("a number or a boolean") };
+                    all.push(one);
+                    if !self.eat_op("|") {
+                        break;
+                    }
+                }
+                Pattern::Plain(all)
             }
-            _ => Pattern::Names(self.names("|", "a record, a text, `nil` or `_`")?),
+            _ => Pattern::Names(self.names("|", "a record, a text, a number, `nil` or `_`")?),
         };
-        if self.is_op("{") {
-            return Err(Diag::new(
-                self.span(),
-                "a pattern can't look at fields; name the value, as in `Page p => p.title`",
-            ));
-        }
-        let binding = if self.is_op("=>") { None } else { Some(self.name("a name for the value, or `=>`")?) };
-        let mut pattern = pattern;
+        let fields = if self.is_op("{") {
+            if !matches!(pattern, Pattern::Names(_) | Pattern::Ok(_)) {
+                let d = Diag::new(self.span(), "only a record or an error has fields to look at");
+                return Err(d.note("name it first, as in `Page { title } => title`"));
+            }
+            self.field_looks()?
+        } else {
+            Vec::new()
+        };
+        let ends = if top { self.is_op("=>") || self.is_kw("if") } else { !matches!(self.tok(), Tok::Name(_)) };
+        let binding = if ends { None } else { Some(self.name("a name for the value, `if` or `=>`")?) };
         if let (Pattern::Ok(more), true) = (&mut pattern, binding.is_some()) {
             while self.eat_op(",") {
                 more.push(self.name("a name for the next value")?);
             }
         }
+        let binding = binding.filter(|b| b.s != "_");
+        Ok(Look { span: start.to(self.prev()), pattern, fields, binding })
+    }
+
+    /// `{ total, status = "open" }` in a pattern.
+    fn field_looks(&mut self) -> Res<Vec<FieldLook>> {
+        let open = self.op("{")?;
+        let mut out: Vec<FieldLook> = Vec::new();
+        while !self.is_op("}") {
+            let alone = !matches!(self.ahead(1), Tok::Op("=" | ":"));
+            let name = if alone { self.name("the name of a field")? } else { self.field_name()? };
+            if out.iter().any(|f| f.name.s == name.s) {
+                return Err(Diag::new(name.span, format!("`{}` is here twice", name.s)));
+            }
+            if self.is_op(":") {
+                self.note(self.span(), format!("write `{} = ...`, with `=` instead of `:`", name.s));
+            }
+            let look = if alone {
+                if let Tok::Op("<" | ">" | "<=" | ">=" | "~=" | "==") = self.tok() {
+                    let d = Diag::new(self.span(), "a pattern can't compare");
+                    let shown =
+                        format!("write it after the pattern, as in `Paid {{ {0} }} if {0} > 100 => ...`", name.s);
+                    return Err(d.note(shown));
+                }
+                None
+            } else {
+                self.bump();
+                Some(self.deeper(|p| p.look(false))?)
+            };
+            out.push(FieldLook { name, look });
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.close("}", open, "list of fields")?;
+        Ok(out)
+    }
+
+    fn case(&mut self, blocks: bool) -> Res<Case> {
+        let start = self.span();
+        let look = self.look(true)?;
+        let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
         self.op("=>")?;
         let body = if self.is_kw("do") {
             let at = self.bump();
@@ -1635,8 +1705,7 @@ impl Parser<'_> {
         } else {
             CaseBody::Expr(self.expr()?)
         };
-        let binding = binding.filter(|b| b.s != "_");
-        Ok(Case { span: start.to(self.prev()), pattern, binding, body })
+        Ok(Case { span: start.to(self.prev()), look, guard, body })
     }
 
     /// The lexer has checked everything but the expressions.
@@ -1777,7 +1846,9 @@ impl Parser<'_> {
                 let from = self.expr()?;
                 if !items.is_empty() {
                     let d = Diag::new(at.to(from.span), "`...` in braces comes first, and only once");
-                    return Err(d.note("what is written after it takes the place of what it copies, as in `User { ...user, age = 3 }`"));
+                    return Err(d.note(
+                        "what is written after it takes the place of what it copies, as in `User { ...user, age = 3 }`",
+                    ));
                 }
                 items.push(Item::Copy(from));
                 if !self.eat_op(",") && !self.eat_op(";") {

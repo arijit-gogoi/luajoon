@@ -1,0 +1,3 @@
+fn f(s: string)
+  match s { "a" { x } => nil, _ => nil } --! only a record or an error has fields to look at
+end

@@ -1,0 +1,4 @@
+record P { x: number }
+fn f(p: P)
+  match p { P { x, x = 3 } => nil, _ => nil } --! `x` is here twice
+end

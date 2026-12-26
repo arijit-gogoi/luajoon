@@ -139,26 +139,59 @@ impl Item {
 #[derive(Clone, Debug)]
 pub struct Case {
     pub span: Span,
-    pub pattern: Pattern,
-    pub binding: Option<Name>,
+    pub look: Look,
+    /// `Paid { total } if total > 100 => ...`
+    pub guard: Option<Expr>,
     pub body: CaseBody,
+}
+
+/// What a case, or a field in one, asks of a value, and the names it gives: `Paid { total } p`.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub span: Span,
+    pub pattern: Pattern,
+    pub fields: Vec<FieldLook>,
+    /// The name for the value itself.
+    pub binding: Option<Name>,
+}
+
+/// `total`, which names the field, or `status = "open"`.
+#[derive(Clone, Debug)]
+pub struct FieldLook {
+    pub name: Name,
+    pub look: Option<Look>,
+}
+
+impl Look {
+    /// Every name it gives to something, but for the later values of `Ok a, b`.
+    pub fn names(&self) -> Vec<&Name> {
+        let inside = self.fields.iter().flat_map(|f| f.look.as_ref().map_or(vec![&f.name], Look::names));
+        self.binding.iter().chain(inside).collect()
+    }
 }
 
 impl Case {
     /// Whether this is `Ok user => user`, which gives what it matched and nothing else.
     pub fn is_plain(&self) -> bool {
-        match (&self.binding, &self.body) {
-            (Some(b), CaseBody::Expr(e)) => matches!(&e.kind, ExprKind::Name(n) if *n == b.s),
+        match (&self.look.binding, &self.body) {
+            (Some(b), CaseBody::Expr(e)) if self.guard.is_none() && self.look.fields.is_empty() => {
+                matches!(&e.kind, ExprKind::Name(n) if *n == b.s)
+            }
             _ => false,
         }
+    }
+
+    /// Whether this takes every value of its pattern, or only some.
+    pub fn takes_all(&self) -> bool {
+        self.guard.is_none() && self.look.fields.iter().all(|f| f.look.is_none())
     }
 
     /// The same case, where `Ok` is the name of a record.
     pub fn with_record(&self) -> Case {
         let mut case = self.clone();
-        if matches!(&case.pattern, Pattern::Ok(more) if more.is_empty()) {
+        if matches!(&case.look.pattern, Pattern::Ok(more) if more.is_empty()) {
             let at = Span { end: self.span.start + "Ok".len() as u32, ..self.span };
-            case.pattern = Pattern::Names(vec![Name { s: "Ok".to_string(), span: at }]);
+            case.look.pattern = Pattern::Names(vec![Name { s: "Ok".to_string(), span: at }]);
         }
         case
     }
@@ -173,6 +206,8 @@ pub enum Pattern {
     Names(Vec<Name>),
     /// Texts, without quotes.
     Texts(Vec<Name>),
+    /// Numbers or booleans, as Lua writes them.
+    Plain(Vec<Name>),
     Nil,
     /// `_`
     Rest,

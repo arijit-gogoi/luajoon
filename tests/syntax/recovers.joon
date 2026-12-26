@@ -43,7 +43,7 @@ fn block()
 end
 
 fn numbers(a: number): string
-  return match a { 1 => "x", _ => "y" } --! can't look for numbers or booleans
+  return match a { {} => "x", _ => "y" } --! expected a record, a text, a number, `nil` or `_`
 end
 
 fn bits(a: number): number

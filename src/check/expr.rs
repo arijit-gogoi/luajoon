@@ -735,15 +735,19 @@ impl Checker<'_> {
             rest(self);
             let d = match (&from, &to) {
                 (Ty::Bad, _) => return if one(&to) { to } else { Ty::Bad },
-                (_, Ty::Array(_) | Ty::Map(..) | Ty::EmptyTable | Ty::Read(_)) => {
-                    Diag::new(base.span, "`...` in braces copies a record, not a list or a map")
-                        .note("to add to a list, write `table.insert(list, value)`; `list:map(...)` and others make a new one")
-                }
+                (_, Ty::Array(_) | Ty::Map(..) | Ty::EmptyTable | Ty::Read(_)) => Diag::new(
+                    base.span,
+                    "`...` in braces copies a record, not a list or a map",
+                )
+                .note("to add to a list, write `table.insert(list, value)`; `list:map(...)` and others make a new one"),
                 (_, Ty::Union(_)) => {
-                    let msg = format!("this may be any record of `{}`, so it can't be copied as one", self.world.show(&to));
+                    let msg =
+                        format!("this may be any record of `{}`, so it can't be copied as one", self.world.show(&to));
                     Diag::new(base.span, msg).note("use `match` to see which it is, and copy that")
                 }
-                _ => Diag::new(base.span, format!("`...` in braces copies a record, found `{}`", self.world.show(&from))),
+                _ => {
+                    Diag::new(base.span, format!("`...` in braces copies a record, found `{}`", self.world.show(&from)))
+                }
             };
             self.report(d);
             return Ty::Bad;

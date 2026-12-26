@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{CastTo, Const, Notes, Table, Test, View};
+use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Table, Test, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::scan::Scan;
@@ -64,6 +64,34 @@ enum Use<'a> {
 /// hide that name.
 fn can_set(name: &str, value: &Expr) -> bool {
     matches!(value.kind, ExprKind::Match(..)) && !Scan::expr(value).bound.contains(name)
+}
+
+/// When a case applies, but for its own `if`. `None` for always.
+fn condition(note: &MatchNote, case: usize, key: &str, value: &str) -> Option<String> {
+    let one_of = |place: &str, all: &[String]| {
+        let all: Vec<String> = all.iter().map(|t| format!("{place} == {t}")).collect();
+        all.join(" or ")
+    };
+    let first = match &note.tests[case] {
+        Test::Rest => None,
+        Test::Ok => Some(format!("{key} == true")),
+        Test::Nil => Some(format!("{key} == nil")),
+        Test::Some => note.may_be_nil.then(|| format!("{key} ~= nil")),
+        Test::Texts(all) => Some(one_of(key, all)),
+    };
+    let inside = note.insides[case].tests.iter().map(|(path, all)| match all.as_slice() {
+        [] => format!("{value}{path} ~= nil"),
+        all => one_of(&format!("{value}{path}"), all),
+    });
+    let all: Vec<String> = first.into_iter().chain(inside).collect();
+    match all.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ => {
+            let all = all.into_iter().map(|c| if c.contains(" or ") { format!("({c})") } else { c });
+            Some(all.collect::<Vec<_>>().join(" and "))
+        }
+    }
 }
 
 /// Which part of a module to write.
@@ -1108,19 +1136,18 @@ impl Emitter<'_> {
             None if note.attempt.is_some() => self.tag.clone(),
             None => value.clone(),
         };
+        if cases.iter().any(|c| c.guard.is_some()) {
+            if !opened {
+                self.put("do ");
+            }
+            self.guarded_cases(cases, note, &key, &value, &values, to);
+            self.put("end");
+            return self.release(mark);
+        }
         let last = |i: usize| i + 1 == cases.len();
-        for (i, (case, test)) in cases.iter().zip(&note.tests).enumerate() {
+        for (i, case) in cases.iter().enumerate() {
             self.space(case.span);
-            let condition = match test {
-                Test::Rest => None,
-                Test::Ok => Some(format!("{key} == true")),
-                Test::Nil => Some(format!("{key} == nil")),
-                Test::Some => Some(format!("{key} ~= nil")),
-                Test::Texts(all) => {
-                    let all: Vec<String> = all.iter().map(|t| format!("{key} == {}", lua_string(t))).collect();
-                    Some(all.join(" or "))
-                }
-            };
+            let condition = condition(note, i, &key, &value);
             match (&condition, i) {
                 (Some(c), 0) => self.put(&format!("if {c} then")),
                 (Some(c), _) => self.put(&format!("elseif {c} then")),
@@ -1133,15 +1160,8 @@ impl Emitter<'_> {
                 self.put(&format!("{value} "));
             }
             let inside = self.mark();
-            if let Some(b) = case.binding.as_ref().filter(|_| !case.is_plain()) {
-                self.put(&format!(" local {} = {value};", b.s));
-                self.local(&b.s, b.span);
-            }
-            if let (Pattern::Ok(more), false) = (&case.pattern, case.is_plain()) {
-                for (name, value) in more.iter().zip(values.iter().skip(1)) {
-                    self.put(&format!(" local {} = {value};", name.s));
-                    self.local(&name.s, name.span);
-                }
+            if !case.is_plain() {
+                self.name_parts(case, &note.insides[i], &value, &values);
             }
             match &case.body {
                 _ if case.is_plain() => {}
@@ -1164,6 +1184,71 @@ impl Emitter<'_> {
             self.put(" end");
         }
         self.release(mark);
+    }
+
+    /// Give names to what a case matched. They get their values at once, since one may hide the
+    /// variable that the `match` looks at.
+    fn name_parts(&mut self, case: &Case, inside: &Inside, value: &str, values: &[String]) {
+        let more: &[Name] = if let Pattern::Ok(more) = &case.look.pattern { more } else { &[] };
+        let whole = case.look.binding.iter().map(|b| (b, value.to_string()));
+        let more = more.iter().zip(values.iter().skip(1).cloned());
+        let parts = inside.names.iter().map(|(n, path)| (n, format!("{value}{path}")));
+        let all: Vec<(&Name, String)> = whole.chain(more).chain(parts).collect();
+        if all.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = all.iter().map(|(n, _)| n.s.as_str()).collect();
+        let from: Vec<&str> = all.iter().map(|(_, v)| v.as_str()).collect();
+        self.put(&format!(" local {} = {};", names.join(", "), from.join(", ")));
+        all.iter().for_each(|(n, _)| self.local(&n.s, n.span));
+    }
+
+    /// Cases of which some have a condition of their own. If that is false, the next case has
+    /// its turn, so each is an `if` by itself, and jumps to the end when it is done.
+    fn guarded_cases(&mut self, cases: &[Case], note: &MatchNote, key: &str, value: &str, values: &[String], to: Use) {
+        let (mut jumps, mut open) = (false, true);
+        for (i, case) in cases.iter().enumerate() {
+            self.space(case.span);
+            let condition = condition(note, i, key, value);
+            self.put(&condition.as_ref().map_or("do".to_string(), |c| format!("if {c} then")));
+            let inside = self.mark();
+            self.name_parts(case, &note.insides[i], value, values);
+            if let Some(guard) = &case.guard {
+                self.put(" if ");
+                self.expr(guard);
+                self.put(" then");
+            }
+            let leaves = match &case.body {
+                CaseBody::Block(b) => {
+                    self.put(" do");
+                    self.block(b);
+                    self.put("end ");
+                    let last = b.stats.last().map(|s| &s.kind);
+                    matches!(last, Some(StatKind::Return(_) | StatKind::Break | StatKind::Continue))
+                }
+                CaseBody::Expr(body) => {
+                    self.space(body.span);
+                    self.result(body, to);
+                    self.put(" ");
+                    matches!(to, Use::Return)
+                }
+            };
+            let last = i + 1 == cases.len();
+            if !leaves && !last {
+                self.put("goto matched ");
+                jumps = true;
+            }
+            self.put(if case.guard.is_some() { "end end " } else { "end " });
+            self.release(inside);
+            open = condition.is_some() || case.guard.is_some();
+        }
+        if open {
+            self.runtime("unmatched");
+            self.put(&format!("{key}) "));
+        }
+        if jumps {
+            self.put("::matched:: ");
+        }
     }
 
     /// Write the value of one case as a statement.

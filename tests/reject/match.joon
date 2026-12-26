@@ -61,7 +61,6 @@ fn uncovered(link: All, status: Status, text: string, maybe: Page?, n: number): 
   match status { "done" => nil } --! this `match` doesn't cover `"reading"`, `"unread"`
   match text { "done" => nil } --! this `match` needs a `_`, because a `string` can be any text
   match maybe { Page => nil } --! this `match` doesn't cover `nil`
-  match n { _ => nil } --! `match` can't tell values of `number` apart
   if link.kind == "page" then
     match link { Page => nil }
   else

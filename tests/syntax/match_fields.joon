@@ -1,4 +1,0 @@
-record P { x: number }
-fn f(p: P?)
-  match p { P { x } => print(x), nil => nil } --! a pattern can't look at fields
-end

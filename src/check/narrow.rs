@@ -202,6 +202,17 @@ impl Checker<'_> {
         self.map_fields.extend(self.path(e));
     }
 
+    pub(super) fn var_path(&self, var: usize) -> Path {
+        Path { var, fields: Vec::new() }
+    }
+
+    /// Note what a field of the value at `base` is for now.
+    pub(super) fn narrow_field(&mut self, base: &Path, name: &str, ty: &Ty) {
+        let mut path = base.clone();
+        path.fields.push(Step::Field(name.to_string()));
+        self.narrow(path, ty.clone());
+    }
+
     /// The type of a variable or field that was just checked.
     pub(super) fn known_ty(&mut self, e: &Expr) -> Ty {
         self.muted += 1;

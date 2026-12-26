@@ -88,6 +88,7 @@ function list.find(xs, test)
     local x = xs[i]
     if test(x) then return x end
   end
+  return nil
 end
 
 ---@generic T

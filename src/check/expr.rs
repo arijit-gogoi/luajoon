@@ -1499,6 +1499,7 @@ impl Checker<'_> {
         } else if recv.plain() == Ty::Str {
             if let Some(t) = self.modules.get("string").and_then(|m| m.values.get(&name.s)).cloned() {
                 self.mark_member(name, "string", &t);
+                self.notes.texts.insert(e.id);
             }
             match self.modules.get("string").and_then(|m| m.values.get(&name.s)) {
                 Some(t) => t.clone(),

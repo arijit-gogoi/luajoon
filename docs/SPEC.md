@@ -339,6 +339,7 @@ end
 - **A list** goes through each step as a whole: `filter` is done before `map` begins. It is never changed.
 - **An iterator** does nothing until something uses it: a `for` loop, `toList`, `fold` and so on. Then each value goes through all the steps before the next one is made. It can be used once.
 - **Errors and services** of a callback are those of the call, as in `ids:map(load)?`. On an iterator they are part of its type, and show where it is used: `ids:iter():map(load):toList()?`. The first failure ends it.
+- **Speed:** a chain that ends where it is written, as in `posts:iter():filter(f):map(g):toList()`, becomes one loop without lists in between. On a list that needs short functions that only work something out, since the steps would otherwise run in another order. A chain that ends elsewhere works the same, only slower.
 - **`map`** can't give nil, which would end the result. `flatMap` with a list of none or one leaves items out.
 - **`sortBy`** takes keys that are numbers, strings, dates or times. Items with the same key keep their order.
 - A result that nothing uses, as in the statement `posts:sortBy(...)`, is an error.
@@ -725,6 +726,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `x as User` | `rt.cast(kinds[1], x)`, with the types described on the first line |
 | `user:greet(a)` | `User.greet(user, a)` |
 | `xs:map(f)` | `rt.list.map(xs, f)` |
+| `xs:map(fn(x) => x + 1)`, and chains that end where they are written | A loop |
 | `xs:iter():map(f)` | `rt.iterator.map(rt.list.iter(xs), f)` |
 | `for x in xs do` | `for _, x in ipairs(xs) do` |
 | `a + b`, with `Vec:__add` | `Vec.__add(a, b)` |

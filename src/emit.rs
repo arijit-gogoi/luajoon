@@ -9,6 +9,10 @@ use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::scan::Scan;
 
+mod fuse;
+
+use fuse::End;
+
 /// LuaJIT's limits. Lua 5.4 allows the same locals and more captures.
 const MAX_LOCALS: usize = 200;
 const MAX_CAPTURES: usize = 60;
@@ -41,6 +45,10 @@ struct Emitter<'a> {
     frames: Vec<Frame>,
     next_local: usize,
     diags: Vec<Diag>,
+    /// Every word in the source.
+    words: HashSet<String>,
+    /// Names in use by the chains around this place; see fuse.rs.
+    fused: Vec<String>,
 }
 
 /// What to do with the value of a `match` that is written as statements.
@@ -86,6 +94,8 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         frames: Vec::new(),
         next_local: 0,
         diags: Vec::new(),
+        words: words(text).map(str::to_string).collect(),
+        fused: Vec::new(),
     };
     e.name_tables(ast, text);
     e.module(ast, want);
@@ -116,8 +126,12 @@ pub fn runtime_name(text: &str) -> String {
     unused_name(text, "rt")
 }
 
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+}
+
 fn unused_name(text: &str, base: &str) -> String {
-    let words: HashSet<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+    let words: HashSet<&str> = words(text).collect();
     let mut name = base.to_string();
     let mut n = 0;
     while words.contains(name.as_str()) {
@@ -456,6 +470,15 @@ impl Emitter<'_> {
                 self.put("; ");
                 self.match_stat(&values[0], Use::Set(&name.s));
             }
+            StatKind::Local(names, values) if matches!((names.as_slice(), values.as_slice()), ([(n, _)], [v]) if self.chain_for(&n.s, v).is_some()) =>
+            {
+                let name = &names[0].0;
+                if let Some(chain) = self.chain_for(&name.s, &values[0]) {
+                    self.put(&format!("local {}; ", name.s));
+                    self.local(&name.s, name.span);
+                    self.fused(chain, End::Use(Use::Set(&name.s)));
+                }
+            }
             StatKind::Local(names, values) => {
                 let list: Vec<&str> = names.iter().map(|(n, _)| n.s.as_str()).collect();
                 self.put(&format!("local {}", list.join(", ")));
@@ -474,13 +497,25 @@ impl Emitter<'_> {
                     self.match_stat(&values[0], Use::Set(n));
                 }
             }
+            StatKind::Assign(targets, values)
+                if matches!((targets.as_slice(), values.as_slice()),
+                ([Expr { kind: ExprKind::Name(_), .. }], [v]) if self.chain_stat(v).is_some()) =>
+            {
+                if let (ExprKind::Name(n), Some(chain)) = (&targets[0].kind, self.chain_stat(&values[0])) {
+                    self.used(n);
+                    self.fused(chain, End::Use(Use::Set(n)));
+                }
+            }
             StatKind::Assign(targets, values) => {
                 self.list(targets);
                 self.put(" = ");
                 self.list(values);
             }
             StatKind::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => self.match_stat(e, Use::Drop),
-            StatKind::Expr(e) => self.expr(e),
+            StatKind::Expr(e) => match self.chain_stat(e) {
+                Some(chain) => self.fused(chain, End::Use(Use::Drop)),
+                None => self.expr(e),
+            },
             StatKind::Do(b) => {
                 self.put("do");
                 self.block(b);
@@ -526,17 +561,14 @@ impl Emitter<'_> {
                 self.for_body(&[name], 3, body);
             }
             StatKind::GenFor(names, iter, body) => {
+                if let Some(chain) = names.first().and_then(|n| self.chain_loop(n, iter, body)) {
+                    return self.fused(chain, End::Loop(&names[0], body));
+                }
                 let list: Vec<&str> = names.iter().map(|n| n.s.as_str()).collect();
                 if self.notes.over_lists.contains(&iter.id) {
                     let position = self.unused("_");
                     self.put(&format!("for {position}, {} in ", list.join(", ")));
-                    // The program may have an `ipairs` of its own.
-                    let hidden = self.frames.iter().any(|f| f.locals.iter().any(|(n, _)| n == "ipairs"));
-                    if hidden {
-                        self.runtime("ipairs");
-                    } else {
-                        self.put("ipairs(");
-                    }
+                    self.ipairs();
                     self.expr(iter);
                     self.put(")");
                 } else {
@@ -576,6 +608,11 @@ impl Emitter<'_> {
             }
             StatKind::Return(values) if matches!(values.as_slice(), [e] if matches!(e.kind, ExprKind::Match(..))) => {
                 self.match_stat(&values[0], Use::Return);
+            }
+            StatKind::Return(values) if matches!(values.as_slice(), [v] if self.chain_stat(v).is_some()) => {
+                if let Some(chain) = self.chain_stat(&values[0]) {
+                    self.fused(chain, End::Use(Use::Return));
+                }
             }
             StatKind::Return(values) => {
                 self.put("return");
@@ -638,6 +675,13 @@ impl Emitter<'_> {
             FnBody::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => {
                 self.space(e.span);
                 self.match_stat(e, Use::Return);
+                self.put(" ");
+            }
+            FnBody::Expr(e) if self.chain_stat(e).is_some() => {
+                self.space(e.span);
+                if let Some(chain) = self.chain_stat(e) {
+                    self.fused(chain, End::Use(Use::Return));
+                }
                 self.put(" ");
             }
             FnBody::Expr(e) => {
@@ -768,6 +812,13 @@ impl Emitter<'_> {
                 self.put(")");
             }
             ExprKind::Method(base, name, args) if self.notes.lists.contains_key(&e.id) => {
+                if let Some(chain) = self.chain_expr(e) {
+                    self.put("(function() ");
+                    self.open_frame(e.span);
+                    self.fused(chain, End::Use(Use::Return));
+                    self.close_frame();
+                    return self.put(" end)()");
+                }
                 self.runtime(&format!("{}.{}", self.notes.lists[&e.id], name.s));
                 self.expr(base);
                 if !args.is_empty() {
@@ -906,6 +957,16 @@ impl Emitter<'_> {
             ExprKind::Call(f, args) => {
                 self.expr(f);
                 args
+            }
+            ExprKind::Method(..) if self.chain_expr(e).is_some() => {
+                if let Some(chain) = self.chain_expr(e) {
+                    self.put("function() ");
+                    self.open_frame(e.span);
+                    self.fused(chain, End::Use(Use::Return));
+                    self.close_frame();
+                    self.put(" end");
+                }
+                return self.put(")");
             }
             ExprKind::Method(base, name, args) => {
                 match self.notes.sends.get(&e.id) {
@@ -1106,6 +1167,9 @@ impl Emitter<'_> {
     fn result(&mut self, e: &Expr, to: Use) {
         if matches!(e.kind, ExprKind::Match(..)) {
             return self.match_stat(e, to);
+        }
+        if let Some(chain) = self.chain_stat(e) {
+            return self.fused(chain, End::Use(to));
         }
         // Lua only takes calls as statements.
         let call = match &e.kind {

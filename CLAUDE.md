@@ -66,6 +66,7 @@ src/check/attempt.rs              calls that can fail, and `?`, `match` and `exp
 src/check/lists.rs                methods of lists and iterators, which lib/lists.d.joon declares
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
+src/emit/fuse.rs                  writes chains of list and iterator methods as one loop
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres
 src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luajoon/migrations.lua has the rules
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals

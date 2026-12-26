@@ -2,7 +2,7 @@ error NotFound { id: string }
 error Timeout {}
 record User { id: string, name: string }
 service Db
-  find: fn(id: string): User?
+  fn find(id: string): User?
 end
 local guest = User { id = "0", name = "guest" }
 

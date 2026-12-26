@@ -1,6 +1,6 @@
 error NotFound { id: string }
 record User { id: string, name: string }
-service Db find: fn(id: string): User? end
+service Db fn find(id: string): User? end
 
 export fn getUser(id: string): User fails NotFound requires Db
   return Db.find(id) or fail NotFound { id = id }

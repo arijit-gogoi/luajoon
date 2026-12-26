@@ -260,7 +260,7 @@ fn can_probe(g: &Graph, key: &Key) -> bool {
     match n.kind {
         _ if n.library => false,
         Kind::Function => n.name != "main",
-        Kind::Member => n.shown.contains(": fn") && database(n).is_some_and(|s| s.kind == Kind::Service),
+        Kind::Member => n.shown.starts_with("fn ") && database(n).is_some_and(|s| s.kind == Kind::Service),
         _ => false,
     }
 }

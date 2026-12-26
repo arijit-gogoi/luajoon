@@ -264,7 +264,7 @@ import {{ address, headerList }} from "luajoon.client"
 error {api}Error {{ operation: string, message: string, status: number?, body: string }}
 
 service {api}
-  send: fn(method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails HttpError requires Fiber
+  fn send(method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails HttpError requires Fiber
 end
 
 -- `headers` go with every request, such as `Authorization`.

@@ -9,14 +9,14 @@ error Unavailable { message: string }
 record Link { code: string, url: string, visits: number }
 
 service Links
-  find: fn(code: string): Link? fails Unavailable requires Fiber
-  all: fn(): Link[] fails Unavailable requires Fiber
+  fn find(code: string): Link? fails Unavailable requires Fiber
+  fn all(): Link[] fails Unavailable requires Fiber
   -- Fails if another link has the code.
-  add: fn(link: Link) fails Taken | Unavailable requires Fiber
-  visit: fn(code: string) fails Unavailable requires Fiber
+  fn add(link: Link) fails Taken | Unavailable requires Fiber
+  fn visit(code: string) fails Unavailable requires Fiber
 end
 
 service Web
   -- Whether something answers at an address.
-  reachable: fn(url: string): boolean requires Fiber
+  fn reachable(url: string): boolean requires Fiber
 end

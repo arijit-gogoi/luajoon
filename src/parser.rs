@@ -582,10 +582,8 @@ impl Parser<'_> {
             }
             _ => {
                 let mut members = Vec::new();
-                while self.at_field_name() {
-                    let member = self.field_name()?;
-                    self.op(":")?;
-                    members.push((member, self.ty()?));
+                while let Some(member) = self.service_member()? {
+                    members.push(member);
                     self.eat_op(",");
                 }
                 self.close("end", name.span, "service")?;
@@ -594,6 +592,28 @@ impl Parser<'_> {
         };
         let Body { renamed, options, read, methods, .. } = body;
         Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, kind }))
+    }
+
+    /// `fn find(id: string): User?` or `path: string`, if there is another.
+    fn service_member(&mut self) -> Res<Option<(Name, Type)>> {
+        if self.is_kw("fn") {
+            let start = self.bump();
+            let name = self.field_name()?;
+            let kind = TypeKind::Fn(Box::new(self.fn_type()?));
+            return Ok(Some((name, Type { span: start.to(self.prev()), kind })));
+        }
+        if !self.at_field_name() {
+            return Ok(None);
+        }
+        let name = self.field_name()?;
+        let typed = self.eat_op(":");
+        if self.is_kw("fn") || !typed && (self.is_op("(") || self.is_op("<")) {
+            return Err(Diag::new(name.span, format!("write a service's function as `fn {}(...)`", name.s)));
+        }
+        if !typed {
+            return self.unexpected("`:`");
+        }
+        Ok(Some((name, self.ty()?)))
     }
 
     fn fields(&mut self, word: &str) -> Res<Body> {

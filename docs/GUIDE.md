@@ -379,8 +379,8 @@ error NotFound { id: number }
 record Note { id: number, text: string }
 
 service Notes
-  get: fn(id: number): Note?,
-  add: fn(text: string): Note,
+  fn get(id: number): Note?,
+  fn add(text: string): Note,
 end
 
 export fn read(id: number): string fails NotFound requires Notes
@@ -432,7 +432,7 @@ Use `print` for quick output. Where the output is part of what the program does,
 command-line tool, make it a service. Then the signature shows it, and a test can check it:
 
 ```joon
-service Console write: fn(text: string) end
+service Console fn write(text: string) end
 
 fn report(total: number) requires Console
   Console.write(`Total: {total}`)

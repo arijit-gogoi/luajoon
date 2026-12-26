@@ -1,6 +1,6 @@
 -- Several return values, and functions with any number of arguments.
 error DivZero {}
-service Log write: fn(text: string) end
+service Log fn write(text: string) end
 
 fn divide(a: number, b: number): (number, number)
   return math.floor(a / b), a % b

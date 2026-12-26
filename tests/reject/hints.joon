@@ -3,8 +3,8 @@ import { redFile } from "luajoon.fs" --! did you mean `readFile`?
 record Note { id: number, title: string }
 error Missing { id: number }
 service Notes
-  get: fn(id: number): Note?,
-  put: fn(note: Note),
+  fn get(id: number): Note?,
+  fn put(note: Note),
 end
 
 fn note(): Note

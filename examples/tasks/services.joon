@@ -7,23 +7,23 @@ error LockHeld { path: string }
 record Output { code: number, text: string }
 
 service Shell
-  run: fn(command: string): Output fails SpawnFailed
+  fn run(command: string): Output fails SpawnFailed
 end
 
 service Files
-  read: fn(path: string): string? requires Fiber
+  fn read(path: string): string? requires Fiber
 end
 
 -- Remembers the fingerprint of each task's last success.
 service Cache
-  get: fn(task: string): string?
-  put: fn(task: string, fingerprint: string) requires Fiber
+  fn get(task: string): string?
+  fn put(task: string, fingerprint: string) requires Fiber
 end
 
 service Log
-  line: fn(text: string)
+  fn line(text: string)
 end
 
 service Clock
-  now: fn(): number
+  fn now(): number
 end

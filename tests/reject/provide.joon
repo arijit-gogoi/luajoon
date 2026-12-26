@@ -1,4 +1,4 @@
-service Db find: fn(id: string): string? end
+service Db fn find(id: string): string? end
 record Other { find: string }
 local db: Db = { find = fn(id) => id }
 

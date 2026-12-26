@@ -17,7 +17,7 @@ type Tree = Leaf | Branch
 error Refused { why: string }
 error Busy {}
 error BadStatus { text: string }
-service Clock now: fn(): number end
+service Clock fn now(): number end
 
 fn label(link: Link): string
   return match link {

@@ -13,7 +13,7 @@ record Box { width: number, height: number }
 
 service Log
   -- Writes one line.
-  line: fn(text: string)
+  fn line(text: string)
 end
 
 -- The area of a box.
@@ -204,8 +204,8 @@ fn describes_what_is_under_the_cursor() {
     // A check narrows the type.
     has(e.at("hover", "fn f(s: string?)\n  if s then print(|s) end\nend\n"), &["s: string\\n"]);
     has(e.at("hover", &main("local n = (\"a\"):up|per()")), &["fn upper(string): string"]);
-    has(e.at("hover", &main("Log.li|ne(\"x\")")), &["line: fn(string)", "Writes one line."]);
-    has(e.at("hover", &main("L|og.line(\"x\")")), &["service Log\\n  line: fn(string)\\nend"]);
+    has(e.at("hover", &main("Log.li|ne(\"x\")")), &["fn line(string)", "Writes one line."]);
+    has(e.at("hover", &main("L|og.line(\"x\")")), &["service Log\\n  fn line(string)\\nend"]);
     has(e.at("hover", "import { sl|eep } from \"luajoon.std\"\n"), &["fn sleep(number) requires Fiber"]);
     has(e.at("hover", "local x = 1 |\n"), &["\"result\":null"]);
 }

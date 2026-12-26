@@ -7,7 +7,7 @@ error NotFound { id: number }
 record Post { title: string, author: string?, score: number, published: boolean, read tags: string[] }
 type State = "open" | "done"
 service Prefix
-  get: fn(): string,
+  fn get(): string,
 end
 
 fn load(id: number): string fails NotFound requires Prefix

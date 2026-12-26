@@ -10,17 +10,17 @@ export local mostOptions = 12
 
 service Poll
   -- Changes whenever anything below does.
-  version: fn(): string
-  options: fn(): Option[]
+  fn version(): string
+  fn options(): Option[]
   -- How many have the page open.
-  watching: fn(): number
+  fn watching(): number
   -- What a voter chose.
-  choice: fn(voter: string): number?
+  fn choice(voter: string): number?
   -- Moves the voter's vote if there was one. Nothing happens without such an option.
-  vote: fn(voter: string, option: number) fails SharedFull requires Fiber
-  add: fn(name: string) fails SharedFull
-  arrive: fn() fails SharedFull
-  leave: fn() requires Fiber
+  fn vote(voter: string, option: number) fails SharedFull requires Fiber
+  fn add(name: string) fails SharedFull
+  fn arrive() fails SharedFull
+  fn leave() requires Fiber
 end
 
 -- Requests run on several processor cores, so others can come between two lines here.

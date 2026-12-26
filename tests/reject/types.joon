@@ -50,7 +50,7 @@ fn uses_(u: User, xs: User[], maybe: User?)
   local both = maybe and 1 or "x" --! the two sides have types that can't be combined
   local s = u.name as string --! `as` only works on `unknown`
   local n: number = print("x") --! this returns nothing
-  for x in xs do end --! wrap it in `ipairs(...)` or `pairs(...)`
+  for x in u do end --! a `for` loop can't go over `User`
   for k, v in ipairs(u) do end --! `ipairs` needs a list
 end
 

@@ -251,7 +251,13 @@ impl Checker<'_> {
         }
         // A value that may be nil has to be checked first, but its fields are
         // still what the writer is looking for.
-        let fields = self.fields_of(&self.shallow(&t.non_nil()));
+        let of = self.shallow(&t.non_nil());
+        match of.readable() {
+            Ty::Array(_) => self.offer_all(self.members_of("luajoon.list"), What::Function),
+            Ty::Fn(_) => self.offer_all(self.members_of("luajoon.iterator"), What::Function),
+            _ => {}
+        }
+        let fields = self.fields_of(&of);
         self.offer_all(fields, What::Field);
         let methods = self.methods_of(&self.shallow(&t.non_nil()));
         self.offer_all(methods.into_iter().map(|(n, f)| (n, Ty::Fn(f.into()))).collect(), What::Function);

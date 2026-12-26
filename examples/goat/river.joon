@@ -55,7 +55,7 @@ export fn river(state: State): Html
   local widest = step.gap * 1.22
   if step.task.kind == "pick" then
     local row: number[] = {}
-    for _, n in ipairs(step.row) do table.insert(row, n) end
+    for n in step.row do table.insert(row, n) end
     table.sort(row, fn(a, b) => a > b)
     widest = math.max(widest, (row[1] or 0) + (row[2] or 0))
   end
@@ -65,7 +65,7 @@ export fn river(state: State): Html
 
   local planks: Laid[] = {}
   local x = wall
-  for _, place in ipairs(state.laid) do
+  for place in state.laid do
     local length = step.row[place] or 0
     table.insert(planks, Laid { place = place, length = length, x = x, w = length * unit })
     x += length * unit

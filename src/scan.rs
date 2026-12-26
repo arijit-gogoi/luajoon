@@ -29,6 +29,8 @@ pub struct Scan {
     pub declared: HashSet<String>,
     /// Calls, as `print`, `table.insert` or `:upper`, or empty for others.
     pub calls: BTreeMap<String, Span>,
+    /// Variables and fields that a `for` loop goes over, as `users` or `.tags`.
+    pub iterated: BTreeMap<String, Span>,
     /// Names of fields that are assigned to.
     pub fields_set: BTreeMap<String, Span>,
     /// An assignment such as `t[k] = v`.
@@ -72,9 +74,7 @@ impl Scan {
 
     /// With what a `for` loop goes over, which it may call each time.
     pub fn iterating(mut self, e: &Expr) -> Scan {
-        if !e.is_call() {
-            self.calls.insert(String::new(), e.span);
-        }
+        self.visit_iterated(e);
         self.and(e)
     }
 
@@ -156,9 +156,7 @@ impl Scan {
             }
             StatKind::GenFor(names, iter, b) => {
                 names.iter().for_each(|n| self.declare(n));
-                if !iter.is_call() {
-                    self.calls.insert(String::new(), iter.span);
-                }
+                self.visit_iterated(iter);
                 self.visit_expr(iter);
                 self.visit_loop(b);
             }
@@ -177,6 +175,20 @@ impl Scan {
             StatKind::Break => self.breaks |= self.fn_depth == 0 && self.loop_depth == 0,
             StatKind::Continue => self.continues |= self.fn_depth == 0 && self.loop_depth == 0,
         }
+    }
+
+    /// What a loop goes over may be a function, which it calls each time.
+    fn visit_iterated(&mut self, e: &Expr) {
+        let name = match &e.bare().kind {
+            ExprKind::Name(n) => n.clone(),
+            ExprKind::Field(_, n) => format!(".{}", n.s),
+            _ if e.is_call() => return,
+            _ => {
+                self.calls.insert(String::new(), e.span);
+                return;
+            }
+        };
+        self.iterated.entry(name).or_insert(e.span);
     }
 
     fn visit_expr(&mut self, e: &Expr) {

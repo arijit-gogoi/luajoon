@@ -33,6 +33,7 @@ details; add to it when you make another choice.
 | Checked CSS (`styles Card from "card.css"`) | Done |
 | Unions of records and texts, and `match` | Done |
 | Methods, interfaces, operators, `read` fields and lists | Done |
+| Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
 | Calls that can fail: `f()?`, `match f() { ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
@@ -62,6 +63,7 @@ src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
 src/check/attempt.rs              calls that can fail, and `?`, `match` and `expect` after them
+src/check/lists.rs                methods of lists and iterators, which lib/lists.d.joon declares
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres

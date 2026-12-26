@@ -14,7 +14,7 @@ const LIST: &str = "luajoon.list";
 const ITERATOR: &str = "luajoon.iterator";
 
 /// Methods that change nothing, so that calling one for nothing is a mistake.
-const NEW: &[&str] = &["filter", "take", "drop", "sortBy", "groupBy", "iter", "toList"];
+const NEW: &[&str] = &["filter", "take", "drop", "sortBy", "groupBy", "iter"];
 /// Those of iterators that wait until the result is used.
 const LAZY: &[&str] = &["map", "filter", "flatMap", "take", "drop"];
 
@@ -57,7 +57,10 @@ impl Checker<'_> {
             if recv != Ty::Bad {
                 self.no_list_method(module, name);
             }
-            args.iter().for_each(|a| drop(self.check_multi(a, None)));
+            // Nothing says what the parameters of a short function are, which would only distract.
+            let short =
+                |a: &&Expr| matches!(&a.bare().kind, ExprKind::Fn(f) if f.params.iter().any(|p| p.ty.is_none()));
+            args.iter().filter(|a| !short(a)).for_each(|a| drop(self.check_multi(a, None)));
             return Some(vec![Ty::Bad]);
         };
         self.mark_member(name, module, &declared);
@@ -67,9 +70,11 @@ impl Checker<'_> {
             _ => unreachable!("only functions are declared there"),
         };
         let callback = result(f.params.get(1));
-        let rets = self.call(&Ty::Fn(Rc::new(f)), label, name.span, e.span, Some((recv, base.span)), args, want);
+        let rets = self.call(&Ty::Fn(Rc::new(f)), label, name.span, e, Some((recv, base.span)), args, want);
         if let (Some(given), [callback]) = (callback, args) {
-            self.check_given(&name.s, callback.span, &given);
+            if !self.check_given(&name.s, callback.span, &given) {
+                return Some(vec![Ty::Bad]);
+            }
         }
         if self.muted == 0 {
             self.notes.lists.insert(e.id, if module == LIST { "list" } else { "iterator" });
@@ -115,7 +120,8 @@ impl Checker<'_> {
     }
 
     /// What a callback gives has to fit where it goes, which a type parameter can't say.
-    fn check_given(&mut self, method: &str, at: Span, given: &Ty) {
+    /// Returns whether it does.
+    fn check_given(&mut self, method: &str, at: Span, given: &Ty) -> bool {
         let given = self.apply(given);
         let nil = matches!(given, Ty::Nil | Ty::Opt(_));
         match method {
@@ -125,7 +131,9 @@ impl Checker<'_> {
             }
             "map" if nil => {
                 let d = Diag::new(at, "this may give nil, which is where a list or iterator ends");
-                self.report(d.note("give something else instead with `or`, or use `flatMap` with a list of none or one"));
+                self.report(
+                    d.note("give something else instead with `or`, or use `flatMap` with a list of none or one"),
+                );
             }
             "groupBy" if nil => self.error(at, "this may give nil, which can't be the key of a group"),
             "groupBy" if self.time_kind(&given).is_some() => {
@@ -134,22 +142,25 @@ impl Checker<'_> {
             }
             "sortBy" => {
                 let sorts = matches!(given, Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Bad | Ty::Never | Ty::Infer(_));
-                if !sorts && self.time_kind(&given).is_none() {
-                    let msg = format!("`sortBy` needs a number, string, date or time, found `{}`", self.world.show(&given));
-                    let d = Diag::new(at, msg);
-                    self.report(if nil {
-                        d.note("say with `or` where those without one go, as in `x.age or 0`")
-                    } else {
-                        d.note("for anything else, use `table.sort` with a function that compares two items")
-                    });
+                if sorts || self.time_kind(&given).is_some() {
+                    return true;
                 }
+                let msg = format!("`sortBy` needs a number, string, date or time, found `{}`", self.world.show(&given));
+                let d = Diag::new(at, msg);
+                self.report(if nil {
+                    d.note("say with `or` where those without one go, as in `x.age or 0`")
+                } else {
+                    d.note("for anything else, use `table.sort` with a function that compares two items")
+                });
             }
-            _ => {}
+            _ => return true,
         }
+        false
     }
 
     /// Report a statement such as `posts:filter(f)`, whose result goes nowhere.
     pub(super) fn check_unused(&mut self, e: &Expr) {
+        let e = e.called();
         let ExprKind::Method(_, name, _) = &e.kind else { return };
         let Some(of) = self.notes.lists.get(&e.id).copied() else { return };
         let lazy = of == "iterator" && LAZY.contains(&name.s.as_str());

@@ -78,7 +78,7 @@ end
 -- Tags have a space on both sides, so that searching for `#web` finds only that.
 fn wordsOf(draft: Draft): string
   local words = draft.title .. "\n" .. draft.url .. "\n" .. draft.note .. "\n "
-  for _, tag in ipairs(draft.tags) do
+  for tag in draft.tags do
     words = words .. "#" .. tag .. " "
   end
   return words:lower()
@@ -86,7 +86,7 @@ end
 
 fn saveTags(bookmark: number, tags: string[]) fails SqliteError requires Db
   Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)?
-  for _, tag in ipairs(tags) do
+  for tag in tags do
     Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)?
   end
 end

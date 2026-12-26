@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::attempt::Failures;
+use super::lists::gives_values;
 use super::narrow::State;
 use super::probe::nested;
 use super::{Checker, Origin, Returns, VarKind};
@@ -33,6 +34,7 @@ impl Checker<'_> {
                 self.discard = matches!(e.kind, ExprKind::Match(..));
                 self.check_multi(e, None);
                 self.discard = false;
+                self.check_unused(e);
             }
             StatKind::Do(b) => self.block(b, false),
             StatKind::While(cond, body) => {
@@ -90,9 +92,11 @@ impl Checker<'_> {
             }
             StatKind::GenFor(names, iter, body) => {
                 let types = self.iterator(iter, names.len());
+                let code = Scan::block(body);
+                let code = if self.notes.over_lists.contains(&iter.id) { code.and(iter) } else { code.iterating(iter) };
                 let vars: Vec<(&Name, Ty)> =
                     names.iter().enumerate().map(|(i, n)| (n, types.get(i).cloned().unwrap_or(Ty::Bad))).collect();
-                self.for_body(&vars, &Scan::block(body).iterating(iter), body);
+                self.for_body(&vars, &code, body);
             }
             StatKind::Fn(def) => self.nested_function(def),
             StatKind::Provide(given, body) => self.provide(st.span, given, body, tail),
@@ -148,7 +152,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let types = types.unwrap_or_else(|| self.custom_iterator(iter));
+        let types = types.unwrap_or_else(|| self.custom_iterator(iter, count));
         if count > types.len() && !types.contains(&Ty::Bad) {
             self.error(iter.span, format!("this gives {} values at a time, not {count}", types.len()));
         }
@@ -174,12 +178,15 @@ impl Checker<'_> {
     }
 
     /// A function that is called until it gives nil, such as `s:gmatch("%a+")`.
-    fn custom_iterator(&mut self, iter: &Expr) -> Vec<Ty> {
+    fn custom_iterator(&mut self, iter: &Expr, count: usize) -> Vec<Ty> {
         let t = self.check(iter, None);
         let t = self.shallow(&t);
+        if let Some(types) = self.over_list(iter, &t, count) {
+            return types;
+        }
         match &t {
             Ty::Bad | Ty::Never => vec![Ty::Bad],
-            Ty::Fn(f) if !f.rets.is_empty() && f.generics.is_empty() && f.params.iter().all(Ty::accepts_nil) => {
+            Ty::Fn(f) if gives_values(f) => {
                 let found = Failures::of(&f.eff);
                 let mut origin = Origin::new(iter.span, Some("the iterator".into()));
                 if !found.is_empty() && !self.only_probed(&found) {
@@ -187,7 +194,7 @@ impl Checker<'_> {
                     let msg =
                         format!("each step of this loop can fail with {errors}, and a `for` can't deal with that");
                     self.report(Diag::new(iter.span, msg).note(
-                        "call it in a `while true do ... end`, as in `local item = next()?`, and `break` when it gives nil",
+                        "go over a list of all of them with `:toList()?`, or leave the call that can fail to the loop's body",
                     ));
                     origin.reported = true;
                 }
@@ -198,8 +205,11 @@ impl Checker<'_> {
             }
             _ => {
                 let d = Diag::new(iter.span, format!("a `for` loop can't go over `{}`", self.world.show(&t)));
-                let list = matches!(t.readable(), Ty::Array(_) | Ty::Map(..));
-                self.report(if list { d.note("wrap it in `ipairs(...)` or `pairs(...)`") } else { d });
+                self.report(match t.readable() {
+                    Ty::Map(..) => d.note("wrap it in `pairs(...)`, which gives the key and the value"),
+                    Ty::Opt(_) => d.note("this may be nil; check it first"),
+                    _ => d,
+                });
                 vec![Ty::Bad]
             }
         }

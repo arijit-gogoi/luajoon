@@ -23,7 +23,7 @@ end
 
 fn tap(...paths: string) fails SqliteError requires Db & Fiber
   local body = ""
-  for _, path in ipairs(paths) do body = send("POST", path, "ann")?.body end
+  for path in paths do body = send("POST", path, "ann")?.body end
   print(summary(body))
 end
 

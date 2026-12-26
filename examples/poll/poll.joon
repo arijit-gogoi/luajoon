@@ -43,7 +43,7 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
   -- `add` is true only for the first request.
   local first = memory.add("filled", "yes") expect "the poll needs more memory"
   if first then
-    for _, name in ipairs(names) do
+    for name in names do
       add(name) expect "the poll needs more memory"
     end
     memory.add("ready", "yes") expect "the poll needs more memory"

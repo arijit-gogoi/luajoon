@@ -1,0 +1,58 @@
+import { date } from "luajoon.time"
+
+error NotFound { id: number }
+record Post { title: string, author: string?, score: number }
+
+fn load(id: number): string fails NotFound
+  if id > 2 then fail NotFound { id = id } end
+  return "x"
+end
+fn posts(): Post[] return {} end
+fn save(p: Post) print(p.title) end
+
+fn main()
+  local all = posts()
+  local ids = { 1, 2 }
+  print(ids:map(load)) --! `ids:map` can fail with `NotFound`, and nothing here deals with that
+  local lazy = ids:iter():map(load)
+  print(lazy:toList()) --! `lazy:toList` can fail with `NotFound`
+  for x in ids:iter():map(load) do print(x) end --! each step of this loop can fail with `NotFound`
+
+  print(#all:map(fn(p) => p.author)) --! this may give nil, which is where a list or iterator ends
+  print(all:iter():map(fn(p) => p.author)) --! this may give nil, which is where a list or iterator ends
+  all:map(save) --! `map` makes a list of what this gives, and it gives nothing
+  print(#all:sortBy(fn(p) => p.author)) --! `sortBy` needs a number, string, date or time, found `string?`
+  print(#all:sortBy(fn(p) => p)) --! found `Post`
+  local byAuthor = all:groupBy(fn(p) => p.author) --! this may give nil, which can't be the key of a group
+  local byDay = all:groupBy(fn(p) => date(2026, 1, 1)) --! two dates or times are never the same key
+
+  all:filter(fn(p) => p.score > 1) --! nothing uses what `filter` gives
+  all:sortBy(fn(p) => p.score) --! nothing uses what `sortBy` gives
+  ids:iter():map(fn(n) => print(n)) --! `map` makes a list of what this gives, and it gives nothing
+  ids:iter():map(fn(n) => n + 1) --! nothing uses what `map` gives
+
+  print(all:reduce(fn(a, b) => a)) --! lists have no method `reduce`
+  print(all:push(1)) --! lists have no method `push`
+  print(ids:iter():collect()) --! iterators have no method `collect`
+  print(ids:iter():iter()) --! iterators have no method `iter`
+  print(all.map) --! `Post[]` has no field `map`
+  print(posts:map(fn(p) => 1)) --! `:map` works on lists and iterators, and this is a function
+  print(#all:filter(fn(p) => p.score)) --! expected `boolean`, found `number`
+  print(#ids:map(fn(a, b) => a)) --! parameter `b` needs a type
+  print(ids:take("1")) --! expected `number`, found `string`
+
+  print(filter(all, true)) --! `filter` isn't defined
+  for i, p in all do print(i, p) end --! a list gives one value at a time here
+  local some: {[string]: number} = {}
+  for k in some do print(k) end --! a `for` loop can't go over `{[string]: number}`
+  for tag in all[1] do print(tag) end --! a `for` loop can't go over `Post?`
+end
+
+record Source { name: string?, next: fn(): number? }
+fn drain(from: Source, step: fn(): number?)
+  if from.name == nil then return end
+  for n in from.next do print(n) end
+  print(from.name:upper()) --! may be nil
+  if from.name == nil then return end
+  for n in step do print(from.name:upper()) end --! may be nil
+end

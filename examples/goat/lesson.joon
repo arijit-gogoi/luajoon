@@ -46,10 +46,7 @@ local jumble = { 9, 16, 4, 15, 7, 11 }
 local lastPile = { 4, 8, 11, 14, 17, 21, 25 }
 
 export fn has(list: read number[], wanted: number): boolean
-  for _, n in ipairs(list) do
-    if n == wanted then return true end
-  end
-  return false
+  return list:any(fn(n) => n == wanted)
 end
 
 -- What the lesson teaches: the tests that find a pair in a sorted row.
@@ -237,7 +234,7 @@ export fn pairsOf(planks: number): number return planks * (planks - 1) / 2 end
 
 fn lengthOf(step: Step, places: read number[]): number
   local sum = 0
-  for _, i in ipairs(places) do sum += step.row[i] or 0 end
+  for i in places do sum += step.row[i] or 0 end
   return sum
 end
 
@@ -277,7 +274,7 @@ export fn begin(number: number, turn: number = 0): State
   local step = stepOf(state)
   match step.task {
     Walk w => do
-      for _, i in ipairs(w.gone) do table.insert(state.gone, i) end
+      for i in w.gone do table.insert(state.gone, i) end
       state.tests = #w.gone
       layEnds(step, state)
     end,

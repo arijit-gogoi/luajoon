@@ -106,7 +106,7 @@ fn program(task: Code, state: State): Html
   -- The gaps are filled in the order that is easiest to learn, not from the top.
   fn gap(i: number): Html
     if i > state.filled then return <mark class={i == state.filled + 1 and Page.now}>   ?   </mark> end
-    for _, option in ipairs(task.gaps[i] or {}) do
+    for option in task.gaps[i] or {} do
       if option.right then return <mark class={Page.set}>{option.text}</mark> end
     end
     return <mark></mark>

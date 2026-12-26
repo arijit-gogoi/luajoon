@@ -22,6 +22,7 @@ use crate::sql::{migrations, read_migrations, read_schema, Dialect, Schema};
 use crate::types::{Decl, World};
 
 pub(crate) const LUA_LIB: &str = include_str!("../lib/lua.d.joon");
+pub(crate) const LISTS_LIB: &str = include_str!("../lib/lists.d.joon");
 pub(crate) const HTML_LIB: &str = include_str!("../lib/html.d.joon");
 pub(crate) const JSON_LIB: &str = include_str!("../lib/json.d.joon");
 pub(crate) const TIME_LIB: &str = include_str!("../lib/time.d.joon");
@@ -67,6 +68,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/postgres_jobs.lua", include_str!("../runtime/luajoon/postgres_jobs.lua")),
     ("luajoon/jobs.lua", include_str!("../runtime/luajoon/jobs.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
+    ("luajoon/iterator.lua", include_str!("../runtime/luajoon/iterator.lua")),
+    ("luajoon/list.lua", include_str!("../runtime/luajoon/list.lua")),
     ("luajoon/limits.lua", include_str!("../runtime/luajoon/limits.lua")),
     ("luajoon/openresty.lua", include_str!("../runtime/luajoon/openresty.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
@@ -483,6 +486,7 @@ impl<'a> Loader<'a> {
         };
         for (file, text) in [
             ("lua.d.joon", LUA_LIB),
+            ("lists.d.joon", LISTS_LIB),
             ("html.d.joon", HTML_LIB),
             ("json.d.joon", JSON_LIB),
             ("time.d.joon", TIME_LIB),

@@ -346,6 +346,9 @@ impl Checker<'_> {
         if let Some(at) = code.calls.iter().find(|(name, _)| !self.is_harmless(name, &code.declared)).map(|c| *c.1) {
             return self.forget_fields(Lost::Changed(at));
         }
+        if let Some(at) = code.iterated.iter().find(|(name, _)| !self.is_list(name, &code.declared)).map(|c| *c.1) {
+            return self.forget_fields(Lost::Changed(at));
+        }
         if let Some(at) = code.operator.filter(|_| self.has_operators()) {
             return self.forget_fields(Lost::Changed(at));
         }
@@ -385,6 +388,20 @@ impl Checker<'_> {
             return false;
         }
         (module == "_G" || AMBIENT.contains(&module)) && self.runs_nothing(module, member)
+    }
+
+    /// Whether what a loop goes over can't be a function, by its name in `Scan::iterated`.
+    fn is_list(&self, name: &str, declared: &HashSet<String>) -> bool {
+        let function = |t: &Ty| matches!(self.apply(t).non_nil(), Ty::Fn(_) | Ty::Var(_) | Ty::Infer(_));
+        match name.strip_prefix('.') {
+            // The type of what has the field isn't known, so no field of that name may be one.
+            Some(field) => {
+                let world = &self.world;
+                let all = [&world.records, &world.errors, &world.services];
+                !all.iter().any(|all| all.iter().any(|d| d.field(field).is_some_and(function)))
+            }
+            None => !declared.contains(name) && self.find_var(name).is_some_and(|id| !function(&self.vars[id].ty)),
+        }
     }
 
     /// Whether a function of Lua's takes no function that it could call.

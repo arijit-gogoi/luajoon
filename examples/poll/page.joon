@@ -48,7 +48,7 @@ end
 -- The part that changes. Datastar finds it by its id.
 export fn results(options: Option[], watching: number, choice: number?): Html
   local total = 0
-  for _, option in ipairs(options) do total = total + option.votes end
+  for option in options do total = total + option.votes end
   return <section id="results">
     <ul class={Poll.options}>{each(options, fn(o) => bar(o, total, o.id == choice))}</ul>
     <p class={Poll.about}>{count(total, "vote", "votes")}, {count(watching, "person", "people")} looking now</p>

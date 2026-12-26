@@ -11,8 +11,9 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 - **`as` binds tightly:** `x as number + 1` is `(x as number) + 1`.
 - **Order of definitions:** functions can call functions defined further down.
   Variables, and code outside functions, only see what is above them.
-- **`for` loops** go over `ipairs(...)`, `pairs(...)`, or a declared function
-  that returns an iterator, such as `s:gmatch(...)`.
+- **`for` loops** go over a list, `ipairs(...)`, `pairs(...)`, or a function that gives nil at
+  the end. `for x in xs` gives the items, as in most languages. A map needs `pairs`, since it
+  isn't clear whether one variable is the key or the value.
 - **Map entries** can be set to nil, which removes them. List entries can't.
 - **Comparing with `==`** is an error when the two types have no value in common.
 - **Ternaries:** `a and b or c` has the type of `b` or `c`, not of `a`.
@@ -40,6 +41,25 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   because a list with gaps has no length.
 - `f(...list)` works only as the last argument and only where `f` takes any number, so
   the compiler can still count the others.
+
+## Lists and iterators
+
+- `xs:map(f)` is a method, so a chain reads from top to bottom, and `map` and `find` stay free
+  as names. A list has no metatable: the compiler writes `rt.list.map(xs, f)`.
+- `lib/lists.d.joon` declares the methods as functions. What a type can't say, such as that
+  `map` can't give nil, is in `src/check/lists.rs`.
+- **An iterator has no type of its own.** It is `fn(): T?`, which `gmatch` and `each` of
+  collections already gave. So every one of them has the methods, and its errors and services
+  are where those of any function are. A function without the `?` in its result has none of
+  the methods, because `getPosts:map(f)` is most likely a forgotten `()`.
+- **Lists have the methods too,** unlike in Rust, because most lists are short and `:iter()` and
+  `:toList()` would be all over the code.
+- `sortBy` and `groupBy` on an iterator need all of it before they can give anything, so they
+  go through it at once and give a list and a map. The `?` goes there.
+- There is no `each`: a `for` loop does that. `map` with a function that gives nothing is an error.
+- `sortBy` calls `key` once for each item, and sorts with a merge in Lua. `table.sort` isn't
+  stable, and calls back from C, where a callback can't wait or fail.
+- A `for` loop can't go over an iterator that can fail, as there is no place for a `?`.
 
 ## Fields and lists that stay as they are
 

@@ -8,7 +8,7 @@ import { sleep } from "luajoon.std"
 fn memoryLinks(): Links
   local links: Link[] = {}
   fn find(code: string): Link?
-    for _, link in ipairs(links) do
+    for link in links do
       if link.code == code then return link end
     end
     return nil

@@ -2,7 +2,7 @@
 
 import { sleep } from "luajoon.std"
 
-service Codes known: fn(code: string): boolean end
+service Codes fn known(code: string): boolean end
 local notFn = 1
 
 record A derives Json {

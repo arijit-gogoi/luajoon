@@ -18,6 +18,8 @@ pub enum What {
     Function(Ty),
     Variable(Ty),
     Field(Ty),
+    /// A function of a service.
+    Member(Ty),
     Type(TypeDef),
 }
 
@@ -90,6 +92,14 @@ fn value(ty: Ty) -> What {
     }
 }
 
+/// What a field of a value of type `of` is.
+fn field(of: &Ty) -> fn(Ty) -> What {
+    match of {
+        Ty::Svc(_) => |t| if matches!(t, Ty::Fn(_)) { What::Member(t) } else { What::Field(t) },
+        _ => What::Field,
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn mark(&mut self, name: &Name, what: What, def: Option<(String, Span)>) {
         if self.muted > 0 {
@@ -99,6 +109,7 @@ impl Checker<'_> {
             What::Function(t) => What::Function(self.apply(&t)),
             What::Variable(t) => What::Variable(self.apply(&t)),
             What::Field(t) => What::Field(self.apply(&t)),
+            What::Member(t) => What::Member(self.apply(&t)),
             What::Type(d) => What::Type(d),
         };
         self.facts.marks.push(Mark { span: name.span, name: name.s.clone(), what, def });
@@ -134,7 +145,7 @@ impl Checker<'_> {
             _ => return,
         };
         let def = decl.places.get(&name.s).map(|at| (decl.module.clone(), *at));
-        self.mark(name, What::Field(ty.clone()), def);
+        self.mark(name, field(t)(ty.clone()), def);
     }
 
     /// The fields that every value of type `t` has.
@@ -258,7 +269,7 @@ impl Checker<'_> {
             _ => {}
         }
         let fields = self.fields_of(&of);
-        self.offer_all(fields, What::Field);
+        self.offer_all(fields, field(&of));
         let methods = self.methods_of(&self.shallow(&t.non_nil()));
         self.offer_all(methods.into_iter().map(|(n, f)| (n, Ty::Fn(f.into()))).collect(), What::Function);
     }

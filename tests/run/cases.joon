@@ -1,7 +1,7 @@
 -- The behaviour the spec lists under "Cases that must pass".
 error A { from: string }
 error B {}
-service S get: fn(): string end
+service S fn get(): string end
 
 fn failA(): string fails A
   fail A { from = "failA" }

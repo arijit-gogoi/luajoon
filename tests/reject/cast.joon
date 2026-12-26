@@ -6,7 +6,7 @@ record Handler { name: string, run: fn(): string }
 record Outer { inner: Handler? }
 interface Named { name: string }
 error Oops { why: string }
-service Db find: fn(): string end
+service Db fn find(): string end
 record Grows<T> { more: Grows<T[]>? }
 
 fn casts(x: unknown)

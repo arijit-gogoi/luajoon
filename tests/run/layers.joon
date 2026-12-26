@@ -3,10 +3,10 @@ import { acquireRelease, scoped, sleep, timeout, Scope, Timeout } from "luajoon.
 error NoConfig {}
 error Refused { url: string }
 
-service Log line: fn(text: string) end
-service Config get: fn(key: string): string? end
-service Db find: fn(id: string): string end
-service Mail send: fn(to: string) requires Log end
+service Log fn line(text: string) end
+service Config fn get(key: string): string? end
+service Db fn find(id: string): string end
+service Mail fn send(to: string) requires Log end
 
 fn openDb(): Db fails Refused requires Config & Log & Scope
   local url = Config.get("db") or "none"

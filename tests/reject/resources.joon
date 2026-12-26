@@ -1,6 +1,6 @@
 import { all, forEach, scoped, start, acquireRelease, Scope } from "luajoon.std"
 error Bad {}
-service Db find: fn(id: string): string end
+service Db fn find(id: string): string end
 
 fn open(): number requires Scope
   return acquireRelease(fn() => 1, fn(n) end)

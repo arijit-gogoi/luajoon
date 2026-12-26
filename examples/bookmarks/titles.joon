@@ -5,7 +5,7 @@ import { timeout, Timeout } from "luajoon.std"
 
 export service Titles
   -- nil if the page doesn't answer or has none.
-  find: fn(url: string): string? requires Fiber
+  fn find(url: string): string? requires Fiber
 end
 
 local entities: {[string]: string} = { amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'", nbsp = " " }

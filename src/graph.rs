@@ -11,7 +11,7 @@ use crate::ast::{FnBody, FnDef, StatKind, TypeDeclKind};
 use crate::check::{Effect, Facts, Probe, TypeDef, What};
 use crate::datastar::takes;
 use crate::diag::{Source, Span};
-use crate::lsp::{comment_above, describe};
+use crate::lsp::{comment_above, describe, signature};
 use crate::project::{survey, Reader, Survey, Surveyed};
 use crate::run::{find, is_test};
 use crate::sql::{Dialect, Schema};
@@ -325,7 +325,10 @@ impl Graph {
                 let ty = decl.and_then(|d| d.field(&f.s)).or(method.as_ref());
                 let mut n = node(Kind::Member, &name, f.span, name.clone());
                 if let Some(t) = ty {
-                    n.shown = format!("{name}: {}", s.world.show(t));
+                    n.shown = match t {
+                        Ty::Fn(f) if kind == Kind::Service => signature(&s.world, &name, f),
+                        _ => format!("{name}: {}", s.world.show(t)),
+                    };
                     effects(s, t, &mut n);
                 }
                 places.insert((m.name.clone(), f.span.start), key.clone());
@@ -403,7 +406,7 @@ impl Graph {
                 // A variable inside a function.
                 None if own(module) => continue,
                 None => {
-                    if matches!(mark.what, What::Field(_)) {
+                    if matches!(mark.what, What::Field(_) | What::Member(_)) {
                         continue;
                     }
                     let key = format!("{module}#{}", mark.name);

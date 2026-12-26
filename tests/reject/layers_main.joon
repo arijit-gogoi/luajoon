@@ -1,5 +1,5 @@
-service A get: fn(): string end
-service B get: fn(): string end
+service A fn get(): string end
+service B fn get(): string end
 fn makeA(): A requires B
   return { get = B.get }
 end

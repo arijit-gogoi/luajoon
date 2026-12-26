@@ -1,5 +1,5 @@
 -- Several values, any number of arguments, defaults, texts and `continue`.
-service Log write: fn(text: string) end
+service Log fn write(text: string) end
 interface Greets { fn greet(): string }
 record User { name: string }
 fn User:greet(): string return self.name end

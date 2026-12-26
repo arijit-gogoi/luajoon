@@ -1,7 +1,7 @@
 error Bad {}
-service A get: fn(): string end
-service B get: fn(): string end
-service C get: fn(): string end
+service A fn get(): string end
+service B fn get(): string end
+service C fn get(): string end
 record Thing { name: string }
 
 fn makeA(): A requires B

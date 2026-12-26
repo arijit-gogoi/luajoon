@@ -2,7 +2,7 @@ import { retry, scoped, sleep, start, timeout, Scope, Timeout } from "luajoon.st
 
 error Busy { try: number }
 error Broken {}
-service Log line: fn(text: string) end
+service Log fn line(text: string) end
 
 fn failing(times: number): fn(): string fails Busy requires Log
   local tries = 0

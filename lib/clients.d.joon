@@ -41,19 +41,19 @@ extern module "luajoon.redis"
     tls: boolean?,
   }
   service Redis
-    get: fn(key: string): string? fails RedisError requires Fiber
+    fn get(key: string): string? fails RedisError requires Fiber
     -- With `seconds`, the key is gone after that time.
-    set: fn(key: string, value: string, seconds: number?) fails RedisError requires Fiber
+    fn set(key: string, value: string, seconds: number?) fails RedisError requires Fiber
     -- Whether there was such a key.
-    delete: fn(key: string): boolean fails RedisError requires Fiber
+    fn delete(key: string): boolean fails RedisError requires Fiber
     -- Adds `by`, or 1, and gives the new number. A missing key counts as 0.
-    increment: fn(key: string, by: number?): number fails RedisError requires Fiber
+    fn increment(key: string, by: number?): number fails RedisError requires Fiber
     -- Any other command, as in `Redis.call({ "HGET", "user:1", "name" })`. The
     -- functions of `luajoon.json`, such as `asString`, check the reply.
-    call: fn(command: string[]): unknown fails RedisError requires Fiber
+    fn call(command: string[]): unknown fails RedisError requires Fiber
     -- Sends several commands at once and gives their replies in order. If any
     -- fails, so does this, but the others have still run.
-    pipeline: fn(commands: string[][]): unknown[] fails RedisError requires Fiber
+    fn pipeline(commands: string[][]): unknown[] fails RedisError requires Fiber
   end
   -- Doesn't connect until it is used. Connections are kept and shared.
   connect: fn(options: Options?): Redis
@@ -71,15 +71,15 @@ extern module "luajoon.sqlite"
     -- stands for the next of `values`: text, a number, a boolean, which is kept
     -- as 1 or 0, or nil. The functions of `luajoon.json`, such as `asString`,
     -- check what a row holds.
-    query: fn(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError requires Fiber
+    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError requires Fiber
     -- Runs one statement and gives how many rows it changed.
-    execute: fn(sql: string, values: unknown[]?): number fails SqliteError requires Fiber
+    fn execute(sql: string, values: unknown[]?): number fails SqliteError requires Fiber
     -- Runs any number of statements, separated by `;`.
-    script: fn(sql: string) fails SqliteError requires Fiber
+    fn script(sql: string) fails SqliteError requires Fiber
     -- Keeps what `body` changes only if it succeeds. Other fibers and programs
     -- can't write meanwhile. Inside another transaction, it undoes only its own
     -- part.
-    transaction: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | SqliteError requires r & Fiber
+    fn transaction<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | SqliteError requires r & Fiber
   end
   -- For `open` of a database with migrations, as in `Notes.open(path, { migrate = false })`.
   record DatabaseOptions {
@@ -123,15 +123,15 @@ extern module "luajoon.postgres"
   service Postgres
     -- Runs one statement and gives its rows, by the names of the columns. Each `?` stands
     -- for the next of `values`: text, a number, a boolean, a list of these or nil.
-    query: fn(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError requires Fiber
+    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError requires Fiber
     -- Runs one statement and gives how many rows it changed.
-    execute: fn(sql: string, values: unknown[]?): number fails PostgresError requires Fiber
+    fn execute(sql: string, values: unknown[]?): number fails PostgresError requires Fiber
     -- Runs any number of statements, separated by `;`. If one fails, none of them has
     -- changed anything.
-    script: fn(sql: string) fails PostgresError requires Fiber
+    fn script(sql: string) fails PostgresError requires Fiber
     -- Keeps what `body` changes only if it succeeds. It has a connection for itself, which
     -- the fibers that it starts share. Inside another transaction, it undoes only its own part.
-    transaction: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | PostgresError requires r & Fiber
+    fn transaction<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | PostgresError requires r & Fiber
   end
   -- `url` is such as "postgres://user:password@localhost:5432/shop". Fails if the server
   -- can't be reached.

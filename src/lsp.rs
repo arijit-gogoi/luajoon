@@ -339,7 +339,7 @@ impl Server {
                     "label" => name.as_str(),
                     "kind" => match what {
                         What::Function(_) => 3,
-                        What::Field(Ty::Fn(_)) => 2,
+                        What::Field(Ty::Fn(_)) | What::Member(_) => 2,
                         What::Field(_) => 5,
                         What::Variable(_) => 6,
                         What::Type(TypeDef::Service(_)) => 8,
@@ -379,11 +379,10 @@ fn repaired(before: &str, after: &str) -> Option<String> {
 
 pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
     match what {
-        What::Function(t @ Ty::Fn(f)) => {
-            let shown = world.show(t);
-            format!("fn {name}{}{}", generics(&f.generics), shown.trim_start_matches("fn"))
+        What::Function(Ty::Fn(f)) | What::Member(Ty::Fn(f)) => signature(world, name, f),
+        What::Function(t) | What::Variable(t) | What::Field(t) | What::Member(t) => {
+            format!("{name}: {}", world.show(t))
         }
-        What::Function(t) | What::Variable(t) | What::Field(t) => format!("{name}: {}", world.show(t)),
         What::Type(TypeDef::Record(id)) => {
             let decl = &world.records[*id as usize];
             declaration(world, if decl.interface { "interface" } else { "record" }, decl)
@@ -391,7 +390,11 @@ pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
         What::Type(TypeDef::Error(id)) => declaration(world, "error", &world.errors[*id as usize]),
         What::Type(TypeDef::Service(id)) => {
             let d = &world.services[*id as usize];
-            let members: String = d.fields.iter().map(|(n, t)| format!("  {n}: {}\n", world.show(t))).collect();
+            let member = |(n, t): &(String, Ty)| match t {
+                Ty::Fn(f) => format!("  {}\n", signature(world, n, f)),
+                _ => format!("  {n}: {}\n", world.show(t)),
+            };
+            let members: String = d.fields.iter().map(member).collect();
             format!("service {}\n{members}end", d.name)
         }
         What::Type(TypeDef::Styles(sheet)) => match sheet {
@@ -400,6 +403,11 @@ pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
         },
         What::Type(TypeDef::Alias(g, t)) => format!("type {name}{} = {}", generics(g), world.show(t)),
     }
+}
+
+/// `fn name(string): number`
+pub(crate) fn signature(world: &World, name: &str, f: &FnTy) -> String {
+    format!("fn {name}{}{}", generics(&f.generics), world.show_fn(f).trim_start_matches("fn"))
 }
 
 fn generics(all: &[Generic]) -> String {
@@ -418,10 +426,7 @@ fn generics(all: &[Generic]) -> String {
 fn declaration(world: &World, word: &str, d: &Decl) -> String {
     let head = format!("{word} {}{}", d.name, generics(&d.generics));
     let field = |(n, t): &(String, Ty)| format!("{}{n}: {}", if d.reads(n) { "read " } else { "" }, world.show(t));
-    let method = |(n, f): &(String, FnTy)| {
-        let shown = world.show_fn(f);
-        format!("fn {n}{}{}", generics(&f.generics), shown.trim_start_matches("fn"))
-    };
+    let method = |(n, f): &(String, FnTy)| signature(world, n, f);
     let fields: Vec<String> = d.fields.iter().map(field).chain(d.methods.iter().map(method)).collect();
     match fields.as_slice() {
         [] => format!("{head} {{}}"),

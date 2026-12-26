@@ -1,7 +1,7 @@
 import { all, forEach, sleep, scoped, acquireRelease, timeout, Scope, Timeout } from "luajoon.std"
 
 error Broken { name: string }
-service Log write: fn(text: string) end
+service Log fn write(text: string) end
 record Conn { name: string }
 
 fn open(name: string): Conn fails Broken requires Log & Scope

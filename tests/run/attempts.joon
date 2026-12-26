@@ -3,7 +3,7 @@ import { CastError, timeout, Timeout } from "luajoon.std"
 
 error NotFound { id: string }
 error Busy { message: string }
-service Names find: fn(id: string): string fails NotFound end
+service Names fn find(id: string): string fails NotFound end
 
 record Money { cents: number }
 fn Money:half(): Money fails NotFound

@@ -3,10 +3,10 @@ import { sleep, timeout, Timeout } from "luajoon.std"
 error NotFound { id: string }
 error Denied {}
 service Log
-  write: fn(text: string)
+  fn write(text: string)
 end
 service Db
-  find: fn(id: string): string fails NotFound requires Log
+  fn find(id: string): string fails NotFound requires Log
 end
 
 local printer: Log = { write = fn(text) print("log: " .. text) end }

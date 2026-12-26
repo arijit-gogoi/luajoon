@@ -8,7 +8,7 @@ import { setCookie } from "luajoon.web"
 
 record Vote derives Json { choice: string, count: number }
 record Menu { open: boolean }
-service Name get: fn(): string end
+service Name fn get(): string end
 
 -- Prints what a response sends, with `|` for each line break.
 fn show(res: Response) requires Fiber

@@ -35,7 +35,7 @@ export fn rename(id: number, title: string) fails SqliteError requires Db
 end
 "#;
 const NAMES: &str = "service Names
-  clean: fn(name: string): string
+  fn clean(name: string): string
 end
 
 fn trim(name: string) return (name:gsub(\"%s+\", \" \")) end
@@ -198,7 +198,7 @@ fn finds_names() {
         assert_eq!(of(name), find, "{name}");
     }
     assert_eq!(of("POST /notes/:id(number)"), "POST /notes/:id(number) => change(id)?\n  app.joon:19");
-    assert_eq!(of("clean"), "Names.clean: fn(string): string\n  names.joon:2");
+    assert_eq!(of("clean"), "fn Names.clean(string): string\n  names.joon:2");
     assert_eq!(of("Missing"), "error Missing { id: number }\n  store.joon:5");
     assert_eq!(of("text"), "fn text(number, string): Response\n  from \"luajoon.openresty\"");
     let shown = ask(&dir, &["impact", "Missing"]);
@@ -245,7 +245,7 @@ fn draws_a_map() {
         "  record Note { id: number, title: string }\n",
         "app.joon\n  uses names, store\n  fn answer(",
         "Names\n  GET /notes/:id(number) => match show(id) { ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
-        "  service Names clean: fn(string): string end\n  fn plain(): Names\n  inside: trim\n",
+        "  service Names fn clean(string): string end\n  fn plain(): Names\n  inside: trim\n",
         "\nTests: test.joon\n",
     ] {
         assert!(shown.contains(part), "{part}\n{shown}");

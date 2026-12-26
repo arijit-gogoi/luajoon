@@ -1,7 +1,7 @@
 -- `const` works a value out while compiling.
 
 service Db
-  get: fn(): number
+  fn get(): number
 end
 
 fn fromDb(): number requires Db

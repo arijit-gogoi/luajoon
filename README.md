@@ -6,7 +6,7 @@ Lua 5.4.
 
 ```
 error NotFound { id: string }
-service Db find: fn(id: string): string? end
+service Db fn find(id: string): string? end
 
 fn getName(id: string): string fails NotFound requires Db
   return Db.find(id) or fail NotFound { id = id }

@@ -24,7 +24,7 @@ This two-file program prints `Ari` and then `guest`. The compiler's tests check 
 ```
 error NotFound { id: string }
 record User { id: string, name: string }
-service Db find: fn(id: string): User? end
+service Db fn find(id: string): User? end
 
 export fn getUser(id: string): User fails NotFound requires Db
   return Db.find(id) or fail NotFound { id = id }
@@ -112,7 +112,7 @@ decl      = record | interface | error | service | alias | const | database | st
 record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
 error     = "error" Name "{" [ list(plain) ] "}"
-service   = "service" Name { Name ":" type [ "," ] } "end"
+service   = "service" Name { ( Name ":" type | "fn" Name fntype ) [ "," ] } "end"
 alias     = "type" Name [ generics ] [ derives ] "=" type
 const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
@@ -464,8 +464,8 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 
 ```joon
 error Refused { url: string }
-service Config get: fn(key: string): string? end
-service Db find: fn(id: string): string end
+service Config fn get(key: string): string? end
+service Db fn find(id: string): string end
 
 fn connect(): Db fails Refused requires Config
   local url = Config.get("db") or fail Refused { url = "" }
@@ -489,6 +489,7 @@ fn main()
 end
 ```
 
+- **A function in a service** is written like any other, without its body: `fn find(id: string): User?`. Whatever isn't a function has a name and a type, as in `path: string`.
 - **A service isn't a value.** Only `Db.member` can be written. What stands in for it, such as the table that `connect` gives, is a value of type `Db`.
 - **`layer S => expr`** runs `expr` each time the layer is built. If `expr` uses `Scope`, what it acquires is released when the `provide` ends, last first.
 - **`provide`** takes layers and `Service = value` entries in any order. Each layer gets what it needs from the others, and the rest from outside. The compiler works out the order.

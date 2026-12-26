@@ -1,0 +1,3 @@
+service Db
+  find: fn(id: string): string? --! write a service's function as `fn find(...)`
+end

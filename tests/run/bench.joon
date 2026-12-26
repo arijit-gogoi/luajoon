@@ -6,7 +6,7 @@ import { bench } from "luajoon.bench"
 error Broken { why: string }
 
 service Numbers
-  next: fn(): number,
+  fn next(): number,
 end
 
 fn check(n: number): number fails Broken requires Numbers

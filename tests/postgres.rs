@@ -107,12 +107,13 @@ fn works_with_postgres() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let urls = ["program", "together", "site", "jobs", "work"].map(empty);
+    let urls = ["program", "together", "site", "jobs", "work", "leaves"].map(empty);
     std::thread::scope(|s| {
         s.spawn(|| runs_a_program("database.joon", &urls[0]));
         s.spawn(|| runs_a_program("jobs.joon", &urls[3]));
         s.spawn(|| servers_share_jobs(&urls[4]));
         s.spawn(|| starts_many_at_once(&urls[1]));
+        s.spawn(|| finishes_a_migration_alone(&urls[5]));
         s.spawn(|| serves_a_site(&urls[2]));
         s.spawn(|| migrates(&server.url("shop")));
     });
@@ -147,6 +148,23 @@ fn starts_many_at_once(url: &str) {
     for one in all {
         assert_eq!(text(&one.wait_with_output().expect("an end")), "1\n");
     }
+}
+
+/// Nothing undoes a migration without a transaction, so it also ends when whoever opened the
+/// database has left.
+fn finishes_a_migration_alone(url: &str) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("postgres-leaves");
+    std::fs::create_dir_all(dir.join("migrations")).expect("a directory");
+    let program = "import { PostgresError } from \"luajoon.postgres\"\nimport { args, timeout } from \"luajoon.std\"\n\
+        database Shop from postgres \"migrations\"\n\n\
+        fn count(): number fails PostgresError requires Fiber\n  provide layer Shop => Shop.open(args()[1] or \"\") in\n    \
+        return #Shop.query(\"SELECT id FROM things\")\n  end\nend\n\n\
+        fn main()\n  timeout(300, count) catch _ => nil\n  print(tostring(count()) catch PostgresError e => e.message)\nend\n";
+    std::fs::write(dir.join("main.joon"), program).expect("write");
+    let slow = "-- no-transaction\nBEGIN;\nCREATE TABLE things (id INT);\nCOMMIT;\n-- unchecked\nSELECT pg_sleep(1);\n";
+    std::fs::write(dir.join("migrations/1_things.sql"), slow).expect("write");
+    let out = luajoon(&dir, &["run", "main.joon", url]).output().expect("luajoon");
+    assert_eq!(text(&out), "0\n");
 }
 
 fn get(port: u16, path: &str) -> String {

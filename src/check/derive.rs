@@ -243,7 +243,7 @@ impl Checker<'_> {
     fn convertible(&self, t: &Ty, kind: &str) -> Result<(), String> {
         let shown = || self.world.show(t);
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Unknown | Ty::Bad => Ok(()),
+            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => Ok(()),
             Ty::Opt(t) => self.convertible(t, kind),
             Ty::Rec(id, _) if self.is_secret(*id) => match KINDS.contains(&kind) {
                 true => Err("a `Secret` never leaves the program like this; use a string here, and `reveal`".into()),
@@ -252,9 +252,7 @@ impl Checker<'_> {
             Ty::Rec(id, _) if self.time_kind(t).is_some() || self.world.records[*id as usize].derives("Text") => Ok(()),
             _ if kind == "Row" => Err(format!("a column holds text, a number, a boolean or a date, not `{}`", shown())),
             Ty::Read(t) | Ty::Array(t) => self.convertible(t, kind),
-            Ty::Map(k, _) if !matches!(**k, Ty::Str | Ty::Texts(_)) => {
-                Err(format!("in JSON, names are text, but this is `{}`", shown()))
-            }
+            Ty::Map(k, _) if k.plain() != Ty::Str => Err(format!("in JSON, names are text, but this is `{}`", shown())),
             Ty::Map(_, v) => self.convertible(v, kind),
             Ty::Rec(id, _) => {
                 let decl = &self.world.records[*id as usize];
@@ -293,6 +291,7 @@ impl Checker<'_> {
             Ty::Bool => "\"boolean\"".into(),
             Ty::Num => "\"number\"".into(),
             Ty::Str => "\"string\"".into(),
+            Ty::New(_, base) => self.describe_type(base),
             Ty::Opt(t) => format!("{{ optional = {} }}", self.describe_type(t)),
             Ty::Read(t) => self.describe_type(t),
             Ty::Array(t) => format!("{{ list = {} }}", self.describe_type(t)),

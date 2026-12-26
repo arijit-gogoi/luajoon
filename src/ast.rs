@@ -442,6 +442,8 @@ pub enum TypeDeclKind {
     Error(Vec<(Name, Type)>),
     Service(Vec<(Name, Type)>),
     Alias(Type),
+    /// `newtype UserId = string`
+    Newtype(Type),
     /// `database Notes from "schema.sql"`, or `from postgres "migrations"`
     Database(DatabaseDecl),
     /// `styles Card from "card.css"`

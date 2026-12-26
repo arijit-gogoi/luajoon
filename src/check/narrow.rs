@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::expr::{describe, unwrap_parens, Value};
-use super::{Checker, AMBIENT};
+use super::{Checker, TypeDef, AMBIENT};
 use crate::ast::*;
 use crate::diag::Span;
 use crate::lexer::unquote;
@@ -392,6 +392,9 @@ impl Checker<'_> {
             None => ("_G", name),
         };
         let hidden = |n: &str| declared.contains(n) || self.find_var(n).is_some();
+        if module == "_G" && !hidden(member) && matches!(self.types.get(member), Some(TypeDef::New(_))) {
+            return true;
+        }
         if module == "_G" && matches!(member, "ipairs" | "pairs") {
             return !hidden(member);
         }

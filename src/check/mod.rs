@@ -58,6 +58,8 @@ pub enum TypeDef {
     Error(u32),
     Service(u32),
     Alias(Vec<Generic>, Ty),
+    /// Holds a [`Ty::New`].
+    New(Ty),
     /// A CSS file, or `None` if it has errors.
     Styles(Option<Rc<Sheet>>),
 }
@@ -117,6 +119,8 @@ pub struct Notes {
     pub fills: HashMap<ExprId, Vec<(String, String)>>,
     /// The fields that `{ ...user, age = 3 }` takes from `user`.
     pub copies: HashMap<ExprId, Vec<String>>,
+    /// Calls such as `UserId(text)`, which are only the text when the program runs.
+    pub erased: HashSet<ExprId>,
     /// What records derive with functions of the program: the record, the
     /// function, and more arguments for lang.lua.
     pub with: Vec<(String, String, String)>,
@@ -669,8 +673,9 @@ impl<'a> Checker<'a> {
                         .note_at(self.vars[old].span, "it was first defined here");
                     self.report(d);
                 }
-                if let Some(TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_) | TypeDef::Styles(_)) =
-                    self.types.get(&name.s)
+                if let Some(
+                    TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_) | TypeDef::New(_) | TypeDef::Styles(_),
+                ) = self.types.get(&name.s)
                 {
                     self.error(name.span, format!("`{}` is already the name of a type", name.s));
                 }

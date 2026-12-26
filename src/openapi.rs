@@ -47,6 +47,7 @@ const TAKEN: &[&str] = &[
     "math",
     "module",
     "next",
+    "newtype",
     "os",
     "package",
     "pairs",

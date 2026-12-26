@@ -5,7 +5,8 @@ import { encode } from "luajoon.json"
 
 database Notes from "notes.sql"
 
-record Note { id: number, title: string, about: string? }
+newtype NoteId = number
+record Note { id: NoteId, title: string, about: string? }
 record Label { name: string, uses: number }
 
 fn add(title: string, tags: string[]): number fails SqliteError requires Notes & Fiber
@@ -19,7 +20,7 @@ fn add(title: string, tags: string[]): number fails SqliteError requires Notes &
   end)?
 end
 
-fn find(id: number): Note? fails SqliteError requires Notes
+fn find(id: NoteId): Note? fails SqliteError requires Notes
   return Notes.first("SELECT id, title, about FROM notes WHERE id = ?", id)?
 end
 
@@ -37,7 +38,7 @@ fn pair(): number
 end
 
 fn demo() fails SqliteError requires Notes & Fiber
-  local welcome = find(1)?
+  local welcome = find(NoteId(1))?
   if welcome then print((string.gsub(welcome.about or "", "\n", "/"))) end --> line one/line two
   print(add("Milk", { "shop", "food" })?) --> 2
   print(add("Bread", { "shop" })?) --> 3

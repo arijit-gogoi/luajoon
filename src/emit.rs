@@ -758,6 +758,22 @@ impl Emitter<'_> {
             return self.operator(e, *table, name);
         }
         match &e.kind {
+            ExprKind::Call(_, args) if self.notes.erased.contains(&e.id) => {
+                let bare = matches!(
+                    args[0].kind,
+                    ExprKind::Name(_)
+                        | ExprKind::Field(..)
+                        | ExprKind::Index(..)
+                        | ExprKind::Call(..)
+                        | ExprKind::Num(_)
+                        | ExprKind::Str(_)
+                        | ExprKind::Text(_)
+                        | ExprKind::Paren(_)
+                );
+                self.put(if bare { "" } else { "(" });
+                self.expr(&args[0]);
+                self.put(if bare { "" } else { ")" });
+            }
             ExprKind::Nil => self.put("nil"),
             ExprKind::Bool(b) => self.put(if *b { "true" } else { "false" }),
             ExprKind::Num(s) | ExprKind::Str(s) => self.put(s),
@@ -856,7 +872,12 @@ impl Emitter<'_> {
                 self.put(")");
             }
             ExprKind::Method(base, name, args) => {
+                // Lua takes no method right after a literal.
+                let literal = matches!(&base.kind, ExprKind::Call(_, args)
+                    if self.notes.erased.contains(&base.id) && matches!(args[0].kind, ExprKind::Str(_)));
+                self.put(if literal { "(" } else { "" });
                 self.expr(base);
+                self.put(if literal { ")" } else { "" });
                 self.put(&format!(":{}(", name.s));
                 self.list(args);
                 self.put(")");
@@ -1261,7 +1282,8 @@ impl Emitter<'_> {
         }
         // Lua only takes calls as statements.
         let call = match &e.kind {
-            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_) | ExprKind::Expect(..) => true,
+            ExprKind::Call(..) => !self.notes.erased.contains(&e.id),
+            ExprKind::Method(..) | ExprKind::Fail(_) | ExprKind::Expect(..) => true,
             ExprKind::Try(e) => e.is_call(),
             _ => false,
         };

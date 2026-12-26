@@ -1,0 +1,4 @@
+-- Only types, so nothing of this file is there when the program runs.
+newtype Slug = string
+newtype Likes = number
+record Post { slug: Slug, likes: Likes }

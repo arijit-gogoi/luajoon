@@ -468,7 +468,9 @@ impl Parser<'_> {
 
     /// Whether a declaration such as `record` or `service` starts here.
     fn at_type_decl(&self) -> bool {
-        let word = |w: &str| matches!(w, "record" | "interface" | "error" | "service" | "type" | "database" | "styles");
+        let word = |w: &str| {
+            matches!(w, "record" | "interface" | "error" | "service" | "type" | "newtype" | "database" | "styles")
+        };
         matches!(self.ahead(1), Tok::Name(_)) && matches!(self.tok(), Tok::Name(w) if word(w))
     }
 
@@ -523,7 +525,7 @@ impl Parser<'_> {
         Ok(e)
     }
 
-    /// `record`, `interface`, `error`, `service`, `type`, `database` and `styles` start a declaration only when a
+    /// `record`, `interface`, `error`, `service`, `type`, `newtype`, `database` and `styles` start a declaration only when a
     /// name follows, so `error("x")` and `type(x)` are still calls.
     fn type_decl(&mut self) -> Res<Option<TypeDecl>> {
         let word = match self.tok() {
@@ -576,6 +578,10 @@ impl Parser<'_> {
                 self.bump();
                 let (path, path_span) = self.string("the path of the CSS file")?;
                 TypeDeclKind::Styles(StylesDecl { path, path_span, sheet: None })
+            }
+            "newtype" => {
+                self.op("=")?;
+                TypeDeclKind::Newtype(self.ty()?)
             }
             "type" => {
                 self.op("=")?;

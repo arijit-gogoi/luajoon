@@ -1,0 +1,55 @@
+newtype UserId = string
+newtype OrderId = string
+newtype Cents = number
+newtype Meters = number
+newtype Flags = boolean --! a `newtype` stands for `string` or `number`
+newtype Ids = string[] --! a `newtype` stands for `string` or `number`
+newtype UserId = number --! `UserId` is already defined
+record Order { id: OrderId, by: UserId }
+
+fn greet(id: UserId) end
+fn texts(all: string[]) end
+fn plain(x: string) end
+
+fn calls(user: UserId, order: OrderId, text: string, maybe: string?)
+  greet(text) --! write `UserId(...)` around it, if it is one
+  greet("u1") --! expected `UserId`, found `string`
+  greet(order) --! expected `UserId`, found `OrderId`
+  greet(UserId(order))
+  plain(user)
+  texts({ user })
+  greet(UserId(3)) --! expected `string`, found `number`
+  greet(UserId(maybe)) --! this may be nil
+  greet(UserId()) --! `UserId` takes one `string`, found 0 arguments
+  greet(UserId("a", "b")) --! `UserId` takes one `string`, found 2 arguments
+  UserId(text) --! only gives a value, which nothing uses
+  local make = UserId --! `UserId` is a type, not a function
+  local o = Order { id = user, by = user } --! expected `OrderId`, found `UserId`
+  local n: string = user
+  local x: UserId = n --! write `UserId(...)` around it
+  local list: UserId[] = { user }
+  texts(list) --! what a table holds must match exactly
+  local id = UserId(text)? --! nothing can fail here
+end
+
+fn operators(user: UserId, order: OrderId, price: Cents, far: Meters)
+  print(user == order) --! `UserId` and `OrderId` are never equal
+  print(user < order) --! `<` can't mix `UserId` and `OrderId`
+  print(price + far) --! `+` can't mix `Cents` and `Meters`
+  print(price * far, price + 1, price + price)
+  local sum: Cents = price + price --! write `Cents(...)` around it
+  print(user + 1) --! `+` needs numbers
+  print(user.name) --! a string has no fields
+  local both = price > 3 and user or order --! the two sides have types that can't be combined
+  print(user == 3) --! are never equal
+end
+
+fn cases(user: UserId, price: Cents)
+  match user { "a" => nil } --! a `UserId` can be any text
+  match price { 1 => nil } --! a `Cents` can be any number
+  match user { 1 => nil, _ => nil } --! this is a `UserId`, not a number
+  match user { UserId => nil, _ => nil } --! this is a text, so `UserId` can't match it
+end
+
+fn UserId:short(): string return "" end --! `UserId` isn't a record, so it can't have functions
+fn OrderId() end --! `OrderId` is already the name of a type

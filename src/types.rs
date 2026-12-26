@@ -30,6 +30,8 @@ pub enum Ty {
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
+    /// `newtype UserId = string`: a `Str` or `Num` with a name, which only the compiler sees.
+    New(u32, Rc<Ty>),
     /// One of these texts, such as `"unread" | "done"`.
     Texts(BTreeSet<String>),
     /// One of two or more different records, sorted; build with [`Ty::records`].
@@ -81,10 +83,18 @@ impl Ty {
         }
     }
 
-    /// `string` for a choice of texts, which can do all that a string can.
+    /// What the running program has for a `newtype`, also inside a list or map.
+    pub fn bare(&self) -> Ty {
+        let mut leaf = |t: &Ty| if let Ty::New(_, base) = t { Some((**base).clone()) } else { None };
+        map_ty(self, &mut leaf, &Eff::clone)
+    }
+
+    /// `string` for a choice of texts, which can do all that a string can, and the same
+    /// for a `newtype`.
     pub fn plain(&self) -> Ty {
         match self {
             Ty::Texts(_) => Ty::Str,
+            Ty::New(_, base) => (**base).clone(),
             Ty::Opt(t) => t.plain().opt(),
             t => t.clone(),
         }
@@ -272,6 +282,8 @@ pub struct World {
     pub records: Vec<Decl>,
     pub errors: Vec<Decl>,
     pub services: Vec<Decl>,
+    /// The names of `newtype`s.
+    pub newtypes: Vec<String>,
     /// Records without a declaration, for rows of queries, by their fields.
     pub shapes: HashMap<String, u32>,
     /// Names of type, error and service parameters, for messages.
@@ -385,6 +397,7 @@ impl World {
             }
             Ty::Errs(set, vars) => self.list(set, &self.errors, vars, " | "),
             Ty::Svc(id) => self.services[*id as usize].name.clone(),
+            Ty::New(id, _) => self.newtypes[*id as usize].clone(),
             Ty::Var(id) => self.param_names[*id as usize].clone(),
             Ty::Fn(f) => self.show_fn(f),
             Ty::Layer(l) => {

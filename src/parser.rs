@@ -1772,6 +1772,19 @@ impl Parser<'_> {
         let open = self.op("{")?;
         let mut items = Vec::new();
         while !self.is_op("}") {
+            if self.is_op("...") {
+                let at = self.bump();
+                let from = self.expr()?;
+                if !items.is_empty() {
+                    let d = Diag::new(at.to(from.span), "`...` in braces comes first, and only once");
+                    return Err(d.note("what is written after it takes the place of what it copies, as in `User { ...user, age = 3 }`"));
+                }
+                items.push(Item::Copy(from));
+                if !self.eat_op(",") && !self.eat_op(";") {
+                    break;
+                }
+                continue;
+            }
             // `{ x:len() }` calls a method.
             let method = matches!(self.ahead(2), Tok::Name(_) | Tok::Kw(_)) && *self.ahead(3) == Tok::Op("(");
             let colon = matches!(self.ahead(1), Tok::Op(":")) && !method;

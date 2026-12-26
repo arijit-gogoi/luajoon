@@ -1,1 +1,0 @@
-fn f(a: string[]): string[] return { ...a } end --! only works as the last argument of a call

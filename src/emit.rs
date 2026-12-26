@@ -833,7 +833,10 @@ impl Emitter<'_> {
                 self.list(args);
                 self.put(")");
             }
-            ExprKind::Table(items) | ExprKind::Construct(_, items) => self.table(e, items),
+            ExprKind::Table(items) | ExprKind::Construct(_, items) => match items.split_first() {
+                Some((Item::Copy(base), rest)) => self.copy(e, base, rest),
+                _ => self.table(e, items, Vec::new()),
+            },
             ExprKind::Unary(op, inner) => {
                 // Two minus signs in a row would start a comment.
                 if *op == "-" && self.out.ends_with('-') {
@@ -1293,23 +1296,57 @@ impl Emitter<'_> {
         }
     }
 
-    fn table(&mut self, e: &Expr, items: &[Item]) {
+    /// Whether this can be written once for each field: a variable, or a field of one.
+    fn is_place(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(_) => !self.notes.services.contains_key(&e.id),
+            ExprKind::Field(base, _) => !self.notes.classes.contains_key(&base.id) && self.is_place(base),
+            _ => false,
+        }
+    }
+
+    /// `{ ...user, age = 3 }` names each field, which LuaJIT compiles, and a loop over them not.
+    fn copy(&mut self, e: &Expr, base: &Expr, items: &[Item]) {
+        let fields = self.notes.copies.get(&e.id).cloned().unwrap_or_default();
+        let from = |name: &str| fields.iter().map(|f| format!("{f} = {name}.{f}")).collect();
+        if self.is_place(base) && !self.notes.views.contains_key(&base.id) {
+            self.sync(base.span);
+            let start = self.out.len();
+            self.expr(base);
+            let name = self.out.split_off(start);
+            return self.table(e, items, from(&name));
+        }
+        let value = self.value.clone();
+        self.put(&format!("(function() local {value} = "));
+        self.open_frame(e.span);
+        self.expr(base);
+        self.put("; ");
+        self.local(&value, base.span);
+        self.put("return ");
+        self.table(e, items, from(&value));
+        self.close_frame();
+        self.put(" end)()");
+    }
+
+    /// `copied` are entries that are ready.
+    fn table(&mut self, e: &Expr, items: &[Item], copied: Vec<String>) {
         let tag = self.notes.error_tags.get(&e.id).cloned();
         let fills = self.notes.fills.get(&e.id).cloned().unwrap_or_default();
-        if tag.is_none() && fills.is_empty() && items.is_empty() {
+        if tag.is_none() && fills.is_empty() && copied.is_empty() && items.is_empty() {
             self.put("{}");
             return;
         }
         self.put("{ ");
         let mut first: Vec<String> = tag.iter().map(|tag| format!("_tag = \"{tag}\"")).collect();
         first.extend(fills.iter().map(|(name, text)| format!("{name} = {}", lua_string(text))));
+        first.extend(copied);
         self.put(&first.join(", "));
         for (i, item) in items.iter().enumerate() {
             if i > 0 || !first.is_empty() {
                 self.put(", ");
             }
             match item {
-                Item::Pos(v) => self.expr(v),
+                Item::Copy(v) | Item::Pos(v) => self.expr(v),
                 Item::Named(name, v) => {
                     self.sync(name.span);
                     self.put(&format!("{} = ", name.s));

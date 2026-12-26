@@ -206,7 +206,7 @@ impl Emitter<'_> {
                 TextPart::Value(e) => self.is_harmless(e),
             }),
             ExprKind::Table(items) | ExprKind::Construct(_, items) => items.iter().all(|i| match i {
-                Item::Pos(v) | Item::Named(_, v) => self.is_harmless(v),
+                Item::Copy(v) | Item::Pos(v) | Item::Named(_, v) => self.is_harmless(v),
                 Item::Keyed(k, v) => self.is_harmless(k) && self.is_harmless(v),
             }),
             ExprKind::Call(f, args) => match &f.kind {

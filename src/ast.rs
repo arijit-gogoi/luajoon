@@ -121,9 +121,18 @@ pub enum Part {
 
 #[derive(Clone, Debug)]
 pub enum Item {
+    /// `...user`, which comes first: the fields that aren't written are taken from there.
+    Copy(Expr),
     Pos(Expr),
     Named(Name, Expr),
     Keyed(Expr, Expr),
+}
+
+impl Item {
+    pub fn value(&self) -> &Expr {
+        let (Item::Copy(v) | Item::Pos(v) | Item::Named(_, v) | Item::Keyed(_, v)) = self;
+        v
+    }
 }
 
 /// One line of a `match`.

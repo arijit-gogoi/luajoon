@@ -21,7 +21,7 @@ fn use(): string
   local c = Good.other --! the type `Good` has no `other`
   local d = Plain.other --! `Plain` is a type; to make one, write `Plain { ... }`
   Good.toJson({ id = "1" }) --! expected `number`, found `string`
-  return Good.toJson(Good.fromJson("")) --! can fail with `JsonError`
+  return Good.toJson(Good.fromJson("")?) --! can fail with `JsonError`
 end
 
 record Renamed { url as "html_url": string } --! only matters for a record that derives

@@ -7,7 +7,7 @@ extern module "_G"
   type: fn(value: unknown): string
   tostring: fn(value: unknown): string
   tonumber: fn(value: unknown, base: number?): number?
-  -- Raises a defect, which `catch` doesn't see. For expected errors, use `fail`.
+  -- Raises a defect, which `match` and `?` don't see. For expected errors, use `fail`.
   error: fn(message: unknown, level: number?): never
   assert: fn<T>(value: T?, message: string?): T
   -- Catches defects only. A `fail` inside passes through it.

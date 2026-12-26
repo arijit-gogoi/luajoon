@@ -38,9 +38,9 @@ fn apply(task: Task, line: number, setting: string, value: string) fails SyntaxE
   elseif setting == "inputs" then
     task.inputs = words(value)
   elseif setting == "timeout" then
-    task.timeout = count(line, setting, value)
+    task.timeout = count(line, setting, value)?
   elseif setting == "retries" then
-    task.retries = count(line, setting, value)
+    task.retries = count(line, setting, value)?
   else
     fail SyntaxError { line = line, message = "there is no setting `" .. setting .. "`" }
   end
@@ -64,7 +64,7 @@ export fn parse(text: string): Task[] fails SyntaxError
     elseif current == nil then
       fail SyntaxError { line = number, message = "settings must follow a `task` line" }
     else
-      apply(current, number, setting, value or "")
+      apply(current, number, setting, value or "")?
     end
   end
   return tasks

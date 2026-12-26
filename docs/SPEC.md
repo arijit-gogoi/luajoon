@@ -1,6 +1,6 @@
 # LuaJoon language spec
 
-The reference for the language as the compiler has it, on 2026-12-25. It replaces the first draft of 2026-12-24, which was written before there was a compiler. The text is also a [Claude Doc](https://claude.ai/artifact/2jFVm1vQtm2sYZF9kGWquy).
+The reference for the language as the compiler has it, on 2026-12-26. It replaces the first draft of 2026-12-24, which was written before there was a compiler. The text is also a [Claude Doc](https://claude.ai/artifact/2jFVm1vQtm2sYZF9kGWquy).
 
 [GUIDE.md](GUIDE.md) teaches the language, [DECISIONS.md](DECISIONS.md) says why things are as they are, and `luajoon doc` lists what the library offers.
 
@@ -13,7 +13,7 @@ LuaJoon is a typed Lua dialect. The compiler works out which errors a function c
 - **Calling a function runs it.** To delay, retry or time out work, pass a function.
 - **Nothing is stable yet.** Every module of the library is labelled `unstable`, and the language can still change too.
 
-**Not in the language:** classes and inheritance, metatables written by hand, `goto`, bitwise operators, coroutines, `catch` around a block of statements, and syntax for concurrency, which is ordinary functions in `luajoon.std`. There is no formatter.
+**Not in the language:** classes and inheritance, metatables written by hand, `goto`, bitwise operators, coroutines, a block that handles the errors of all statements in it, and syntax for concurrency, which is ordinary functions in `luajoon.std`. There is no formatter.
 
 ## A complete example
 
@@ -32,7 +32,7 @@ end
 
 export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
   local out: U[] = {}
-  for i, x in ipairs(xs) do out[i] = f(x) end
+  for i, x in ipairs(xs) do out[i] = f(x)? end
   return out
 end
 ```
@@ -64,7 +64,7 @@ local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
 fn nameOf(id: string): string requires Db
-  local user = getUser(id) catch NotFound => guest
+  local user = match getUser(id) { ok user => user, NotFound => guest }
   return user.name
 end
 
@@ -83,7 +83,7 @@ local guest = { id = "0", name = "guest" }
 local memoryDb = { find = function(id) if id == "a" then return { id = "a", name = "Ari" } end; return nil end }
 
 local function nameOf(id)
-  local user = rt.catch(function() return getUser(id) end, { ["users/NotFound"] = function(e) return guest end })
+  local user; do local tag, value = rt.try(getUser, id); if tag == true then user = value elseif tag == "users/NotFound" then user = guest else rt.unmatched(tag) end end
   return user.name
 end
 
@@ -97,7 +97,7 @@ rt.main(main)
 
 Two mistakes the compiler must reject:
 
-- Removing the `catch` in `nameOf`: “`nameOf` can fail with `NotFound`, but its signature doesn’t say so.”
+- Calling only `getUser(id)` in `nameOf`: “`getUser` can fail with `NotFound`, and nothing here deals with that.” With a `?` after it: “`nameOf` can fail with `NotFound`, but its signature doesn’t say so.”
 - Removing the `provide` in `main`: “`main` needs the service `Db`, which nothing provides.”
 
 ## Grammar
@@ -155,21 +155,21 @@ stat      = Lua's statements, without `goto` and `local function`
           | call-like expr
 given     = Name "=" expr | expr
 
-expr      = operand { "catch" ( arm | "{" list(arm) "}" ) }
-arm       = ( Name | "_" ) [ Name ] "=>" operand
-operand   = Lua's expressions, where the last argument of a call can be "..." expr
-          | "fail" operand
+expr      = Lua's expressions, where the last argument of a call can be "..." expr
+          | "fail" expr
+          | expr "?"
+          | expr "expect" String
           | Name "{" ... "}"
-          | operand "as" type
+          | expr "as" type
           | "`" { text | "{" expr "}" } "`"
           | "fn" "(" [ lparams ] ")" ( "=>" expr | signature block "end" )
-          | "match" operand "{" list(case) "}"
+          | "match" expr "{" list(case) "}"
           | "route" Name { "." Name } "{" list(path) "}"
           | "layer" Name "=>" expr
           | "layer" "{" list(expr) "}"
           | HTML
 lparams   = like params, where each type can be left out
-case      = pattern [ Name ] "=>" ( expr | "do" block "end" )
+case      = ( pattern [ Name ] | "ok" [ list(Name) ] ) "=>" ( expr | "do" block "end" )
 pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
 path      = ( Method String | "_" ) "=>" expr
 
@@ -179,14 +179,14 @@ declaration file = { import } { "extern" "module" String { decl | Name ":" type 
 **Rules the grammar can't show**
 
 - **Declarations** stand at the top level of a module, after the imports. Functions can also be defined inside others.
-- **`catch`** binds more loosely than every operator and groups to the left. A handler that needs a `catch` of its own uses parentheses.
-- **`as`** binds tightly: `x as number + 1` is `(x as number) + 1`.
+- **`?`** stands right after a call or a closing parenthesis, without a space, and more can follow: `find(id)?.name`. After `as`, a `?` belongs to the type, so it takes parentheses, as in `(x as number)?`. So does one for an operator: `(a / b)?`.
+- **`expect`** and **`as`** bind tightly: `f() expect "why" + 1` is `(f() expect "why") + 1`. The text can also be in backticks. `expect` stands on the same line as the end of the call.
 - **Services** are joined with `&`, since a comma would be ambiguous in a parameter list, as in `f: fn() requires A, b: string`.
 - **Calls** need parentheses: `f"..."` isn't supported, and `Name{...}` makes a record or an error. The `(` must be on the same line as the function. A record that is written out needs parentheses before `:` or `.`, as in `(Box { value = 3 }):get()`.
-- **Short functions:** the body of `fn(x) => expr` extends as far as possible, but inside a handler it ends at a `catch`. It can't have a written result or effects.
-- **A statement** that is an expression must be a call, a `fail`, a `match`, or a `catch` around one of these.
-- **Reserved words** are Lua's, `goto` included, and `catch`, `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These seven still work as names of fields.
-- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `read`, `layer`, `route` or `const`.
+- **Short functions:** the body of `fn(x) => expr` extends as far as possible. It can't have a written result or effects.
+- **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
+- **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
+- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `ok`, `expect`, `read`, `layer`, `route` or `const`.
 - **`match`** is a keyword only before a name on the same line. So a value made on the spot goes in a `local` first.
 - **`do ... end` in a case** works only where the `match` stands as a statement.
 - **`<` starts HTML** where a value can start, and compares everywhere else.
@@ -330,7 +330,55 @@ end
 - **A union is never guessed:** `flag and page or video` needs a place that expects one.
 - **`if link.kind == "page"`** narrows like a check for nil.
 - **`match`** works on unions, choices, strings and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
+- **`match` on a call that can fail** looks at whether it did, not at the value. See [Calls that can fail](#calls-that-can-fail).
 - A `match` can't look for numbers or booleans, nor into the fields of a value.
+
+## Calls that can fail
+
+```joon
+error NotFound { id: string }
+error Refused { why: string }
+
+fn find(id: string): (string, number) fails NotFound | Refused
+  if id == "" then fail Refused { why = "no id" } end
+  if id == "zz" then fail NotFound { id = id } end
+  return "Ann", 30
+end
+
+-- Pass the errors on. The signature lists them.
+fn greet(id: string): string fails NotFound | Refused
+  return "Hello " .. find(id)?
+end
+
+-- Handle them.
+fn show(id: string): string requires Fiber
+  return match find(id) {
+    ok name, age => `{name}, {age}`,
+    NotFound e => "no " .. e.id,
+    _ => "refused",
+  }
+end
+
+fn main()
+  print(show("a"), show("zz"), show("")) --> Ann, 30	no zz	refused
+  -- Stop the program.
+  print(greet("a") expect "Ann is there") --> Hello Ann
+end
+```
+
+A call of something that can fail must say what happens then, in one of three ways. That also goes for `x as T`, and for an operator of a record that can fail.
+
+- **`f()?`** passes every error on: it leaves the function at once, and the error must be in its `fails`. In a short function it leaves only that one, as in `timeout(50, fn() => f()?)?`.
+- **`match f() { ... }`** handles them. `ok` is the case for a call that didn't fail, and can name what it gave, also several values. There must be a case for `ok` and for each error, or `_` for the errors that are left. `_` never stands for `ok`. The errors in the arguments of `f` aren't part of it, and need a `?` or a `match` of their own.
+- **`f() expect "why"`** makes a failure a defect, with this text and what the error says. Nothing shows it in the signature.
+
+Where nothing can fail, `?`, `expect` and `ok` are errors. So the places where a function can be left early are exactly those with a `?`, a `fail` or a `return`.
+
+- **To look at the value too**, write `match f()? { ... }`, or another `match` inside `ok v => ...`.
+- **To handle some errors**, pass the others on with `_ e => fail e`.
+- **A layer that can fail** is built by a `provide`, so the `?` stands there: `provide database? in`. One that is written out in the `provide` has it in its own code, as in `provide layer Db => open()? in`.
+- **A `for` loop** has no place for a `?` at each step, so a function that can fail can't be looped over. Call it in a `while true do`.
+- **`const x = f()?`** fails while compiling.
 
 ## Effects
 
@@ -338,20 +386,21 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 
 | Expression | Errors | Services |
 |---|---|---|
-| Call of `f` | adds the errors of `f` | adds the services of `f` |
+| `f()`, `f()?` | adds the errors of `f`, which need the `?` | adds the services of `f` |
 | `fail e` | adds the error `e`; its own type is `never` | adds `Fiber` |
 | `Db.member` | nothing | adds `Db` and `Fiber` |
-| `x catch E => h` | removes `E` from `x`, then adds those of `h` | those of `x` and `h`, and `Fiber` |
+| `match f() { ok v => a, E => b }` | those of `a` and `b`, and of the arguments of `f` | those of `f`, `a` and `b`, and `Fiber` |
+| `f() expect "why"` | those of the arguments of `f` | those of `f`, and `Fiber` |
 | `provide S = v in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v`, and `Fiber` |
 | `provide l in b`, with a layer | those of `l` and `b` | removes what `l` gives from `b`, then adds what `l` needs, and `Fiber` |
 | `fn ... end`, `layer S => x` | nothing until it is called or built | nothing until it is called or built |
 
 ### Fiber
 
-`Fiber` is a built-in service that means "this must run inside a LuaJoon fiber", a task that can wait. It exists because a function without errors and services isn't always safe as a callback from C: a `table.sort` comparator that catches all of its errors would still crash, because `catch` itself suspends.
+`Fiber` is a built-in service that means "this must run inside a LuaJoon fiber", a task that can wait. It exists because a function without errors and services isn't always safe as a callback from C: a `table.sort` comparator that handles all of its errors would still crash, because handling them suspends.
 
 - Any other error or service implies it. So it is written only when nothing else shows, as in `sleep: fn(ms: number) requires Fiber`.
-- `catch` and `provide` never remove it. Only running `main` does, and no program can provide it.
+- `match`, `expect` and `provide` never remove it. Only running `main` does, and no program can provide it.
 - `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either.
 
 ### Rules
@@ -360,11 +409,11 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 2. **Effect variables:** `fails e` and `requires r` in `<...>` stand for the sets of a callback or a layer. At each call they take the smallest sets that fit. A signature can have several, as in `fails e | f | Timeout`.
 3. **Where they may appear:** each must be in the type of at least one callback or layer parameter, since nothing else determines it.
 4. **Recursion:** functions that call each other are worked out together, starting from empty sets, until nothing changes.
-5. **Catching by name** with a variable in the set removes the name and leaves the variable. So the result may list an error that can't happen, but never misses one that can.
-6. **Useless catch:** catching an error that can't happen is an error, unless the set has a variable.
-7. **Catching everything:** `catch _ err => h` takes every error that is left, and `err` has their union type. A variable `e` is part of that as the type `e`: it has no fields, but can be passed on or given to `fail`.
-8. **Handlers:** an error from a handler isn't caught by the other arms of the same `catch`.
-9. **Defects:** Lua's runtime errors, `error(...)` and a failed `assert` are in no type, and `catch` doesn't see them. They end the program, or the request in a web app. `pcall` catches defects only, and a `fail` passes through it.
+5. **Cases by name** with a variable in the set leave the variable, so the `match` needs a `_` too.
+6. **Useless cases:** one for an error that can't happen is an error, unless the set has a variable.
+7. **Everything else:** `_ err => h` takes every error that is left, and `err` has their union type. A variable `e` is part of that as the type `e`: it has no fields, but can be passed on or given to `fail`.
+8. **Errors of a case** aren't handled by the other cases of the same `match`.
+9. **Defects:** Lua's runtime errors, `error(...)`, a failed `assert` and `expect` are in no type, and no `match` sees them. They end the program, or the request in a web app. `pcall` catches defects only, and a `fail` passes through it.
 10. **Entry point:** `main` must have no errors left, and no services except `Fiber`.
 
 ### Services and layers
@@ -379,20 +428,20 @@ fn connect(): Db fails Refused requires Config
   return { find = fn(id) => `{id}@{url}` }
 end
 
-local database = layer Db => connect()    -- a `layer Db fails Refused requires Config`
+local database = layer Db => connect()?    -- a `layer Db fails Refused requires Config`
 
 fn show(id: string): string requires Db
   return Db.find(id)
 end
 
 fn run() fails Refused requires Fiber
-  provide database, Config = { get = fn(key) => key } in
+  provide database?, Config = { get = fn(key) => key } in
     print(show("ann")) --> ann@db
   end
 end
 
 fn main()
-  run() catch Refused => print("refused")
+  match run() { ok => nil, Refused => print("refused") }
 end
 ```
 
@@ -435,7 +484,7 @@ record Signup derives Json {
 }
 
 fn main()
-  Signup.fromJson('{"name":"","age":200}') catch JsonError e => print(e.message)
+  match Signup.fromJson('{"name":"","age":200}') { ok => nil, JsonError e => print(e.message) }
   --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200
 end
 ```
@@ -537,21 +586,21 @@ database Notes from "migrations"
 
 fn titles(): string[] fails SqliteError requires Notes
   local out: string[] = {}
-  for _, row in ipairs(Notes.query("SELECT title FROM notes WHERE state = ?", "open")) do
+  for _, row in ipairs(Notes.query("SELECT title FROM notes WHERE state = ?", "open")?) do
     table.insert(out, row.title)
   end
   return out
 end
 
 fn run() fails SqliteError requires Fiber
-  provide layer Notes => Notes.open(":memory:") in
-    Notes.execute("INSERT INTO notes (title) VALUES (?)", "milk")
-    print(table.concat(titles(), ", ")) --> milk
+  provide layer Notes => Notes.open(":memory:")? in
+    Notes.execute("INSERT INTO notes (title) VALUES (?)", "milk")?
+    print(table.concat(titles()?, ", ")) --> milk
   end
 end
 
 fn main()
-  run() catch SqliteError e => error(e.message)
+  run() expect "the database"
 end
 ```
 
@@ -619,8 +668,9 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `f(x)`, with or without effects | `f(x)` |
 | `fail E { a = 1 }` | `rt.fail({ _tag = "mod/E", a = 1 })` |
 | `Db.find(id)` | `rt.use("mod/Db").find(id)` |
-| `x catch E e => h` | `rt.catch(function() return x end, { ["mod/E"] = function(e) return h end })` |
-| `catch _ e => h` | the same, with the key `_` |
+| `f(x)?` | `f(x)` |
+| `match f(x) { ok v => a, E e => b }` | `local tag, value = rt.try(f, x); if tag == true then local v = value; ... elseif tag == "mod/E" then local e = value; ... end` |
+| `f(x) expect "why"` | `rt.expect("why", f, x)` |
 | `provide Db = v in b end` | `rt.provide("mod/Db", v, function() b end)` |
 | `provide l, Db = v in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |
 | `layer Db => x` | `rt.layer("mod/Db", function() return x end)` |
@@ -641,7 +691,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 
 - **Line numbers:** every statement is written on its source line, so Lua's own messages point to the right place.
 - **`return` in a `provide`** becomes `return rt.provide(...)`.
-- **Several results** of a `catch` or `provide` go through `rt.catchMany`, `rt.provideMany` and `rt.provideAllMany`.
+- **Several results** go through `rt.tryMany`, `rt.expectMany`, `rt.provideMany` and `rt.provideAllMany`.
 - **Lua's limits:** more than 200 locals in a function or at the top of a module, or more than 60 variables from outside a function, are compile errors.
 
 ### What the runtime must provide
@@ -652,7 +702,8 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 |---|---|
 | `rt.fail(err)` | Fails the current fiber and never returns |
 | `rt.use(id)` | Gives the provided service |
-| `rt.catch(body, handlers)` | Runs `body`. A failure whose `_tag` is in `handlers`, or any if there is a `_`, runs that handler outside the `catch`. |
+| `rt.try(f, ...)` | Calls `f`. Gives `true` and its value, or the `_tag` of its error and the error. |
+| `rt.expect(why, f, ...)` | Calls `f` and gives its value. If it fails, that is a defect. |
 | `rt.provide(id, impl, body)` | Runs `body` with the service added. The one before returns afterwards, also after a failure. |
 | `rt.layer`, `rt.layers`, `rt.provideAll` | Make a layer, join several, and run a body with what they give, releasing it afterwards |
 | `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
@@ -684,13 +735,14 @@ The compiler's tests in `tests/` cover these and many more.
 | Case | Expected |
 |---|---|
 | `map(ids, getUser)` | Fails with `NotFound`, needs `Db` |
-| `table.sort` with a comparator that catches all its errors | Rejected: needs `Fiber` |
+| `table.sort` with a comparator that handles all its errors | Rejected: needs `Fiber` |
 | Two functions that call each other, one failing | Both list the error |
-| Handler for `A` fails with `B`, outer `catch B` | The outer handler runs |
-| Handler for `A` fails with `A` in the same `catch` | Error `A` remains |
-| Failure inside an inner `provide`, handled outside | The handler sees the outer service |
+| The case for `A` fails with `B`, and a `match` further out has a case for `B` | That case runs |
+| The case for `A` fails with `A` | Error `A` remains |
+| A failing call without `?`, `match` or `expect` | Rejected: names the call and its errors |
+| Failure inside an inner `provide`, handled outside | The case sees the outer service |
 | `pcall` around a failing call | The failure passes through it |
-| 10,000 nested catches | No stack overflow |
+| 10,000 nested calls that each handle errors | No stack overflow |
 | `break` out of `provide` | Rejected |
 | A `match` on a union without one of its records | Rejected: names the one that is missing |
 | A checked field used after a call that may change it | Rejected: points to the call |
@@ -698,4 +750,4 @@ The compiler's tests in `tests/` cover these and many more.
 ## Questions from the first draft
 
 1. **Array indexing returns `T?`.** The nil checks are real, but a check on an entry counts afterwards, and `ipairs` needs none.
-2. **A generic function can catch an error that came from its callback**, as in Effect. The callback's `NotFound` can then be handled by a `catch` that was meant for something else. The draft left this open, and it hasn't been looked at again.
+2. **A generic function can handle an error that came from its callback**, as in Effect. The callback's `NotFound` can then be handled by a case that was meant for something else. The draft left this open, and it hasn't been looked at again.

@@ -8,35 +8,35 @@ record Wrong { id: string }
 record More { id: number, color: string }
 
 fn sql(id: number, name: string?) fails SqliteError requires Notes
-  Notes.query("SELECT nme FROM notes") --! there is no column `nme` here
+  Notes.query("SELECT nme FROM notes")? --! there is no column `nme` here
   Notes.query([[
     SELECT id
     FROM note --! there is no table `note`
-  ]])
+  ]])?
   Notes.query("SELECT \"title\", \
-    lenth(title) AS n FROM notes") --! can't check the function `lenth` yet
-  Notes.query("SELECT id FROM notes WHERE title = ?", id) --! expected `string`, found `number`
-  Notes.query("SELECT id FROM notes WHERE title = ?", name) --! this may be nil
-  Notes.query("SELECT id FROM notes WHERE done = ?", 1) --! expected `boolean`, found `number`
-  Notes.execute("UPDATE notes SET about = ?", name)
-  Notes.query("SELECT id FROM notes WHERE id = ?") --! the SQL has 1 `?`, but 0 values follow it
-  Notes.query("SELECT id FROM notes", id) --! the SQL has 0 `?`, but 1 value follows it
-  Notes.query("DELETE FROM notes") --! this gives no rows
-  Notes.execute("SELECT id FROM notes") --! `execute` is for changes
-  Notes.query("SELECT id FROM notes WHERE id = " .. id) --! the SQL must be written here
-  Notes.query() --! `query` needs the SQL to run
-  Notes.query("DROP TABLE notes") --! tables can change only in the schema file
+    lenth(title) AS n FROM notes")? --! can't check the function `lenth` yet
+  Notes.query("SELECT id FROM notes WHERE title = ?", id)? --! expected `string`, found `number`
+  Notes.query("SELECT id FROM notes WHERE title = ?", name)? --! this may be nil
+  Notes.query("SELECT id FROM notes WHERE done = ?", 1)? --! expected `boolean`, found `number`
+  Notes.execute("UPDATE notes SET about = ?", name)?
+  Notes.query("SELECT id FROM notes WHERE id = ?")? --! the SQL has 1 `?`, but 0 values follow it
+  Notes.query("SELECT id FROM notes", id)? --! the SQL has 0 `?`, but 1 value follows it
+  Notes.query("DELETE FROM notes")? --! this gives no rows
+  Notes.execute("SELECT id FROM notes")? --! `execute` is for changes
+  Notes.query("SELECT id FROM notes WHERE id = " .. id)? --! the SQL must be written here
+  Notes.query()? --! `query` needs the SQL to run
+  Notes.query("DROP TABLE notes")? --! tables can change only in the schema file
 end
 
 fn rows(): Note[] fails SqliteError requires Notes
-  local wrong: Wrong[] = Notes.query("SELECT id FROM notes") --! `id` of `Wrong` is `string`, but in these rows it is `number`
-  local more: More[] = Notes.query("SELECT id FROM notes") --! `More` needs the field `color`
-  local note = Notes.first("SELECT id, about FROM notes")
+  local wrong: Wrong[] = Notes.query("SELECT id FROM notes")? --! `id` of `Wrong` is `string`, but in these rows it is `number`
+  local more: More[] = Notes.query("SELECT id FROM notes")? --! `More` needs the field `color`
+  local note = Notes.first("SELECT id, about FROM notes")?
   print(note.id) --! may be nil here
   if note then print(note.title) end --! has no field `title`
-  local all = Notes.query("SELECT * FROM notes")
+  local all = Notes.query("SELECT * FROM notes")?
   if false then return all end --! write `Note[]` as the type of the variable
-  return Notes.query("SELECT id, title FROM notes")
+  return Notes.query("SELECT id, title FROM notes")?
 end
 
 fn members(): unknown requires Notes
@@ -49,18 +49,18 @@ fn fake() fails SqliteError requires Fiber
   provide Notes = { transaction = nil } in --! a table can't stand in for it
     print(1)
   end
-  Notes.open("x.db") --! needs the service `Scope`
+  Notes.open("x.db")? --! needs the service `Scope`
 end
 
 fn quiet() requires Notes
-  Notes.execute("DELETE FROM notes") --! can fail with `SqliteError`
+  Notes.execute("DELETE FROM notes")? --! can fail with `SqliteError`
 end
 
 fn choices(text: string) fails SqliteError requires Notes
-  Notes.execute("INSERT INTO notes (title, state) VALUES (?, ?)", "a", text) --! expected `"new" | "old"`, found `string`
-  Notes.execute("UPDATE notes SET state = ?", "odl") --! expected `"new" | "old"`, found `"odl"`
-  Notes.execute("DELETE FROM notes WHERE state = ?", text)
-  for _, note in ipairs(Notes.query("SELECT state FROM notes")) do
+  Notes.execute("INSERT INTO notes (title, state) VALUES (?, ?)", "a", text)? --! expected `"new" | "old"`, found `string`
+  Notes.execute("UPDATE notes SET state = ?", "odl")? --! expected `"new" | "old"`, found `"odl"`
+  Notes.execute("DELETE FROM notes WHERE state = ?", text)?
+  for _, note in ipairs(Notes.query("SELECT state FROM notes")?) do
     match note.state { "new" => print("new") } --! this `match` doesn't cover `"old"`
   end
 end

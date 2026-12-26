@@ -33,8 +33,11 @@ fn fingerprint(task: Task): string requires Files
 end
 
 fn runOnce(task: Task): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell
-  local out = timeout(task.timeout, fn() => Shell.run(task.command))
-    catch Timeout => fail TookTooLong { limit = task.timeout }
+  local out = match timeout(task.timeout, fn() => Shell.run(task.command)?) {
+    ok out => out,
+    Timeout => fail TookTooLong { limit = task.timeout },
+    SpawnFailed e => fail e,
+  }
   if out.code ~= 0 then fail CommandFailed { code = out.code, text = out.text } end
   return out.text
 end
@@ -43,14 +46,16 @@ fn again(task: Task, attempt: number, reason: string): string
     fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
   Log.line("  " .. task.name .. ": " .. reason .. ", trying again")
   sleep(20 * 2 ^ attempt)
-  return attempts(task, attempt + 1)
+  return attempts(task, attempt + 1)?
 end
 
 fn attempts(task: Task, attempt: number): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
-  if attempt >= task.retries then return runOnce(task) end
-  return runOnce(task) catch {
-    CommandFailed e => again(task, attempt, "exit code " .. e.code),
-    TookTooLong => again(task, attempt, "too slow"),
+  if attempt >= task.retries then return runOnce(task)? end
+  return match runOnce(task) {
+    ok text => text,
+    CommandFailed e => again(task, attempt, "exit code " .. e.code)?,
+    TookTooLong => again(task, attempt, "too slow")?,
+    SpawnFailed e => fail e,
   }
 end
 
@@ -69,11 +74,12 @@ fn runTask(task: Task, blockedBy: string?): Result requires Cache & Clock & File
   if Cache.get(task.name) == print then return result("cached", "") end
 
   fn run(): Result fails CommandFailed | SpawnFailed | TookTooLong requires Cache & Clock & Log & Shell
-    local text = attempts(task, 0)
+    local text = attempts(task, 0)?
     Cache.put(task.name, print)
     return result("ok", lastLine(text))
   end
-  return run() catch {
+  return match run() {
+    ok done => done,
     CommandFailed e => result("failed", "exit code " .. e.code .. ": " .. lastLine(e.text)),
     TookTooLong e => result("failed", "stopped after " .. e.limit .. " ms"),
     SpawnFailed e => result("failed", e.reason),
@@ -99,8 +105,8 @@ export fn runAll<fails e, requires r>(waves: Task[][], limit: number, report: fn
       local r = runTask(task, blocker(task))
       done[task.name] = r
       table.insert(results, r)
-      report(r)
-    end, limit)
+      report(r)?
+    end, limit)?
   end
   return results
 end

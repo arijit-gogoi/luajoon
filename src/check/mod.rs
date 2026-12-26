@@ -5,6 +5,7 @@
 //! module is checked once in source order, which is when errors are reported and
 //! the [`Notes`] for the emitter are taken.
 
+mod attempt;
 mod cast;
 mod consts;
 mod database;
@@ -35,6 +36,7 @@ use std::rc::Rc;
 
 pub use facts::{Facts, Found, GiveFact, Mark, QueryFact, RouteFact, What, PLACEHOLDER};
 
+use self::attempt::{Failures, Handling};
 use self::narrow::{Lost, Path, State};
 use crate::ast::*;
 use crate::css::Sheet;
@@ -80,8 +82,6 @@ pub struct Notes {
     pub services: HashMap<ExprId, String>,
     /// Calls with several results where only the first is wanted.
     pub truncate: HashSet<ExprId>,
-    /// The tag each handler catches, by the id of the handler's expression.
-    pub arms: HashMap<ExprId, String>,
     /// The service set by `Db = value` in a `provide`, or built by a
     /// `layer Db => ...`, by the start of its name.
     pub provides: HashMap<u32, String>,
@@ -128,8 +128,8 @@ pub struct Notes {
     pub operators: HashMap<ExprId, (usize, &'static str)>,
     /// Each `provide` that several values are returned from, by its start.
     pub many: HashSet<u32>,
-    /// Each `catch` that gives several values.
-    pub many_caught: HashSet<ExprId>,
+    /// Each `expect` that gives several values.
+    pub many_expected: HashSet<ExprId>,
     pub consts: Vec<Const>,
     /// Statements and imports that only constants need, so the program leaves
     /// them out.
@@ -172,12 +172,16 @@ pub struct MatchNote {
     /// The field to look at, or `None` for the value itself.
     pub field: Option<String>,
     pub may_be_nil: bool,
+    /// For a call that can fail, how many values the program names if it doesn't.
+    pub attempt: Option<usize>,
     pub tests: Vec<Test>,
 }
 
 /// When a case of a `match` applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// The call didn't fail.
+    Ok,
     /// It is one of these texts.
     Texts(Vec<String>),
     Nil,
@@ -218,8 +222,16 @@ struct Var {
 #[derive(Clone, Debug, PartialEq)]
 struct Origin {
     span: Span,
-    /// The function called, or `None` for `fail`, `catch` and so on.
+    /// The function called, or `None` for `fail`, `as` and so on.
     callee: Option<String>,
+    /// A message says already that nothing deals with the errors.
+    reported: bool,
+}
+
+impl Origin {
+    fn new(span: Span, callee: Option<String>) -> Origin {
+        Origin { span, callee, reported: false }
+    }
 }
 
 /// The effects of the code being checked, with where each came from.
@@ -331,6 +343,10 @@ pub struct Checker<'a> {
     early: bool,
     /// Set while checking an expression whose value is dropped.
     discard: bool,
+    /// Calls whose errors the code around them handles.
+    handled: HashMap<ExprId, Handling>,
+    /// What those can fail with.
+    failures: HashMap<ExprId, Failures>,
     infer: Vec<Option<Ty>>,
     /// Parameters whose binding can no longer be widened.
     fixed: HashSet<u32>,
@@ -440,6 +456,8 @@ impl<'a> Checker<'a> {
             item: 0,
             early: false,
             discard: false,
+            handled: HashMap::new(),
+            failures: HashMap::new(),
             infer: Vec::new(),
             fixed: HashSet::new(),
             flex_errs: HashMap::new(),
@@ -738,19 +756,27 @@ impl<'a> Checker<'a> {
         let missing = "but its signature doesn't say so";
         let mut out = Vec::new();
         for (id, o) in acc.errs.iter().filter(|(id, _)| !declared.errs.contains(id)) {
-            let e = &self.world.errors[*id as usize].name;
+            let e = self.world.errors[*id as usize].name.clone();
+            if o.reported {
+                self.needs_signature(o, name, &e);
+                continue;
+            }
             let mut d = Diag::new(o.span, format!("{name} can fail with `{e}`, {missing}"));
             if let Some(c) = &o.callee {
                 d = d.note(format!(
-                    "the call to `{c}` can fail with `{e}`; catch it, or add `fails {e}` to the signature"
+                    "the call to `{c}` can fail with `{e}`; handle it with `match`, or add `fails {e}` to the signature"
                 ));
             } else if self.is_cast_error(*id) {
-                d = d.note("`as` fails if the value doesn't fit; catch it, or add `fails CastError` to the signature");
+                d = d.note("`as` fails if the value doesn't fit; handle it with `match`, or add `fails CastError` to the signature");
             }
             out.push(d);
         }
         for (id, o) in acc.err_vars.iter().filter(|(id, _)| !declared.err_vars.contains(id)) {
-            let e = &self.world.param_names[*id as usize];
+            let e = self.world.param_names[*id as usize].clone();
+            if o.reported {
+                self.needs_signature(o, name, &e);
+                continue;
+            }
             out.push(Diag::new(o.span, format!("{name} can fail with the errors in `{e}`, {missing}")));
         }
         for (id, o) in acc.svcs.iter().filter(|(id, _)| !declared.svcs.contains(id)) {
@@ -800,13 +826,15 @@ impl<'a> Checker<'a> {
         self.muted += 1;
         let (_, acc) = self.function_body(def, &sig, Some(None));
         self.muted -= 1;
-        for (id, o) in &acc.errs {
+        for (id, o) in acc.errs.iter().filter(|(_, o)| !o.reported) {
             let e = self.world.errors[*id as usize].name.clone();
-            let mut d = Diag::new(o.span, format!("`main` can fail with `{e}`, which nothing catches"));
+            let mut d = Diag::new(o.span, format!("`main` can fail with `{e}`, which nothing handles"));
             if let Some(c) = &o.callee {
-                d = d.note(format!("the call to `{c}` can fail with `{e}`"));
+                d = d.note(format!("handle what `{c}` can fail with, using `match` or `expect`"));
             } else if self.is_cast_error(*id) {
-                d = d.note("`as` fails if the value doesn't fit; write `x as T catch CastError e => ...`");
+                d = d.note(
+                    "`as` fails if the value doesn't fit; write `match x as T { ok v => ..., CastError e => ... }`",
+                );
             }
             self.report(d);
         }

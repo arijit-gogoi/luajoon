@@ -6,5 +6,5 @@ fn load(): string fails Bad requires Db
 end
 
 fn main()
-  load() --! `main` can fail with `Bad`, which nothing catches --! `main` needs the service `Db`, which nothing provides
+  load()? --! `main` can fail with `Bad`, which nothing handles --! `main` needs the service `Db`, which nothing provides
 end

@@ -4,8 +4,8 @@ For anyone who has never seen it, people and coding agents alike. `luajoon guide
 prints this. Every example here is compiled and run by the compiler's own tests.
 
 LuaJoon is Lua with types. The types also say how a function can fail (`fails`) and
-what it needs from outside (`requires`), and a program that forgets to handle an error
-or to supply a service doesn't compile. It becomes plain Lua for LuaJIT and Lua 5.4.
+what it needs from outside (`requires`), and a program that forgets an error or a
+service doesn't compile. It becomes plain Lua for LuaJIT and Lua 5.4.
 
 ## Working with the compiler
 
@@ -64,7 +64,7 @@ fn count(all: string[]): Count[]
 end
 
 fn main()
-  local text = readFile("/no/such/file") catch FsError => "The cat and the dog"
+  local text = match readFile("/no/such/file") { ok text => text, FsError => "The cat and the dog" }
   for _, c in ipairs(count(words(text))) do
     print(c.word .. " " .. c.times)
   end
@@ -91,7 +91,8 @@ come from `args()` in `luajoon.std`.
 | `a?.b` | `a and a.b` |
 | `` `Hi ${name}` `` | `` `Hi {name}` ``, for strings and numbers |
 | `else if` | `elseif` |
-| `try { f() } catch (e) { g() }` | `f() catch _ e => g()` |
+| `try { f() } catch (e) { g() }` | `match f() { ok => nil, _ e => g() }` |
+| `f()?`, `f().unwrap_or(0)`, `f().expect("why")` in Rust | `f()?`, `match f() { ok n => n, _ => 0 }`, `f() expect "why"` |
 | `throw`, `error("...")` for expected failures | `fail NotFound { id = id }` |
 | `require("m")` | `import { name } from "m"` |
 | `[1, 2]`, `{ a: 1 }` | `{ 1, 2 }`, `{ a = 1 }` |
@@ -289,27 +290,42 @@ fn find(id: string): string fails NotFound
   fail NotFound { id = id }
 end
 
--- What isn't caught goes on to the caller, so the signature lists it.
+-- `?` passes the errors of a call on to the caller, so the signature lists them.
 fn greet(id: string): string fails NotFound | Refused
   if id == "" then fail Refused { why = "no id" } end
-  return "Hello " .. find(id)
+  return "Hello " .. find(id)?
+end
+
+-- `match` handles them. `ok` is for a call that didn't fail, and names what it gave.
+fn show(id: string): string requires Fiber
+  return match greet(id) {
+    ok text => text,
+    NotFound e => "no " .. e.id,
+    Refused e => e.why,
+  }
 end
 
 fn main()
-  print(greet("a") catch { NotFound e => "no " .. e.id, Refused e => e.why }) --> Hello Ann
-  print(greet("") catch { NotFound e => "no " .. e.id, Refused e => e.why }) --> no id
-  -- `_` catches everything that is left.
-  local text = greet("z") catch _ => "nobody"
-  print(text) --> nobody
+  print(show("a"), show(""), show("z")) --> Hello Ann	no id	no z
+  -- `_` takes every error that is left.
+  print(match greet("z") { ok text => text, _ => "nobody" }) --> nobody
+  -- `expect` stops the program if the call fails, with this text and the error.
+  print(greet("a") expect "Ann is always there") --> Hello Ann
 end
 ```
 
-- `catch` belongs to one expression. Its handler is an expression too, and gives the
-  value instead, of the same type. To do more, call a function there, or `fail` with another error.
-- A `catch` without a use for the value can stand alone:
-  `save(x) catch Refused e => print(e.why)`.
-- `error("...")` and `assert` are for bugs. No signature shows them and `catch` doesn't
-  see them; the program stops with a trace.
+- Every call that can fail needs one of the three. A call without any is an error, so you
+  see each place where a function may be left early.
+- `?` goes right after the call, and the rest goes on with the value: `find(id)?:upper()`.
+  Put parentheses around `as` and operators: `(x as User)?`, `(a / b)?`.
+- A `match` needs `ok` and a case for every error. To handle some of them, pass the others on
+  with `_ e => fail e`. If nothing is to be done with the value, write `ok => nil`. Two results
+  are `ok a, b => ...`.
+- Each function handles its own calls: `timeout(50, fn() => find(id)?)?` passes the error out
+  of the short function first, and then out of `timeout`.
+- Use `expect` where a failure would be a mistake in the program or its setup, such as missing
+  settings. Like `error("...")` and `assert`, it is for bugs: no signature shows it and no
+  `match` sees it; the program stops with a trace.
 - Some functions need `requires Fiber`, which means that they can wait or fail. Lua's own
   callbacks can't: a function given to `table.sort` must not fail or use a service.
 
@@ -353,8 +369,8 @@ import { inMemory, NotFound, Notes, read } from "notes"
 fn main()
   provide Notes = inMemory() in
     Notes.add("milk")
-    print(read(1) catch NotFound => "nothing") --> milk
-    print(read(2) catch NotFound => "nothing") --> nothing
+    print(match read(1) { ok text => text, NotFound => "nothing" }) --> milk
+    print(match read(2) { ok text => text, NotFound => "nothing" }) --> nothing
   end
 end
 ```
@@ -382,7 +398,7 @@ fn main()
   print(table.concat({ tostring(doubled[1]), tostring(doubled[3]) }, " ")) --> 6 2
   local both = all({ fn() => slow(1), fn() => slow(2) })
   print(#both) --> 2
-  print(timeout(5, fn() => slow(5000)) catch Timeout => -1) --> -1
+  print(match timeout(5, fn() => slow(5000)) { ok n => n, Timeout => -1 }) --> -1
   print(retry(3, fn() => slow(1))) --> 2
 end
 ```
@@ -441,7 +457,8 @@ fn main()
     return "answer " .. tries
   end
   -- Waits 1 ms, 2 ms, 4 ms and so on, but no longer than 1000, and for at most a minute.
-  print(retryWith(growing(1):capped(1000):within(60000), ask) catch Busy => "none") --> answer 3
+  local patient = growing(1):capped(1000):within(60000)
+  print(match retryWith(patient, ask) { ok answer => answer, Busy => "none" }) --> answer 3
 
   runOn(every(5):times(2), fn() print("tick") end)
   --> tick
@@ -476,21 +493,21 @@ fn send(mail: Mail)
 end
 
 fn test() fails SqliteError requires Sqlite & Fiber
-  mails:add(Welcome { to = "Ann" })
-  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })
-  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })  -- the first still waits
-  print(runDue(mails, send))  -- for tests; a real program has `work`, as below
+  mails:add(Welcome { to = "Ann" })?
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?
+  mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?  -- the first still waits
+  print(runDue(mails, send)?)  -- for tests; a real program has `work`, as below
   --> welcome, Ann
   --> Bo: 3 days left
   --> 2
 end
 
 fn run() fails SqliteError requires Fiber
-  provide layer Sqlite => open(":memory:") in test() end
+  provide layer Sqlite => open(":memory:")? in test()? end
 end
 
 fn main()
-  run() catch SqliteError e => error(e.message)
+  run() expect "the database"
 end
 ```
 
@@ -586,7 +603,7 @@ local logins = newLimit("login", 5, 60)       -- 5 for each account in 60 second
 local payments = newCap("payments", 10)       -- 10 at once, for everyone together
 
 fn logIn(email: string, password: string) fails TooMany | WrongPassword
-  logins.take(email)                          -- counts before the check, so nobody gets past
+  logins.take(email)?                          -- counts before the check, so nobody gets past
   if password ~= "right" then fail WrongPassword {} end
   logins.reset(email)
 end
@@ -597,9 +614,11 @@ end
 
 fn main()
   for _ = 1, 6 do
-    logIn("ann@example.com", "guess")
-      catch WrongPassword => print("wrong")
-      catch TooMany e => print(`wait {e.seconds} seconds`)
+    match logIn("ann@example.com", "guess") {
+      ok => print("welcome"),
+      WrongPassword => print("wrong"),
+      TooMany e => print(`wait {e.seconds} seconds`),
+    }
   end
   --> wrong
   --> wrong
@@ -608,7 +627,7 @@ fn main()
   --> wrong
   --> wait 60 seconds
   print(pay(5)) --> paid 5
-  print(payments.tryRun(fn() => pay(5)) catch Busy => "busy") --> paid 5
+  print(match payments.tryRun(fn() => pay(5)) { ok text => text, Busy => "busy" }) --> paid 5
 end
 ```
 
@@ -632,11 +651,11 @@ record Order derives Json { id: number, items: Item[], customer as "customer_nam
 
 fn main()
   local text = '{"id":1,"customer_name":"Ann","items":[{"name":"tea","price":3}]}'
-  local order = Order.fromJson(text) catch _ => nil
+  local order = match Order.fromJson(text) { ok order => order, _ => nil }
   if order then print(order.customer, #order.items) end --> Ann	1
   print(Item.toJson(Item { name = "tea", price = 3 })) --> {"name":"tea","price":3}
-  local bad = Item.fromJson('{"name":"tea","price":"x"}') catch JsonError e => Item { name = e.message, price = 0 }
-  print(bad.name) --> `price` must be a number, but is a string
+  match Item.fromJson('{"name":"tea","price":"x"}') { ok => nil, JsonError e => print(e.message) }
+  --> `price` must be a number, but is a string
 end
 ```
 
@@ -665,14 +684,14 @@ record Invoice derives Json {
 
 fn main()
   local text = '{"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52Z","total":"12.50"}'
-  local invoice = Invoice.fromJson(text) catch JsonError e => error(e.message)
+  local invoice = Invoice.fromJson(text) expect "an invoice"
   local india = zone("Asia/Kolkata")
   local due = invoice.issued:addDays(30)
   print(due, due < date(2027, 2, 1), invoice.total.cents) --> 2027-01-23	true	1250
   if invoice.paidAt then print(invoice.paidAt:format("%e %B %Y, %H:%M", india)) end --> 25 December 2026, 03:01
   if today(india) > due then print("late") end
   print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52.000Z","total":"12.50"}
-  Invoice.fromJson('{"issued":"24.12.26","total":"a"}') catch JsonError e => print(e.message)
+  match Invoice.fromJson('{"issued":"24.12.26","total":"a"}') { ok => nil, JsonError e => print(e.message) }
   --> `issued` must be a date such as "2026-12-24", but is "24.12.26"; `total` must be a valid Money
 end
 ```
@@ -752,10 +771,10 @@ pub fn count(text: &str) -> Result<HashMap<String, u32>, TooLong> {
 ```
 
 ```joon
-import { count, TooLong } from "native.words"
+import { count } from "native.words"
 
 fn main()
-  local words = count("the cat and the dog") catch TooLong e => error("over " .. e.limit)
+  local words = count("the cat and the dog") expect "a short text"
   print(words.the) --> 2
 end
 ```
@@ -789,10 +808,10 @@ record Settings derives Config {
 
 fn main()
   -- In a real program, `Settings.fromEnv()`.
-  local settings = Settings.fromMap({ API_KEY = "abc123" }) catch ConfigError e => error(e.message)
+  local settings = Settings.fromMap({ API_KEY = "abc123" }) expect "the settings"
   print(settings.port, settings.apiKey) --> 8080	<secret>
   print(#reveal(settings.apiKey)) --> 6
-  Settings.fromMap({ PORT = "x" }) catch ConfigError e => print(e.message)
+  match Settings.fromMap({ PORT = "x" }) { ok => nil, ConfigError e => print(e.message) }
   --> `PORT` must be a number, but is "x"; `API_KEY` is missing
 end
 ```
@@ -812,15 +831,15 @@ fn load(id: number): string fails NotFound requires Fiber
     if id > 1 then fail NotFound { id = id } end
     annotate({ size = 4 })
     return "milk"
-  end, { id = id })
+  end, { id = id })?
 end
 
 fn main()
   -- `capture` gives the steps as text, for tests.
   print(capture(fn()
     logInfo("start", { user = "Ann" })
-    load(1) catch NotFound => ""
-    load(2) catch NotFound => ""
+    match load(1) { ok => nil, NotFound => nil }
+    match load(2) { ok => nil, NotFound => nil }
   end))
   --> info: start  user=Ann
   --> load  id=1 size=4
@@ -855,9 +874,9 @@ fn isCode(code: string): boolean
 end
 
 fn main()
-  Signup.fromJson('{"name":"","age":200,"code":"a"}') catch JsonError e => print(e.message)
+  match Signup.fromJson('{"name":"","age":200,"code":"a"}') { ok => nil, JsonError e => print(e.message) }
   --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200; `code` doesn't pass `isCode`
-  Signup.fromJson('{"name":"Ann","age":"x"}') catch JsonError e => show(e)
+  match Signup.fromJson('{"name":"Ann","age":"x"}') { ok => nil, JsonError e => show(e) }
   --> age: must be a number, but is a string
   --> code: is missing
   local zero = 0
@@ -939,7 +958,7 @@ fn find(id: string): User fails NotFound requires Db
   store.joon:12
 
 Used in 1 place:
-  app.joon:30  show  local user = find(id)
+  app.joon:30  show  local user = find(id)?
 
 Through them it reaches:
   app.joon: answer
@@ -952,7 +971,7 @@ Tables behind it: reads users
 If it can fail with a new error, or needs a new service:
  add it to `fails` or `requires` of
   app.joon: show, answer
- or catch or provide it before it gets to
+ or handle or provide it before it gets to
   main.joon:7  serve(answer)
 
 Tests that reach it: luajoon test app_test.joon  (2 uses in them)
@@ -1036,15 +1055,15 @@ database Blog from postgres "migrations"      -- without `postgres`, it is SQLit
 record Post { id: number, title: string, tags: string[] }
 
 fn tagged(tag: string): Post[] fails PostgresError requires Blog
-  return Blog.query("SELECT id, title, tags FROM posts WHERE ? = ANY(tags)", tag)
+  return Blog.query("SELECT id, title, tags FROM posts WHERE ? = ANY(tags)", tag)?
 end
 
 fn publish(author: number, title: string): number fails PostgresError requires Blog & Fiber
   return Blog.transaction(fn()                -- all of it, or nothing
-    Blog.execute("UPDATE users SET posts = posts + 1 WHERE id = ?", author)
-    local new = Blog.first("INSERT INTO posts (author, title) VALUES (?, ?) RETURNING id", author, title)
+    Blog.execute("UPDATE users SET posts = posts + 1 WHERE id = ?", author)?
+    local new = Blog.first("INSERT INTO posts (author, title) VALUES (?, ?) RETURNING id", author, title)?
     return new and new.id or 0
-  end)
+  end)?
 end
 ```
 

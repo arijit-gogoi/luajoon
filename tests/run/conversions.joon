@@ -44,7 +44,7 @@ record Order derives Form {
 }
 
 fn try(sent: {[string]: string})
-  local o = Order.fromForm(sent) catch FormError e => show(e)
+  local o = match Order.fromForm(sent) { ok v => v, FormError e => show(e) }
   if o then print(o.name, o.on, o.amount, o.price and o.price:toText(), o.size, o.gift, o.note) end
 end
 
@@ -55,32 +55,32 @@ end
 
 fn main()
   local text = '{"issued":"2026-12-24","paid_at":"2026-12-24T22:00:00+01:00","total":"12.50 EUR","seen":1798147912}'
-  local invoice = Invoice.fromJson(text) catch JsonError e => error(e.message)
+  local invoice = Invoice.fromJson(text) expect "the invoice"
   print(invoice.issued:addDays(30), invoice.paidAt, invoice.total.cents, invoice.seen) --> 2027-01-23	2026-12-24T21:00:00.000Z	1250	2026-12-24T21:31:52.000Z
   print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paid_at":"2026-12-24T21:00:00.000Z","total":"12.50 EUR","seen":1798147912}
   print(#Invoice.problems(invoice)) --> 0
 
-  Invoice.fromJson('{"issued":"24.12.2026","paid_at":"2026-12-24T22:00:00","total":"12.5","seen":"now"}') catch JsonError e => print(e.message)
+  match Invoice.fromJson('{"issued":"24.12.2026","paid_at":"2026-12-24T22:00:00","total":"12.5","seen":"now"}') { ok => nil, JsonError e => print(e.message) }
   --> `issued` must be a date such as "2026-12-24", but is "24.12.2026"; `paid_at` must be a time with its zone, such as "2026-12-24T21:31:52Z", but is "2026-12-24T22:00:00"; `total` must be a valid Money; `seen` must be a time in seconds since 1970, but is "now"
-  Invoice.fromJson('{"issued":5,"total":7}') catch JsonError e => print(e.message)
+  match Invoice.fromJson('{"issued":5,"total":7}') { ok => nil, JsonError e => print(e.message) }
   --> `issued` must be a date such as "2026-12-24", but is a number; `total` must be text, but is a number
-  Invoice.fromJson('{"issued":"2026-12-24","total":"-3.00 EUR"}') catch JsonError e => print(e.message)
+  match Invoice.fromJson('{"issued":"2026-12-24","total":"-3.00 EUR"}') { ok => nil, JsonError e => print(e.message) }
   --> `total.cents` must be at least 0, but is -300
 
   local report = '{"days":["2026-01-01","2026-01-02"],"byName":{"Ann":"1.00 EUR"},"made":1798147912345}'
-  local r = Report.fromJson(report) catch JsonError e => error(e.message)
+  local r = Report.fromJson(report) expect "the report"
   print(#r.days, r.days[2]) --> 2	2026-01-02
   print(Report.toJson(r) == report) --> true
 
   -- SQLite's own times have no zone, and are in UTC.
-  local row = Invoice.fromRow({ issued = "2026-12-24", paid_at = "2026-12-24 21:31:52", total = "1.00 EUR" }) catch SqliteError e => error(e.message)
+  local row = Invoice.fromRow({ issued = "2026-12-24", paid_at = "2026-12-24 21:31:52", total = "1.00 EUR" }) expect "the invoice"
   print(row.issued == date(2026, 12, 24), row.paidAt == parseTime("2026-12-24T21:31:52Z"), row.total.cents) --> true	true	100
-  Invoice.fromRow({ issued = "x", total = "y" }) catch SqliteError e => print(e.message)
+  match Invoice.fromRow({ issued = "x", total = "y" }) { ok => nil, SqliteError e => print(e.message) }
   --> `issued` must be a date such as "2026-12-24", but is "x"; `total` must be a valid Money
 
-  local s = Settings.fromMap({}) catch ConfigError e => error(e.message)
+  local s = Settings.fromMap({}) expect "the settings"
   print(s.start, s.limit.cents, s.stop) --> 2026-01-01	1000	nil
-  Settings.fromMap({ START = "soon", LIMIT = "1", STOP = "2026-12-24" }) catch ConfigError e => print(e.message)
+  match Settings.fromMap({ START = "soon", LIMIT = "1", STOP = "2026-12-24" }) { ok => nil, ConfigError e => print(e.message) }
   --> `START` must be a date such as "2026-12-24", but is "soon"; `LIMIT` must be a valid Money, but is "1"; `STOP` must be a time with its zone, such as "2026-12-24T21:31:52Z", but is "2026-12-24"
 
   try({ name = "Ann", on = "2026-12-24", amount = " 3 ", price = "2.00 EUR", size = "m", gift = "on", note = "" }) --> Ann	2026-12-24	3	2.00 EUR	m	true	nil

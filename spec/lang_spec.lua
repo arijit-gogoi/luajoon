@@ -6,26 +6,50 @@ local function value(body) return T.value(E.gen(body)) end
 local function fail(tag) return rt.fail({ _tag = tag }) end
 
 describe("luajoon.lang", function()
-  it("runs a handler outside its own catch", function()
-    local exit = T.run(E.gen(function()
-      return rt.catch(function() return fail("A") end, { A = function() return fail("A") end })
-    end))
-    assert.equal("Fail", T.reasons(exit))
-    assert.equal("outer", value(function()
-      return rt.catch(function()
-        return rt.catch(function() return fail("A") end, { A = function() return fail("B") end })
-      end, { B = function() return "outer" end })
+  it("gives what a call returned, or its error", function()
+    local function pair(a, b) return a, b end
+    assert.equal("true 1 2 | true 1 nil | A | A | false", value(function()
+      local out = {}
+      local function add(...) out[#out + 1] = table.concat({ ... }, " ") end
+      local ok, a, b = rt.tryMany(pair, 1, 2)
+      add(tostring(ok), a, b)
+      local one, first, second = rt.try(pair, 1, 2)
+      add(tostring(one), first, tostring(second))
+      local tag, err = rt.try(fail, "A")
+      add(tag == err._tag and tag or "?")
+      add((rt.tryMany(fail, "A")))
+      -- What Lua code fails with may have no `_tag`.
+      local none, text = rt.try(rt.fail, "text")
+      add(text == "text" and tostring(none) or "?")
+      return table.concat(out, " | ")
     end))
   end)
 
-  it("sees the outer service in a handler outside an inner provide", function()
+  it("sees the outer service after an inner provide failed", function()
     assert.equal("outer", value(function()
       return rt.provide("S", "outer", function()
-        return rt.catch(function()
-          return rt.provide("S", "inner", function() return fail("A") end)
-        end, { A = function() return rt.use("S") end })
+        local tag = rt.try(rt.provide, "S", "inner", function() return fail("A") end)
+        return tag == "A" and rt.use("S")
       end)
     end))
+  end)
+
+  it("doesn't take a defect for an error", function()
+    local function crash() return rt.expect("why", fail, "A") end
+    assert.equal("Die", T.reasons(T.run(E.gen(function() return (rt.try(crash)) end))))
+  end)
+
+  it("stops with the text of an `expect` and the error's own", function()
+    local function defect(err)
+      local text
+      value(function()
+        local _, e = pcall(rt.expect, "the user", rt.fail, err)
+        text = tostring(e)
+      end)
+      return text
+    end
+    assert.equal("the user: late", defect({ _tag = "A", message = "late" }))
+    assert.equal(2, value(function() return select("#", rt.expectMany("x", function() return nil, nil end)) end))
   end)
 
   it("has the outer service again after each way to leave a provide", function()
@@ -88,30 +112,27 @@ describe("luajoon.lang", function()
   end)
 
   it("passes a failure through the user's pcall", function()
-    assert.equal("caught", value(function()
-      return rt.catch(function()
+    assert.equal("A", value(function()
+      return (rt.try(function()
         pcall(fail, "A")
         return "swallowed"
-      end, { A = function() return "caught" end })
+      end))
     end))
   end)
 
-  it("survives 10,000 nested catches", function()
+  it("survives 10,000 nested tries", function()
     local function nest(n)
       if n == 0 then return fail("A") end
-      return rt.catch(function() return nest(n - 1) end, { B = function() return "no" end })
+      local tag, err = rt.try(nest, n - 1)
+      return tag == true and err or rt.fail(err)
     end
-    assert.equal("ok", value(function()
-      return rt.catch(function() return nest(10000) end, { A = function() return "ok" end })
-    end))
+    assert.equal("A", value(function() return (rt.try(nest, 10000)) end))
   end)
 
   it("times out", function()
     local std = require("luajoon.std")
-    assert.equal("late", value(function()
-      return rt.catch(function()
-        return std.timeout(10, function() std.sleep(50) return "done" end)
-      end, { ["luajoon.std/Timeout"] = function() return "late" end })
+    assert.equal("luajoon.std/Timeout", value(function()
+      return (rt.try(std.timeout, 10, function() std.sleep(50) return "done" end))
     end))
   end)
 end)

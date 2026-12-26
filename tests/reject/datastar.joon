@@ -7,7 +7,7 @@ record Vote derives Json { choice: string, chioce: string, about: Name, _secret:
 record Name derives Json { frist: string }
 
 fn vote(req: Request): Response fails JsonError
-  local v = Vote.fromJson(signals(req)) --! no page has a signal `$chioce`, which `Vote` needs --! there is `$about.first` --! doesn't send `$_secret`
+  local v = Vote.fromJson(signals(req))? --! no page has a signal `$chioce`, which `Vote` needs --! there is `$about.first` --! doesn't send `$_secret`
   return route req {
     GET "/votes" => text(200, v.choice),
     POST "/votes/:id(number)" => text(200, "" .. id),

@@ -4,8 +4,6 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 
 ## Language
 
-- **Statements:** a `catch` around a call can be a statement, as in
-  `save(x) catch Failed => print("not saved")`. Its results are dropped.
 - **Extra results are cut off.** A function with several results gives
   only the first wherever one value is wanted. So
   `table.insert(xs, s:gsub("a", "b"))` inserts a string, where plain Lua would
@@ -34,8 +32,8 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   only the first of `f`, so that a function doesn't get more results by accident.
 - A function with more results than a function type asks for doesn't fit it. The extra
   ones would show up where Lua takes every result, as in `table.insert(xs, f())`.
-- `catch` and `provide` pass several results on. A handler gives the first one, and the
-  others are nil, or it is a call that gives all of them.
+- `provide`, `?` and `expect` pass several results on. A `match` names them, as in
+  `ok a, b => ...`, but gives only one value itself.
 - `n: number = 1` can be left out by callers, or be nil; inside it is a `number`. The
   default is worked out at each call, and may use the parameters before it.
 - `...parts: string` is a list inside the function, made at each call. It can't hold nil,
@@ -174,10 +172,38 @@ function call, kept until it succeeded.
   which could be undone.
 - Jobs don't move from SQLite to Postgres by themselves. Let the old program finish them first.
 
+## Calls that can fail
+
+- **`?`, `match` and `expect` replaced `catch`**, on 2026-12-26. With `catch`, a call that could
+  fail looked like any other, and only the signature showed that a function could be left there.
+  Ari asked for the way that Rust does it, and didn't want `try` before the call, as in Zig.
+- **Errors stay in `fails`** and don't become a `Result` value. So `f(): User fails NotFound`
+  still gives a `User`, an error can't be kept in a variable by accident, and callbacks pass
+  their errors through `fails e`.
+- **A call without any of the three is an error**, also when its value isn't used, and even if the
+  signature lists what it can fail with. The report names the call, and what the signature would
+  still need. It is reported once, not again for each caller.
+- **`?` passes on all errors** of a call. Rust converts them; here a union of names is enough.
+- **`match` needs every error**, or `_`. Passing on those without a case would hide them, which
+  is what `?` is there to show. `_` never takes `ok`, and `ok` can't be left out, so that a value
+  isn't lost unseen.
+- **`match f()` looks at the errors** if `f` can fail, and at the value if it can't. Cases for the
+  value of a call that can fail are reported, with the `?` that is missing.
+- **`ok` and `expect` aren't reserved.** `ok` means this only as a case of such a `match`.
+- **`?` has to touch the call**, so that `a ? b : c` still gets its own message. After `as` it is
+  part of the type, as in `x as number?`, so an `as` that passes its error on needs parentheses.
+- **`expect` takes a text that is written there**, not any expression, so that the report is
+  always about this place. The message is the text and the error's `message`, or all of the error
+  if it has none. The traceback points to the `expect`.
+- **`provide database? in`:** a layer runs where it is provided, and not where it is written, so
+  that is where its errors show.
+- **`for` can't go over a function that fails**, since no place in the loop shows that each step
+  can leave the function.
+- `luajoon impact` treats a call without a `?` as if it had one, when it tries out a new error.
+
 ## Errors that aren't known by name
 
-- `catch _ err` also works where the errors include a parameter such as `fails e`,
-  which the first draft of the spec rejected. `err` then has the type `e`, or
+- `_ err` also works where the errors include a parameter such as `fails e`. `err` then has the type `e`, or
   `Busy | e` with other errors. It can be passed on or given to `fail`, but has
   no fields.
 - `e` can be written as a type, as in `again: fn(e): boolean`. The errors are
@@ -792,7 +818,7 @@ end
 - `if link.kind == "page"` narrows a local, like a check for nil. Comparing with a
   text that isn't possible is an error, which catches misspelled ones.
 - `match` works on unions, choices, texts, and errors, as in
-  `catch _ err => match err { ... }`, and each may be nil. Every case must be covered.
+  `_ err => match err { ... }`, and each may be nil. Every case must be covered.
   A case that can't happen, or happens twice, is an error.
 - A case with `do ... end` can use `return` and `break`. This works only where the
   `match` is a statement.
@@ -1182,9 +1208,10 @@ it returns become members, such as `Signup.fromForm`.
 
 ## Lua output
 
-- A `catch _` handler is passed to `rt.catch` under the key `_`.
-- A handler that doesn't name its error gets a parameter `e`, as in the spec,
-  unless it uses a variable called `e` of its own.
+- `f(x)?` is just `f(x)`, since an error leaves the function by itself. It costs nothing.
+- `match` and `expect` give the function and its arguments to `rt.try`, so that no closure is
+  made for each call. The arguments are worked out before, outside of it.
+- `ok user => user` writes the value straight to where the `match` goes, without a variable.
 - Functions used before their definition are declared on the first line.
 
 ## Known gaps

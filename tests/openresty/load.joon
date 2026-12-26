@@ -9,14 +9,14 @@ error Broken {}
 
 fn handle(req: Request): Response requires Fiber
   local by = req.query.by or ""
-  local loaded = slow:load(req.path, fn()
+  local loaded = match slow:load(req.path, fn()
     logInfo("load " .. req.path .. " for " .. by)
     sleep(300)
     if req.path == "/broken" then fail Broken {} end
     -- Nothing ever calls `resume`.
     if req.path == "/stuck" then async(fn(resume: fn(value: number)) => nil) end
     return by
-  end) catch Broken => "broken"
+  end) { ok v => v, Broken => "broken" }
   return text(200, "loaded by " .. loaded)
 end
 

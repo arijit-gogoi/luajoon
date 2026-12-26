@@ -61,7 +61,7 @@ end
 
 export local system = layer {
   layer Shell => { run = run },
-  layer Files => { read = fn(path) => readFile(path) catch FsError => nil },
+  layer Files => { read = fn(path) => match readFile(path) { ok text => text, FsError => nil } },
   layer Log => { line = fn(text) print(text) end },
   layer Clock => { now = fn() => math.floor(hrtime() / 1000000) },
 }
@@ -73,7 +73,7 @@ end
 
 fn openCache(path: string): Cache requires Fiber
   local known: {[string]: string} = {}
-  for _, line in ipairs(lines(readFile(path) catch FsError => "")) do
+  for _, line in ipairs(lines(match readFile(path) { ok text => text, FsError => "" })) do
     local task, print = line:match("^(%S+) (%S+)$")
     if task and print then known[task] = print end
   end
@@ -83,7 +83,7 @@ fn openCache(path: string): Cache requires Fiber
       known[task] = print
       local text = ""
       for name, value in pairs(known) do text = text .. name .. " " .. value .. "\n" end
-      writeFile(path, text) catch FsError => nil -- only costs a rerun
+      match writeFile(path, text) { ok => nil, FsError => nil } -- only costs a rerun
     end,
   }
 end
@@ -94,5 +94,5 @@ export fn lock(path: string): string fails LockHeld requires Scope
   return acquireRelease(fn()
     if not fs_mkdir(path, 493) then fail LockHeld { path = path } end
     return path
-  end, fn(held) fs_rmdir(held) end)
+  end, fn(held) fs_rmdir(held) end)?
 end

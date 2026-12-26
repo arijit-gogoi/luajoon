@@ -155,7 +155,7 @@ impl Checker<'_> {
         let (module, _, error) = library(schema.dialect);
         let errs = self.library_error(module, error).into_iter().collect();
         let eff = Eff { errs, svcs: Set::from([id]), ..Eff::default() }.normal();
-        self.acc.add(&eff, &Origin { span: f.span, callee: Some(describe(f)) });
+        self.ran(e.id, &eff, Origin::new(f.span, Some(describe(f))));
 
         let checked = self.query(e, member, args, &schema, (decl.module, decl.name));
         let params = checked.as_ref().map(|c| c.params.clone()).unwrap_or_default();

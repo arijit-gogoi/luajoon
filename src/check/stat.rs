@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::attempt::Failures;
 use super::narrow::State;
 use super::probe::nested;
 use super::{Checker, Origin, Returns, VarKind};
@@ -29,7 +30,7 @@ impl Checker<'_> {
             StatKind::Local(names, values) => self.local(names, values),
             StatKind::Assign(targets, values) => self.assign(targets, values),
             StatKind::Expr(e) => {
-                self.discard = matches!(e.kind, ExprKind::Catch(..) | ExprKind::Match(..));
+                self.discard = matches!(e.kind, ExprKind::Match(..));
                 self.check_multi(e, None);
                 self.discard = false;
             }
@@ -179,7 +180,17 @@ impl Checker<'_> {
         match &t {
             Ty::Bad | Ty::Never => vec![Ty::Bad],
             Ty::Fn(f) if !f.rets.is_empty() && f.generics.is_empty() && f.params.iter().all(Ty::accepts_nil) => {
-                let origin = Origin { span: iter.span, callee: Some("the iterator".into()) };
+                let found = Failures::of(&f.eff);
+                let mut origin = Origin::new(iter.span, Some("the iterator".into()));
+                if !found.is_empty() && !self.only_probed(&found) {
+                    let errors = self.show_failures(&found);
+                    let msg =
+                        format!("each step of this loop can fail with {errors}, and a `for` can't deal with that");
+                    self.report(Diag::new(iter.span, msg).note(
+                        "call it in a `while true do ... end`, as in `local item = next()?`, and `break` when it gives nil",
+                    ));
+                    origin.reported = true;
+                }
                 self.acc.add(&f.eff, &origin);
                 let mut rets = f.rets.clone();
                 rets[0] = rets[0].non_nil();

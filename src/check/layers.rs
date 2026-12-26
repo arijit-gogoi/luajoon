@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::attempt::{Failures, Handling};
 use super::narrow::Lost;
 use super::{Acc, Checker, Origin};
 use crate::ast::*;
@@ -14,6 +15,8 @@ struct Source {
     gives: Set,
     /// What building it can do.
     eff: Eff,
+    /// A message says already that nothing deals with its errors.
+    reported: bool,
 }
 
 impl Source {
@@ -38,11 +41,16 @@ impl Checker<'_> {
                     Some(id) => {
                         self.notes.provides.insert(name.span.start, self.world.services[id as usize].tag());
                         self.expect(value, &Ty::Svc(id));
-                        sources.push(Source { span: name.span, gives: Set::from([id]), eff: Eff::default() });
+                        sources.push(Source {
+                            span: name.span,
+                            gives: Set::from([id]),
+                            eff: Eff::default(),
+                            reported: false,
+                        });
                     }
                     None => drop(self.check(value, None)),
                 },
-                Given::Layer(e) => sources.extend(self.source(e)),
+                Given::Layer(e) => sources.extend(self.built(e)),
             }
         }
         let (gives, mut building) = self.wire(given[0].expr().id, &sources);
@@ -80,7 +88,7 @@ impl Checker<'_> {
             Given::Value(name, _) => name.span.end,
             Given::Layer(e) => e.span.end,
         };
-        self.acc.fiber.get_or_insert(Origin { span: Span { end, ..span }, callee: None });
+        self.acc.fiber.get_or_insert(Origin::new(Span { end, ..span }, None));
     }
 
     /// `layer Db => expr`
@@ -112,13 +120,49 @@ impl Checker<'_> {
         Ty::Layer(Rc::new(LayerTy { gives, eff }))
     }
 
+    /// A layer in a `provide`, which builds it. `database?` passes on the errors of that,
+    /// which a layer that is written out there does by itself: its code has the `?`.
+    fn built(&mut self, e: &Expr) -> Option<Source> {
+        let (inner, mut marked) = match &e.kind {
+            ExprKind::Try(inner) => (&**inner, true),
+            _ => (e, false),
+        };
+        let t = if marked {
+            let (rets, found) = self.attempt(inner, Handling::Pass, None);
+            // Then the `?` belongs to the call that gives the layer.
+            marked = found.is_some_and(|f| f.is_empty());
+            rets.into_iter().next().unwrap_or(Ty::Bad)
+        } else {
+            self.check(e, None)
+        };
+        let mut source = self.source_of(e, &t)?;
+        let found = Failures::of(&source.eff);
+        let written = matches!(inner.bare().kind, ExprKind::Layer(..));
+        if marked && found.is_empty() {
+            let d = Diag::new(e.span, "building this layer can't fail, so `?` does nothing");
+            self.report(d.note("leave it out"));
+        } else if !marked && !written && !found.is_empty() && !self.only_probed(&found) {
+            let errors = self.show_failures(&found);
+            let msg = format!("building this layer can fail with {errors}, and nothing here deals with that");
+            self.report(
+                Diag::new(e.span, msg).note("write `?` after it to pass that on, as in `provide database? in`"),
+            );
+            source.reported = true;
+        }
+        Some(source)
+    }
+
     fn source(&mut self, e: &Expr) -> Option<Source> {
         let t = self.check(e, None);
-        match self.apply(&t) {
+        self.source_of(e, &t)
+    }
+
+    fn source_of(&mut self, e: &Expr, t: &Ty) -> Option<Source> {
+        match self.apply(t) {
             Ty::Layer(l) => {
                 let tags = l.gives.iter().map(|id| self.world.services[*id as usize].tag()).collect();
                 self.notes.gives.insert(e.id, tags);
-                Some(Source { span: e.span, gives: l.gives.clone(), eff: l.eff.clone() })
+                Some(Source { span: e.span, gives: l.gives.clone(), eff: l.eff.clone(), reported: false })
             }
             Ty::Bad | Ty::Never => None,
             t => {
@@ -150,7 +194,7 @@ impl Checker<'_> {
         for s in sources {
             let inside: Set = s.wants().intersection(&gives).copied().collect();
             let svcs = s.eff.svcs.difference(&inside).copied().collect();
-            acc.add(&Eff { svcs, ..s.eff.clone() }, &Origin { span: s.span, callee: None });
+            acc.add(&Eff { svcs, ..s.eff.clone() }, &Origin { reported: s.reported, ..Origin::new(s.span, None) });
         }
         let order = self.build_order(sources);
         self.notes.order.insert(first, order);

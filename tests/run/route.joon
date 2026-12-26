@@ -21,7 +21,7 @@ fn answer(req: Request): Response fails NotFound requires Fiber
     GET "/" => text(200, "home"),
     -- The order doesn't matter: what is more specific wins.
     GET "/*rest" => text(200, "rest " .. rest),
-    GET "/notes/:id(number)" => show(id),
+    GET "/notes/:id(number)" => show(id)?,
     GET "/notes/:name" => text(200, "named " .. name),
     GET "/notes/new" => text(200, "new " .. seen),
     GET "/notes/:id(number)/tags/:tag" => text(200, id .. ":" .. tag),
@@ -36,7 +36,7 @@ fn request(method: string, path: string, rawPath: string?): Request
 end
 
 fn try(method: string, path: string, rawPath: string?) requires Fiber
-  local res = answer(request(method, path, rawPath)) catch NotFound e => text(404, "no " .. e.what)
+  local res = match answer(request(method, path, rawPath)) { ok v => v, NotFound e => text(404, "no " .. e.what) }
   print(res.status, (res.body:gsub("\n", "")), res.headers.Allow or "-")
 end
 

@@ -32,6 +32,11 @@ pub struct Probe {
 }
 
 impl Probe {
+    /// Whether this is the made-up error.
+    pub(super) fn is_error(&self, id: u32) -> bool {
+        self.effect == Effect::Error && self.id == id
+    }
+
     fn eff(&self) -> Eff {
         let mut eff = Eff::default();
         match self.effect {

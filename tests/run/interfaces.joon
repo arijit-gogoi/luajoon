@@ -56,7 +56,7 @@ fn chosen(known: Known): Shape
 end
 fn first(sources: Source[]): string requires Fiber
   for _, s in ipairs(sources) do
-    local text = s:read() catch Empty => nil
+    local text = match s:read() { ok v => v, Empty => nil }
     if text then return text end
   end
   return "nothing"

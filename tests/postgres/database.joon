@@ -13,136 +13,136 @@ error Stop {}
 record User { id: number, email: string, tags: string[], mood: "happy" | "sad", born: Date?, joined: Time, admin: boolean }
 
 fn add(email: string): number fails PostgresError requires Blog
-  local new = Blog.first("INSERT INTO users (email) VALUES (?) RETURNING id", email)
+  local new = Blog.first("INSERT INTO users (email) VALUES (?) RETURNING id", email)?
   return new and new.id or 0
 end
 
 fn names(): string fails PostgresError requires Blog
-  local row = Blog.first("SELECT string_agg(email, ' ' ORDER BY id) AS emails FROM users")
+  local row = Blog.first("SELECT string_agg(email, ' ' ORDER BY id) AS emails FROM users")?
   return row and row.emails or "nobody"
 end
 
 -- What Postgres refused, by its code and the name of the rule.
 fn refused<fails e, requires r>(body: fn() fails e | PostgresError requires r) fails e requires r & Fiber
-  body() catch PostgresError e => print(e.code, e.constraint)
+  match body() { ok => nil, PostgresError e => print(e.code, e.constraint), _ e => fail e }
 end
 
 fn problem<fails e, requires r>(body: fn() fails e | PostgresError requires r) fails e requires r & Fiber
-  body() catch PostgresError e => print(e.message)
+  match body() { ok => nil, PostgresError e => print(e.message), _ e => fail e }
 end
 
 fn checked() fails PostgresError requires Blog & Fiber
   local tags = { "a b", "c\"d\\", "NULL" }
-  print(Blog.execute("INSERT INTO users (email, tags) VALUES (?, ?)", "ann", tags)) --> 1
-  print(add("bob")) --> 2
+  print(Blog.execute("INSERT INTO users (email, tags) VALUES (?, ?)", "ann", tags)?) --> 1
+  print(add("bob")?) --> 2
   local when = date(2026, 12, 25):at(utc, 8, 30)
-  print(Blog.execute("UPDATE users SET born = ?, mood = ?, joined = ?, admin = ? WHERE email = ?", date(2000, 2, 29), "sad", when, true, "ann")) --> 1
-  local ann: User? = Blog.first("SELECT id, email, tags, mood, born, joined, admin FROM users WHERE id = ?", 1)
+  print(Blog.execute("UPDATE users SET born = ?, mood = ?, joined = ?, admin = ? WHERE email = ?", date(2000, 2, 29), "sad", when, true, "ann")?) --> 1
+  local ann: User? = Blog.first("SELECT id, email, tags, mood, born, joined, admin FROM users WHERE id = ?", 1)?
   if ann then
     print(ann.id, ann.email, ann.mood, ann.admin, ann.born, ann.joined) --> 1	ann	sad	true	2000-02-29	2026-12-25T08:30:00.000Z
     print(encode(ann.tags)) --> ["a b","c\"d\\","NULL"]
   end
-  print(#Blog.query("SELECT id FROM users WHERE id = ANY(?)", { 1, 2, 3 })) --> 2
-  local post = Blog.first("INSERT INTO posts (author, title, price, meta) VALUES (?, ?, ?, ?) RETURNING id, price, meta->>'k' AS k, meta->>'?' AS none", 1, "It's ? é", 12.5, "{\"k\": \"v\"}")
+  print(#Blog.query("SELECT id FROM users WHERE id = ANY(?)", { 1, 2, 3 })?) --> 2
+  local post = Blog.first("INSERT INTO posts (author, title, price, meta) VALUES (?, ?, ?, ?) RETURNING id, price, meta->>'k' AS k, meta->>'?' AS none", 1, "It's ? é", 12.5, "{\"k\": \"v\"}")?
   if post then print(post.id, post.price, post.k, post.none) end --> 1	12.5	v	nil
 
-  refused(fn() add("bob") end) --> 23505	users_email_key
-  refused(fn() Blog.execute("INSERT INTO posts (author, title) VALUES (?, ?)", 99, "x") end) --> 23503	posts_author_fkey
-  problem(fn() Blog.unchecked("SELECT nothing FROM users") end) --> column "nothing" does not exist
-  print(encode(Blog.unchecked("SELECT 1 AS a, NULL AS b, '{1,3}'::int[] AS c, 'x'::char(3) AS d"))) --> [{"a":1,"c":[1,3],"d":"x  "}]
-  problem(fn() Blog.unchecked("SELECT '{1,NULL}'::int[] AS c") end) --> the list in `c` has null or other lists in it; `array_remove(c, NULL)` leaves null out
+  refused(fn() add("bob")? end) --> 23505	users_email_key
+  refused(fn() Blog.execute("INSERT INTO posts (author, title) VALUES (?, ?)", 99, "x")? end) --> 23503	posts_author_fkey
+  problem(fn() Blog.unchecked("SELECT nothing FROM users")? end) --> column "nothing" does not exist
+  print(encode(Blog.unchecked("SELECT 1 AS a, NULL AS b, '{1,3}'::int[] AS c, 'x'::char(3) AS d")?)) --> [{"a":1,"c":[1,3],"d":"x  "}]
+  problem(fn() Blog.unchecked("SELECT '{1,NULL}'::int[] AS c")? end) --> the list in `c` has null or other lists in it; `array_remove(c, NULL)` leaves null out
 end
 
 fn transactions() fails PostgresError requires Blog & Fiber
-  Blog.execute("DELETE FROM users")
-  Blog.transaction(fn()
-    add("lost")
-    print(names()) --> lost
+  Blog.execute("DELETE FROM users")?
+  match Blog.transaction(fn()
+    add("lost")?
+    print(names()?) --> lost
     fail Stop {}
-  end) catch Stop => print("stopped") --> stopped
-  print(names()) --> nobody
+  end) { ok => nil, Stop => print("stopped"), PostgresError e => fail e } --> stopped
+  print(names()?) --> nobody
 
   -- One inside another takes back only its own part.
   Blog.transaction(fn()
-    add("cy")
+    add("cy")?
     refused(fn() Blog.transaction(fn()
-      add("lost")
-      add("cy")
-    end) end) --> 23505	users_email_key
-    Blog.transaction(fn() add("di") end)
-  end)
-  print(names()) --> cy di
+      add("lost")?
+      add("cy")?
+    end)? end) --> 23505	users_email_key
+    Blog.transaction(fn() add("di")? end)?
+  end)?
+  print(names()?) --> cy di
 
   -- After a failure in the transaction itself, Postgres would undo it and not say so.
-  Blog.transaction(fn()
-    add("lost")
-    refused(fn() add("cy") end) --> 23505	users_email_key
-  end) catch PostgresError e => print(e.message)
+  match Blog.transaction(fn()
+    add("lost")?
+    refused(fn() add("cy")? end) --> 23505	users_email_key
+  end) { ok => nil, PostgresError e => print(e.message) }
   --> the transaction can't be kept, because something in it failed: duplicate key value violates unique constraint "users_email_key". What may fail needs a `transaction` of its own inside of it
-  print(names()) --> cy di
+  print(names()?) --> cy di
 
   -- An interrupt stops what runs on the server too, and takes everything back.
-  timeout(50, fn()
+  match timeout(50, fn()
     Blog.transaction(fn()
-      add("lost")
-      Blog.unchecked("SELECT pg_sleep(60)")
-    end)
-  end) catch Timeout => print("late") --> late
-  timeout(50, fn() Blog.unchecked("SELECT pg_sleep(60)") end) catch Timeout => print("late") --> late
-  print(#Blog.unchecked("SELECT 1 FROM pg_stat_activity WHERE query LIKE '%pg_sleep(60)%' AND state = 'active' AND pid <> pg_backend_pid()")) --> 0
-  print(names()) --> cy di
+      add("lost")?
+      Blog.unchecked("SELECT pg_sleep(60)")?
+    end)?
+  end) { ok => nil, Timeout => print("late"), PostgresError e => fail e } --> late
+  match timeout(50, fn() Blog.unchecked("SELECT pg_sleep(60)")? end) { ok => nil, Timeout => print("late"), PostgresError e => fail e } --> late
+  print(#Blog.unchecked("SELECT 1 FROM pg_stat_activity WHERE query LIKE '%pg_sleep(60)%' AND state = 'active' AND pid <> pg_backend_pid()")?) --> 0
+  print(names()?) --> cy di
 
   -- Its fibers share a transaction, and others have a connection of their own.
   scoped(fn()
     local inside = start(fn() Blog.transaction(fn()
-      forEach({ "x", "y" }, fn(name) add(name) end)
+      forEach({ "x", "y" }, fn(name) add(name)? end)?
       sleep(60)
-    end) end)
+    end)? end)
     sleep(30)
-    print(names()) --> cy di
-    inside()
-    print(names()) --> cy di x y
-  end)
+    print(names()?) --> cy di
+    inside()?
+    print(names()?) --> cy di x y
+  end)?
 
   -- Statements outside of transactions run at the same time.
-  local waits = forEach({ 1, 2, 3, 4 }, fn(_) => #Blog.unchecked("SELECT pg_sleep(0.1), clock_timestamp()"))
+  local waits = forEach({ 1, 2, 3, 4 }, fn(_) => #Blog.unchecked("SELECT pg_sleep(0.1), clock_timestamp()")?)?
   print(#waits) --> 4
 end
 
 fn run(url: string) fails PostgresError requires Fiber
-  provide layer Blog => Blog.open(url) in
-    checked()
-    transactions()
+  provide layer Blog => Blog.open(url)? in
+    checked()?
+    transactions()?
   end
   -- Nothing is left to do.
-  provide layer Blog => Blog.open(url, { migrate = false }) in print(names()) end --> cy di x y
-  busy(url)
+  provide layer Blog => Blog.open(url, { migrate = false })? in print(names()?) end --> cy di x y
+  busy(url)?
 end
 
 fn busy(url: string) fails PostgresError requires Fiber
-  provide layer Postgres => open(url .. "&application_name=small", { connections = 1, patience = 0.05 }) in
+  provide layer Postgres => open(url .. "&application_name=small", { connections = 1, patience = 0.05 })? in
     Postgres.transaction(fn()
-      all({ fn() => #Postgres.query("SELECT 1"), fn() => #Postgres.query("SELECT 2") })
+      all({ fn() => #Postgres.query("SELECT 1")?, fn() => #Postgres.query("SELECT 2")? })?
       scoped(fn()
-        local other = open(url .. "&application_name=small", { connections = 1, patience = 0.05 })
-        problem(fn() other.query("SELECT 1") end)
+        local other = open(url .. "&application_name=small", { connections = 1, patience = 0.05 })?
+        problem(fn() other.query("SELECT 1")? end)
         --> all 1 connections to Postgres were in use for 0.05 seconds
-      end)
-    end)
-    Postgres.script("CREATE TABLE a (n INT); INSERT INTO a VALUES (1); SELECT 1/0") catch PostgresError e => print(e.message, e.code)
+      end)?
+    end)?
+    match Postgres.script("CREATE TABLE a (n INT); INSERT INTO a VALUES (1); SELECT 1/0") { ok => nil, PostgresError e => print(e.message, e.code) }
     --> division by zero	22012
-    print(encode(Postgres.query("SELECT to_regclass('a') IS NULL AS gone"))) --> [{"gone":true}]
+    print(encode(Postgres.query("SELECT to_regclass('a') IS NULL AS gone")?)) --> [{"gone":true}]
     -- A changed table changes what a statement gives that has run before.
-    Postgres.script("CREATE TABLE b (n INT); INSERT INTO b VALUES (1)")
-    print(encode(Postgres.query("SELECT * FROM b"))) --> [{"n":1}]
-    Postgres.execute("ALTER TABLE b ADD COLUMN m INT DEFAULT 2")
-    print(encode(Postgres.query("SELECT * FROM b"))) --> [{"m":2,"n":1}]
+    Postgres.script("CREATE TABLE b (n INT); INSERT INTO b VALUES (1)")?
+    print(encode(Postgres.query("SELECT * FROM b")?)) --> [{"n":1}]
+    Postgres.execute("ALTER TABLE b ADD COLUMN m INT DEFAULT 2")?
+    print(encode(Postgres.query("SELECT * FROM b")?)) --> [{"m":2,"n":1}]
   end
 end
 
 fn main()
   local url = args()[1] or error("the address is missing")
-  run(url) catch PostgresError e => print("failed: " .. e.message)
-  scoped(fn() open("postgres://nobody:secret@127.0.0.1:1/none") end) catch PostgresError e => print(e.message)
+  match run(url) { ok => nil, PostgresError e => print("failed: " .. e.message) }
+  match scoped(fn() open("postgres://nobody:secret@127.0.0.1:1/none")? end) { ok => nil, PostgresError e => print(e.message) }
   --> can't connect to 127.0.0.1:1/none: error connecting to server: Connection refused (os error 111)
 end

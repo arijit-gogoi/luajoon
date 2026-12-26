@@ -216,6 +216,11 @@ impl Emitter<'_> {
         self.put(&format!("{rt}.{member}("));
     }
 
+    /// The first of `name`, `name1` and so on that the source doesn't contain.
+    fn unused(&self, name: &str) -> String {
+        unused_name(&self.lines.join("\n"), name)
+    }
+
     /// Decide what the tables with functions of records are called. A record of this
     /// module has one already, which another variable may hide.
     fn name_tables(&mut self, ast: &Module, text: &str) {
@@ -699,23 +704,10 @@ impl Emitter<'_> {
                 self.bracketed(index);
                 self.put("]");
             }
-            ExprKind::Call(f, args) if self.notes.queries.contains_key(&e.id) => {
-                self.expr(f);
-                self.put("(");
-                self.expr(&args[0]);
-                self.put(", {");
-                self.list(&args[1..]);
-                self.put("}");
-                let columns = &self.notes.queries[&e.id];
-                if !columns.is_empty() {
-                    self.put(&format!(", {{ {} }}", columns.join(", ")));
-                }
-                self.put(")");
-            }
             ExprKind::Call(f, args) => {
                 self.expr(f);
                 self.put("(");
-                self.list(args);
+                self.arguments(e, args);
                 self.put(")");
             }
             ExprKind::Text(parts) => {
@@ -790,14 +782,7 @@ impl Emitter<'_> {
                 self.put(")");
             }
             ExprKind::Cast(inner, _) => {
-                let kinds = self.kinds.clone();
-                let kind = match &self.notes.casts[&e.id] {
-                    CastTo::Word(word) => word.clone(),
-                    CastTo::Kind(n) => {
-                        self.used(&kinds);
-                        format!("{kinds}[{n}]")
-                    }
-                };
+                let kind = self.cast_kind(e.id);
                 self.runtime("cast");
                 // The value comes last, since a call may give more than one.
                 self.put(&format!("{kind}, "));
@@ -842,13 +827,111 @@ impl Emitter<'_> {
                 self.sources(all[0].id, &given);
                 self.put(")");
             }
-            ExprKind::Catch(body, arms) => self.catch(e, body, arms),
+            ExprKind::Try(inner) => self.expr(inner),
+            ExprKind::Expect(inner, message) => {
+                let many = self.notes.many_expected.contains(&e.id) && !self.notes.truncate.contains(&e.id);
+                self.runtime(if many { "expectMany" } else { "expect" });
+                self.expr(message);
+                self.put(", ");
+                self.attempt(inner);
+            }
             ExprKind::Match(..) => {
                 self.put("(function() ");
                 self.open_frame(e.span);
                 self.match_stat(e, Use::Return);
                 self.close_frame();
                 self.put(" end)()");
+            }
+        }
+    }
+
+    /// A call that may fail, as the function, its arguments and `)`, for `try` and `expect`.
+    fn attempt(&mut self, e: &Expr) {
+        let e = e.bare();
+        self.sync(e.span);
+        let rt = self.rt.clone();
+        self.used(&rt);
+        if let Some((table, name)) = self.notes.operators.get(&e.id) {
+            let function = format!("{}.{name}", self.tables[*table]);
+            self.used(&self.tables[*table].clone());
+            let (op, sides): (&str, Vec<&Expr>) = match &e.kind {
+                ExprKind::Unary(op, a) => (*op, vec![&**a]),
+                ExprKind::Binary(op, a, b) => (*op, vec![&**a, &**b]),
+                _ => return,
+            };
+            self.put(&match op {
+                "==" => format!("{rt}.equals, {function}"),
+                "~=" => format!("{rt}.differs, {function}"),
+                ">" | ">=" => format!("{rt}.flipped, {function}"),
+                _ => function,
+            });
+            for side in sides {
+                self.put(", ");
+                self.expr(side);
+            }
+            return self.put(")");
+        }
+        let args = match &e.kind {
+            ExprKind::Cast(inner, _) => {
+                let kind = self.cast_kind(e.id);
+                self.put(&format!("{rt}.cast, {kind}, "));
+                // Only the first value counts.
+                self.put("(");
+                self.expr(inner);
+                return self.put("))");
+            }
+            ExprKind::Call(f, args) => {
+                self.expr(f);
+                args
+            }
+            ExprKind::Method(base, name, args) => {
+                match self.notes.sends.get(&e.id) {
+                    Some(view) if view.tag.is_none() => {
+                        let table = self.tables[view.table].clone();
+                        self.used(&table);
+                        self.put(&format!("{table}.{}, ", name.s));
+                        self.expr(base);
+                    }
+                    view => {
+                        self.put(&format!("{rt}.send, \"{}\", ", name.s));
+                        match view {
+                            Some(view) => self.view(view, |s| s.expr(base)),
+                            None => self.expr(base),
+                        }
+                    }
+                }
+                args
+            }
+            // Something that can't fail, which is an error by now.
+            _ => return self.put(")"),
+        };
+        if !args.is_empty() {
+            self.put(", ");
+            self.arguments(e, args);
+        }
+        self.put(")");
+    }
+
+    /// What a call passes on. SQL gets its values as a list.
+    fn arguments(&mut self, e: &Expr, args: &[Expr]) {
+        let Some(columns) = self.notes.queries.get(&e.id) else { return self.list(args) };
+        self.expr(&args[0]);
+        self.put(", {");
+        self.list(&args[1..]);
+        self.put("}");
+        if !columns.is_empty() {
+            self.put(&format!(", {{ {} }}", columns.join(", ")));
+        }
+    }
+
+    /// How `rt.cast` knows the type that `x as T` checks.
+    fn cast_kind(&mut self, id: ExprId) -> String {
+        match &self.notes.casts[&id] {
+            CastTo::Word(word) => word.clone(),
+            CastTo::Kind(n) => {
+                let kinds = self.kinds.clone();
+                self.used(&kinds);
+                format!("{kinds}[{n}]")
             }
         }
     }
@@ -895,14 +978,26 @@ impl Emitter<'_> {
         let mark = self.mark();
         let mut value = self.value.clone();
         let mut opened = true;
+        let mut values = Vec::new();
         match &subject.kind {
-            ExprKind::Name(n) => {
+            ExprKind::Name(n) if note.attempt.is_none() => {
                 value = n.clone();
                 self.used(n);
                 opened = note.field.is_some();
                 if opened {
                     self.put("do ");
                 }
+            }
+            _ if note.attempt.is_some() => {
+                let tag = self.tag.clone();
+                let mut names = vec![tag, value.clone()];
+                names.extend((2..=note.attempt.unwrap_or(1)).map(|n| self.unused(&format!("{value}_{n}"))));
+                self.put(&format!("do local {} = ", names.join(", ")));
+                self.runtime(if names.len() > 2 { "tryMany" } else { "try" });
+                self.attempt(subject);
+                self.put("; ");
+                names.iter().for_each(|n| self.local(n, subject.span));
+                values = names.split_off(1);
             }
             _ => {
                 self.put(&format!("do local {value} = "));
@@ -919,6 +1014,7 @@ impl Emitter<'_> {
                 self.local(&tag, subject.span);
                 tag
             }
+            None if note.attempt.is_some() => self.tag.clone(),
             None => value.clone(),
         };
         let last = |i: usize| i + 1 == cases.len();
@@ -926,6 +1022,7 @@ impl Emitter<'_> {
             self.space(case.span);
             let condition = match test {
                 Test::Rest => None,
+                Test::Ok => Some(format!("{key} == true")),
                 Test::Nil => Some(format!("{key} == nil")),
                 Test::Some => Some(format!("{key} ~= nil")),
                 Test::Texts(all) => {
@@ -939,12 +1036,24 @@ impl Emitter<'_> {
                 (None, 0) => self.put("do"),
                 (None, _) => self.put("else"),
             }
+            if case.is_plain() {
+                self.put(" ");
+                self.give(to);
+                self.put(&format!("{value} "));
+            }
             let inside = self.mark();
-            if let Some(b) = &case.binding {
+            if let Some(b) = case.binding.as_ref().filter(|_| !case.is_plain()) {
                 self.put(&format!(" local {} = {value};", b.s));
                 self.local(&b.s, b.span);
             }
+            if let (Pattern::Ok(more), false) = (&case.pattern, case.is_plain()) {
+                for (name, value) in more.iter().zip(values.iter().skip(1)) {
+                    self.put(&format!(" local {} = {value};", name.s));
+                    self.local(&name.s, name.span);
+                }
+            }
             match &case.body {
+                _ if case.is_plain() => {}
                 CaseBody::Block(b) => self.block(b),
                 CaseBody::Expr(body) => {
                     self.space(body.span);
@@ -971,17 +1080,27 @@ impl Emitter<'_> {
         if matches!(e.kind, ExprKind::Match(..)) {
             return self.match_stat(e, to);
         }
+        // Lua only takes calls as statements.
+        let call = match &e.kind {
+            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_) | ExprKind::Expect(..) => true,
+            ExprKind::Try(e) => e.is_call(),
+            _ => false,
+        };
+        match to {
+            Use::Drop if call => {}
+            Use::Drop if matches!(e.kind, ExprKind::Nil) => return,
+            _ => self.give(to),
+        }
+        self.expr(e);
+    }
+
+    /// Write what comes before the value of a case.
+    fn give(&mut self, to: Use) {
         match to {
             Use::Return => self.put("return "),
             Use::Set(name) => self.put(&format!("{name} = ")),
-            // Lua only takes calls as statements.
-            Use::Drop => match &e.kind {
-                ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_) | ExprKind::Catch(..) => {}
-                ExprKind::Nil => return,
-                _ => self.put("local _ = "),
-            },
+            Use::Drop => self.put("local _ = "),
         }
-        self.expr(e);
     }
 
     /// The name of the class, if that is all that `e` is.
@@ -1115,38 +1234,5 @@ impl Emitter<'_> {
             }
         }
         self.put(" }");
-    }
-
-    fn catch(&mut self, e: &Expr, body: &Expr, arms: &[Arm]) {
-        let many = self.notes.many_caught.contains(&e.id) && !self.notes.truncate.contains(&e.id);
-        self.runtime(if many { "catchMany" } else { "catch" });
-        self.put("function() return ");
-        self.open_frame(e.span);
-        self.expr(body);
-        self.close_frame();
-        self.put(" end, { ");
-        for (i, arm) in arms.iter().enumerate() {
-            if i > 0 {
-                self.put(", ");
-            }
-            self.sync(arm.span);
-            match self.notes.arms.get(&arm.body.id).cloned() {
-                Some(tag) => self.put(&format!("[\"{tag}\"] = ")),
-                None => self.put("_ = "),
-            }
-            // Without a name, the parameter must not hide a variable called `e`.
-            let param = match &arm.binding {
-                Some(b) => b.s.as_str(),
-                None if arm.mentions_e => "",
-                None => "e",
-            };
-            self.put(&format!("function({param}) return "));
-            self.open_frame(arm.span);
-            self.local(param, arm.span);
-            self.expr(&arm.body);
-            self.close_frame();
-            self.put(" end");
-        }
-        self.put(" })");
     }
 }

@@ -17,11 +17,49 @@ function rt.fail(err) return run(Effect.fail(err)) end
 ---The provided service.
 rt.use = Effect.use
 
----Run `body`. A failure whose `_tag` is in `handlers` runs that handler, outside
----this catch. The handler `_` takes any other failure.
-function rt.catch(body, handlers)
-  return run(Effect.catching(body, handlers))
+local pack = table.pack or function(...) return { n = select("#", ...), ... } end
+rt.unpack = table.unpack or unpack
+
+---Call `f`. Gives `true` and its first value, or the `_tag` of what it failed with and
+---that error. An error without a `_tag`, from Lua code, gives `false`.
+function rt.try(f, ...)
+  local attempt = Effect.attempt(f, ...)
+  local value = run(attempt)
+  if not attempt.failed then return true, value end
+  local err = attempt.error
+  return type(err) == "table" and err._tag or false, err
 end
+
+---The same with every value that `f` gives. An effect only has one.
+function rt.tryMany(f, ...)
+  local kept
+  local tag, err = rt.try(function(...) kept = pack(f(...)) end, ...)
+  if tag ~= true then return tag, err end
+  return true, rt.unpack(kept, 1, kept.n)
+end
+
+---Stop, since a call failed that the program expects to work.
+local function crash(message, err)
+  local why = type(err) == "table" and type(err.message) == "string" and err.message or Cause.show(err)
+  error(message .. ": " .. why, 3)
+end
+
+---What `f` gives. If it fails, that is a defect, which starts with `message`.
+function rt.expect(message, f, ...)
+  local tag, value = rt.try(f, ...)
+  if tag ~= true then crash(message, value) end
+  return value
+end
+
+---The same with every value that `f` gives.
+function rt.expectMany(message, f, ...)
+  local all = pack(rt.tryMany(f, ...))
+  if all[1] ~= true then crash(message, all[2]) end
+  return rt.unpack(all, 2, all.n)
+end
+
+---`object:name(...)` as a function, for `try` and `expect`.
+function rt.send(name, object, ...) return object[name](object, ...) end
 
 ---A value that no case of a `match` takes. The types rule this out, unless a
 ---declaration is wrong.
@@ -74,9 +112,6 @@ function rt.check(...) require("luajoon.derive").check(...) end
 ---Add what one of the program's functions gives a record; see derive.lua.
 function rt.deriveWith(...) require("luajoon.derive").with(...) end
 
-local pack = table.pack or function(...) return { n = select("#", ...), ... } end
-rt.unpack = table.unpack or unpack
-
 ---Run `use` with functions of which one runs, and give all the values that one
 ---returns. An effect only has one value.
 local function many(use)
@@ -87,19 +122,12 @@ local function many(use)
   if kept then return rt.unpack(kept, 1, kept.n) end
 end
 
----The same as `provide`, `provideAll` and `catch`, for functions that return several values.
+---The same as `provide` and `provideAll`, for functions that return several values.
 function rt.provideMany(id, impl, body)
   return many(function(keep) rt.provide(id, impl, keep(body)) end)
 end
 function rt.provideAllMany(order, entries, body)
   return many(function(keep) rt.provideAll(order, entries, keep(body)) end)
-end
-function rt.catchMany(body, handlers)
-  return many(function(keep)
-    local all = {}
-    for tag, handler in pairs(handlers) do all[tag] = keep(handler) end
-    rt.catch(keep(body), all)
-  end)
 end
 
 ---The metatable of values whose type is an interface, by the record's table.
@@ -129,6 +157,9 @@ function rt.equals(equal, a, b)
   if a == nil or b == nil then return false end
   return equal(a, b)
 end
+
+---`a ~= b`, in the same way.
+function rt.differs(equal, a, b) return not rt.equals(equal, a, b) end
 
 ---`a > b` as `b < a`, still with `a` first.
 function rt.flipped(less, a, b) return less(b, a) end

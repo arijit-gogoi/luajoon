@@ -8,16 +8,16 @@ record Setting derives Json { key: string with { check = isKey }, short: string 
 
 fn isKey(s: string): boolean return s:find("^%l+$") ~= nil end
 
-const setting = Setting.fromJson('{"key":"a","short":"b"}')
+const setting = Setting.fromJson('{"key":"a","short":"b"}')?
 const wrong = tried('{"key":"A","short":"long"}')
 
 fn tried(text: string): string requires Fiber
-  return Setting.fromJson(text).key catch JsonError e => e.message
+  return match Setting.fromJson(text) { ok s => s.key, JsonError e => e.message }
 end
 
 fn main()
   print(setting.key, setting.short) --> a	b
   print(wrong) --> `key` doesn't pass `isKey`; `short` is too long
-  Person.fromJson('{"name":"A","nick":"Annabel"}') catch JsonError e => print(e.message)
+  match Person.fromJson('{"name":"A","nick":"Annabel"}') { ok => nil, JsonError e => print(e.message) }
   --> `name` doesn't pass `isLong`; `nick` is too long
 end

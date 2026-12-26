@@ -7,16 +7,24 @@ fn failA(): string fails A
   fail A { from = "failA" }
 end
 
-fn main()
-  -- A handler for A fails with B, and an outer catch takes it.
-  print((failA() catch A => fail B {}) catch B => "outer") --> outer
+fn other(): string fails B
+  return match failA() { ok v => v, A => fail B {} }
+end
 
-  -- A handler that fails with A isn't handled by its own catch.
-  print(failA() catch A => fail A { from = "handler" } catch A e => e.from) --> handler
+fn again(): string fails A
+  return match failA() { ok v => v, A => fail A { from = "handler" } }
+end
+
+fn main()
+  -- The case for A fails with B, and an outer match takes it.
+  print(match other() { ok v => v, B => "outer" }) --> outer
+
+  -- A case that fails with A isn't handled by its own match.
+  print(match again() { ok v => v, A e => e.from }) --> handler
 
   -- A failure inside an inner provide sees the outer service in its handler.
   provide S = { get = fn() => "outer service" } in
-    print(inner() catch A => S.get()) --> outer service
+    print(match inner() { ok v => v, A => S.get() }) --> outer service
     provide S = { get = fn() => "inner service" } in
       print(S.get()) --> inner service
     end
@@ -24,14 +32,14 @@ fn main()
   end
 
   -- pcall doesn't swallow a failure, but still catches defects.
-  local r = throughPcall() catch A => "passed through"
+  local r = match throughPcall() { ok v => v, A => "passed through" }
   print(r) --> passed through
   local ok = pcall(fn() error("defect") end)
   print(ok) --> false
 
-  print(nest(10000) catch _ => "deep") --> deep
-  print(pick(1) catch { B => "b", A e => "a" .. e.from }) --> a
-  print(pick(1) catch _ => "any") --> any
+  print(match nest(10000) { ok v => v, _ => "deep" }) --> deep
+  print(match pick(1) { ok v => v, B => "b", A e => "a" .. e.from }) --> a
+  print(match pick(1) { ok v => v, _ => "any" }) --> any
 end
 
 fn inner(): string fails A
@@ -41,13 +49,13 @@ fn inner(): string fails A
 end
 
 fn throughPcall()
-  pcall(fn() => failA())
+  pcall(fn() => failA()?)?
   return "swallowed"
 end
 
 fn nest(n: number): string fails A | B
-  if n == 0 then return failA() end
-  return nest(n - 1) catch B => "never"
+  if n == 0 then return failA()? end
+  return match nest(n - 1) { ok v => v, _ e => match e { B => "never", A => fail e } }
 end
 
 fn pick(n: number)

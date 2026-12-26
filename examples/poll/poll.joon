@@ -31,22 +31,22 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
   end
 
   fn changed() fails SharedFull
-    memory.increment("version")
+    memory.increment("version")?
   end
 
   fn add(name: string) fails SharedFull
-    local id = memory.increment("options")
-    memory.set("name:" .. id, name)
-    changed()
+    local id = memory.increment("options")?
+    memory.set("name:" .. id, name)?
+    changed()?
   end
 
   -- `add` is true only for the first request.
-  local first = memory.add("filled", "yes") catch SharedFull => error("the poll needs more memory")
+  local first = memory.add("filled", "yes") expect "the poll needs more memory"
   if first then
     for _, name in ipairs(names) do
-      add(name) catch SharedFull => error("the poll needs more memory")
+      add(name) expect "the poll needs more memory"
     end
-    memory.add("ready", "yes") catch SharedFull => error("the poll needs more memory")
+    memory.add("ready", "yes") expect "the poll needs more memory"
   end
   -- A vote that comes with the very first request would find no options.
   while not memory.get("ready") do sleep(1) end
@@ -54,10 +54,10 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
   fn move(voter: string, now: string) fails SharedFull
     local before = memory.get("voter:" .. voter)
     if before == now or memory.get("name:" .. now) == nil then return end
-    memory.set("voter:" .. voter, now)
-    if before then memory.increment("votes:" .. before, -1) end
-    memory.increment("votes:" .. now)
-    changed()
+    memory.set("voter:" .. voter, now)?
+    if before then memory.increment("votes:" .. before, -1)? end
+    memory.increment("votes:" .. now)?
+    changed()?
   end
 
   return {
@@ -75,18 +75,18 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
     choice = fn(voter) => tonumber(memory.get("voter:" .. voter) or ""),
     vote = fn(voter, option)
       -- One vote of a voter at a time, or two quick clicks would count twice.
-      while not memory.add("voting:" .. voter, "yes", 5) do sleep(2) end
-      move(voter, string.format("%d", option))
+      while not memory.add("voting:" .. voter, "yes", 5)? do sleep(2) end
+      move(voter, string.format("%d", option))?
       memory.delete("voting:" .. voter)
     end,
     add = add,
     arrive = fn()
-      memory.increment("watching")
-      changed()
+      memory.increment("watching")?
+      changed()?
     end,
     leave = fn()
-      memory.increment("watching", -1) catch SharedFull => 0
-      changed() catch SharedFull => print("the poll's memory is full")
+      match memory.increment("watching", -1) { ok => nil, SharedFull => nil }
+      match changed() { ok => nil, SharedFull => print("the poll's memory is full") }
     end,
   }
 end

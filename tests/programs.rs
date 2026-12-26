@@ -504,18 +504,18 @@ fn reports_problems_while_compiling() {
              record Loop {{ next: Loop?, run: (fn())? }}\n\
              fn loop(): Loop\n  local l = Loop {{}}\n  l.next = l\n  return l\nend\n\
              fn slept(): number requires Fiber\n  sleep(5)\n  return 1\nend\n\
-             fn wrote(): number fails FsError\n  writeFile(\"x\", \"y\")\n  return 1\nend\n\
+             fn wrote(): number fails FsError\n  writeFile(\"x\", \"y\")?\n  return 1\nend\n\
              const x = {value}\n"
         );
         run(&[("main.joon", &main.replace("readFile, writeFile", "FsError, readFile, writeFile")), ("data.txt", "{")])
     };
     for (value, expected) in [
-        ("odd(3)", "main.joon:32:7: error: `x` can't be worked out: it fails with `Odd { n = 3 }`"),
-        ("decode(readFile(\"data.txt\"))", "it fails with `JsonError`: "),
-        ("readFile(\"none.txt\")", "it fails with `FsError`: `none.txt`: there is no such text file"),
-        ("readFile(\"../main.joon\")", "only files in the program's directory can be read"),
-        ("readFile(\"/etc/passwd\")", "only files in the program's directory can be read"),
-        ("wrote()", "files can't be written while compiling"),
+        ("odd(3)?", "main.joon:32:7: error: `x` can't be worked out: it fails with `Odd { n = 3 }`"),
+        ("decode(readFile(\"data.txt\")?)?", "it fails with `JsonError`: "),
+        ("readFile(\"none.txt\")?", "it fails with `FsError`: `none.txt`: there is no such text file"),
+        ("readFile(\"../main.joon\")?", "only files in the program's directory can be read"),
+        ("readFile(\"/etc/passwd\")?", "only files in the program's directory can be read"),
+        ("wrote()?", "files can't be written while compiling"),
         ("os.getenv(\"HOME\")", "`os.getenv` can't be used while compiling"),
         ("slept()", "waiting for something"),
         ("spin()", "it takes too long"),
@@ -527,7 +527,7 @@ fn reports_problems_while_compiling() {
         let got = constant(value);
         assert!(got.contains(expected), "{value}\n{got}");
     }
-    assert_eq!(constant("odd(1)"), "");
+    assert_eq!(constant("odd(1)?"), "");
 
     // Code in plain Lua can try more.
     let lua = |body: &str| {

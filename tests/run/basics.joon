@@ -91,7 +91,7 @@ fn main()
   (cb)(t) --> cb	6
 
   local value: unknown = "text"
-  print((value as string catch CastError => "?"):len()) --> 4
+  print((match value as string { ok text => text, CastError => "?" }):len()) --> 4
   local a: number, b = 1, 2
   a, b = b, a
   print(a, b) --> 2	1

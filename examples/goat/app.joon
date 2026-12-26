@@ -11,7 +11,7 @@ import { Db, load, update } from "store"
 
 fn index(req: Request): Response fails SqliteError requires Db
   local learner = cookie(req, "learner")
-  local page = html(200, layout(load(learner or "")))
+  local page = html(200, layout(load(learner or "")?))
   page.headers["Cache-Control"] = "no-store"
   local secure = req.headers["x-forwarded-proto"] == "https"
   return setCookie(page, "learner", learner or randomToken(), { seconds = 86400 * 365, secure = secure })
@@ -21,7 +21,7 @@ end
 fn play(req: Request, act: fn(state: State): State): Response fails SqliteError requires Db & Fiber
   local learner = cookie(req, "learner")
   if learner == nil then return text(400, "The lesson needs cookies.\n") end
-  return html(200, lesson(update(learner, act)))
+  return html(200, lesson(update(learner, act)?))
 end
 
 fn changing(act: fn(state: State)): fn(state: State): State
@@ -34,12 +34,12 @@ end
 export fn handle(req: Request): Response fails SqliteError requires Db & Fiber
   if not sameSite(req) then return text(403, "This came from another site.\n") end
   return route req {
-    GET "/" => index(req),
-    POST "/planks/:i(number)" => play(req, changing(fn(state) tapPlank(state, i) end)),
-    POST "/options/:i(number)" => play(req, changing(fn(state) choose(state, i) end)),
-    POST "/quit" => play(req, changing(quit)),
-    POST "/next" => play(req, next),
-    POST "/back" => play(req, back),
+    GET "/" => index(req)?,
+    POST "/planks/:i(number)" => play(req, changing(fn(state) tapPlank(state, i) end))?,
+    POST "/options/:i(number)" => play(req, changing(fn(state) choose(state, i) end))?,
+    POST "/quit" => play(req, changing(quit))?,
+    POST "/next" => play(req, next)?,
+    POST "/back" => play(req, back)?,
     GET "/app.css" => stylesheet(),
     GET "/datastar.js" => script(),
   }

@@ -39,6 +39,10 @@ fn describe(r: Result): string
   return r.task .. " " .. r.status
 end
 
+fn outcome(text: string): string fails SyntaxError | UnknownTask | DuplicateTask | Cycle requires Shell & Files & Cache & Log & Clock
+  return table.concat(map(runAll(plan(parse(text)?, {})?, 2, fn(r) end), describe), ", ")
+end
+
 -- Plans and runs a task file, and gives one line per task.
 fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string requires Fiber
   provide
@@ -48,7 +52,8 @@ fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): 
     Log = quiet,
     Clock = frozen,
   in
-    return table.concat(map(runAll(plan(parse(text), {}), 2, fn(r) end), describe), ", ") catch {
+    return match outcome(text) {
+      ok all => all,
       SyntaxError e => "line " .. e.line .. ": " .. e.message,
       UnknownTask e => "unknown " .. e.name,
       DuplicateTask e => "duplicate " .. e.name,

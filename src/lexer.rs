@@ -38,13 +38,13 @@ pub struct Token {
 }
 
 pub const KEYWORDS: &[&str] = &[
-    "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for",
-    "function", "goto", "if", "in", "local", "nil", "not", "or", "provide", "repeat", "requires", "return", "then",
-    "true", "until", "while",
+    "and", "break", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for", "function", "goto",
+    "if", "in", "local", "nil", "not", "or", "provide", "repeat", "requires", "return", "then", "true", "until",
+    "while",
 ];
 
 /// Keywords that Lua doesn't reserve, so they still work as field names.
-pub const JOON_ONLY: &[&str] = &["catch", "export", "fail", "fails", "fn", "provide", "requires"];
+pub const JOON_ONLY: &[&str] = &["export", "fail", "fails", "fn", "provide", "requires"];
 
 /// Longest first, so that `...` isn't read as three dots.
 const OPS: &[&str] = &[

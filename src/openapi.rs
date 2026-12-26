@@ -273,13 +273,16 @@ export fn {connect}(url: string?, headers: {{[string]: string}}?): {api}
   return {{
     send = fn(method, path, more, body)
       for name, value in pairs(headers or {{}}) do more[name] = value end
-      return fetch(base .. path, {{ method = method, headers = more, body = body }})
+      return fetch(base .. path, {{ method = method, headers = more, body = body }})?
     end,
   }}
 end
 
 fn request(operation: string, method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails {api}Error requires {api}
-  local answer = {api}.send(method, path, headers, body) catch HttpError e => fail {api}Error {{ operation = operation, message = e.message, body = "" }}
+  local answer = match {api}.send(method, path, headers, body) {{
+    ok answer => answer,
+    HttpError e => fail {api}Error {{ operation = operation, message = e.message, body = "" }},
+  }}
   if answer.status < 200 or answer.status > 299 then
     fail {api}Error {{ operation = operation, message = "the answer is " .. answer.status, status = answer.status, body = answer.body }}
   end
@@ -710,8 +713,14 @@ end
                 let schema = schema.clone();
                 let ty = self.type_of(&schema, &format!("{prefix}Answer"), &mut Vec::new());
                 let read = self.wrapper(&format!("{prefix}Result"), &ty);
-                let read = format!("{read}.fromJson('{{\"value\":' .. answer.body .. \"}}\").value");
-                (ty, format!("{read} catch JsonError e => broken({}, answer, e)", quoted(&name)))
+                let read = format!("{read}.fromJson('{{\"value\":' .. answer.body .. \"}}\")");
+                (
+                    ty,
+                    format!(
+                        "match {read} {{ ok result => result.value, JsonError e => broken({}, answer, e)? }}",
+                        quoted(&name)
+                    ),
+                )
             }
         };
 
@@ -756,7 +765,7 @@ end
             template = template.replace(&format!("{{{}}}", p.original), "{}");
         }
         let call = format!(
-            "request({}, \"{}\", address({}, {}, {}), headerList({}){})",
+            "request({}, \"{}\", address({}, {}, {}), headerList({}){})?",
             quoted(&name),
             method.to_uppercase(),
             quoted(&template),

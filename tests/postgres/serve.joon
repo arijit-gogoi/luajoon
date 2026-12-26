@@ -7,28 +7,28 @@ import { sleep } from "luajoon.std"
 database Blog from postgres "migrations"
 
 fn run() fails PostgresError requires Fiber
-  provide layer Blog => Blog.open(os.getenv("DATABASE_URL") or "", { connections = 5 }) in
+  provide layer Blog => Blog.open(os.getenv("DATABASE_URL") or "", { connections = 5 })? in
     serve(fn(req)
       if req.path == "/stuck" then
         Blog.transaction(fn()
-          Blog.execute("INSERT INTO users (email) VALUES (?)", "stuck")
+          Blog.execute("INSERT INTO users (email) VALUES (?)", "stuck")?
           print("stuck")
           while true do end
-        end)
+        end)?
       end
       if req.path == "/slow" then
         Blog.transaction(fn()
-          Blog.execute("INSERT INTO users (email) VALUES (?)", "slow")
+          Blog.execute("INSERT INTO users (email) VALUES (?)", "slow")?
           sleep(60000)
-        end)
+        end)?
       end
-      Blog.transaction(fn() Blog.execute("INSERT INTO users (email) VALUES (gen_random_uuid()::text)") end)
-      local row = Blog.first("SELECT count(*) AS n FROM users")
+      Blog.transaction(fn() Blog.execute("INSERT INTO users (email) VALUES (gen_random_uuid()::text)")? end)?
+      local row = Blog.first("SELECT count(*) AS n FROM users")?
       return text(200, tostring(row and row.n))
-    end)
+    end)?
   end
 end
 
 fn main()
-  run() catch PostgresError e => print(e.message)
+  match run() { ok => nil, PostgresError e => print(e.message) }
 end

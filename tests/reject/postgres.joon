@@ -8,21 +8,21 @@ database Double from "double_migrations" --! has the same number, 1
 database File from postgres "database.sql" --! isn't a directory with migrations
 
 fn sql(id: number, text: string, tags: string[]) fails PostgresError requires Users
-  Users.query("SELECT about FROM users") --! there is no column `about` here
-  Users.query("SELECT id FROM users WHERE id = ?", text) --! expected `number`, found `string`
-  Users.query("SELECT id FROM users WHERE id = ANY(?)", id) --! expected `number[]`, found `number`
-  Users.query("SELECT id FROM users WHERE id = email") --! compares
-  Users.execute("UPDATE users SET mood = ?", text) --! expected `"happy" | "sad"`, found `string`
-  Users.execute("UPDATE users SET tags = ?, born = ?", tags, today(utc))
-  Users.execute("INSERT INTO users (id, email) VALUES (?, ?)", id, text) --! `id`
-  Users.query("SELECT datetime('now') AS t") --! Postgres has no `datetime`
+  Users.query("SELECT about FROM users")? --! there is no column `about` here
+  Users.query("SELECT id FROM users WHERE id = ?", text)? --! expected `number`, found `string`
+  Users.query("SELECT id FROM users WHERE id = ANY(?)", id)? --! expected `number[]`, found `number`
+  Users.query("SELECT id FROM users WHERE id = email")? --! compares
+  Users.execute("UPDATE users SET mood = ?", text)? --! expected `"happy" | "sad"`, found `string`
+  Users.execute("UPDATE users SET tags = ?, born = ?", tags, today(utc))?
+  Users.execute("INSERT INTO users (id, email) VALUES (?, ?)", id, text)? --! `id`
+  Users.query("SELECT datetime('now') AS t")? --! Postgres has no `datetime`
 end
 
 fn catches() requires Users
-  Users.execute("DELETE FROM users") --! can fail with `PostgresError`
+  Users.execute("DELETE FROM users")? --! can fail with `PostgresError`
 end
 
 fn opens(url: string) fails PostgresError requires Users & Scope
-  Users.open(url, { connection = 5 }) --! `connection`
+  Users.open(url, { connection = 5 })? --! `connection`
   Users.sqlite() --! `sqlite`
 end

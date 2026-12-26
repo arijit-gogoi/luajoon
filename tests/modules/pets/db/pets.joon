@@ -15,5 +15,5 @@ end
 
 export fn load(name: string, years: string): Pet fails LoadError
   if name == "" then fail NotFound { name = name } end
-  return { name = name, age = age(years) }
+  return { name = name, age = age(years)? }
 end

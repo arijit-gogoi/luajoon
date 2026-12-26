@@ -1,9 +1,14 @@
 -- A link shortener. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "api"
+import { ConfigError } from "luajoon.config"
 import { serve } from "luajoon.openresty"
 import { services } from "services"
 
 fn main()
-  provide services in serve(handle) end
+  run() expect "the settings"
+end
+
+fn run() fails ConfigError requires Fiber
+  provide services? in serve(handle) end
 end

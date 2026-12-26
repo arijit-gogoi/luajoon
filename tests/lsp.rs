@@ -159,7 +159,7 @@ fn shows_errors_as_the_text_changes() {
     let errors = e.write("main.joon", "local x: number = \n");
     assert!(errors.contains("expected an expression"), "{errors}");
     let errors = e.write("main.joon", &format!("{IMPORT}fn main()\n  area(Box {{ width = 1, height = 2 }})\nend\n"));
-    assert!(errors.contains("`main` can fail with `TooBig`"), "{errors}");
+    assert!(errors.contains("`area` can fail with `TooBig`, and nothing here deals with that"), "{errors}");
     assert!(errors.contains("`main` needs the service `Log`"), "{errors}");
     let errors = e.write("main.joon", "local x = 1\n");
     assert!(errors.contains("\"diagnostics\":[]"), "{errors}");
@@ -254,7 +254,7 @@ fn completes_unfinished_code() {
     assert!(types.contains(&"Box".to_string()) && !types.contains(&"print".to_string()), "{types:?}");
     let text = e.complete(&main("local n = (\"a\"):|"));
     assert!(text.contains(&"upper".to_string()), "{text:?}");
-    let errors = e.complete(&main("area(Box { width = 1, height = 2 }) catch T|"));
+    let errors = e.complete(&main("match area(Box { width = 1, height = 2 }) { ok n => print(n), T|"));
     assert!(errors.contains(&"TooBig".to_string()), "{errors:?}");
 }
 

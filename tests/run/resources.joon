@@ -9,12 +9,12 @@ fn open(name: string): Conn fails Broken requires Log & Scope
     if name == "bad" then fail Broken { name = name } end
     Log.write("open " .. name)
     return Conn { name = name }
-  end, fn(c) Log.write("close " .. c.name) end)
+  end, fn(c) Log.write("close " .. c.name) end)?
 end
 
 -- `scoped` takes care of Scope, and leaves the callback's other needs.
 fn withConn<T, fails e, requires r>(name: string, f: fn(Conn): T fails e requires r): T fails e | Broken requires r & Log
-  return scoped(fn() => f(open(name)))
+  return scoped(fn() => f(open(name)?)?)?
 end
 
 fn after<T>(ms: number, value: T): T requires Fiber
@@ -24,12 +24,13 @@ end
 
 fn main()
   provide Log = { write = print } in
-    print(withConn("a", fn(c) => "using " .. c.name) catch Broken => "none")
+    print(match withConn("a", fn(c) => "using " .. c.name) { ok v => v, Broken => "none" })
     --> open a
     --> close a
     --> using a
-    print(withConn("bad", fn(c) => c.name) catch Broken e => "broken " .. e.name) --> broken bad
-    local late = timeout(5, fn() => withConn("slow", fn(c) => after(60000, c.name))) catch {
+    print(match withConn("bad", fn(c) => c.name) { ok v => v, Broken e => "broken " .. e.name }) --> broken bad
+    local late = match timeout(5, fn() => withConn("slow", fn(c) => after(60000, c.name))?) {
+      ok v => v,
       Timeout => "late",
       Broken => "broken",
     }
@@ -37,10 +38,10 @@ fn main()
     --> open slow
     --> close slow
     --> late
-    scoped(fn()
-      open("x")
-      open("y")
-    end) catch Broken => nil
+    match scoped(fn()
+      open("x")?
+      open("y")?
+    end) { ok => nil, Broken => nil }
     --> open x
     --> open y
     --> close y
@@ -53,7 +54,7 @@ fn main()
   -- The slower task starts first, but results keep their order.
   print(table.concat(all({ fn() => after(4, "a"), fn() => after(1, "b") }), " ")) --> a b
   print(#forEach({ 1, 2, 3 }, fn(x) => after(1, x * 2), 2)) --> 3
-  print(#(all({ fn() => check(1), fn() => check(2) }) catch Broken => {})) --> 0
+  print(#(match all({ fn() => check(1)?, fn() => check(2)? }) { ok v => v, Broken => {} })) --> 0
 end
 
 fn check(n: number): number fails Broken

@@ -5,8 +5,8 @@ local logins = newLimit("login", 5, 60)
 local payments = newCap("payments", 10)
 
 fn main()
-  logins.take("ari") --! `TooMany`
-  logins.take(1) --! expected `string`, found `number`
-  local ok = payments.tryRun(fn() => true) --! `Busy`
+  logins.take("ari")? --! `TooMany`
+  logins.take(1)? --! expected `string`, found `number`
+  local ok = payments.tryRun(fn() => true)? --! `Busy`
   print(ok)
 end

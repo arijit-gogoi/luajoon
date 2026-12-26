@@ -9,7 +9,7 @@ import { Db } from "store"
 fn send(method: string, path: string, learner: string?): Response fails SqliteError requires Db & Fiber
   local headers: {[string]: string} = {}
   if learner then headers.cookie = "learner=" .. learner end
-  return handle(Request { method = method, path = path, query = {}, headers = headers, body = "" })
+  return handle(Request { method = method, path = path, query = {}, headers = headers, body = "" })?
 end
 
 -- What a page shows: its number, the sign over the river, and the answer to the last tap.
@@ -23,53 +23,53 @@ end
 
 fn tap(...paths: string) fails SqliteError requires Db & Fiber
   local body = ""
-  for _, path in ipairs(paths) do body = send("POST", path, "ann").body end
+  for _, path in ipairs(paths) do body = send("POST", path, "ann")?.body end
   print(summary(body))
 end
 
 fn play() fails SqliteError requires Fiber
-  provide layer Db => Db.open(":memory:") in
-    local first = send("GET", "/", nil)
+  provide layer Db => Db.open(":memory:")? in
+    local first = send("GET", "/", nil)?
     print(summary(first.body)) --> 1 | - | -
     print((first.headers["Set-Cookie"] or ""):match("^learner=%w+; Path=/; HttpOnly") ~= nil) --> true
-    print(send("POST", "/next", nil).status) --> 400
+    print(send("POST", "/next", nil)?.status) --> 400
 
     -- Continue does nothing until the step is done.
-    tap("/next") --> 1 | - | -
-    tap("/planks/1") --> 1 | - | Now add a second plank.
-    tap("/planks/1") --> 1 | - | -
-    tap("/planks/1", "/planks/2") --> 1 | 3 m short | 7 + 3 is 3 m short. Tap a plank to start a new pair.
-    tap("/planks/3", "/planks/5") --> 1 | 7 m too long | 11 + 9 is 7 m too long. Tap a plank to start a new pair.
-    tap("/planks/99") --> 1 | 7 m too long | 11 + 9 is 7 m too long. Tap a plank to start a new pair.
-    tap("/planks/3", "/planks/6") --> 1 | Perfect fit | 11 + 2 = 13. It took you 3 tries, and that was a small pile. *
-    print(summary(send("GET", "/", "ann").body)) --> 1 | Perfect fit | 11 + 2 = 13. It took you 3 tries, and that was a small pile. *
-    print(summary(send("GET", "/", "bob").body)) --> 1 | - | -
+    tap("/next")? --> 1 | - | -
+    tap("/planks/1")? --> 1 | - | Now add a second plank.
+    tap("/planks/1")? --> 1 | - | -
+    tap("/planks/1", "/planks/2")? --> 1 | 3 m short | 7 + 3 is 3 m short. Tap a plank to start a new pair.
+    tap("/planks/3", "/planks/5")? --> 1 | 7 m too long | 11 + 9 is 7 m too long. Tap a plank to start a new pair.
+    tap("/planks/99")? --> 1 | 7 m too long | 11 + 9 is 7 m too long. Tap a plank to start a new pair.
+    tap("/planks/3", "/planks/6")? --> 1 | Perfect fit | 11 + 2 = 13. It took you 3 tries, and that was a small pile. *
+    print(summary(send("GET", "/", "ann")?.body)) --> 1 | Perfect fit | 11 + 2 = 13. It took you 3 tries, and that was a small pile. *
+    print(summary(send("GET", "/", "bob")?.body)) --> 1 | - | -
 
-    tap("/next") --> 2 | - | -
-    tap("/options/3") --> 2 | - | Close. 8 × 7 counts "2 with 6" and "6 with 2" as different pairs.
-    tap("/options/2", "/next") --> 3 | 3 m short | -
-    tap("/planks/8") --> 3 | 3 m short | 19 might still work. It just needs a longer partner than 2, and you still have some.
-    tap("/planks/4") --> 3 | 3 m short | You haven't tested 9 yet. This test only used 2 and 19, so it can only tell you about one of those.
-    tap("/planks/1") --> 3 | 3 m short | Out goes 2. You tested it with just one partner, though. Are you sure that was safe? *
-    tap("/next", "/options/2", "/next", "/options/2", "/next") --> 6 | 1 m too long | -
-    tap("/planks/2") --> 6 | 1 m too long | 6 might still work. It just needs a shorter partner than 19, and you still have some.
-    tap("/planks/8", "/next") --> 7 | 2 m short | -
-    tap("/planks/2") --> 7 | 1 m short | 6 is out, and so are all 5 pairs that used it.
-    tap("/planks/3", "/planks/7") --> 7 | Perfect fit | 9 + 15 = 24. You found it in 6 tests, and there were 28 pairs. *
-    tap("/next", "/options/1", "/next") --> 9 | 4 m short | -
-    tap("/options/2", "/next", "/planks/1", "/planks/4", "/next") --> 11 | - | -
-    tap("/options/2") --> 11 | - | That throws away the longest plank. When the pair is too short, which one is useless?
-    tap("/options/1", "/options/2", "/options/2", "/next") --> 12 | 1 m short | -
-    tap("/quit") --> 12 | 1 m short | Maybe, but 20 pairs could still do it. Keep throwing planks away until you've proved it.
-    tap("/planks/1", "/planks/7", "/planks/2", "/planks/6", "/planks/3") --> 12 | 1 m too long | 11 is out, and so are both pairs that used it.
-    tap("/quit") --> 12 | 1 m too long | Proved. No pair of these planks makes 30, and you showed it in 6 tests without trying all 21 pairs. *
-    tap("/next") --> 13 | Perfect fit | - *
-    tap("/back") --> 12 | 1 m short | -
+    tap("/next")? --> 2 | - | -
+    tap("/options/3")? --> 2 | - | Close. 8 × 7 counts "2 with 6" and "6 with 2" as different pairs.
+    tap("/options/2", "/next")? --> 3 | 3 m short | -
+    tap("/planks/8")? --> 3 | 3 m short | 19 might still work. It just needs a longer partner than 2, and you still have some.
+    tap("/planks/4")? --> 3 | 3 m short | You haven't tested 9 yet. This test only used 2 and 19, so it can only tell you about one of those.
+    tap("/planks/1")? --> 3 | 3 m short | Out goes 2. You tested it with just one partner, though. Are you sure that was safe? *
+    tap("/next", "/options/2", "/next", "/options/2", "/next")? --> 6 | 1 m too long | -
+    tap("/planks/2")? --> 6 | 1 m too long | 6 might still work. It just needs a shorter partner than 19, and you still have some.
+    tap("/planks/8", "/next")? --> 7 | 2 m short | -
+    tap("/planks/2")? --> 7 | 1 m short | 6 is out, and so are all 5 pairs that used it.
+    tap("/planks/3", "/planks/7")? --> 7 | Perfect fit | 9 + 15 = 24. You found it in 6 tests, and there were 28 pairs. *
+    tap("/next", "/options/1", "/next")? --> 9 | 4 m short | -
+    tap("/options/2", "/next", "/planks/1", "/planks/4", "/next")? --> 11 | - | -
+    tap("/options/2")? --> 11 | - | That throws away the longest plank. When the pair is too short, which one is useless?
+    tap("/options/1", "/options/2", "/options/2", "/next")? --> 12 | 1 m short | -
+    tap("/quit")? --> 12 | 1 m short | Maybe, but 20 pairs could still do it. Keep throwing planks away until you've proved it.
+    tap("/planks/1", "/planks/7", "/planks/2", "/planks/6", "/planks/3")? --> 12 | 1 m too long | 11 is out, and so are both pairs that used it.
+    tap("/quit")? --> 12 | 1 m too long | Proved. No pair of these planks makes 30, and you showed it in 6 tests without trying all 21 pairs. *
+    tap("/next")? --> 13 | Perfect fit | - *
+    tap("/back")? --> 12 | 1 m short | -
   end
 end
 
 fn main()
-  play() catch SqliteError e => error(e.message)
+  play() expect "the database"
   print(#search({ 2, 6, 7, 9, 13, 15, 16, 19 }, 24), #search({ 4, 8, 11, 14, 17, 21, 25 }, 30)) --> 6	6
   print(State.toJson(begin(99)):match('"step":%d+')) --> "step":13
 end

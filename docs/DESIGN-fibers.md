@@ -650,8 +650,8 @@ end
   failure or interrupt pops them as always, and `inside` itself takes them off when `body`
   returns. An error in `body` becomes a `Die` right there, before the user's `pcall` could
   see it. Each such step counts towards `maxOpsBeforeYield`, and when that is reached, or an
-  interrupt is pending, it goes through the run loop. A `catch` needs a coroutine of
-  its own, since a failure abandons the one that it happens in.
+  interrupt is pending, it goes through the run loop. `Effect.attempt(f, ...)`, which handles
+  the errors of a call, needs a coroutine of its own, since a failure abandons the one that it happens in.
 - **Errors in the gen body** become `Die`, with a traceback taken from the
   dead coroutine (`debug.traceback(co, msg)` works after an error on 5.4 and
   LuaJIT).

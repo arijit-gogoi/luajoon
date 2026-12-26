@@ -32,6 +32,8 @@ details; add to it when you make another choice.
 | Own derives (`derives Form`, where `Form` is a function) | Done |
 | Checked CSS (`styles Card from "card.css"`) | Done |
 | Unions of records and texts, and `match` | Done |
+| `match` that looks into fields, with conditions, numbers and booleans | Done |
+| Copies with changes (`User { ...user, age = 3 }`), pipes (`x \|> f(a)`), `newtype UserId = string` | Done |
 | Methods, interfaces, operators, `read` fields and lists | Done |
 | Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
@@ -61,7 +63,7 @@ handles the errors of all its statements, concurrency syntax.
 ```
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
-src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
+src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, cover.rs whether its cases cover everything, members.rs methods, interfaces and operators
 src/check/attempt.rs              calls that can fail, and `?`, `match` and `expect` after them
 src/check/lists.rs                methods of lists and iterators, which lib/lists.d.joon declares
 src/check/cast.rs                 what `x as T` checks, and types it refuses

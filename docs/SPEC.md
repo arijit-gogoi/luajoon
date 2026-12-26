@@ -107,13 +107,14 @@ The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and 
 ```
 module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] "local" ... | stat }
 import    = "import" "{" list(Name) "}" "from" String
-decl      = record | interface | error | service | alias | const | database | styles
+decl      = record | interface | error | service | alias | newtype | const | database | styles
 
 record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
 error     = "error" Name "{" [ list(plain) ] "}"
 service   = "service" Name { named [ "," ] } "end"
 alias     = "type" Name [ generics ] [ derives ] "=" type
+newtype   = "newtype" Name "=" ( "string" | "number" )
 const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
@@ -161,6 +162,8 @@ expr      = Lua's expressions, where the last argument of a call can be "..." ex
           | expr "?"
           | expr "expect" String
           | Name "{" ... "}"
+          | [ Name ] "{" "..." expr { "," Name "=" expr } "}"
+          | expr "|>" expr
           | expr "as" type
           | "`" { text | "{" expr "}" } "`"
           | "fn" "(" [ lparams ] ")" ( "=>" expr | signature block "end" )
@@ -170,8 +173,10 @@ expr      = Lua's expressions, where the last argument of a call can be "..." ex
           | "layer" "{" list(expr) "}"
           | HTML
 lparams   = like params, where each type can be left out
-case      = ( pattern [ Name ] | "Ok" [ list(Name) ] ) "=>" ( expr | "do" block "end" )
-pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
+case      = ( pattern | "Ok" ( [ list(Name) ] | fields [ Name ] ) ) [ "if" expr ] "=>" ( expr | "do" block "end" )
+pattern   = ( Name { "|" Name } [ fields ] | plains { "|" plains } | "_" ) [ Name ]
+plains    = String | [ "-" ] Number | "true" | "false" | "nil"
+fields    = "{" list( Name [ "=" pattern ] ) "}"
 path      = ( Method String | "_" ) "=>" expr
 
 declaration file = { import } { "extern" "module" String { decl | named [ "," ] } "end" }
@@ -188,7 +193,8 @@ declaration file = { import } { "extern" "module" String { decl | named [ "," ] 
 - **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
 - **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
 - **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `read`, `layer`, `route` or `const`.
-- **`match`** is a keyword only before a name on the same line. So a value made on the spot goes in a `local` first.
+- **`match`** is a keyword only before a name, a text or a number on the same line. So a table made on the spot goes in a `local` first.
+- **`|>`** binds more tightly than comparisons, and less than `..` and arithmetic: `a + b |> f == c` is `f(a + b) == c`. On its right stands one function or call, with what follows it, such as `?` or a method. It can start a line.
 - **`do ... end` in a case** works only where the `match` stands as a statement.
 - **`<` starts HTML** where a value can start, and compares everywhere else.
 - **Text in backticks** takes strings and numbers, and can span lines. A brace is written `\{`.
@@ -213,6 +219,7 @@ Checking is local: parameters are annotated, expected types flow inward to table
 | `unknown` | Anything. `x as T` checks what it is. |
 | `never` | None: the result of a function that doesn't return, such as `error`. |
 | `"open"` | Exactly this text. |
+| A `newtype`, such as `UserId` | A string or number with a type of its own. See [Newtypes](#newtypes). |
 | `T?` | `T` or nil |
 | `T[]` | A list. It can't hold nil. |
 | `{[K]: V}` | A map |
@@ -230,6 +237,28 @@ Checking is local: parameters are annotated, expected types flow inward to table
 - **`a and b or c`** has the type of `b` or `c`. It gives `c` when `b` is nil or false, as in Lua.
 - **An empty table**, and nil, need a type that says what they can hold: `local names: string[] = {}`.
 - **A `type`** can have type parameters, but can't refer to itself. A record can.
+
+### Newtypes
+
+```joon
+newtype UserId = string
+newtype OrderId = string
+record Order { id: OrderId, by: UserId }
+
+fn greet(id: UserId): string return "Hello " .. id end
+
+fn main()
+  local order = Order { id = OrderId("o1"), by = UserId("u7") }
+  print(greet(order.by), order.id:upper()) --> Hello u7	O1
+  -- `greet(order.id)` and `greet("u7")` don't compile.
+end
+```
+
+- **`UserId(text)`** makes one. It costs nothing: the running program has only the text.
+- **It fits its string or number**, so everything that takes a `string` takes a `UserId`. The other way needs `UserId(...)`.
+- **Two different ones** are never equal, and `+`, `-`, `%`, `<` and the like can't mix them. Arithmetic gives a plain number, as `price * count` is no count: write `Cents(a + b)`.
+- **From outside:** JSON, `as` and the rows of checked SQL give one where a record's field says so. They check only that it is a string or a number. Rules on the field work as on any other.
+- It can't have functions of its own. For that, and for anything but strings and numbers, use a record.
 
 ### Checks for nil
 
@@ -273,6 +302,26 @@ end
 - `fn User:greet()` has the record as `self`. `fn User.new()` has none. A method can't have the name of a field.
 - As a value, `User.greet` takes the record first.
 
+### Copies with changes
+
+```joon
+record User { read id: number, name: string, age: number? }
+
+fn birthday(user: User): User
+  return User { ...user, age = (user.age or 0) + 1 }
+end
+
+fn main()
+  local ann = User { id = 1, name = "Ann", age = 30 }
+  local older = birthday(ann)
+  print(ann.age, older.age, older.name) --> 30	31	Ann
+end
+```
+
+- `...user` comes first and only once. What follows takes the place of what it copies, also in `read` fields, and `age = nil` leaves a field empty.
+- It works on a record or an error whose type is known, not on a list, a map or a union. Use `match` to see which record of a union it is.
+- The copy isn't deep: a list in it is the same list. Only the fields that the type declares are copied.
+
 ### Operators
 
 `fn Vec:__add(other: Vec): Vec` makes `a + b` work. The names are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`, `__lt`, `__le`, `__unm` and `__len`.
@@ -298,6 +347,28 @@ end
 - **Optional parameters:** one of type `T?` can be left out if it comes last.
 - **A function fits a function type** if it takes what the type gives, gives what the type wants, and has no more effects. It may take fewer parameters, but can't give more results.
 - **`for` loops** go over a list, as in `for post in posts do`, an iterator, or numbers. `ipairs(list)` gives the positions too, and `pairs(map)` the keys and values.
+
+### Pipes
+
+```joon
+fn trim(text: string): string return (text:gsub("^%s+", "")) end
+fn surround(text: string, with: string): string return with .. text .. with end
+
+fn main()
+  "  hello"
+    |> trim
+    |> surround("*")
+    |> string.upper
+    |> print
+  --> *HELLO*
+  print(3 |> (fn(n) => n * 2)) --> 6
+end
+```
+
+- `x |> f` is `f(x)`, and `x |> f(a)` is `f(x, a)`: the value comes before the other arguments.
+- The value goes to the first call on the right. What follows goes on with its result: `id |> load?` is `load(id)?`, `id |> load expect "why"` is `load(id) expect "why"`, and `list |> newest(3):map(f)` is `newest(list, 3):map(f)`. To call what a call gives, use parentheses: `x |> (pick(a))`.
+- `x |> user:greet()` is `user:greet(x)`. For the methods of `x` itself, `x:trim()` needs no pipe.
+- `match id |> load { ... }` handles the errors of `load`.
 
 ## Lists and iterators
 
@@ -375,9 +446,45 @@ end
 - **Fields** that all records have, with one type, can be used without a `match`. So can methods that all have with the same parameters.
 - **A union is never guessed:** `flag and page or video` needs a place that expects one.
 - **`if link.kind == "page"`** narrows like a check for nil.
-- **`match`** works on unions, choices, strings and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
+- **`match`** works on unions, records, choices, strings, numbers, booleans and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
 - **`match` on a call that can fail** looks at whether it did, not at the value. See [Calls that can fail](#calls-that-can-fail).
-- A `match` can't look for numbers or booleans, nor into the fields of a value.
+
+### Cases that look inside
+
+```joon
+record Home { place: "home", city: string }
+record Shop { place: "shop", name: string, open: boolean }
+record Order { total: number, express: boolean, to: Home | Shop, note: string? }
+
+fn plan(order: Order): string
+  return match order {
+    Order { express = true, total } if total > 1000 => `free, for {total}`,
+    Order { to = Home { city = "Pune" | "Goa" } } => "by bike",
+    Order { to = Shop { open = false, name } } => `{name} is closed`,
+    Order { note = nil, total = _ sum } => `by post, for {sum}`,
+    Order o => `by post: {o.note}`,
+  }
+end
+
+fn size(n: number): string
+  return match n { 0 => "none", 1 | 2 => "few", _ if n < 0 => "less than none", _ => "many" }
+end
+
+fn main()
+  local home = Home { city = "Goa" }
+  print(plan(Order { total = 2000, express = true, to = home })) --> free, for 2000
+  print(plan(Order { total = 20, express = false, to = home })) --> by bike
+  print(plan(Order { total = 20, express = false, to = Shop { name = "Ink", open = true } })) --> by post, for 20
+  print(size(2), size(-1), size(7)) --> few	less than none	many
+end
+```
+
+- **`Order { total }`** names the field `total`. `total = 5`, `kind = "a" | "b"`, `note = nil` and `to = Home { city }` ask something of a field, and the case applies only if all of it holds. Fields that aren't listed can be anything.
+- **A name after a pattern** names that value: `to = Home h`. So `total = _ sum` gives a field another name.
+- **`if`** after a pattern adds a condition, which can use the names.
+- **Every value needs a case**, and the message names one without: `Order { express = false }`. A case with an `if` doesn't count for this, since its condition may be false.
+- **A case takes only what the ones before it left.** After `User { email = nil }`, the `email` of the next `User` isn't nil.
+- `Ok { name }` and `NotFound { id }` look inside in the same way.
 
 ## Calls that can fail
 
@@ -725,6 +832,9 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `x as string` | `rt.cast("string", x)` |
 | `x as User` | `rt.cast(kinds[1], x)`, with the types described on the first line |
 | `user:greet(a)` | `User.greet(user, a)` |
+| `x \|> f(a)` | `f(x, a)` |
+| `UserId(text)` | `text` |
+| `User { ...user, age = 3 }` | `{ id = user.id, name = user.name, age = 3 }` |
 | `xs:map(f)` | `rt.list.map(xs, f)` |
 | `xs:map(fn(x) => x + 1)`, and chains that end where they are written | A loop |
 | `xs:iter():map(f)` | `rt.iterator.map(rt.list.iter(xs), f)` |
@@ -734,6 +844,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `continue` | `goto continue` |
 | `f(...list)` | `f(rt.unpack(list))` |
 | `match x { Page p => a, _ => b }` | `if x.kind == "page" then local p = x; ... else ... end` |
+| `match x { P { a = 1, b } if b > 2 => c, _ => d }` | `if x.a == 1 then local b = x.b; if b > 2 then c goto matched end end do d end ::matched::` |
 | `route req { ... }` | `rt.route(req, "1 GET /notes/:id", { function(id) ... end })` |
 | `<p>{x}</p>` | `rt.html("<p>" .. rt.text(x) .. "</p>")` |
 | `Card.title` | `"card__title"` |
@@ -797,6 +908,8 @@ The compiler's tests in `tests/` cover these and many more.
 | 10,000 nested calls that each handle errors | No stack overflow |
 | `break` out of `provide` | Rejected |
 | A `match` on a union without one of its records | Rejected: names the one that is missing |
+| A `match` whose cases ask for `express = true` only | Rejected: names `Order { express = false }` |
+| A `string` or an `OrderId` where a `UserId` is expected | Rejected |
 | A checked field used after a call that may change it | Rejected: points to the call |
 
 ## Questions from the first draft

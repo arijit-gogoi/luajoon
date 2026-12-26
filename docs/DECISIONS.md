@@ -854,7 +854,7 @@ end
   `Page[]` isn't a `Link[]`, because one could then add a `Video` to it. It is a `read Link[]`.
 - `if link.kind == "page"` narrows a local, like a check for nil. Comparing with a
   text that isn't possible is an error, which catches misspelled ones.
-- `match` works on unions, choices, texts, and errors, as in
+- `match` works on unions, choices, texts, numbers, booleans and errors, as in
   `_ err => match err { ... }`, and each may be nil. Every case must be covered.
   A case that can't happen, or happens twice, is an error.
 - A case with `do ... end` can use `return` and `break`. This works only where the
@@ -868,6 +868,54 @@ end
   Only that form counts, also next to `AND` or `OR column IS NULL`. A `?` that is
   stored there must fit, but one that is only compared with it can be any text.
   Without the `CHECK` nothing changes.
+
+### Cases that look inside
+
+- **A name inside braces is a field**, as in Rust and JavaScript. `total = sum` would look like
+  a value called `sum`, so another name is written `total = _ sum`, with the `_` that already
+  means "anything". A lowercase name in the wrong place gets this as a hint.
+- **`if` and not `when` or `where`:** it is a word that Lua reserves, and Rust uses it.
+- **Whether every value has a case** is worked out as in "Warnings for pattern matching" by
+  Maranget, in `check/cover.rs`. It also gives the example for the message, and what a field
+  can still be after earlier cases. Numbers and strings are never covered without a `_`.
+- A case with an `if` doesn't count, even for `if n > 3` and `if n <= 3`. The compiler
+  doesn't work with numbers.
+- Patterns have no comparisons, as `total > 100`; an `if` says that. There are none for
+  lists either.
+- With an `if` somewhere, the cases become separate `if`s with a `goto` to the end, because a
+  condition that is false goes on with the next case. Otherwise it stays one chain.
+
+## Copies with changes
+
+- **`User { ...user, age = 3 }`** and not `user with { ... }`, since `with` already starts
+  the options of a field, and most readers know the dots from JavaScript.
+- `...` comes first and once. In JavaScript the order decides who wins, and a copy written last
+  silently undoes the changes before it.
+- The compiler writes every field out instead of copying in a loop. That is faster on LuaJIT,
+  and leaves out what the type doesn't have. Something that isn't a plain name is worked out
+  once, in a function around the table.
+- It makes a new record, so it can set `read` fields.
+
+## Pipes
+
+- **`x |> f(a)` is `f(x, a)`**, as in Elixir and Gleam, and not `f(a)(x)` as in F#. Functions here
+  take all arguments at once, and Lua's own take the subject first: `string.rep`, `table.concat`.
+- There is no placeholder such as `f(a, _)`. `x |> (fn(it) => f(a, it))` does that.
+- The value goes to the first call on the right, so that `?`, `expect` and methods apply to the
+  result. A `?` would otherwise need parentheses around everything before it.
+- It is only another way to write a call: nothing later in the compiler knows about it, except
+  that the function is written on the line of the value.
+
+## Newtypes
+
+- **A `UserId` fits a `string`**, as a choice of texts does. In Haskell and Rust it wouldn't, but
+  then every query and text would need to unwrap it, and what goes wrong is nearly always the
+  other way: the wrong text where an id is expected.
+- Only `string` and `number`, because a record does the job for tables, and a boolean is too little.
+- `UserId(text)` looks like a call, since it is one in every language that has this. It isn't a
+  value: `list:map(fn(s) => UserId(s))`.
+- `price * count` can mix two of them, but `price + count` can't.
+- `match` on one keeps its type, also in the case for a text.
 
 ## Checked SQL
 

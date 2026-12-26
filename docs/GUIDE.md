@@ -100,6 +100,10 @@ come from `args()` in `luajoon.std`.
 | `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
 | `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
 | `extends`, metatables | an `interface`, or a union of records |
+| `{ ...user, age: 3 }` | `User { ...user, age = 3 }`, which makes a copy |
+| `switch`, `case x if x > 3` | `match n { 0 => ..., _ if n > 3 => ..., _ => ... }` |
+| `f(g(x), a)`, read from the inside | also `x \|> g \|> f(a)` |
+| branded types, `struct UserId(String)` | `newtype UserId = string`, and `UserId(text)` makes one |
 | `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
 | `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
@@ -172,6 +176,39 @@ end
 - `unknown` is for values from outside. For JSON, use `derives Json`,
   below. For a value that is in Lua already, `x as User` checks it and gives a `User`, or
   fails with `CastError` of `luajoon.std`.
+
+### Looking inside, copies, pipes and newtypes
+
+```joon
+newtype UserId = string           -- a text, but not just any
+record User { read id: UserId, name: string, email: string?, admin: boolean }
+
+fn about(user: User): string
+  return match user {
+    User { admin = true, name } => name .. " runs this",
+    User { email = nil } => "no mail",
+    User { email, name } if #name > 5 => `{name:sub(1, 5)}... at {email}`,
+    User u => `{u.name} at {u.email}`,   -- `email` can't be nil here any more
+  }
+end
+
+fn rename(user: User, name: string): User
+  return User { ...user, name = name }   -- a copy; `user` stays as it is
+end
+
+fn main()
+  local ann = User { id = UserId("u1"), name = "Ann", admin = false }
+  print(about(ann)) --> no mail
+  User { ...ann, email = "a@b.c" } |> rename("Annabelle") |> about |> print --> Annab... at a@b.c
+end
+```
+
+- `Paid { total, status = "open" }` names one field and asks something of another. `total = _ sum`
+  names it `sum`. A case with an `if` never counts as covering anything.
+- `x |> f(a)` is `f(x, a)`, and `x |> f?` is `f(x)?`. For something short:
+  `x |> (fn(n) => n + 1)`.
+- Give ids and amounts a `newtype`, so that they can't be mixed up. It fits a plain `string` or
+  `number`; the other way takes `UserId(text)`. JSON and rows turn into it by themselves.
 
 ### Functions
 

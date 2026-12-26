@@ -869,6 +869,8 @@ LuaJoon. Where something isn't mentioned here, do what sqlx does.
   second instead of waiting in Postgres, so that it can be interrupted. Programs with sqlx take the
   same lock, but sqlx's command takes none. SQLite has none in sqlx; here each
   migration takes the lock for writing and then looks whether it still has to run.
+- **A migration without a transaction can't be interrupted**, since nothing would undo it. Stopped
+  before its note, such as by a visitor who leaves, it would run again and fail for ever.
 - **Different from sqlx:** `revert` refuses a migration without a `.down.sql`, where sqlx's goes on to
   the one before it. `run` shows what is pending before it begins, with a warning for what drops
   data, can fail on existing rows, or breaks a program that still runs. `database drop` never

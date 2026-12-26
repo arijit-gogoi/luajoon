@@ -231,27 +231,34 @@ function migrations.new(db, isPostgres, steps)
     return #db.quiet("SELECT 1 FROM " .. TABLE .. " WHERE version = ?", { step.version }) > 0
   end
 
+  ---Do what a file that runs alone says, and `after` it.
+  local function performAlone(step, isDone, after)
+    if isDone() then return false end
+    local work = gen(function() db.script(step.sql) end)
+    local open = false
+    if dialect == sqlite then
+      -- What it has changed about the connection isn't for the rest of the program.
+      local undo = gen(function()
+        db.quiet("ROLLBACK")
+        open = true
+      end)
+      work = work:ensuring(gen(function()
+        run(undo:catchAll(function() return Effect.void end))
+        db.quiet("PRAGMA foreign_keys = ON")
+      end))
+    end
+    run(work)
+    if open then problem("it has a `BEGIN` without a `COMMIT`") end
+    after()
+    return true
+  end
+
   ---Do what a file says, and `after` it, both or nothing unless the file is to run alone.
   local function perform(step, isDone, after)
     if step.alone then
-      if isDone() then return false end
-      local work = gen(function() db.script(step.sql) end)
-      local open = false
-      if dialect == sqlite then
-        -- What it has changed about the connection isn't for the rest of the program.
-        local undo = gen(function()
-          db.quiet("ROLLBACK")
-          open = true
-        end)
-        work = work:ensuring(gen(function()
-          run(undo:catchAll(function() return Effect.void end))
-          db.quiet("PRAGMA foreign_keys = ON")
-        end))
-      end
-      run(work)
-      if open then problem("it has a `BEGIN` without a `COMMIT`") end
-      after()
-      return true
+      -- Nothing would undo it if it stopped before the note, such as when the visitor whose
+      -- request opened the database leaves. It would then fail for ever, as what it makes exists.
+      return run(Effect.uninterruptible(gen(function() return performAlone(step, isDone, after) end)))
     end
     return db.transaction(function()
       if isDone() then return false end

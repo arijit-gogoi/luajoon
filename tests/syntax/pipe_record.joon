@@ -1,0 +1,4 @@
+record P { x: number }
+fn f(x: number)
+  print(x |> P { x = 1 }) --! gives a value to a function
+end

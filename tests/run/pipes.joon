@@ -1,0 +1,65 @@
+-- `x |> f(a)` is `f(x, a)`.
+import { CastError } from "luajoon.std"
+newtype Name = string
+error Missing { key: string }
+record User { name: string }
+service Log
+  fn note(text: string, level: number)
+end
+
+fn User:greet(other: string): string return self.name .. " greets " .. other end
+fn trim(text: string): string return (text:gsub("%s+", "")) end
+fn surround(text: string, with: string, last: string?): string return with .. text .. (last or with) end
+fn double(n: number): number return n * 2 end
+fn add(a: number, b: number): number return a + b end
+fn load(key: string): User fails Missing
+  if key == "" then fail Missing { key = key } end
+  return User { name = key }
+end
+fn largest(all: number[], count: number): number[]
+  return all:sortBy(fn(n) => -n):take(count)
+end
+fn pick(up: boolean): fn(text: string): string
+  return up and string.upper or string.lower
+end
+
+fn both(key: string): string fails Missing
+  local user = key |> trim |> load?
+  return (key |> trim |> load?).name .. (key |> trim |> load()?.name) .. user.name
+end
+
+fn main()
+  "  a b " |> trim |> surround("<", ">") |> print --> <ab>
+  print("x" |> string.upper, "ab" |> string.rep(3)) --> X	ababab
+  local out = "  many lines  "
+    |> trim
+    |> surround("(", ")")
+    |> string.upper
+    |> (fn(text) => text .. "!")
+  print(out) --> (MANYLINES)!
+
+  -- It binds more tightly than comparisons, and less than the other operators.
+  print(1 + 2 |> double, 1 |> double == 2, "a" .. "b" |> trim, -1 |> double) --> 6	true	ab	-2
+  print(2 |> double |> add(3), 4 |> add(1 |> double)) --> 7	6
+
+  local ada = User { name = "Ada" }
+  print("Bo" |> ada:greet()) --> Ada greets Bo
+  print("Mix" |> (pick(true)), "Mix" |> (pick(false))) --> MIX	mix
+  -- Whatever follows the first call goes on with what it gives.
+  print({ 3, 9, 4 } |> largest(2):map(fn(n) => tostring(n + 1)) |> table.concat(" ")) --> 10 5
+
+  print(match " Cy " |> both { Ok s => s, Missing => "none" }) --> CyCyCy
+  print(match " " |> both { Ok s => s, Missing => "none" }) --> none
+  match "Di" |> load {
+    Ok user => print(user.name),
+    Missing { key } => print("no", key),
+  } --> Di
+  local eve = "Eve" |> load expect "a name was given"
+  print(eve.name) --> Eve
+  print(5 |> (fn(n) => n + 1), 5 |> (fn(n: number): number return n - 1 end)) --> 6	4
+  print("Flo" |> Name |> surround("*")) --> *Flo*
+
+  provide { note = fn(text, level) => print(level, text) }: Log in
+    "done" |> Log.note(3) --> 3	done
+  end
+end

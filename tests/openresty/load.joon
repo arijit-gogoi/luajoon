@@ -16,7 +16,7 @@ fn handle(req: Request): Response requires Fiber
     -- Nothing ever calls `resume`.
     if req.path == "/stuck" then async(fn(resume: fn(value: number)) => nil) end
     return by
-  end) { ok v => v, Broken => "broken" }
+  end) { Ok v => v, Broken => "broken" }
   return text(200, "loaded by " .. loaded)
 end
 

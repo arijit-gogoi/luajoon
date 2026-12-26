@@ -39,7 +39,7 @@ fn run() fails PetsError
     print(#listPets()?)
     --> GET	/pets	-	-
     --> 1
-    match createPet(NewPet { name = "Tom", type = "cat", owner = { email = "a@b.c" } }) { ok => nil, PetsError e => show("bad", e) }
+    match createPet(NewPet { name = "Tom", type = "cat", owner = { email = "a@b.c" } }) { Ok => nil, PetsError e => show("bad", e) }
     --> POST	/pets	application/json	{"name":"Tom","@type":"cat","owner":{"email":"a@b.c"}}
     --> bad	createPet	200	`value` must be an object, but is a list
   end
@@ -68,7 +68,7 @@ fn run() fails PetsError
     addVisit({ who = "Guest", name = "Cy" })? --> POST	/events	application/json	{"who":"Guest","name":"Cy"}
   end
   provide Pets = pretend(404, '{"message":"no such pet"}') in
-    match getPetsPetId(8) { ok => nil, PetsError e => show(match ProblemInfo.fromJson(e.body) { ok info => info.message, _ => "?" }, e) }
+    match getPetsPetId(8) { Ok => nil, PetsError e => show(match ProblemInfo.fromJson(e.body) { Ok info => info.message, _ => "?" }, e) }
     --> GET	/pets/8	-	-
     --> no such pet	getPetsPetId	404	the answer is 404
   end
@@ -78,6 +78,6 @@ fn run() fails PetsError
 end
 
 fn main()
-  match run() { ok => nil, PetsError e => show("down", e) } --> down	end2	0	timeout
+  match run() { Ok => nil, PetsError e => show("down", e) } --> down	end2	0	timeout
   local _ = connectPets
 end

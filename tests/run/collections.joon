@@ -110,7 +110,7 @@ fn caches() requires Fiber
   end
   fn show(id: number) requires Fiber
     local ask = fn() => nameOf(id)?
-    print(table.concat(match all({ ask, ask, ask }) { ok v => v, Missing e => { "no " .. e.id } }, ", "))
+    print(table.concat(match all({ ask, ask, ask }) { Ok v => v, Missing e => { "no " .. e.id } }, ", "))
   end
   show(1)
   show(1)

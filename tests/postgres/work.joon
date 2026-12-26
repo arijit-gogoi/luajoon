@@ -27,7 +27,7 @@ fn handle(req: Request): Response fails PostgresError requires Counts & Postgres
 end
 
 fn background() requires Counts & Postgres & Fiber
-  local starts = match dictionary("test").increment("starts") { ok v => v, SharedFull => 0 }
+  local starts = match dictionary("test").increment("starts") { Ok v => v, SharedFull => 0 }
   print("background " .. starts)
   if os.getenv("CRASH") and starts == 1 then error("a bug at the start") end
   work(tasks, fn(task)
@@ -47,6 +47,6 @@ end
 
 fn run(path: string) fails PostgresError requires Fiber
   provide layer Counts => Counts.open(path)?, layer Postgres => Counts.postgres() in
-    serveAndRun(fn(req) => match handle(req) { ok v => v, PostgresError e => text(500, e.message) }, background)
+    serveAndRun(fn(req) => match handle(req) { Ok v => v, PostgresError e => text(500, e.message) }, background)
   end
 end

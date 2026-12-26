@@ -27,8 +27,8 @@ fn basics(): string fails SharedFull requires Fiber
   d.delete("a")
   sleep(30)
   show(d.get("short"))
-  show(match timeout(20, fn() => d.receive("queue")) { ok v => v, Timeout => "late" })
-  match d.set("big", ("x"):rep(2000000)) { ok => nil, SharedFull => show("full") }
+  show(match timeout(20, fn() => d.receive("queue")) { Ok v => v, Timeout => "late" })
+  match d.set("big", ("x"):rep(2000000)) { Ok => nil, SharedFull => show("full") }
   return table.concat(out, " ") .. "\n"
 end
 
@@ -55,5 +55,5 @@ fn handle(req: Request): Response fails SharedFull requires Fiber
 end
 
 fn main()
-  serve(fn(req) => match handle(req) { ok v => v, SharedFull => text(507, "full") })
+  serve(fn(req) => match handle(req) { Ok v => v, SharedFull => text(507, "full") })
 end

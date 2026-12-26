@@ -6,7 +6,7 @@ import { Tag, Tags } from "tags"
 record Post derives Json { tags: Tags }
 
 fn main()
-  local post = match Post.fromJson('{"tags":[{"name":"a"}]}') { ok v => v, JsonError => Post { tags = {} } }
+  local post = match Post.fromJson('{"tags":[{"name":"a"}]}') { Ok v => v, JsonError => Post { tags = {} } }
   for _, tag in ipairs(post.tags) do print(Tag.toJson(tag)) end --> {"name":"a"}
   print(Post.toJson(Post { tags = {} })) --> {"tags":[]}
 end

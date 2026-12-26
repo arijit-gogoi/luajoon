@@ -16,15 +16,15 @@ record Branch derives Json { is: "branch", left: Tree, right: Tree }
 type Tree derives Json = Leaf | Branch
 
 fn link(text: string): string requires Fiber
-  return match Link.fromJson(text) { ok v => Link.toJson(v), JsonError e => e.message }
+  return match Link.fromJson(text) { Ok v => Link.toJson(v), JsonError e => e.message }
 end
 
 fn shelf(text: string): string requires Fiber
-  return match Shelf.fromJson(text) { ok v => Shelf.toJson(v), JsonError e => e.message }
+  return match Shelf.fromJson(text) { Ok v => Shelf.toJson(v), JsonError e => e.message }
 end
 
 fn page(row: {[string]: unknown}): string requires Fiber
-  return match Page.fromRow(row) { ok v => Page.toJson(v), SqliteError e => e.message }
+  return match Page.fromRow(row) { Ok v => Page.toJson(v), SqliteError e => e.message }
 end
 
 fn sum(t: Tree): number
@@ -43,8 +43,8 @@ fn main()
   print(link('{"title":"a"}')) --> `kind` is missing
   print(link('[]')) --> `kind` is missing
   print(link('3')) --> this must be an object, but is a number
-  print(#(match Link.listFromJson('[{"kind":"page","title":"a"}]') { ok v => v, JsonError => {} })) --> 1
-  match Page.fromJson('{"kind":"video","title":"a"}') { ok => nil, JsonError e => print(e.message) } --> `kind` must be "page", but is "video"
+  print(#(match Link.listFromJson('[{"kind":"page","title":"a"}]') { Ok v => v, JsonError => {} })) --> 1
+  match Page.fromJson('{"kind":"video","title":"a"}') { Ok => nil, JsonError e => print(e.message) } --> `kind` must be "page", but is "video"
 
   local text = '{"name":"x","links":[{"kind":"page","title":"a"}],"first":{"@type":"video","title":"b","minutes":1},"counts":{"done":2}}'
   print(shelf(text) == text) --> true
@@ -54,6 +54,6 @@ fn main()
   print(page({ kind = "page", title = "a", status = "done" })) --> {"kind":"page","title":"a","status":"done"}
   print(page({ kind = "page", title = "a", status = "old" })) --> `status` must be one of "done", "unread", but is "old"
 
-  local tree = match Tree.fromJson('{"is":"branch","left":{"is":"leaf","value":2},"right":{"is":"leaf","value":3}}') { ok v => v, JsonError e => Leaf { value = 0 } }
+  local tree = match Tree.fromJson('{"is":"branch","left":{"is":"leaf","value":2},"right":{"is":"leaf","value":3}}') { Ok v => v, JsonError e => Leaf { value = 0 } }
   print(sum(tree)) --> 5
 end

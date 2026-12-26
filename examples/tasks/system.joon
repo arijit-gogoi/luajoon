@@ -61,7 +61,7 @@ end
 
 export local system = layer {
   layer Shell => { run = run },
-  layer Files => { read = fn(path) => match readFile(path) { ok text => text, FsError => nil } },
+  layer Files => { read = fn(path) => match readFile(path) { Ok text => text, FsError => nil } },
   layer Log => { line = fn(text) print(text) end },
   layer Clock => { now = fn() => math.floor(hrtime() / 1000000) },
 }
@@ -73,7 +73,7 @@ end
 
 fn openCache(path: string): Cache requires Fiber
   local known: {[string]: string} = {}
-  for line in lines(match readFile(path) { ok text => text, FsError => "" }) do
+  for line in lines(match readFile(path) { Ok text => text, FsError => "" }) do
     local task, print = line:match("^(%S+) (%S+)$")
     if task and print then known[task] = print end
   end
@@ -83,7 +83,7 @@ fn openCache(path: string): Cache requires Fiber
       known[task] = print
       local text = ""
       for name, value in pairs(known) do text = text .. name .. " " .. value .. "\n" end
-      match writeFile(path, text) { ok => nil, FsError => nil } -- only costs a rerun
+      match writeFile(path, text) { Ok => nil, FsError => nil } -- only costs a rerun
     end,
   }
 end

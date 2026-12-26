@@ -42,15 +42,15 @@ fn show(problems: Problem[])
 end
 
 fn signup(text: string): string requires Fiber
-  return match Signup.fromJson(text) { ok v => Signup.toJson(v), JsonError e => e.message }
+  return match Signup.fromJson(text) { Ok v => Signup.toJson(v), JsonError e => e.message }
 end
 
 fn order(text: string)
-  match Order.fromJson(text) { ok => nil, JsonError e => show(e.problems) }
+  match Order.fromJson(text) { Ok => nil, JsonError e => show(e.problems) }
 end
 
 fn fine(url: string): boolean requires Fiber
-  return match Web.fromJson(Web.toJson(Web { url = url })) { ok web => #web.url > 0, JsonError => false }
+  return match Web.fromJson(Web.toJson(Web { url = url })) { Ok web => #web.url > 0, JsonError => false }
 end
 
 fn mail(to: string): boolean
@@ -90,7 +90,7 @@ fn main()
   order("{") --> : expected a name in quotes at character 2
 
   -- Data can be nothing but mistakes. The message stays short.
-  match Many.fromJson('{"all":[' .. ("true,"):rep(5000) .. "true]}") { ok => nil, JsonError e => print(#e.problems, select_end(e.message)) }
+  match Many.fromJson('{"all":[' .. ("true,"):rep(5000) .. "true]}") { Ok => nil, JsonError e => print(#e.problems, select_end(e.message)) }
   --> 100	but is a boolean; and more
 
   -- What the program itself makes.
@@ -103,7 +103,7 @@ fn main()
   print(#Payer.problems(Cash {})) --> 0
 
   local row: {[string]: unknown} = { name = "Annabel", ["invite-code"] = "B1" }
-  match Signup.fromRow(row) { ok => nil, SqliteError e => print(e.message) }
+  match Signup.fromRow(row) { Ok => nil, SqliteError e => print(e.message) }
   --> `name` must have at most 5 characters, but has 7; `age` is null, or not in the row
 
   for _, url in ipairs({ "https://a.example/x?y=1#z", "HTTP://localhost:8080", "http://[::1]:80/", "https://user@bücher.example." }) do

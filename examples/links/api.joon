@@ -28,7 +28,7 @@ end
 
 fn create(req: Request): Response fails BadRequest | Taken | Unavailable requires Links & Fiber
   local new = match NewLink.fromJson(req.body) {
-    ok link => link,
+    Ok link => link,
     JsonError e => fail BadRequest { message = e.message },
   }
   local url = new.url
@@ -59,7 +59,7 @@ end
 -- server this would let strangers probe your network, so keep it private.
 fn check(): Response fails Unavailable requires Links & Web
   local results = forEach(Links.all()?, fn(link)
-    local up = match timeout(1000, fn() => Web.reachable(link.url)) { ok yes => yes, Timeout => false }
+    local up = match timeout(1000, fn() => Web.reachable(link.url)) { Ok yes => yes, Timeout => false }
     return Status { code = link.code, status = up and "up" or "down" }
   end, 20)
   return json(200, results)
@@ -79,7 +79,7 @@ end
 -- Every error has an answer. Leaving one out doesn't compile.
 export fn handle(req: Request): Response requires Links & Web
   return match answer(req) {
-    ok res => res,
+    Ok res => res,
     BadRequest e => json(400, Problem { error = e.message }),
     NotFound e => json(404, Problem { error = "there is no " .. e.what }),
     Taken e => json(409, Problem { error = "`" .. e.code .. "` is taken" }),

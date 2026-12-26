@@ -16,7 +16,7 @@ fn logIn(name: string, password: string) fails TooMany | Wrong
 end
 
 fn try(name: string, password: string)
-  match logIn(name, password) { ok => nil, TooMany e => print(`{e.limit}: wait {e.seconds}`), Wrong => print("wrong") }
+  match logIn(name, password) { Ok => nil, TooMany e => print(`{e.limit}: wait {e.seconds}`), Wrong => print("wrong") }
 end
 
 fn main()
@@ -39,7 +39,7 @@ fn main()
   end
   print(table.concat(all({ pay, pay, pay, pay }), " "), most) --> paid paid paid paid	2
 
-  print(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { ok v => v, Busy b => b.cap }))) --> payments
+  print(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { Ok v => v, Busy b => b.cap }))) --> payments
 
   local req = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
   print(visitor(req)) --> unknown

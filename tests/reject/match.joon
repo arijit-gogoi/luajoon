@@ -107,6 +107,8 @@ fn errors(n: number): number fails Busy | Refused
 end
 
 fn explain<fails e, requires r>(f: fn() fails e requires r) requires r & Fiber
-  local n = match errors(1) { ok v => v, _ err => match err { Busy => 1 } } --! this `match` doesn't cover `Refused`
-  match f() { ok => nil, _ err => match err { Busy => nil } } --! this `match` needs a `_`, because `e` isn't known here
+  local n = match errors(1) { Ok v => v, _ err => match err { Busy => 1 } } --! this `match` doesn't cover `Refused`
+  match f() { Ok => nil, _ err => match err { Busy => nil } } --! this `match` needs a `_`, because `e` isn't known here
 end
+
+error Ok {} --! an error can't be called `Ok`

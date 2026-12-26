@@ -36,7 +36,7 @@ fn request(method: string, path: string, rawPath: string?): Request
 end
 
 fn try(method: string, path: string, rawPath: string?) requires Fiber
-  local res = match answer(request(method, path, rawPath)) { ok v => v, NotFound e => text(404, "no " .. e.what) }
+  local res = match answer(request(method, path, rawPath)) { Ok v => v, NotFound e => text(404, "no " .. e.what) }
   print(res.status, (res.body:gsub("\n", "")), res.headers.Allow or "-")
 end
 

@@ -61,6 +61,10 @@ impl Checker<'_> {
                     TypeDef::Record(self.world.records.len() as u32 - 1)
                 }
                 TypeDeclKind::Error(_) => {
+                    if name.s == "Ok" {
+                        let d = Diag::new(name.span, "an error can't be called `Ok`");
+                        self.report(d.note("in a `match`, `Ok` is the case for a call that didn't fail"));
+                    }
                     self.world.errors.push(decl);
                     TypeDef::Error(self.world.errors.len() as u32 - 1)
                 }

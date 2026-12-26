@@ -35,7 +35,7 @@ details; add to it when you make another choice.
 | Methods, interfaces, operators, `read` fields and lists | Done |
 | Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
-| Calls that can fail: `f()?`, `match f() { ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
+| Calls that can fail: `f()?`, `match f() { Ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |

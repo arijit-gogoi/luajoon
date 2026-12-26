@@ -18,7 +18,7 @@ end
 fn main()
   serve(fn(req) => route req {
     GET "/add/:a(number)/:b(number)" => text(200, "" .. add(a, b)),
-    GET "/doze/:ms(number)" => text(200, match doze(ms, "woke") { ok v => v, Late e => "late " .. e.ms }),
+    GET "/doze/:ms(number)" => text(200, match doze(ms, "woke") { Ok v => v, Late e => "late " .. e.ms }),
     GET "/break" => text(200, broken()),
     GET "/block/:ms(number)" => text(200, blocked(ms)),
     -- From a file in Lua.

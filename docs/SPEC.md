@@ -64,7 +64,7 @@ local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
 fn nameOf(id: string): string requires Db
-  local user = match getUser(id) { ok user => user, NotFound => guest }
+  local user = match getUser(id) { Ok user => user, NotFound => guest }
   return user.name
 end
 
@@ -170,7 +170,7 @@ expr      = Lua's expressions, where the last argument of a call can be "..." ex
           | "layer" "{" list(expr) "}"
           | HTML
 lparams   = like params, where each type can be left out
-case      = ( pattern [ Name ] | "ok" [ list(Name) ] ) "=>" ( expr | "do" block "end" )
+case      = ( pattern [ Name ] | "Ok" [ list(Name) ] ) "=>" ( expr | "do" block "end" )
 pattern   = Name { "|" Name } | String { "|" String } | "nil" | "_"
 path      = ( Method String | "_" ) "=>" expr
 
@@ -187,7 +187,7 @@ declaration file = { import } { "extern" "module" String { decl | named [ "," ] 
 - **Short functions:** the body of `fn(x) => expr` extends as far as possible. It can't have a written result or effects.
 - **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
 - **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
-- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `ok`, `expect`, `read`, `layer`, `route` or `const`.
+- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `read`, `layer`, `route` or `const`.
 - **`match`** is a keyword only before a name on the same line. So a value made on the spot goes in a `local` first.
 - **`do ... end` in a case** works only where the `match` stands as a statement.
 - **`<` starts HTML** where a value can start, and compares everywhere else.
@@ -398,7 +398,7 @@ end
 -- Handle them.
 fn show(id: string): string requires Fiber
   return match find(id) {
-    ok name, age => `{name}, {age}`,
+    Ok name, age => `{name}, {age}`,
     NotFound e => "no " .. e.id,
     _ => "refused",
   }
@@ -414,12 +414,12 @@ end
 A call of something that can fail must say what happens then, in one of three ways. That also goes for `x as T`, and for an operator of a record that can fail.
 
 - **`f()?`** passes every error on: it leaves the function at once, and the error must be in its `fails`. In a short function it leaves only that one, as in `timeout(50, fn() => f()?)?`.
-- **`match f() { ... }`** handles them. `ok` is the case for a call that didn't fail, and can name what it gave, also several values. There must be a case for `ok` and for each error, or `_` for the errors that are left. `_` never stands for `ok`. The errors in the arguments of `f` aren't part of it, and need a `?` or a `match` of their own.
+- **`match f() { ... }`** handles them. `Ok` is the case for a call that didn't fail, and can name what it gave, also several values. There must be a case for `Ok` and for each error, or `_` for the errors that are left. `_` never stands for `Ok`. An error can't be called `Ok`; a record can, for a `match` on a value. The errors in the arguments of `f` aren't part of it, and need a `?` or a `match` of their own.
 - **`f() expect "why"`** makes a failure a defect, with this text and what the error says. Nothing shows it in the signature.
 
-Where nothing can fail, `?`, `expect` and `ok` are errors. So the places where a function can be left early are exactly those with a `?`, a `fail` or a `return`.
+Where nothing can fail, `?`, `expect` and `Ok` are errors. So the places where a function can be left early are exactly those with a `?`, a `fail` or a `return`.
 
-- **To look at the value too**, write `match f()? { ... }`, or another `match` inside `ok v => ...`.
+- **To look at the value too**, write `match f()? { ... }`, or another `match` inside `Ok v => ...`.
 - **To handle some errors**, pass the others on with `_ e => fail e`.
 - **A layer that can fail** is built by a `provide`, so the `?` stands there: `provide database? in`. One that is written out in the `provide` has it in its own code, as in `provide layer Db => open()? in`.
 - **A `for` loop** has no place for a `?` at each step, so an iterator that can fail can't be looped over. Go over `it:toList()?`, or call what can fail in the body.
@@ -434,7 +434,7 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 | `f()`, `f()?` | adds the errors of `f`, which need the `?` | adds the services of `f` |
 | `fail e` | adds the error `e`; its own type is `never` | adds `Fiber` |
 | `Db.member` | nothing | adds `Db` and `Fiber` |
-| `match f() { ok v => a, E => b }` | those of `a` and `b`, and of the arguments of `f` | those of `f`, `a` and `b`, and `Fiber` |
+| `match f() { Ok v => a, E => b }` | those of `a` and `b`, and of the arguments of `f` | those of `f`, `a` and `b`, and `Fiber` |
 | `f() expect "why"` | those of the arguments of `f` | those of `f`, and `Fiber` |
 | `provide S = v in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v`, and `Fiber` |
 | `provide l in b`, with a layer | those of `l` and `b` | removes what `l` gives from `b`, then adds what `l` needs, and `Fiber` |
@@ -486,7 +486,7 @@ fn run() fails Refused requires Fiber
 end
 
 fn main()
-  match run() { ok => nil, Refused => print("refused") }
+  match run() { Ok => nil, Refused => print("refused") }
 end
 ```
 
@@ -530,7 +530,7 @@ record Signup derives Json {
 }
 
 fn main()
-  match Signup.fromJson('{"name":"","age":200}') { ok => nil, JsonError e => print(e.message) }
+  match Signup.fromJson('{"name":"","age":200}') { Ok => nil, JsonError e => print(e.message) }
   --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200
 end
 ```
@@ -715,7 +715,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `fail E { a = 1 }` | `rt.fail({ _tag = "mod/E", a = 1 })` |
 | `Db.find(id)` | `rt.use("mod/Db").find(id)` |
 | `f(x)?` | `f(x)` |
-| `match f(x) { ok v => a, E e => b }` | `local tag, value = rt.try(f, x); if tag == true then local v = value; ... elseif tag == "mod/E" then local e = value; ... end` |
+| `match f(x) { Ok v => a, E e => b }` | `local tag, value = rt.try(f, x); if tag == true then local v = value; ... elseif tag == "mod/E" then local e = value; ... end` |
 | `f(x) expect "why"` | `rt.expect("why", f, x)` |
 | `provide Db = v in b end` | `rt.provide("mod/Db", v, function() b end)` |
 | `provide l, Db = v in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |

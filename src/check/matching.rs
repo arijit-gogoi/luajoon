@@ -1,6 +1,6 @@
 //! `match link { Page p => p.title, Video v => v.title }`: finds which values
 //! each case takes, and checks that none is left. With a call that can fail, as in
-//! `match load(id) { ok user => ..., NotFound e => ... }`, the cases are what it gives
+//! `match load(id) { Ok user => ..., NotFound e => ... }`, the cases are what it gives
 //! and each of its errors.
 
 use std::collections::BTreeSet;
@@ -51,9 +51,11 @@ impl Checker<'_> {
     pub(super) fn match_expr(&mut self, e: &Expr, subject: &Expr, cases: &[Case], want: Option<&Ty>) -> Vec<Ty> {
         let discard = std::mem::replace(&mut self.discard, false);
         let reachable = self.state.reachable;
-        // In `ok v => v`, the call itself gives what is wanted here.
+        // In `Ok v => v`, the call itself gives what is wanted here.
         let same = |c: &Case| matches!(c.pattern, Pattern::Ok(_)) && c.is_plain();
-        let given = want.filter(|_| cases.iter().any(same));
+        // Unless `Ok` may be a record here.
+        let own = self.types.contains_key("Ok");
+        let given = want.filter(|_| !own && cases.iter().any(same));
         let (rets, found) = self.attempt(subject, Handling::Take, given);
         let has_ok = cases.iter().any(|c| matches!(c.pattern, Pattern::Ok(_)));
         // What the call gives if it doesn't fail, or `None` for an ordinary value.
@@ -62,6 +64,14 @@ impl Checker<'_> {
             // Its type is wrong, and the cases may still be right.
             None if !has_ok => None,
             _ => Some(rets.clone()),
+        };
+        // Of a value, `Ok` is an ordinary record, if there is one.
+        let renamed;
+        let (cases, has_ok) = if has_ok && gives.is_none() && own {
+            renamed = cases.iter().map(Case::with_record).collect::<Vec<_>>();
+            (&renamed[..], false)
+        } else {
+            (cases, has_ok)
         };
         let t = match (&gives, &found) {
             (Some(_), Some(f)) => Ty::Errs(f.errs.clone(), f.err_vars.clone()),
@@ -90,11 +100,11 @@ impl Checker<'_> {
         let known = match &inner {
             _ if gives.is_some() && self.matches_value(subject, &t, cases, has_ok) => false,
             _ if gives.is_none() && has_ok && t != Ty::Bad => {
-                let d = Diag::new(subject.span, "nothing can fail here, so `ok` has no meaning");
+                let d = Diag::new(subject.span, "nothing can fail here, so `Ok` has no meaning");
                 self.report(if subject.bare().is_attempt() {
                     d.note("use the value itself, without the `match`")
                 } else {
-                    d.note("`ok` is for a call that can fail, written right after `match`")
+                    d.note("`Ok` is for a call that can fail, written right after `match`")
                 });
                 false
             }
@@ -134,7 +144,7 @@ impl Checker<'_> {
             let mut more = Vec::new();
             let (test, ty) = if let (Pattern::Ok(others), Some(gives)) = (&case.pattern, &gives) {
                 if !std::mem::replace(&mut left_ok, false) && *gives != [Ty::Never] {
-                    self.error(case.span, "`ok` is already matched");
+                    self.error(case.span, "`Ok` is already matched");
                 }
                 let count = case.binding.iter().count().max(others.len() + 1).min(gives.len().max(1));
                 names = names.max(count);
@@ -200,7 +210,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of a value that `ok` names.
+    /// The type of a value that `Ok` names.
     fn given(&mut self, at: Span, ty: Option<&Ty>) -> Ty {
         match ty {
             Some(t) => self.apply(t),
@@ -225,12 +235,12 @@ impl Checker<'_> {
         let Some(case) = cases.iter().find(|c| of_value(c)) else { return false };
         let shown = self.world.show(errors);
         if has_ok {
-            let d = Diag::new(case.span, format!("the cases here are `ok` and the errors, `{shown}`"));
-            self.report(d.note("to look at the value too, write another `match` after `ok value =>`"));
+            let d = Diag::new(case.span, format!("the cases here are `Ok` and the errors, `{shown}`"));
+            self.report(d.note("to look at the value too, write another `match` after `Ok value =>`"));
         } else {
             let d = Diag::new(subject.span, format!("this can fail with `{shown}`, and no case deals with that"));
             let d = d.note("write `?` after the call to pass that on, and match what the call gives");
-            self.report(d.note("or make the cases `ok value => ...` and one for each error"));
+            self.report(d.note("or make the cases `Ok value => ...` and one for each error"));
         }
         true
     }
@@ -386,7 +396,7 @@ impl Checker<'_> {
             let msg = format!("this `match` needs a `_`, because `{}` isn't known here", self.world.show(whole));
             Diag::new(at, msg)
         } else {
-            let mut missing: Vec<String> = left_ok.then(|| "ok".to_string()).into_iter().collect();
+            let mut missing: Vec<String> = left_ok.then(|| "Ok".to_string()).into_iter().collect();
             missing.extend(left.texts.iter().map(|t| crate::emit::lua_string(t)));
             missing.extend(left.records.iter().map(|(id, _)| self.world.records[*id as usize].name.clone()));
             missing.extend(left.errs.iter().map(|id| self.world.errors[*id as usize].name.clone()));
@@ -395,7 +405,7 @@ impl Checker<'_> {
             let d = Diag::new(at, format!("this `match` doesn't cover {shown}"));
             if left_ok {
                 d.note(
-                    "`ok value => ...` is for a call that didn't fail; write `ok => nil` if nothing is to be done then",
+                    "`Ok value => ...` is for a call that didn't fail; write `Ok => nil` if nothing is to be done then",
                 )
             } else {
                 d.note("add a case for it, or `_` for the rest")

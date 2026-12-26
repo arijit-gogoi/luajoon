@@ -39,9 +39,9 @@ fn main()
   print(none == a, a ~= none, none == nil, a == nil) --> false	true	true	false
   a += b
   print(a .. "!") --> (4, 6)!
-  local half = match vec(3, 5) / 2 { ok v => v, Negative => a }
+  local half = match vec(3, 5) / 2 { Ok v => v, Negative => a }
   print(half:text()) --> (1.5, 2.5)
-  local lost = match a / -1 { ok v => v, Negative => vec(0, 0) }
+  local lost = match a / -1 { Ok v => v, Negative => vec(0, 0) }
   print(lost:text()) --> (0, 0)
   print(#(Bag { items = { "a" } } + "b").items) --> 2
   local m, k = Money { cents = 1 }, Money { cents = 2 }

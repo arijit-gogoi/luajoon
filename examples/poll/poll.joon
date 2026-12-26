@@ -85,8 +85,8 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
       changed()?
     end,
     leave = fn()
-      match memory.increment("watching", -1) { ok => nil, SharedFull => nil }
-      match changed() { ok => nil, SharedFull => print("the poll's memory is full") }
+      match memory.increment("watching", -1) { Ok => nil, SharedFull => nil }
+      match changed() { Ok => nil, SharedFull => print("the poll's memory is full") }
     end,
   }
 end

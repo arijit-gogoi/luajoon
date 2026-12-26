@@ -90,6 +90,20 @@ fn show<T>(r: Result<T>, f: fn(T): string): string
   return match r { Ok o => f(o.value), Failed e => "failed: " .. e.why }
 end
 
+-- Of a call that can fail, `Ok` is what it gave, also beside a record of that name.
+fn fetched(n: number): string requires Fiber
+  return match wrapped(n) { Ok r => show(r, fn(v) => "got " .. v), Refused e => e.why }
+end
+
+fn wrapped(n: number): Result<number> fails Refused
+  if n == 0 then fail Refused { why = "refused" } end
+  return n > 1 and Failed { why = "big" } or Ok { value = n }
+end
+
+fn done(r: Result<number>): boolean
+  return match r { Ok | Failed => true }
+end
+
 fn risky(n: number): number fails Refused | Busy
   if n == 1 then fail Refused { why = "no" } end
   if n == 2 then fail Busy {} end
@@ -98,7 +112,7 @@ end
 
 fn explain(n: number): string requires Fiber
   local value = match risky(n) {
-    ok v => v,
+    Ok v => v,
     _ err => match err { Refused r => #r.why, Busy => 100 },
   }
   return "" .. value
@@ -136,7 +150,7 @@ fn main()
   print(label(page), label(talk), label(song)) --> Lua	Fibers (90 min)	Song (audio)
   print(length(page), length(talk), length(song), length(nil)) --> 0	90	0	-1
   print(next_("unread"), next_('done')) --> reading	done
-  print(match parse("done") { ok v => v, BadStatus e => e.text }, match parse("dnoe") { ok v => v, BadStatus e => e.text }) --> done	dnoe
+  print(match parse("done") { Ok v => v, BadStatus e => e.text }, match parse("dnoe") { Ok v => v, BadStatus e => e.text }) --> done	dnoe
   places(page) --> 11	Lua	a	in place
   places(talk) --> 22	other	z	in ?
   print(count(links)) --> 2
@@ -146,9 +160,10 @@ fn main()
   local tree: Tree = Branch { left = Leaf { value = 1 }, right = Branch { left = Leaf { value = 2 }, right = Leaf { value = 3 } } }
   print(sum(tree)) --> 6
   print(show(Ok { value = 5 }, fn(n) => "" .. n), show(Failed { why = "x" }, fn(s: string) => s)) --> 5	failed: x
+  print(fetched(0), fetched(1), fetched(2), done(Ok { value = 1 })) --> refused	got 1	failed: big	true
   print(explain(0), explain(1), explain(2)) --> 0	2	100
   provide Clock = { now = fn() => 41 } in
-    print(match effects(page) { ok v => v, Refused => 0 }, match effects(song) { ok v => v, Refused => 0 }) --> 42	0
+    print(match effects(page) { Ok v => v, Refused => 0 }, match effects(song) { Ok v => v, Refused => 0 }) --> 42	0
   end
   print(either(true).title, either(false).title) --> a	b
   print(checks(page, "done"), checks(page, nil), checks(talk, nil), checks(song, "unread")) --> done	unread	90	Song

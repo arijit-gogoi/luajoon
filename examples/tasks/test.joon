@@ -52,7 +52,7 @@ fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): 
     Clock = frozen,
   in
     return match outcome(text) {
-      ok all => all,
+      Ok all => all,
       SyntaxError e => "line " .. e.line .. ": " .. e.message,
       UnknownTask e => "unknown " .. e.name,
       DuplicateTask e => "duplicate " .. e.name,

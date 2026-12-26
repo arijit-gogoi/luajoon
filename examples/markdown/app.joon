@@ -45,7 +45,7 @@ end
 
 export fn handle(req: Request): Response requires Fiber
   return match answer(req) {
-    ok res => res,
+    Ok res => res,
     FormError e => html(400, page("", <p>{e.message}</p>)),
     TooLong e => html(413, page("", <p>That is longer than {e.limit} bytes.</p>)),
   }

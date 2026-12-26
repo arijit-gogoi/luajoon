@@ -13,7 +13,7 @@ record Signup derives Json, Form, Show {
 record Tree derives Show { value: number, children: Tree[] }
 
 fn try(sent: {[string]: string})
-  match Signup.fromForm(sent) { ok s => print(Signup.show(s)), FormError e => print("no", e.problems.name, e.problems.age) }
+  match Signup.fromForm(sent) { Ok s => print(Signup.show(s)), FormError e => print("no", e.problems.name, e.problems.age) }
 end
 
 fn main()

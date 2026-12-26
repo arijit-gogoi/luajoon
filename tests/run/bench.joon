@@ -16,7 +16,7 @@ end
 
 fn main()
   provide Numbers = { next = fn() => 2 } in
-    match bench("fails", fn() => check(1)?) { ok => nil, Broken e => print(e.why) }
+    match bench("fails", fn() => check(1)?) { Ok => nil, Broken e => print(e.why) }
   end
   --> too large
   -- The names tell the results apart.

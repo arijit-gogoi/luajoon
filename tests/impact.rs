@@ -61,7 +61,7 @@ end
 
 export fn answer(req: Request): Response fails SqliteError requires Db & Names
   return route req {
-    GET "/notes/:id(number)" => match show(id) { ok res => res, Missing => text(404, ""), _ e => fail e },
+    GET "/notes/:id(number)" => match show(id) { Ok res => res, Missing => text(404, ""), _ e => fail e },
     POST "/notes/:id(number)" => change(id)?,
   }
 end
@@ -73,7 +73,7 @@ import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 
 fn main()
-  match run() { ok => nil, SqliteError e => error(e.message) }
+  match run() { Ok => nil, SqliteError e => error(e.message) }
 end
 
 fn run() fails SqliteError requires Fiber
@@ -84,7 +84,7 @@ const TEST: &str = r#"import { SqliteError } from "luajoon.sqlite"
 import { Db, find, Missing } from "store"
 
 fn main()
-  match run() { ok => nil, _ => print("none") }
+  match run() { Ok => nil, _ => print("none") }
 end
 
 fn run() fails Missing | SqliteError requires Fiber
@@ -139,7 +139,7 @@ If it can fail with a new error:
   main.joon: run
   and 1 function in tests
  or handle it before it gets to
-  main.joon:8  match run() { ok => nil, SqliteError e => error(e.message) }
+  main.joon:8  match run() { Ok => nil, SqliteError e => error(e.message) }
 
 If it needs a new service:
  add it to `requires` of
@@ -147,8 +147,8 @@ If it needs a new service:
   main.joon: run
   and 1 function in tests
  or provide it before it gets to
-  main.joon:8  match run() { ok => nil, SqliteError e => error(e.message) }
-  test.joon:5  match run() { ok => nil, _ => print(\"none\") }
+  main.joon:8  match run() { Ok => nil, SqliteError e => error(e.message) }
+  test.joon:5  match run() { Ok => nil, _ => print(\"none\") }
 
 Tests that reach it: luajoon test test.joon  (1 use in them)
 ";
@@ -244,7 +244,7 @@ fn draws_a_map() {
         "store.joon  Keeps the notes.\n  database Db from \"schema.sql\"\n    table notes(id, title)\n      read by find\n      changed by rename\n",
         "  record Note { id: number, title: string }\n",
         "app.joon\n  uses names, store\n  fn answer(",
-        "Names\n  GET /notes/:id(number) => match show(id) { ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
+        "Names\n  GET /notes/:id(number) => match show(id) { Ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
         "  service Names fn clean(string): string end\n  fn plain(): Names\n  inside: trim\n",
         "\nTests: test.joon\n",
     ] {
@@ -263,7 +263,7 @@ fn follows_methods_and_operators() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/modules/members");
     let shown = ask(&dir, &["impact", "Square.grow"]);
     assert!(shown.starts_with("fn Square:grow(by: number = 1): Square fails TooBig\n"), "{shown}");
-    assert!(shown.contains("main  local big = match square(5):grow(9) { ok v => v, TooBig e"), "{shown}");
+    assert!(shown.contains("main  local big = match square(5):grow(9) { Ok v => v, TooBig e"), "{shown}");
     assert_eq!(shown, ask(&dir, &["impact", "Square:grow"]));
     // Through a union, and where a record becomes an interface.
     let shown = ask(&dir, &["impact", "Square:area"]);

@@ -1,5 +1,5 @@
 //! Calls that can fail. Each one says what happens then: `load(id)?` passes the errors
-//! on, `match load(id) { ok user => ..., NotFound => ... }` handles them, and
+//! on, `match load(id) { Ok user => ..., NotFound => ... }` handles them, and
 //! `load(id) expect "why"` stops the program. A call without any of these is an error.
 
 use super::{Checker, Origin};
@@ -100,7 +100,7 @@ impl Checker<'_> {
                 ))
             }
             None => Diag::new(origin.span, format!("`as` can fail with {errors}, {UNHANDLED}")).note(
-                "write `(x as T)?`, with parentheses, to pass that on, handle it with `match x as T { ok v => ..., \
+                "write `(x as T)?`, with parentheses, to pass that on, handle it with `match x as T { Ok v => ..., \
                  CastError => ... }`, or stop the program with `x as T expect \"why\"`",
             ),
         };

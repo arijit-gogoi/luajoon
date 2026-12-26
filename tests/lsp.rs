@@ -258,7 +258,7 @@ fn completes_unfinished_code() {
     assert!(types.contains(&"Box".to_string()) && !types.contains(&"print".to_string()), "{types:?}");
     let text = e.complete(&main("local n = (\"a\"):|"));
     assert!(text.contains(&"upper".to_string()), "{text:?}");
-    let errors = e.complete(&main("match area(Box { width = 1, height = 2 }) { ok n => print(n), T|"));
+    let errors = e.complete(&main("match area(Box { width = 1, height = 2 }) { Ok n => print(n), T|"));
     assert!(errors.contains(&"TooBig".to_string()), "{errors:?}");
 }
 

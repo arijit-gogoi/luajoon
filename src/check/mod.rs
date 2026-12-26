@@ -133,6 +133,8 @@ pub struct Notes {
     pub many_expected: HashSet<ExprId>,
     /// Methods of lists and iterators: "list" or "iterator".
     pub lists: HashMap<ExprId, &'static str>,
+    /// Methods of strings.
+    pub texts: HashSet<ExprId>,
     /// Lists that a `for` loop goes over by themselves.
     pub over_lists: HashSet<ExprId>,
     pub consts: Vec<Const>,

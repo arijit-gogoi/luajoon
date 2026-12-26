@@ -60,6 +60,14 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 - `sortBy` calls `key` once for each item, and sorts with a merge in Lua. `table.sort` isn't
   stable, and calls back from C, where a callback can't wait or fail.
 - A `for` loop can't go over an iterator that can fail, as there is no place for a `?`.
+- **Chains become one loop** (fusion), in `src/emit/fuse.rs`. LuaJIT can't compile code that
+  makes functions, so a chain cost 2 to 12 times as much as a loop. On short and long lists it is
+  now about as fast. Only a chain that is written in one place is joined, without looking into
+  functions or variables.
+- Several steps on a list are joined only if each callback is written there and does nothing that
+  can be noticed. `map(load)` on a list still ends before the next step begins.
+- `sortBy` and `groupBy` end what is joined. In the middle of an expression, a loop needs a function
+  around it, so a single step stays a call there.
 
 ## Fields and lists that stay as they are
 

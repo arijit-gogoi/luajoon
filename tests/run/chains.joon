@@ -1,0 +1,212 @@
+-- Chains that the compiler writes as one loop. Nothing in what they do may show it.
+
+error Bad { n: number }
+
+record Post { id: number, title: string, tags: string[], published: boolean }
+
+fn posts(): Post[]
+  return {
+    Post { id = 1, title = "One", tags = { "a", "b" }, published = true },
+    Post { id = 2, title = "Two", tags = {}, published = false },
+    Post { id = 3, title = "Three", tags = { "c" }, published = true },
+    Post { id = 4, title = "Four", tags = { "a", "d", "e" }, published = true },
+  }
+end
+
+fn show<T>(items: T[]): string
+  local out: string[] = {}
+  for item in items do table.insert(out, tostring(item)) end
+  return table.concat(out, " ")
+end
+
+-- Says what it was asked for.
+fn seen(n: number): number
+  print("seen", n)
+  return n
+end
+
+-- Says what is taken out of it.
+fn counter(last: number): fn(): number?
+  local i = 0
+  return fn(): number?
+    if i >= last then return nil end
+    i += 1
+    print("pull", i)
+    return i
+  end
+end
+
+fn odd(n: number): boolean return n % 2 == 1 end
+
+fn checked(n: number): number fails Bad
+  if n == 3 then fail Bad { n = n } end
+  return n * 10
+end
+
+fn steps()
+  local all = posts()
+  print(show(all:filter(fn(p) => p.published):map(fn(p) => p.id))) --> 1 3 4
+  print(show(all:iter():filter(fn(p) => p.published):map(fn(p) => p.title:upper()):toList())) --> ONE THREE FOUR
+  print(all:filter(fn(p) => p.published):fold(0, fn(sum, p) => sum + p.id)) --> 8
+  print(show(all:flatMap(fn(p) => p.tags):map(fn(t) => t .. "!"))) --> a! b! c! a! d! e!
+  print(show(all:iter():flatMap(fn(p) => p.tags):drop(1):take(3):toList())) --> b c a
+  print(all:iter():flatMap(fn(p) => p.tags):any(fn(t) => t == "c")) --> true
+  print(all:flatMap(fn(p) => p.tags):all(fn(t) => t < "e")) --> false
+  print(all:map(fn(p) => p.id):find(fn(n) => n > 2)) --> 3
+  print(all:map(fn(p) => p.id):find(fn(n) => n > 9)) --> nil
+  print(show(all:take(3):drop(1):map(fn(p) => p.id))) --> 2 3
+  print(show(all:drop(1):take(0):map(fn(p) => p.id)) == "") --> true
+  print(show(all:drop(9):map(fn(p) => p.id)) == "", show(all:take(-1):map(fn(p) => p.id)) == "") --> true	true
+  print(show(({ 3, 1, 2 }):map(fn(n) => n * 2):sortBy(fn(n) => n):map(fn(n) => n + 1))) --> 3 5 7
+  print(({ 2 }):find(odd)) --> nil
+  -- The list itself stays as it was.
+  local numbers = { 1, 2, 3 }
+  numbers = numbers:map(fn(n) => n + 1):filter(fn(n) => n > 2)
+  print(show(numbers)) --> 3 4
+end
+
+fn order()
+  -- An iterator takes one item through all steps, and only as many as it needs.
+  print(show(counter(9):filter(odd):map(seen):take(2):toList()))
+  --> pull	1
+  --> seen	1
+  --> pull	2
+  --> pull	3
+  --> seen	3
+  --> 1 3
+  print(counter(9):map(fn(n) => n * 2):find(fn(n) => n > 3))
+  --> pull	1
+  --> pull	2
+  --> 4
+  print(show(counter(9):take(0):toList()) == "") --> true
+  print(show(counter(3):drop(1):map(fn(n) => seen(n)):toList()))
+  --> pull	1
+  --> pull	2
+  --> seen	2
+  --> pull	3
+  --> seen	3
+  --> 2 3
+  -- What `drop` leaves out went through the steps before it.
+  print(show(counter(2):map(fn(n) => seen(n) + 1):drop(1):toList()))
+  --> pull	1
+  --> seen	1
+  --> pull	2
+  --> seen	2
+  --> 3
+  -- A list finishes each step before the next.
+  print(show(({ 1, 2 }):map(fn(n) => seen(n)):map(fn(n) => seen(n + 10))))
+  --> seen	1
+  --> seen	2
+  --> seen	11
+  --> seen	12
+  --> 11 12
+  print(({ 1, 2 }):map(seen):find(fn(n) => n > 0))
+  --> seen	1
+  --> seen	2
+  --> 1
+  print(show(({ 1, 2 }):map(fn(n) => ({ n }):map(seen):fold(0, fn(a, b) => a + b)):take(1)))
+  --> seen	1
+  --> seen	2
+  --> 1
+  local total = 0
+  print(show(({ 1, 2 }):map(fn(n)
+    total += n
+    return n
+  end):map(fn(n) => n + total))) --> 4 5
+end
+
+fn names()
+  -- Names that two steps share, or that a step hides.
+  local n, out, list, i, item = 100, 5, { 1, 2 }, 7, "item"
+  print(show(list:map(fn(x) => x + n):map(fn(n) => n + 1))) --> 102 103
+  print(show(list:map(fn(n) => n + 1):map(fn(x) => x + n))) --> 102 103
+  print(show(list:iter():map(fn(out) => out * 2):map(fn(x) => x + out + i):toList())) --> 14 16
+  print(list:map(fn(i) => i * 2):fold(0, fn(sum, x) => sum + x + i)) --> 20
+  print(list:map(fn(x) => `{item}{x}`):fold("", fn(list, x) => list .. x)) --> item1item2
+  local list = list:map(fn(list) => list + 1):filter(fn(x) => x > 2)
+  print(show(list)) --> 3
+  -- Each function has a variable of its own.
+  local later = ({ 1, 2, 3 }):iter():map(fn(x) => x * 2):map(fn(x) => fn() => x):toList()
+  print(show(later:map(fn(f) => f()))) --> 2 4 6
+  local ipairs = "mine"
+  print(show(({ 1 }):iter():map(fn(x) => `{ipairs}{x}`):toList())) --> mine1
+  print(({ 1, 2 }):map(fn(_) => 1):fold(0, fn(a, _) => a + 1)) --> 2
+  print(({ 5, 6 }):map(fn(x) => x):fold(0, fn() => 3)) --> 3
+end
+
+fn loops(): string
+  for x in ({ 1, 2, 3, 4, 5 }):iter():filter(odd):map(fn(x) => x * 10) do
+    if x == 30 then continue end
+    print(x)
+  end
+  --> 10
+  --> 50
+  for x in counter(9):map(fn(n) => n + 1) do
+    print(x)
+    if x == 3 then break end
+  end
+  --> pull	1
+  --> 2
+  --> pull	2
+  --> 3
+  for tag in posts():iter():flatMap(fn(p) => p.tags) do
+    if tag == "c" then break end
+    print(tag)
+  end
+  --> a
+  --> b
+  for tag in posts():iter():flatMap(fn(p) => p.tags):drop(3):take(2) do print(tag) end
+  --> a
+  --> d
+  for x in ({ 1, 2, 3 }):iter():take(2):map(fn(x) => x) do
+    for y in ({ 1, 2, 3 }):iter():take(2):map(fn(y) => y * x) do
+      if y == 4 then return "left" end
+      print(x, y)
+    end
+  end
+  --> 1	1
+  --> 1	2
+  --> 2	2
+  --> left
+  return "stayed"
+end
+
+fn nested()
+  local word = fn(n: number) => match tostring(n) { "1" => "one", "2" => "two", _ => "many" }
+  print(show(({ 1, 2, 3 }):map(fn(n) => n):map(word))) --> one two many
+  print(show(({ 1, 2, 3 }):iter():map(fn(n) => match tostring(n) { "1" => "one", _ => "more" }):map(fn(s) => s:upper()):toList())) --> ONE MORE MORE
+  local all = posts()
+  print(show(all:iter():map(fn(p) => p.tags:filter(fn(t) => t ~= "a"):map(fn(t) => t:upper()):fold("", fn(s, t) => s .. t)):toList())) --> B  C DE
+  print(show(all:iter():filter(fn(p) => p.tags:any(fn(t) => t == "a")):map(fn(p) => p.id):toList())) --> 1 4
+  -- Over several lines.
+  local ids = all
+    :filter(fn(p) => p.published)
+    :map(fn(p) => p.id)
+    :filter(fn(id) => id > 1)
+  print(show(ids)) --> 3 4
+  local bodies = all:iter():map(fn(p)
+    local n = #p.tags
+    return n * p.id
+  end):filter(fn(n) => n > 0):toList()
+  print(show(bodies)) --> 2 3 12
+end
+
+fn failing(): number fails Bad
+  local tens = ({ 1, 2 }):iter():map(checked):toList()?
+  print(show(tens)) --> 10 20
+  local all = ({ 1, 2, 3, 4 }):iter():filter(fn(n) => n > 1):map(fn(n) => checked(n)?):toList()?
+  return #all
+end
+
+fn main()
+  steps()
+  order()
+  names()
+  print(loops())
+  nested()
+  print(match failing() { Ok n => tostring(n), Bad e => `bad {e.n}` }) --> bad 3
+  local some, more = { 1, 3 }, { 1, 2 }
+  print(match some:iter():map(checked):toList() { Ok l => #l, Bad e => e.n }) --> 3
+  print(match more:map(fn(n) => n + 1):map(checked) { Ok l => show(l), Bad e => `bad {e.n}` }) --> bad 3
+  print(show(({ 1, 2 }):iter():map(fn(n) => checked(n)?):toList() expect "fine")) --> 10 20
+end

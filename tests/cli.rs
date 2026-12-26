@@ -303,3 +303,25 @@ fn migrates_a_file() {
     assert_eq!(run(&["database", "drop", "-y", on[0], on[1]]), "Deleted `app.db`\n");
     assert!(run(&["migrate", "run"]).starts_with("error: which database?"));
 }
+
+/// `tests/run/chains.joon` has what they do. This is only about how.
+#[test]
+fn writes_chains_as_loops() {
+    let source = "fn twice(n: number): number return n * 2 end
+fn main()
+  local xs = { 1, 2, 3 }
+  local a = xs:filter(fn(x) => x > 1):map(fn(x) => x + 1)
+  local b = xs:iter():map(twice):toList()
+  for x in xs:iter():take(2) do print(x) end
+  local c = xs:map(twice):filter(fn(x) => x > 2)
+  print(#a, #b, #c)
+end
+";
+    let dir = dir("chains", &[("main.joon", source)]);
+    assert!(luajoon(&dir, &["build", "main.joon"]).status.success());
+    let lua = std::fs::read_to_string(dir.join("build/main.lua")).expect("the output");
+    let calls: Vec<bool> = lua.lines().map(|l| l.contains(".list.") || l.contains(".iterator.")).collect();
+    // `twice` might do anything, so on a list it has to end before the next step begins.
+    assert_eq!(calls.iter().filter(|c| **c).count(), 1, "{lua}");
+    assert!(calls[6], "{lua}");
+}

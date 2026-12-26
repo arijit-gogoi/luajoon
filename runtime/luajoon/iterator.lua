@@ -104,6 +104,7 @@ function iterator.find(step, test)
   for x in step do
     if test(x) then return x end
   end
+  return nil
 end
 
 ---@generic T

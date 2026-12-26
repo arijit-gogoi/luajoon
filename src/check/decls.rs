@@ -42,7 +42,10 @@ impl Checker<'_> {
                         let methods = d.methods.iter().map(|(n, _)| n);
                         f.iter().map(|(n, _)| n).chain(methods).map(|n| (n.s.clone(), n.span)).collect()
                     }
-                    TypeDeclKind::Alias(_) | TypeDeclKind::Database(_) | TypeDeclKind::Styles(_) => Default::default(),
+                    TypeDeclKind::Alias(_)
+                    | TypeDeclKind::Newtype(_)
+                    | TypeDeclKind::Database(_)
+                    | TypeDeclKind::Styles(_) => Default::default(),
                 },
                 schema: None,
                 read: d.read.iter().map(|n| n.s.clone()).collect(),
@@ -71,6 +74,20 @@ impl Checker<'_> {
                 TypeDeclKind::Service(_) | TypeDeclKind::Database(_) => {
                     self.world.services.push(decl);
                     TypeDef::Service(self.world.services.len() as u32 - 1)
+                }
+                TypeDeclKind::Newtype(base) => {
+                    let base = match &base.kind {
+                        TypeKind::Name(n, _) if n.s == "string" => Ty::Str,
+                        TypeKind::Name(n, _) if n.s == "number" => Ty::Num,
+                        _ => {
+                            let d = Diag::new(base.span, "a `newtype` stands for `string` or `number`");
+                            self.report(d.note("a `record` with one field works for anything else"));
+                            Ty::Bad
+                        }
+                    };
+                    self.world.newtypes.push(name.s.clone());
+                    let id = self.world.newtypes.len() as u32 - 1;
+                    TypeDef::New(if base == Ty::Bad { Ty::Bad } else { Ty::New(id, Rc::new(base)) })
                 }
                 TypeDeclKind::Styles(styles) => TypeDef::Styles(styles.sheet.clone()),
                 TypeDeclKind::Alias(_) => {
@@ -390,6 +407,10 @@ impl Checker<'_> {
             Some(TypeDef::Service(id)) => {
                 count(self, 0);
                 Ty::Svc(id)
+            }
+            Some(TypeDef::New(t)) => {
+                count(self, 0);
+                t
             }
             Some(TypeDef::Alias(generics, ty)) => {
                 if ty != Ty::Bad && !count(self, generics.len()) {

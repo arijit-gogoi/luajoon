@@ -95,13 +95,15 @@ impl Checker<'_> {
     fn cast_kind(&self, t: &Ty, kinds: &mut Kinds) -> Result<String, String> {
         let shown = || self.world.show(t);
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Unknown | Ty::Bad => Ok(self.describe_type(t)),
+            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => {
+                Ok(self.describe_type(t))
+            }
             Ty::Read(t) => self.cast_kind(t, kinds),
             Ty::Opt(t) => Ok(format!("{{ optional = {} }}", self.cast_kind(t, kinds)?)),
             Ty::Array(t) => Ok(format!("{{ list = {} }}", self.cast_kind(t, kinds)?)),
             Ty::Map(k, v) => {
                 let v = self.cast_kind(v, kinds)?;
-                match &**k {
+                match &k.bare() {
                     Ty::Str => Ok(format!("{{ map = {v} }}")),
                     Ty::Num | Ty::Bool => Ok(format!("{{ map = {v}, names = {} }}", self.describe_type(k))),
                     Ty::Texts(all) => Ok(format!("{{ map = {v}, keys = {} }}", text_list(all))),

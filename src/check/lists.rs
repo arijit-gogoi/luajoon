@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use super::expr::describe;
 use super::{Checker, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -141,7 +142,7 @@ impl Checker<'_> {
                 self.report(d.note("write `:text()` after it"));
             }
             "sortBy" => {
-                let sorts = matches!(given, Ty::Num | Ty::Str | Ty::Texts(_) | Ty::Bad | Ty::Never | Ty::Infer(_));
+                let sorts = matches!(given.plain(), Ty::Num | Ty::Str | Ty::Bad | Ty::Never | Ty::Infer(_));
                 if sorts || self.time_kind(&given).is_some() {
                     return true;
                 }
@@ -161,6 +162,10 @@ impl Checker<'_> {
     /// Report a statement such as `posts:filter(f)`, whose result goes nowhere.
     pub(super) fn check_unused(&mut self, e: &Expr) {
         let e = e.called();
+        if let (ExprKind::Call(f, _), true) = (&e.kind, self.notes.erased.contains(&e.id)) {
+            let msg = format!("`{}(...)` only gives a value, which nothing uses", describe(f));
+            return self.error(e.span, msg);
+        }
         let ExprKind::Method(_, name, _) = &e.kind else { return };
         let Some(of) = self.notes.lists.get(&e.id).copied() else { return };
         let lazy = of == "iterator" && LAZY.contains(&name.s.as_str());

@@ -250,6 +250,9 @@ impl Checker<'_> {
             _ => None,
         };
         match (got, want) {
+            (t, Ty::New(_, base)) if !matches!(t, Ty::New(..)) && t.plain() == **base => {
+                Some(format!("write `{}(...)` around it, if it is one", self.world.show(want)))
+            }
             (Ty::Str, t) if self.time_kind(t) == Some("date") => {
                 Some("`date(2026, 12, 24)` makes one, and `parseDate` reads it from a text that may be wrong".into())
             }
@@ -325,6 +328,9 @@ impl Checker<'_> {
                     Some(TypeDef::Record(_) | TypeDef::Error(_)) => {
                         Diag::new(e.span, format!("`{name}` is a type; to make one, write `{name} {{ ... }}`"))
                     }
+                    Some(TypeDef::New(Ty::Bad)) => return Ty::Bad,
+                    Some(TypeDef::New(_)) => Diag::new(e.span, format!("`{name}` is a type, not a function"))
+                        .note(format!("write `{name}(...)`, or `fn(x) => {name}(x)` to pass it on")),
                     Some(TypeDef::Alias(..)) => Diag::new(e.span, format!("`{name}` is a type, not a value")),
                     Some(TypeDef::Styles(_)) => Diag::new(
                         e.span,
@@ -517,7 +523,7 @@ impl Checker<'_> {
                 self.report(d);
                 Ty::Bad
             }
-            Ty::Str | Ty::Texts(_) => {
+            _ if t.plain() == Ty::Str => {
                 let d = Diag::new(name.span, "a string has no fields");
                 self.report(d.note(format!("to call a method, write `:{}(...)`", name.s)));
                 Ty::Bad
@@ -962,7 +968,7 @@ impl Checker<'_> {
         }
         if op == "-" {
             self.need(inner, &t, &[Ty::Num], "`-` needs a number");
-        } else if !matches!(t, Ty::Str | Ty::Texts(_) | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
+        } else if !matches!(t.plain(), Ty::Str | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
             let msg = format!("`#` needs a string or a list, found `{}`", self.world.show(&t));
             self.error(inner.span, msg);
         }
@@ -1009,6 +1015,18 @@ impl Checker<'_> {
                 y = Ty::text(&unquote(raw).0);
             } else if let (ExprKind::Str(raw), Ty::Texts(_)) = (&unwrap_parens(a).kind, y.non_nil()) {
                 x = Ty::text(&unquote(raw).0);
+            }
+        }
+        if let (Ty::New(i, _), Ty::New(j, _)) = (x.non_nil(), y.non_nil()) {
+            // A price times a count makes sense, but not a price plus a count.
+            if i != j && matches!(op, "+" | "-" | "%" | "<" | ">" | "<=" | ">=") {
+                let msg = format!("`{op}` can't mix `{}` and `{}`", self.world.show(&x), self.world.show(&y));
+                let plain = self.world.show(&x.non_nil().plain());
+                let d = Diag::new(a.span.to(b.span), msg);
+                self.report(d.note(format!(
+                    "a `newtype` keeps them apart; for the bare {plain}s, take `{plain}` in a function"
+                )));
+                return if matches!(op, "+" | "-" | "%") { Ty::Num } else { Ty::Bool };
             }
         }
         match op {
@@ -1525,7 +1543,34 @@ impl Checker<'_> {
         matches!(&base.kind, ExprKind::Name(n) if n == "table" && self.is_builtin(n)) && name.s == "insert"
     }
 
+    /// `UserId(text)`, which is only the text when the program runs. `None` for other calls.
+    fn wrapped(&mut self, e: &Expr, f: &Expr, args: &[Expr]) -> Option<Vec<Ty>> {
+        let ExprKind::Name(n) = &f.kind else { return None };
+        if self.lookup(n).is_some() {
+            return None;
+        }
+        let Some(TypeDef::New(t)) = self.find_type(n) else { return None };
+        self.find_type_at(&Name { s: n.clone(), span: f.span });
+        self.ran(e.id, &Eff::default(), Origin::new(f.span, Some(n.clone())));
+        let base = t.plain();
+        match args {
+            [value] => {
+                self.expect(value, &base);
+                self.notes.erased.insert(e.id);
+            }
+            _ => {
+                args.iter().for_each(|a| drop(self.check_multi(a, None)));
+                let msg = format!("`{n}` takes one `{}`, found {} arguments", self.world.show(&base), args.len());
+                self.error(e.span, msg);
+            }
+        }
+        Some(vec![t])
+    }
+
     fn call_expr(&mut self, e: &Expr, f: &Expr, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
+        if let Some(rets) = self.wrapped(e, f, args) {
+            return rets;
+        }
         let rets = match self.database_call(e, f, args, want) {
             Some(rets) => rets,
             None => {

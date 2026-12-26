@@ -279,7 +279,7 @@ impl Graph {
                 TypeDeclKind::Interface(f) => (Kind::Interface, f.as_slice()),
                 TypeDeclKind::Error(f) => (Kind::Error, f.as_slice()),
                 TypeDeclKind::Service(f) => (Kind::Service, f.as_slice()),
-                TypeDeclKind::Alias(_) => (Kind::Type, &[][..]),
+                TypeDeclKind::Alias(_) | TypeDeclKind::Newtype(_) => (Kind::Type, &[][..]),
                 TypeDeclKind::Styles(_) => (Kind::Styles, &[][..]),
                 TypeDeclKind::Database(_) => (Kind::Database, &[][..]),
             };

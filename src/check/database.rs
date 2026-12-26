@@ -282,7 +282,8 @@ impl Checker<'_> {
                 None => format!("`{}` needs the field `{name}`, and the rows have no such column", decl.name),
                 Some((_, v)) => {
                     let got = lua_type(self, *v, schema);
-                    if self.sub(&got, &field).is_ok() {
+                    // A column knows nothing of a `newtype`, so the record says which one it is.
+                    if self.sub(&got, &field).is_ok() || self.sub(&got, &field.bare()).is_ok() {
                         continue;
                     }
                     // A text that the field's type can read.

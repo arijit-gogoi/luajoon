@@ -1,0 +1,13 @@
+import { Slug, Likes, Post } from "types"
+import { Html, render } from "luajoon.html"
+
+fn show(post: Post): Html
+  return <a href="/{post.slug}" tabindex={post.likes}>{post.slug} {post.likes}</a>
+end
+
+fn main()
+  local posts = { Post { slug = Slug("a-b"), likes = Likes(3) }, Post { slug = Slug("c"), likes = Likes(1) } }
+  for post in posts:sortBy(fn(p) => p.likes) do print(render(show(post))) end
+  --> <a href="/c" tabindex="1">c 1</a>
+  --> <a href="/a-b" tabindex="3">a-b 3</a>
+end

@@ -39,7 +39,7 @@ impl Left {
             texts: if let Ty::Texts(all) = &inner { all.clone() } else { BTreeSet::new() },
             errs: if let Ty::Errs(all, _) = &inner { all.clone() } else { Set::new() },
             err_vars: if let Ty::Errs(_, all) = &inner { all.clone() } else { Set::new() },
-            any: Some(inner.clone()).filter(|t| matches!(t, Ty::Str | Ty::Num)),
+            any: Some(inner.clone()).filter(|t| matches!(t, Ty::Str | Ty::Num | Ty::New(..))),
             bools: if inner == Ty::Bool { BTreeSet::from([true, false]) } else { BTreeSet::new() },
             nil: t.accepts_nil() && !matches!(t, Ty::Bad | Ty::Unknown),
         }
@@ -137,7 +137,7 @@ impl Checker<'_> {
                 });
                 false
             }
-            Ty::Union(_) | Ty::Texts(_) | Ty::Errs(..) | Ty::Str | Ty::Num | Ty::Bool => true,
+            Ty::Union(_) | Ty::Texts(_) | Ty::Errs(..) | Ty::Str | Ty::Num | Ty::New(..) | Ty::Bool => true,
             // A single record needs no telling apart, only a check for nil.
             Ty::Rec(..) => {
                 let looks = |c: &Case| c.guard.is_some() || !c.look.fields.is_empty();
@@ -484,14 +484,20 @@ impl Checker<'_> {
                         }
                     }
                     Ty::Str | Ty::Bad => {}
+                    Ty::New(_, base) if **base == Ty::Str => {}
                     _ => wrong = Some((look.span, format!("this is `{shown}`, not a text"))),
                 }
                 inside.tests.push((path.clone(), all.iter().map(|n| lua_string(&n.s)).collect()));
                 let heads = all.iter().map(|n| Head::Text(n.s.clone())).collect();
-                (Shape::Is(heads, Vec::new()), Ty::Texts(all.iter().map(|n| n.s.clone()).collect()))
+                let ty = if let Ty::New(..) = some {
+                    some.clone()
+                } else {
+                    Ty::Texts(all.iter().map(|n| n.s.clone()).collect())
+                };
+                (Shape::Is(heads, Vec::new()), ty)
             }
             Pattern::Plain(all) => {
-                if let Some(n) = all.iter().find(|n| known && some != plain_type(n)) {
+                if let Some(n) = all.iter().find(|n| known && some.plain() != plain_type(n)) {
                     let what = if plain_type(n) == Ty::Bool { "a boolean" } else { "a number" };
                     wrong = Some((n.span, format!("this is `{shown}`, not {what}")));
                 }
@@ -620,11 +626,11 @@ impl Checker<'_> {
                 (Test::Nil, Ty::Nil)
             }
             Pattern::Texts(texts) => {
-                let (Ty::Texts(_) | Ty::Str) = whole else {
+                if whole.plain() != Ty::Str {
                     let msg = format!("this is a `{}`, not a text", self.world.show(whole));
                     self.error(texts[0].span, msg);
                     return bad;
-                };
+                }
                 let mut taken = BTreeSet::new();
                 for t in texts {
                     let here = left.texts.remove(&t.s) || left.any.is_some();
@@ -637,11 +643,11 @@ impl Checker<'_> {
                     used.push(t.s.clone());
                     taken.insert(t.s.clone());
                 }
-                (Test::Texts(taken.iter().map(|t| lua_string(t)).collect()), Ty::Texts(taken))
+                let ty = if let Ty::New(..) = whole { whole.clone() } else { Ty::Texts(taken.clone()) };
+                (Test::Texts(taken.iter().map(|t| lua_string(t)).collect()), ty)
             }
             Pattern::Plain(all) => {
-                let want = plain_type(&all[0]);
-                if let Some(n) = all.iter().find(|n| plain_type(n) != *whole) {
+                if let Some(n) = all.iter().find(|n| plain_type(n) != whole.plain()) {
                     let what = if plain_type(n) == Ty::Bool { "a boolean" } else { "a number" };
                     self.error(n.span, format!("this is a `{}`, not {what}", self.world.show(whole)));
                     return bad;
@@ -660,16 +666,16 @@ impl Checker<'_> {
                     }
                     used.push(key);
                 }
-                (Test::Texts(all.iter().map(|n| n.s.clone()).collect()), want)
+                (Test::Texts(all.iter().map(|n| n.s.clone()).collect()), whole.clone())
             }
             Pattern::Names(names) => {
-                if matches!(whole, Ty::Num | Ty::Bool) {
+                if matches!(whole.plain(), Ty::Num | Ty::Bool) {
                     let msg = format!("this is a `{}`, so `{}` can't match it", self.world.show(whole), names[0].s);
                     let d = Diag::new(names[0].span, msg);
                     self.report(d.note("to name the value, write `_` before the name, as in `_ n if n > 10 => ...`"));
                     return bad;
                 }
-                if matches!(whole, Ty::Texts(_) | Ty::Str) {
+                if whole.plain() == Ty::Str {
                     let d = Diag::new(names[0].span, format!("this is a text, so `{}` can't match it", names[0].s));
                     self.report(d.note("write the text in quotes, or `_` for the rest"));
                     return bad;

@@ -31,7 +31,7 @@ pub fn is_rule(option: &str) -> bool {
 
 /// Whether a rule makes sense for a type.
 fn fits(rule: &str, t: &Ty) -> bool {
-    match (rule, t.readable()) {
+    match (rule, t.readable().bare()) {
         ("check" | "description", _) | (_, Ty::Bad) => true,
         ("min" | "max", t) => matches!(t, Ty::Num | Ty::Str | Ty::Array(_) | Ty::Map(..)),
         ("whole", t) => t == Ty::Num,
@@ -197,7 +197,7 @@ impl Checker<'_> {
         match name.s.as_str() {
             "min" | "max" => {
                 let n = number(literal).ok_or("takes a number")?;
-                if ty.readable() != Ty::Num && (n < 0.0 || n.fract() != 0.0) {
+                if ty.plain() != Ty::Num && (n < 0.0 || n.fract() != 0.0) {
                     return Err("is a length here, so it takes a whole number that isn't negative".into());
                 }
                 *(if name.s == "min" { &mut rules.min } else { &mut rules.max }) = Some(n);

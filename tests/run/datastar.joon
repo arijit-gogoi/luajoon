@@ -32,9 +32,9 @@ fn main()
   --> two|
 
   -- The body gets the services that were there when the response was made.
-  provide Name = { get = fn() => "outer" } in
+  provide { get = fn() => "outer" }: Name in
     local named = stream(200, "text/plain", fn(send) send(Name.get()) end)
-    provide Name = { get = fn() => "inner" } in show(named) end --> outer
+    provide { get = fn() => "inner" }: Name in show(named) end --> outer
   end
 
   local page = live(fn(page)

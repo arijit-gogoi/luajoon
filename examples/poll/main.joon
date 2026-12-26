@@ -6,7 +6,7 @@ import { dictionary } from "luajoon.shared"
 import { Poll, pollIn } from "poll"
 
 fn main()
-  provide Poll = pollIn(dictionary("poll"), { "A chat", "A game", "A calendar" }) in
+  provide pollIn(dictionary("poll"), { "A chat", "A game", "A calendar" }): Poll in
     serve(handle)
   end
 end

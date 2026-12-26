@@ -83,7 +83,7 @@ pub struct Notes {
     pub services: HashMap<ExprId, String>,
     /// Calls with several results where only the first is wanted.
     pub truncate: HashSet<ExprId>,
-    /// The service set by `Db = value` in a `provide`, or built by a
+    /// The service set by `value: Db` in a `provide`, or built by a
     /// `layer Db => ...`, by the start of its name.
     pub provides: HashMap<u32, String>,
     /// The services to take from each layer in a `provide` or `layer { }`. A

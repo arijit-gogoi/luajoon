@@ -23,7 +23,7 @@ fn after<T>(ms: number, value: T): T requires Fiber
 end
 
 fn main()
-  provide Log = { write = print } in
+  provide { write = print }: Log in
     print(match withConn("a", fn(c) => "using " .. c.name) { Ok v => v, Broken => "none" })
     --> open a
     --> close a

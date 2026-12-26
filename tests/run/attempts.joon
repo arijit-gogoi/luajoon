@@ -101,7 +101,7 @@ fn main()
   local one = Money { cents = 1 }
   print(match one:half() { Ok m => tostring(m.cents), NotFound e => e.id }) --> half
   print(((Money { cents = 3 }):half() expect "a half").cents) --> 1.5
-  provide Names = { find = fn(id) => load(id == "busy" and "none" or id) expect "never busy" } in
+  provide { find = fn(id) => load(id == "busy" and "none" or id) expect "never busy" }: Names in
     print(match Names.find("x") { Ok v => v, NotFound => "?" }) --> user x
   end
   local fs: (fn(string): string fails NotFound | Busy)[] = { load }

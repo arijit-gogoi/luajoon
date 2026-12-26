@@ -39,7 +39,7 @@ fn send(method: string, path: string, body: string): string requires Links & Web
 end
 
 fn main()
-  provide Links = memoryLinks(), Web = { reachable = pretend } in
+  provide memoryLinks(): Links, { reachable = pretend }: Web in
     print(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}')) --> 201 {"code":"lua","url":"https://lua.org","visits":0}
     print(send("GET", "/lua", "")) --> 302 https://lua.org
     print(send("GET", "/links", "")) --> 200 [{"code":"lua","url":"https://lua.org","visits":1}]

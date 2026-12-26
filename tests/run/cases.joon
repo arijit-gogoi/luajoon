@@ -23,9 +23,9 @@ fn main()
   print(match again() { Ok v => v, A e => e.from }) --> handler
 
   -- A failure inside an inner provide sees the outer service in its handler.
-  provide S = { get = fn() => "outer service" } in
+  provide { get = fn() => "outer service" }: S in
     print(match inner() { Ok v => v, A => S.get() }) --> outer service
-    provide S = { get = fn() => "inner service" } in
+    provide { get = fn() => "inner service" }: S in
       print(S.get()) --> inner service
     end
     print(S.get()) --> outer service
@@ -43,7 +43,7 @@ fn main()
 end
 
 fn inner(): string fails A
-  provide S = { get = fn() => "inner service" } in
+  provide { get = fn() => "inner service" }: S in
     fail A { from = S.get() }
   end
 end

@@ -15,7 +15,7 @@ fn check(n: number): number fails Broken requires Numbers
 end
 
 fn main()
-  provide Numbers = { next = fn() => 2 } in
+  provide { next = fn() => 2 }: Numbers in
     match bench("fails", fn() => check(1)?) { Ok => nil, Broken e => print(e.why) }
   end
   --> too large

@@ -37,10 +37,10 @@ impl Checker<'_> {
         let mut sources = Vec::new();
         for g in given {
             match g {
-                Given::Value(name, value) => match self.service(name) {
+                Given::Value(value, name) => match self.service(name) {
                     Some(id) => {
                         self.notes.provides.insert(name.span.start, self.world.services[id as usize].tag());
-                        self.expect(value, &Ty::Svc(id));
+                        self.stand_in(value, id);
                         sources.push(Source {
                             span: name.span,
                             gives: Set::from([id]),
@@ -85,10 +85,30 @@ impl Checker<'_> {
         inner.fiber = None;
         self.acc.merge(inner);
         let end = match &given[0] {
-            Given::Value(name, _) => name.span.end,
+            Given::Value(_, name) => name.span.end,
             Given::Layer(e) => e.span.end,
         };
         self.acc.fiber.get_or_insert(Origin::new(Span { end, ..span }, None));
+    }
+
+    /// The value in `provide value: Db in`.
+    fn stand_in(&mut self, value: &Expr, id: u32) {
+        let want = Ty::Svc(id);
+        let got = self.check(value, Some(&want));
+        if let Ty::Layer(l) = self.apply(&got) {
+            let d = Diag::new(
+                value.span,
+                format!("expected `{}`, found `{}`", self.world.show(&want), self.world.show(&got)),
+            );
+            let name = &self.world.services[id as usize].name;
+            self.report(if l.gives.contains(&id) {
+                d.note(format!("a layer says itself what it gives; leave out `: {name}`"))
+            } else {
+                d
+            });
+            return;
+        }
+        self.fit(value, &got, &want);
     }
 
     /// `layer Db => expr`
@@ -167,7 +187,9 @@ impl Checker<'_> {
             Ty::Bad | Ty::Never => None,
             t => {
                 let d = Diag::new(e.span, format!("expected a layer, found `{}`", self.world.show(&t)));
-                self.report(d.note("write `layer Db => value` to make one, or `provide Db = value` for one service"));
+                let name = if let Ty::Svc(id) = t { &self.world.services[id as usize].name } else { "Db" };
+                let note = format!("write `layer {name} => value` to make one, or `provide value: {name}` for a value");
+                self.report(d.note(note));
                 None
             }
         }

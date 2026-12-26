@@ -70,7 +70,7 @@ fn failsLater(): string fails Broken requires Fiber
 end
 
 fn main()
-  provide Log = { line = print } in
+  provide { line = print }: Log in
     print(match retry(2, failing(2)) { Ok v => v, Busy => "gave up" })
     --> try 1
     --> try 2

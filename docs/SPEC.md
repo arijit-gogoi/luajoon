@@ -69,7 +69,7 @@ fn nameOf(id: string): string requires Db
 end
 
 fn main()
-  provide Db = memoryDb in
+  provide memoryDb: Db in
     for name in map({ "a", "zz" }, nameOf) do print(name) end
   end
 end
@@ -154,7 +154,7 @@ stat      = Lua's statements, without `goto` and `local function`
           | "continue"
           | "provide" list(given) "in" block "end"
           | call-like expr
-given     = Name "=" expr | expr
+given     = expr ":" Name | expr
 
 expr      = Lua's expressions, where the last argument of a call can be "..." expr
           | "fail" expr
@@ -437,7 +437,7 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 | `Db.member` | nothing | adds `Db` and `Fiber` |
 | `match f() { Ok v => a, E => b }` | those of `a` and `b`, and of the arguments of `f` | those of `f`, `a` and `b`, and `Fiber` |
 | `f() expect "why"` | those of the arguments of `f` | those of `f`, and `Fiber` |
-| `provide S = v in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v`, and `Fiber` |
+| `provide v: S in b` | those of `v` and `b` | removes `S` from `b`, then adds those of `v`, and `Fiber` |
 | `provide l in b`, with a layer | those of `l` and `b` | removes what `l` gives from `b`, then adds what `l` needs, and `Fiber` |
 | `fn ... end`, `layer S => x` | nothing until it is called or built | nothing until it is called or built |
 
@@ -481,7 +481,7 @@ fn show(id: string): string requires Db
 end
 
 fn run() fails Refused requires Fiber
-  provide database?, Config = { get = fn(key) => key } in
+  provide database?, { get = fn(key) => key }: Config in
     print(show("ann")) --> ann@db
   end
 end
@@ -494,10 +494,10 @@ end
 - **A function in a service** is written like any other, without its body: `fn find(id: string): User?`. Whatever isn't a function has a name and a type, as in `path: string`.
 - **A service isn't a value.** Only `Db.member` can be written. What stands in for it, such as the table that `connect` gives, is a value of type `Db`.
 - **`layer S => expr`** runs `expr` each time the layer is built. If `expr` uses `Scope`, what it acquires is released when the `provide` ends, last first.
-- **`provide`** takes layers and `Service = value` entries in any order. Each layer gets what it needs from the others, and the rest from outside. The compiler works out the order.
+- **`provide`** takes layers and `value: Service` entries in any order, as in `provide database, clock: Clock in`. Each layer gets what it needs from the others, and the rest from outside. The compiler works out the order.
 - **`layer { a, b }`** joins layers in the same way.
 - Two entries for one service, and layers that need each other, are errors. A layer that needs the service it gives gets that from outside.
-- `Service = value` entries are worked out before any layer is built.
+- `value: Service` entries are worked out before any layer is built.
 - A layer that is in one `provide` twice, inside others, is built once. A layer also fits a type that lists fewer services, and the others then stay hidden.
 - **`return`** can leave a `provide` only if the `provide` is the last statement of its function. `break` and `continue` can't leave it.
 
@@ -718,8 +718,8 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `f(x)?` | `f(x)` |
 | `match f(x) { Ok v => a, E e => b }` | `local tag, value = rt.try(f, x); if tag == true then local v = value; ... elseif tag == "mod/E" then local e = value; ... end` |
 | `f(x) expect "why"` | `rt.expect("why", f, x)` |
-| `provide Db = v in b end` | `rt.provide("mod/Db", v, function() b end)` |
-| `provide l, Db = v in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |
+| `provide v: Db in b end` | `rt.provide("mod/Db", v, function() b end)` |
+| `provide l, v: Db in b end` | `rt.provideAll(order, { { "mod/A", layer = l }, { "mod/Db", value = v } }, function() b end)` |
 | `layer Db => x` | `rt.layer("mod/Db", function() return x end)` |
 | `fn(x) => y` | `function(x) return y end` |
 | `x as string` | `rt.cast("string", x)` |

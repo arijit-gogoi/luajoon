@@ -50,7 +50,7 @@ fn summary(html: string): string
 end
 
 fn main()
-  provide Poll = pollIn(inTable(), { "Tea", "Coffee" }) in
+  provide pollIn(inTable(), { "Tea", "Coffee" }): Poll in
     local first = send("GET", "/", nil, "")
     print(summary(first.body)) --> Tea 0, Coffee 0 | 0 votes, 0 people looking now
     print((first.headers["Set-Cookie"] or ""):match("^voter=%w+; Path=/; HttpOnly") ~= nil) --> true

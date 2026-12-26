@@ -263,7 +263,7 @@ A layer is a recipe for building services.
 local database = layer Db => openDb()          -- layer Db fails Refused requires Config
 local storage: layer Db fails Refused = layer { database, config }
 
-provide database, config, Clock = fakeClock in
+provide database, config, fakeClock: Clock in
   ...
 end
 ```
@@ -272,7 +272,7 @@ end
   errors and services are worked out, like those of a short function.
 - **Resources:** `expr` can use `Scope`. What it acquires is released when the
   `provide` ends, last first.
-- **`provide` takes a list** of layers and `Service = value` entries. Each layer
+- **`provide` takes a list** of layers and `value: Service` entries. Each layer
   gets what it needs from the others, in any order, and the compiler sorts them.
   What none of them provides must come from outside. Effect has `provide`,
   `provideMerge` and `mergeAll` for this, which leave the order to the programmer.
@@ -283,7 +283,10 @@ end
   still built, but aren't provided.
 - A layer that needs the service it provides gets it from outside. This is how
   one `Log` can add to another.
-- `Service = value` entries are evaluated before any layer is built, so they
+- **`value: Service`** is written like `local printer: Mailer`. `Mailer = printer`
+  looked like an assignment, `as` already checks a value, and `|`, `[]` and `<>` have
+  other meanings in types. A `:` with a name and `(` after it is still a method call.
+- `value: Service` entries are evaluated before any layer is built, so they
   can't use the services of the same `provide`.
 - A layer that appears twice in one `provide`, inside other layers, is built once.
   A layer is the same when it is the same value: calling a function that returns

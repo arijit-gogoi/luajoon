@@ -73,7 +73,7 @@ fn main()
   print(lengths.b) --> 1
 
   -- A callback can fail, use services and wait. The first failure ends the call.
-  provide Prefix = { get = fn() => "#" } in
+  provide { get = fn() => "#" }: Prefix in
     match loadAll({ 1, 2 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> [#1 #2]
     match loadAll({ 1, 9, 8 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> no	9
     local ids = { 5, 1 }

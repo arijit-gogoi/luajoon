@@ -592,7 +592,7 @@ impl Emitter<'_> {
                     self.put("return ");
                 }
                 let many = self.notes.many.contains(&st.span.start);
-                if let [Given::Value(name, value)] = given.as_slice() {
+                if let [Given::Value(value, name)] = given.as_slice() {
                     self.runtime(if many { "provideMany" } else { "provide" });
                     self.put(&format!("\"{}\", ", self.notes.provides[&name.span.start]));
                     self.expr(value);
@@ -1267,8 +1267,8 @@ impl Emitter<'_> {
                 self.put(", ");
             }
             match g {
-                Given::Value(name, value) => {
-                    self.sync(name.span);
+                Given::Value(value, name) => {
+                    self.sync(value.span);
                     self.put(&format!("{{ \"{}\", value = ", self.notes.provides[&name.span.start]));
                     self.expr(value);
                 }

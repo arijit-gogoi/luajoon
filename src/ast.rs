@@ -352,14 +352,14 @@ pub enum StatKind {
 /// One entry of a `provide`.
 #[derive(Clone, Debug)]
 pub enum Given {
-    /// `Db = expr`
-    Value(Name, Expr),
+    /// `expr: Db`
+    Value(Expr, Name),
     Layer(Expr),
 }
 
 impl Given {
     pub fn expr(&self) -> &Expr {
-        let (Given::Value(_, e) | Given::Layer(e)) = self;
+        let (Given::Value(e, _) | Given::Layer(e)) = self;
         e
     }
 }

@@ -1,0 +1,57 @@
+-- What can stand before `: Service` in a `provide`.
+error Refused {}
+service Name fn get(): string end
+service Word fn get(): string end
+
+record Maker { text: string }
+
+fn Maker:open(): Name
+  return { get = fn() => self.text }
+end
+
+fn Maker:recipe(): layer Name
+  return layer Name => self:open()
+end
+
+fn named(text: string): Name
+  return { get = fn() => text }
+end
+
+fn load(text: string): Name fails Refused
+  if text == "" then fail Refused {} end
+  return named(text)
+end
+
+fn show() requires Name
+  print(Name.get())
+end
+
+fn run() fails Refused requires Fiber
+  provide load("tried")?: Name in show() end
+  provide load("")?: Name in show() end
+end
+
+fn main()
+  local maker = Maker { text = "made" }
+  local names: {[string]: Name} = { a = named("listed") }
+
+  provide named("called"): Name in show() end --> called
+  provide maker:open(): Name in show() end --> made
+  provide maker:recipe() in show() end --> made
+  provide names.a or named("other"): Name in show() end --> listed
+  provide names["b"] or named("other"): Name in show() end --> other
+  provide (named("wrapped")): Name in show() end --> wrapped
+  provide load("expected") expect "it isn't empty": Name in show() end --> expected
+  match run() { Ok => nil, Refused => print("refused") }
+  --> tried
+  --> refused
+
+  provide
+    {
+      get = fn() => `{maker:open().get()} over lines`,
+    }: Name,
+    { get = fn() => "second" }: Word,
+  in
+    print(Name.get(), Word.get()) --> made over lines	second
+  end
+end

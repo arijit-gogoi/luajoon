@@ -1,0 +1,28 @@
+-- Stopping a statement never stops the next one on the same connection. tests/postgres.rs runs
+-- it, with the address of an empty database as its argument.
+
+import { open, Postgres, PostgresError } from "luajoon.postgres"
+import { args, timeout, Timeout } from "luajoon.std"
+
+-- Which connection it uses.
+fn connection(): string fails PostgresError requires Postgres
+  local rows = Postgres.query("SELECT pg_backend_pid() AS id")?
+  local row = rows[1]
+  return row and tostring(row.id) or "none"
+end
+
+fn run(): number fails PostgresError requires Fiber
+  local stopped = 0
+  provide layer Postgres => open(args()[1] or "", { connections = 1 })? in
+    local first = connection()?
+    for _ = 1, 500 do
+      match timeout(1, fn() Postgres.query("SELECT pg_sleep(30)")? end) { Ok => nil, Timeout => nil, PostgresError e => fail e }
+      if connection()? == first then stopped += 1 end
+    end
+  end
+  return stopped
+end
+
+fn main()
+  print(match run() { Ok n => tostring(n), PostgresError e => e.message }) --> 500
+end

@@ -951,6 +951,9 @@ LuaJoon. Where something isn't mentioned here, do what sqlx does.
 - **An interrupt asks Postgres to stop the statement** and waits for that. If the state of a connection
   isn't certain, it is closed, which undoes its transaction. The same happens to those of a
   Lua that is stuck.
+- Postgres sends two signals for one request to stop, and the second could stop the next statement
+  on that connection. So the request ends only when Postgres hangs up, after both. That needs the
+  server's address, so with several hosts in `DATABASE_URL` the connection is closed instead.
 - After a failure, Postgres answers `COMMIT` with a rollback and no error. A transaction whose
   body caught such a failure fails instead, and says why.
 - Statements are prepared, 100 for each connection. One that a migration has made invalid is

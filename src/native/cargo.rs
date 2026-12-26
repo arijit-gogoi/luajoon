@@ -145,6 +145,7 @@ const SERVER: &[(&str, &str)] = &[
     ("src/options.rs", include_str!("../../server/src/options.rs")),
     ("src/permits.rs", include_str!("../../server/src/permits.rs")),
     ("src/postgres/mod.rs", include_str!("../../server/src/postgres/mod.rs")),
+    ("src/postgres/stop.rs", include_str!("../../server/src/postgres/stop.rs")),
     ("src/postgres/tls.rs", include_str!("../../server/src/postgres/tls.rs")),
     ("src/postgres/values.rs", include_str!("../../server/src/postgres/values.rs")),
     ("src/shared.rs", include_str!("../../server/src/shared.rs")),

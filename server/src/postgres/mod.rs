@@ -2,11 +2,13 @@
 //! runs, and a transaction until it ends.
 //!
 //! - `tls.rs` makes them secure.
+//! - `stop.rs` stops a statement.
 //! - `values.rs` turns Lua's values into Postgres's and back.
 //!
 //! Whatever is interrupted asks Postgres to stop too, and waits for that. A connection in an
 //! unknown state is closed, and never used again, which also undoes its transaction.
 
+mod stop;
 mod tls;
 mod values;
 
@@ -25,12 +27,15 @@ use tokio_postgres::error::ErrorPosition;
 use tokio_postgres::{Client, Config, Statement};
 
 use crate::value::Plain;
+use stop::Stopper;
 use tls::{Check, Tls};
 pub use values::Rows;
 
 /// How long a new connection can take, and how long a statement that was told to stop.
 const CONNECT: Duration = Duration::from_secs(10);
 const STOP: Duration = Duration::from_secs(5);
+/// How long until a statement that was told to stop is told again.
+const AGAIN: Duration = Duration::from_millis(200);
 /// After this time without use, a connection may be dead without a sign of it.
 const DOUBT: Duration = Duration::from_secs(30);
 /// How long an unused connection is kept, and how long any.
@@ -207,6 +212,7 @@ struct Prepared {
 struct Connection {
     client: Client,
     tls: Tls,
+    place: Option<stop::Place>,
     prepared: HashMap<String, Prepared>,
     uses: u64,
     made: Instant,
@@ -215,7 +221,7 @@ struct Connection {
 
 impl Connection {
     async fn open(config: &Config, tls: &Tls) -> Result<Connection, Refusal> {
-        let place = || {
+        let target = || {
             let host = config.get_hosts().first().map(|h| match h {
                 tokio_postgres::config::Host::Tcp(name) => name.clone(),
                 #[cfg(unix)]
@@ -226,22 +232,23 @@ impl Connection {
             format!("can't connect to {}{port}/{name}", host.unwrap_or_default())
         };
         let connect = async {
-            let (client, connection) = config.connect(tls.clone()).await?;
+            let (client, connection, place) = stop::connect(config, tls).await?;
             tokio::spawn(connection);
             // Then a time looks the same whatever the server's zone is.
             client.batch_execute("SET TIME ZONE 'UTC'").await?;
-            Ok::<_, tokio_postgres::Error>(client)
+            Ok::<_, tokio_postgres::Error>((client, place))
         };
-        let client = match timeout(CONNECT, connect).await {
-            Ok(Ok(client)) => client,
+        let (client, place) = match timeout(CONNECT, connect).await {
+            Ok(Ok(made)) => made,
             Ok(Err(e)) => {
                 let r = refusal(&e, None);
-                return Err(Refusal { message: format!("{}: {}", place(), r.message), ..r });
+                return Err(Refusal { message: format!("{}: {}", target(), r.message), ..r });
             }
-            Err(_) => return Err(format!("{}: there was no answer", place()).into()),
+            Err(_) => return Err(format!("{}: there was no answer", target()).into()),
         };
         let now = Instant::now();
-        Ok(Connection { client, tls: tls.clone(), prepared: HashMap::new(), uses: 0, made: now, used: now })
+        let tls = tls.clone();
+        Ok(Connection { client, tls, place, prepared: HashMap::new(), uses: 0, made: now, used: now })
     }
 
     /// Whether it still works, as far as can be told without waiting for long.
@@ -353,7 +360,7 @@ pub type Place = Arc<Mutex<Option<Lease>>>;
 /// Wait for something that uses a connection, unless it has to stop. Also says whether the
 /// connection can still be used.
 async fn stoppable<T>(
-    cancel: (tokio_postgres::CancelToken, Tls),
+    stopper: Stopper,
     stop: &mut Stop,
     work: impl Future<Output = Result<T, Refusal>>,
 ) -> (Ended<T>, bool) {
@@ -365,15 +372,26 @@ async fn stoppable<T>(
     }
     // Both have to end, or a late cancellation could hit the next statement.
     let both = async {
-        let (told, _) = tokio::join!(cancel.0.cancel_query(cancel.1), &mut work);
-        told.is_ok()
+        loop {
+            let (safe, ended) = tokio::join!(stopper.stop(), timeout(AGAIN, &mut work));
+            match (safe, ended.is_ok()) {
+                (_, true) => return safe,
+                // Postgres ignores a request that comes just before the statement does.
+                (true, false) => {}
+                (false, false) => {
+                    let _ = work.await;
+                    return false;
+                }
+            }
+        }
     };
     (Ended::Stopped, timeout(STOP, both).await.unwrap_or(false))
 }
 
 impl Lease {
-    fn cancel(&self) -> (tokio_postgres::CancelToken, Tls) {
-        (self.connection.client.cancel_token(), self.connection.tls.clone())
+    fn stopper(&self) -> Stopper {
+        let Connection { client, tls, place, .. } = &self.connection;
+        Stopper { token: client.cancel_token(), tls: tls.clone(), place: place.clone() }
     }
 }
 
@@ -384,16 +402,16 @@ pub enum Work {
 }
 
 async fn perform(lease: &mut Lease, work: &Work, stop: &mut Stop, alone: bool) -> (Ended<Rows>, bool) {
-    let cancel = lease.cancel();
+    let stopper = lease.stopper();
     let connection = &mut lease.connection;
     match work {
-        Work::Run(sql, values) => stoppable(cancel, stop, connection.run(sql, values, alone)).await,
+        Work::Run(sql, values) => stoppable(stopper, stop, connection.run(sql, values, alone)).await,
         Work::Script(sql) => {
             let script = async {
                 connection.script(sql).await?;
                 Ok(Rows { columns: Vec::new(), rows: Vec::new(), changed: 0 })
             };
-            let done = stoppable(cancel, stop, script).await;
+            let done = stoppable(stopper, stop, script).await;
             lease.connection.forget();
             done
         }
@@ -456,10 +474,10 @@ impl Pool {
             other => return other,
         };
         if begin {
-            let cancel = lease.cancel();
+            let stopper = lease.stopper();
             let client = &lease.connection.client;
             let begin = async { client.batch_execute("BEGIN").await.map_err(|e| refusal(&e, None)) };
-            match stoppable(cancel, &mut stop, begin).await.0 {
+            match stoppable(stopper, &mut stop, begin).await.0 {
                 Ended::Done(Ok(())) => {}
                 Ended::Done(Err(e)) => {
                     lease.connection.forget();

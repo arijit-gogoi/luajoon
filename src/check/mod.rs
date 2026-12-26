@@ -114,6 +114,8 @@ pub struct Notes {
     /// Fields that a record needs and that can only hold one text, for tables
     /// that leave them out.
     pub fills: HashMap<ExprId, Vec<(String, String)>>,
+    /// The fields that `{ ...user, age = 3 }` takes from `user`.
+    pub copies: HashMap<ExprId, Vec<String>>,
     /// What records derive with functions of the program: the record, the
     /// function, and more arguments for lang.lua.
     pub with: Vec<(String, String, String)>,

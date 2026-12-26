@@ -568,11 +568,14 @@ impl Checker<'_> {
 
     fn table(&mut self, e: &Expr, items: &[Item], want: Option<&Ty>) -> Ty {
         let want = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w).readable());
+        if let Some(Item::Copy(base)) = items.first() {
+            return self.copied(e, base, items, want);
+        }
         match &want {
             Some(t @ Ty::Array(of)) => {
                 for item in items {
                     match item {
-                        Item::Pos(v) => self.expect(v, of),
+                        Item::Copy(v) | Item::Pos(v) => self.expect(v, of),
                         Item::Named(Name { span, .. }, v) | Item::Keyed(Expr { span, .. }, v) => {
                             self.check(v, None);
                             let msg =
@@ -586,7 +589,7 @@ impl Checker<'_> {
             Some(t @ Ty::Map(k, v)) => {
                 for item in items {
                     match item {
-                        Item::Pos(x) => {
+                        Item::Copy(x) | Item::Pos(x) => {
                             self.check(x, None);
                             let msg = format!(
                                 "expected `{}`; write each entry as `[key] = value`",
@@ -626,8 +629,7 @@ impl Checker<'_> {
             }
             Some(t @ Ty::Rec(id, _)) if self.is_closed(*id) => {
                 for item in items {
-                    let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
-                    self.check(v, None);
+                    self.check(item.value(), None);
                 }
                 let decl = &self.world.records[*id as usize];
                 let d = Diag::new(e.span, format!("a table can't be a `{}`", decl.name));
@@ -662,8 +664,7 @@ impl Checker<'_> {
                     return self.table(e, items, Some(&Ty::Rec(id, args)));
                 }
                 for item in items {
-                    let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
-                    self.check(v, None);
+                    self.check(item.value(), None);
                 }
                 let name = &self.world.records[all[0].0 as usize].name;
                 let hint = format!("name it, as in `{name} {{ ... }}`");
@@ -713,17 +714,78 @@ impl Checker<'_> {
         }
     }
 
+    /// `{ ...user, age = 3 }`: a new record like `user`, but for the fields that are written.
+    fn copied(&mut self, e: &Expr, base: &Expr, items: &[Item], want: Option<Ty>) -> Ty {
+        let one = |t: &Ty| match t {
+            Ty::Rec(..) => true,
+            Ty::Errs(set, vars) => set.len() == 1 && vars.is_empty(),
+            _ => false,
+        };
+        let rest = |c: &mut Self| items[1..].iter().for_each(|item| drop(c.check(item.value(), None)));
+        let want = want.filter(|t| one(t) || matches!(t, Ty::Array(_) | Ty::Map(..)));
+        let from = self.check(base, want.as_ref());
+        let from = self.shallow(&from);
+        // Without a name, it is what it is copied from.
+        let to = match want {
+            Some(t) => t,
+            None if from.accepts_nil() && one(&from.non_nil()) => from.non_nil(),
+            None => from.clone(),
+        };
+        if from == Ty::Bad || !one(&to) {
+            rest(self);
+            let d = match (&from, &to) {
+                (Ty::Bad, _) => return if one(&to) { to } else { Ty::Bad },
+                (_, Ty::Array(_) | Ty::Map(..) | Ty::EmptyTable | Ty::Read(_)) => {
+                    Diag::new(base.span, "`...` in braces copies a record, not a list or a map")
+                        .note("to add to a list, write `table.insert(list, value)`; `list:map(...)` and others make a new one")
+                }
+                (_, Ty::Union(_)) => {
+                    let msg = format!("this may be any record of `{}`, so it can't be copied as one", self.world.show(&to));
+                    Diag::new(base.span, msg).note("use `match` to see which it is, and copy that")
+                }
+                _ => Diag::new(base.span, format!("`...` in braces copies a record, found `{}`", self.world.show(&from))),
+            };
+            self.report(d);
+            return Ty::Bad;
+        }
+        let special = |id: &u32| self.is_html(*id) || self.is_secret(*id) || self.is_closed(*id);
+        if let Ty::Rec(id, _) = &to {
+            if special(id) {
+                rest(self);
+                let msg = format!("a `{}` can't be copied", self.world.show(&to));
+                self.report(Diag::new(base.span, msg).note("it has more to it than its fields"));
+                return to;
+            }
+        }
+        self.fit(base, &from, &to);
+        let (decl, args) = match &to {
+            Ty::Rec(id, args) => (self.world.records[*id as usize].clone(), args.as_slice()),
+            Ty::Errs(set, _) => {
+                let decl = self.world.errors[*set.first().expect("one error") as usize].clone();
+                self.notes.error_tags.insert(e.id, decl.tag());
+                (decl, &[][..])
+            }
+            _ => return to,
+        };
+        let s = Subst::for_generics(&decl.generics, args);
+        let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
+        self.table_fields(e, &decl.name, &fields, items, places(&decl, items));
+        if let Ty::Rec(id, _) = &to {
+            self.rules_for(*id, items);
+        }
+        to
+    }
+
     fn untyped_table(&mut self, e: &Expr, items: &[Item]) -> Ty {
         let mut key: Option<Ty> = None;
         let mut value = Ty::Never;
         for item in items {
             let (k, v) = match item {
-                Item::Pos(v) => (None, v),
+                Item::Copy(v) | Item::Pos(v) => (None, v),
                 Item::Keyed(k, v) => (Some(self.check(k, None)), v),
                 Item::Named(_, _) => {
                     for item in items {
-                        let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
-                        self.check(v, None);
+                        self.check(item.value(), None);
                     }
                     let d = Diag::new(e.span, "nothing says what type this table is")
                         .note("name its record, as in `User { ... }`, or write the variable's type");
@@ -805,6 +867,8 @@ impl Checker<'_> {
                         }
                     }
                 }
+                // `copied` has checked it.
+                Item::Copy(_) => {}
                 Item::Pos(v) | Item::Keyed(_, v) => {
                     if matches!(&v.kind, ExprKind::Call(f, _) if describe(f) == PLACEHOLDER) {
                         self.complete_fields(PLACEHOLDER, fields);
@@ -816,10 +880,15 @@ impl Checker<'_> {
             }
         }
         self.notes.fills.remove(&e.id);
-        for (name, t) in fields {
-            if seen.contains(&name.as_str()) {
-                continue;
+        let mut others = fields.iter().filter(|(n, _)| !seen.contains(&n.as_str()));
+        if let Some(Item::Copy(base)) = items.first() {
+            let copied: Vec<String> = others.by_ref().map(|(n, _)| n.clone()).collect();
+            if copied.is_empty() {
+                self.error(base.span, "every field is written here, so `...` copies nothing");
             }
+            self.notes.copies.insert(e.id, copied);
+        }
+        for (name, t) in others {
             if let Some(text) = t.only_text() {
                 self.notes.fills.entry(e.id).or_default().push((name.clone(), text.to_string()));
             } else if !self.apply(t).accepts_nil() {
@@ -849,8 +918,7 @@ impl Checker<'_> {
             Some(TypeDef::Alias(g, t @ (Ty::Rec(..) | Ty::Errs(..)))) if g.is_empty() => t,
             other => {
                 for item in items {
-                    let (Item::Named(_, v) | Item::Pos(v) | Item::Keyed(_, v)) = item;
-                    self.check(v, None);
+                    self.check(item.value(), None);
                 }
                 let missing = other.is_none() && self.lookup(&name.s).is_none();
                 let hint = if missing { self.hint_type(&name.s) } else { None };

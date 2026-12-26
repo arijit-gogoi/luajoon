@@ -1,0 +1,2 @@
+record P { x: number }
+fn f(a: P): P return P { x = 1, ...a } end --! `...` in braces comes first, and only once

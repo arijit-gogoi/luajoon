@@ -235,7 +235,7 @@ impl Scan {
             ExprKind::Table(items) | ExprKind::Construct(_, items) => {
                 for item in items {
                     match item {
-                        Item::Pos(e) | Item::Named(_, e) => self.visit_expr(e),
+                        Item::Copy(e) | Item::Pos(e) | Item::Named(_, e) => self.visit_expr(e),
                         Item::Keyed(k, v) => {
                             self.visit_expr(k);
                             self.visit_expr(v);

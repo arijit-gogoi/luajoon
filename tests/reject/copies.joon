@@ -1,0 +1,26 @@
+record User { id: number, name: string, email: string? }
+record Draft { name: string }
+record Page { kind: "page", title: string }
+record Video { kind: "video", title: string }
+type Link = Page | Video
+record Box<T> { value: T, label: string }
+record Named derives Json { name: string with { max = 3 }, n: number with { min = 0 } }
+
+fn wrong(user: User, maybe: User?, draft: Draft, link: Link, names: string[], box: Box<number>, named: Named)
+  local a = User { ...user, nmae = "x" } --! `User` has no field `nmae`
+  local b = User { ...user, name = 3 } --! expected `string`, found `number`
+  local c = User { ...maybe } --! this may be nil; check it first
+  local d = { ...maybe, name = "x" } --! this may be nil; check it first
+  local e = User { ...draft, id = 1 } --! expected `User`, found `Draft`
+  local f = { ...link, title = "x" } --! use `match` to see which it is
+  local g: Link = { ...link } --! use `match` to see which it is
+  local h: string[] = { ...names, "x" } --! copies a record, not a list or a map
+  local i = { ...names } --! copies a record, not a list or a map
+  local j = Box { ...box, value = "x" } --! expected `number`, found `string`
+  local k = Draft { ...draft, name = "x" } --! every field is written here, so `...` copies nothing
+  local l = Named { ...named, n = -1 } --! must be at least 0
+  local m = User { ...user, name = "a", name = "b" } --! field `name` is set twice
+  local n = { ...3 } --! `...` in braces copies a record, found `number`
+  local o = User { ...user, "x" } --! write the fields of `User` as `name = value`
+  local p = User { ...usr } --! `usr` isn't defined
+end

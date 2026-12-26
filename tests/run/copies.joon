@@ -1,0 +1,72 @@
+-- `{ ...user, age = 3 }` copies a record, with some of its fields changed.
+
+record User { read id: number, name: string, age: number?, tags: string[] }
+record Page { kind: "page", title: string, words: number }
+record Video { kind: "video", title: string }
+type Link = Page | Video
+record Box<T> { value: T, label: string }
+record Holder { user: User }
+interface Named { read name: string, fn hi(): string }
+error Refused { why: string, code: number }
+
+fn User:hi(): string return "hi " .. self.name end
+fn User:older(years: number = 1): User return User { ...self, age = (self.age or 0) + years } end
+
+fn made(log: string[]): User
+  table.insert(log, "made")
+  return User { id = 9, name = "Cy", tags = {} }
+end
+
+fn show(user: User): string return `{user.id} {user.name} {user.age or 0} {#user.tags}` end
+
+fn retitled(link: Link): Link
+  return match link {
+    Page p => Page { ...p, title = p.title .. "!" },
+    Video v => { ...v, title = v.title .. "?" },
+  }
+end
+
+fn refuse(e: Refused) fails Refused
+  fail Refused { ...e, code = e.code + 1 }
+end
+
+fn main()
+  local ann = User { id = 1, name = "Ann", age = 30, tags = { "a" } }
+  local older = User { ...ann, age = 31 }
+  print(show(ann), show(older)) --> 1 Ann 30 1	1 Ann 31 1
+  -- A new record can have another `read` field, and nil takes the place of a value.
+  print(show(User { ...ann, id = 2, age = nil })) --> 2 Ann 0 1
+  -- What it holds is shared.
+  table.insert(older.tags, "b")
+  print(#ann.tags) --> 2
+  -- An expected type, or the record itself, says what it is.
+  local named: User = { ...ann, name = "Bob" }
+  local plain = { ...named }
+  plain.name = "Dee"
+  print(show(named), show(plain)) --> 1 Bob 30 2	1 Dee 30 2
+  -- The source is worked out once, before the rest.
+  local log: string[] = {}
+  local cy = User {
+    ...made(log),
+    age = #log,
+  }
+  print(show(cy), #log) --> 9 Cy 1 0	1
+  local holder = Holder { user = ann }
+  print(show(User { ...holder.user, name = "In" }), show(ann:older():older(5))) --> 1 In 30 2	1 Ann 36 2
+  for link in { retitled(Page { title = "x", words = 2 }), retitled(Video { title = "y" }) } do
+    print(match link { Page p => `{p.kind} {p.title} {p.words}`, Video v => `{v.kind} {v.title}` })
+  end
+  --> page x! 2
+  --> video y?
+  local box = Box { ...Box { value = 3, label = "n" }, label = "m" }
+  print(box.value + 1, box.label) --> 4	m
+  -- A record that was made an interface is copied without that.
+  local one: Named = ann
+  local two: Named = User { ...ann, name = "Eve" }
+  print(one:hi(), two:hi()) --> hi Ann	hi Eve
+  print(match refuse(Refused { why = "no", code = 1 }) { Ok => "", Refused e => `{e.why} {e.code}` }) --> no 2
+  local users = ({ ann, cy }):map(fn(u) => User { ...u, name = u.name:upper() })
+  for u in users do print(u.name) end
+  --> ANN
+  --> CY
+end

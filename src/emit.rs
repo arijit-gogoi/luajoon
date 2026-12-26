@@ -33,6 +33,8 @@ struct Emitter<'a> {
     lines: Vec<&'a str>,
     out: String,
     line: u32,
+    /// Writing the function of `x |> f`, which stays on the line of `x`.
+    piped: bool,
     /// What the runtime module is called, avoiding the program's names.
     rt: String,
     /// The same for what a `match` looks at.
@@ -114,6 +116,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         lines: text.lines().collect(),
         out: String::new(),
         line: 1,
+        piped: false,
         rt: runtime_name(text),
         value: unused_name(text, "value"),
         tag: unused_name(text, "tag"),
@@ -179,7 +182,7 @@ impl Emitter<'_> {
 
     /// Move down to a source line, copying its indentation.
     fn sync(&mut self, at: Span) {
-        if at.line <= self.line {
+        if at.line <= self.line || self.piped {
             return;
         }
         while self.out.ends_with(' ') {
@@ -807,7 +810,7 @@ impl Emitter<'_> {
                 self.put("]");
             }
             ExprKind::Call(f, args) => {
-                self.expr(f);
+                self.callee(f, args);
                 self.put("(");
                 self.arguments(e, args);
                 self.put(")");
@@ -876,7 +879,7 @@ impl Emitter<'_> {
                 let literal = matches!(&base.kind, ExprKind::Call(_, args)
                     if self.notes.erased.contains(&base.id) && matches!(args[0].kind, ExprKind::Str(_)));
                 self.put(if literal { "(" } else { "" });
-                self.expr(base);
+                self.callee(base, args);
                 self.put(if literal { ")" } else { "" });
                 self.put(&format!(":{}(", name.s));
                 self.list(args);
@@ -1007,7 +1010,7 @@ impl Emitter<'_> {
                 return self.put("))");
             }
             ExprKind::Call(f, args) => {
-                self.expr(f);
+                self.callee(f, args);
                 args
             }
             ExprKind::Method(..) if self.chain_expr(e).is_some() => {
@@ -1053,6 +1056,20 @@ impl Emitter<'_> {
     }
 
     /// What a call passes on. SQL gets its values as a list.
+    /// The function of a call. In `x |> f` it stands behind its argument, maybe on a later
+    /// line, and Lua wants it first.
+    fn callee(&mut self, f: &Expr, args: &[Expr]) {
+        let mut root = f;
+        while let ExprKind::Field(base, _) = &root.kind {
+            root = base;
+        }
+        let name = matches!(root.kind, ExprKind::Name(_));
+        let outer = self.piped;
+        self.piped |= name && args.first().is_some_and(|a| a.span.start < f.span.start);
+        self.expr(f);
+        self.piped = outer;
+    }
+
     fn arguments(&mut self, e: &Expr, args: &[Expr]) {
         let Some(columns) = self.notes.queries.get(&e.id) else { return self.list(args) };
         self.expr(&args[0]);

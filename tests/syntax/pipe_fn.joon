@@ -1,0 +1,3 @@
+fn f(x: number)
+  print(x |> fn(n) => n + 1) --! needs parentheses
+end

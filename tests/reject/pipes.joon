@@ -1,0 +1,18 @@
+fn double(n: number): number return n * 2 end
+fn none(): number return 1 end
+error Bad {}
+fn risky(n: number): number fails Bad return n end
+
+fn main()
+  print("a" |> double) --! expected `number`, found `string`
+  print(1 |> none) --! `none` takes 0 arguments, found 1
+  print(1 |> double(2)) --! `double` takes 1 argument, found 2
+end
+
+fn other()
+  local x = 5 |> risky --! can fail with `Bad`
+  print(x |> dubble) --! `dubble` isn't defined
+  print(x |> (fn(n) => n .. "")) 
+  print(x |> (fn(n) => n:upper())) --! `number`
+  x |> (fn(n, m) => n) --! parameter `n` needs a type --! parameter `m` needs a type
+end

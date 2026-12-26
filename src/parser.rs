@@ -1403,6 +1403,14 @@ impl Parser<'_> {
             if compound && matches!(self.tok(), Tok::Op("+" | "-" | "*" | "/" | "%" | "^" | "..")) {
                 return Ok(left);
             }
+            if self.is_op("|>") {
+                // Between comparisons and `..`: `a + b |> f` gives the sum to `f`.
+                if min > 7 {
+                    return Ok(left);
+                }
+                left = self.deeper(|p| p.pipe(left))?;
+                continue;
+            }
             let (op, l, r) = match self.tok() {
                 Tok::Kw("or") => ("or", 1, 2),
                 Tok::Kw("and") => ("and", 3, 4),
@@ -1441,6 +1449,51 @@ impl Parser<'_> {
             let span = left.span.to(right.span);
             left = self.expr_node(span, ExprKind::Binary(op, Box::new(left), Box::new(right)));
         }
+    }
+
+    /// `x |> f(a)`, which is `f(x, a)`.
+    fn pipe(&mut self, value: Expr) -> Res<Expr> {
+        self.bump();
+        if let Tok::Kw("fn" | "function") = self.tok() {
+            let d = Diag::new(self.span(), "a short function after `|>` needs parentheses");
+            return Err(d.note("write `x |> (fn(y) => y + 1)`"));
+        }
+        let into = self.suffixed()?;
+        self.first_argument(into, value)
+    }
+
+    /// Put `value` before the other arguments of the first call in `e`. Without a call, `e` is
+    /// the function.
+    fn first_argument(&mut self, mut e: Expr, value: Expr) -> Res<Expr> {
+        fn calls(e: &Expr) -> bool {
+            match &e.kind {
+                ExprKind::Field(base, _) | ExprKind::Index(base, _) => calls(base),
+                ExprKind::Call(..) | ExprKind::Method(..) => true,
+                ExprKind::Try(_) | ExprKind::Expect(..) | ExprKind::Cast(..) => true,
+                _ => false,
+            }
+        }
+        let span = value.span.to(e.span);
+        match &mut e.kind {
+            ExprKind::Try(inner) | ExprKind::Expect(inner, _) | ExprKind::Cast(inner, _) => {
+                **inner = self.first_argument((**inner).clone(), value)?;
+            }
+            ExprKind::Field(base, _)
+            | ExprKind::Index(base, _)
+            | ExprKind::Call(base, _)
+            | ExprKind::Method(base, ..)
+                if calls(base) =>
+            {
+                **base = self.first_argument((**base).clone(), value)?;
+            }
+            ExprKind::Call(_, args) | ExprKind::Method(_, _, args) => args.insert(0, value),
+            ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Paren(_) => {
+                return Ok(self.expr_node(span, ExprKind::Call(Box::new(e), vec![value])));
+            }
+            _ => return Err(Diag::new(e.span, "`|>` gives a value to a function, as in `x |> f` or `x |> f(a)`")),
+        }
+        e.span = span;
+        Ok(e)
     }
 
     fn simple(&mut self) -> Res<Expr> {
@@ -1553,10 +1606,14 @@ impl Parser<'_> {
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
     }
 
-    /// Before a name on the same line. Elsewhere, `match` is an ordinary name.
+    /// Before a name, a text or a number on the same line. Elsewhere, `match` is an ordinary name.
     fn at_match(&self) -> bool {
         let next = &self.toks[(self.pos + 1).min(self.toks.len() - 1)];
-        self.is_word("match") && matches!(&next.tok, Tok::Name(n) if n != "as") && next.span.line == self.span().line
+        let value = match &next.tok {
+            Tok::Name(n) => n != "as",
+            tok => matches!(tok, Tok::Str(_) | Tok::TextStart | Tok::Num(_)),
+        };
+        self.is_word("match") && value && next.span.line == self.span().line
     }
 
     /// `match link { Page p => p.title, Video | Audio => "media" }`

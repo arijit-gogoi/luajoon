@@ -6,6 +6,7 @@ use super::decls::plural;
 use super::members::Operation;
 use super::narrow::{Lost, State};
 use super::relate::Mismatch;
+use super::rules::NO_FN;
 use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, VarKind, What, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -1567,8 +1568,30 @@ impl Checker<'_> {
         Some(vec![t])
     }
 
+    /// `x |> (fn(n) => n + 1)`, where `n` takes its type from `x`. `None` for other calls.
+    fn called_here(&mut self, e: &Expr, f: &Expr, args: &[Expr]) -> Option<Vec<Ty>> {
+        let ExprKind::Fn(def) = &unwrap_parens(f).kind else { return None };
+        let open = def.rest.is_none() && def.params.iter().any(|p| p.ty.is_none());
+        if !open || args.len() != def.params.len() || args.iter().any(|a| matches!(a.kind, ExprKind::Spread(_))) {
+            return None;
+        }
+        let given: Vec<Ty> = args.iter().map(|a| self.check(a, None)).collect();
+        let given: Vec<Ty> = given.iter().map(|t| self.settle(t)).collect();
+        let want = Ty::Fn(Rc::new(FnTy { params: given.clone(), ..NO_FN }));
+        let Ty::Fn(own) = self.check(f, Some(&want)) else { return Some(vec![Ty::Bad]) };
+        for ((a, got), p) in args.iter().zip(&given).zip(&own.params) {
+            self.fit(a, got, p);
+        }
+        self.ran(e.id, &own.eff, Origin::new(f.span, Some(describe(f))));
+        self.called(f, None, e.span);
+        Some(own.rets.clone())
+    }
+
     fn call_expr(&mut self, e: &Expr, f: &Expr, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {
         if let Some(rets) = self.wrapped(e, f, args) {
+            return rets;
+        }
+        if let Some(rets) = self.called_here(e, f, args) {
             return rets;
         }
         let rets = match self.database_call(e, f, args, want) {

@@ -16,7 +16,7 @@ end
 
 local a = layer A => makeA()
 local b = layer B => makeB()
-local c = layer C => makeC()
+local c = layer C => makeC()?
 local plainB = layer B => { get = fn() => "b" }
 
 fn cycle() requires Fiber
@@ -29,7 +29,15 @@ end
 
 fn missing() requires Fiber
   provide plainB in A.get() end --! `missing` needs the service `A`
-  provide c, a, plainB in end --! `missing` can fail with `Bad`
+  provide c, a, plainB in end --! building this layer can fail with `Bad`, and nothing here deals with that
+end
+
+fn undeclared() requires Fiber
+  provide c?, a, plainB in end --! `undeclared` can fail with `Bad`
+end
+
+fn needless() requires Fiber
+  provide a, plainB? in end --! building this layer can't fail, so `?` does nothing
 end
 
 fn bodyKeepsIt(): string requires Fiber

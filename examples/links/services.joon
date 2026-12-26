@@ -14,13 +14,13 @@ local visits = "links:visits"
 fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fiber): Links
   -- The rest of the app needn't know that Redis exists.
   fn ask(command: string[]): unknown fails Unavailable requires Fiber
-    return call(command) catch RedisError e => fail Unavailable { message = e.message }
+    return match call(command) { ok reply => reply, RedisError e => fail Unavailable { message = e.message } }
   end
 
   -- Redis gives a hash as one list: a name, its value, the next name, and so on.
   fn readHash(key: string): {[string]: string} fails Unavailable requires Fiber
     local out: {[string]: string} = {}
-    local all = asList(ask({ "HGETALL", key })) or {}
+    local all = asList(ask({ "HGETALL", key })?) or {}
     for i = 1, #all, 2 do
       local name, value = asString(all[i]), asString(all[i + 1])
       if name and value then out[name] = value end
@@ -30,15 +30,15 @@ fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fib
 
   return {
     find = fn(code)
-      local url = asString(ask({ "HGET", urls, code }))
+      local url = asString(ask({ "HGET", urls, code })?)
       if url == nil then return nil end
-      local count = tonumber(asString(ask({ "HGET", visits, code })) or "0") or 0
+      local count = tonumber(asString(ask({ "HGET", visits, code })?) or "0") or 0
       return Link { code = code, url = url, visits = count }
     end,
     all = fn()
-      local counts = readHash(visits)
+      local counts = readHash(visits)?
       local out: Link[] = {}
-      for code, url in pairs(readHash(urls)) do
+      for code, url in pairs(readHash(urls)?) do
         table.insert(out, Link { code = code, url = url, visits = tonumber(counts[code] or "0") or 0 })
       end
       table.sort(out, fn(a, b) => a.code < b.code)
@@ -46,15 +46,15 @@ fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fib
     end,
     -- Redis sets the field only if it is missing, so two requests can't both win.
     add = fn(link)
-      if ask({ "HSETNX", urls, link.code, link.url }) ~= 1 then fail Taken { code = link.code } end
+      if ask({ "HSETNX", urls, link.code, link.url })? ~= 1 then fail Taken { code = link.code } end
     end,
-    visit = fn(code) ask({ "HINCRBY", visits, code, "1" }) end,
+    visit = fn(code) ask({ "HINCRBY", visits, code, "1" })? end,
   }
 end
 
 -- Any answer will do, even an error.
 fn reachable(url: string): boolean requires Fiber
-  return fetch(url, { method = "HEAD" }).status > 0 catch HttpError => false
+  return match fetch(url, { method = "HEAD" }) { ok answer => answer.status > 0, HttpError => false }
 end
 
 -- From REDIS_HOST, REDIS_PORT and REDIS_PASSWORD.
@@ -64,8 +64,8 @@ record Settings derives Config {
   redisPassword: Secret?,
 }
 
-fn connectRedis(): Redis requires Fiber
-  local settings = Settings.fromEnv() catch ConfigError e => error(e.message)
+fn connectRedis(): Redis fails ConfigError requires Fiber
+  local settings = Settings.fromEnv()?
   local password = settings.redisPassword
   return connect({
     host = settings.redisHost,
@@ -75,7 +75,7 @@ fn connectRedis(): Redis requires Fiber
 end
 
 export local services = layer {
-  layer Redis => connectRedis(),
+  layer Redis => connectRedis()?,
   layer Links => redisLinks(Redis.call),
   layer Web => { reachable = reachable },
 }

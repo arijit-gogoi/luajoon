@@ -9,10 +9,10 @@ export database Db from "schema.sql"
 
 -- `learner` is the random text in the cookie.
 export fn load(learner: string): State fails SqliteError requires Db
-  local row = Db.first("SELECT state FROM learners WHERE id = ?", digest(learner))
+  local row = Db.first("SELECT state FROM learners WHERE id = ?", digest(learner))?
   if row == nil then return begin(1) end
   -- After an update of the lesson, an old state may not fit any more.
-  return State.fromJson(row.state) catch JsonError => begin(1)
+  return match State.fromJson(row.state) { ok state => state, JsonError => begin(1) }
 end
 
 fn save(learner: string, state: State) fails SqliteError requires Db
@@ -20,14 +20,14 @@ fn save(learner: string, state: State) fails SqliteError requires Db
     "INSERT INTO learners (id, state) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
     digest(learner),
     State.toJson(state)
-  )
+  )?
 end
 
 -- Two quick taps are two requests, and the second has to see what the first did.
 export fn update(learner: string, change: fn(state: State): State): State fails SqliteError requires Db & Fiber
   return Db.transaction(fn(): State fails SqliteError requires Db
-    local state = change(load(learner))
-    save(learner, state)
+    local state = change(load(learner)?)
+    save(learner, state)?
     return state
-  end)
+  end)?
 end

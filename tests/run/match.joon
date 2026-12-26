@@ -97,9 +97,9 @@ fn risky(n: number): number fails Refused | Busy
 end
 
 fn explain(n: number): string requires Fiber
-  local value = risky(n) catch _ err => match err {
-    Refused r => #r.why,
-    Busy => 100,
+  local value = match risky(n) {
+    ok v => v,
+    _ err => match err { Refused r => #r.why, Busy => 100 },
   }
   return "" .. value
 end
@@ -136,7 +136,7 @@ fn main()
   print(label(page), label(talk), label(song)) --> Lua	Fibers (90 min)	Song (audio)
   print(length(page), length(talk), length(song), length(nil)) --> 0	90	0	-1
   print(next_("unread"), next_('done')) --> reading	done
-  print(parse("done") catch BadStatus e => e.text, parse("dnoe") catch BadStatus e => e.text) --> done	dnoe
+  print(match parse("done") { ok v => v, BadStatus e => e.text }, match parse("dnoe") { ok v => v, BadStatus e => e.text }) --> done	dnoe
   places(page) --> 11	Lua	a	in place
   places(talk) --> 22	other	z	in ?
   print(count(links)) --> 2
@@ -148,7 +148,7 @@ fn main()
   print(show(Ok { value = 5 }, fn(n) => "" .. n), show(Failed { why = "x" }, fn(s: string) => s)) --> 5	failed: x
   print(explain(0), explain(1), explain(2)) --> 0	2	100
   provide Clock = { now = fn() => 41 } in
-    print(effects(page) catch Refused => 0, effects(song) catch Refused => 0) --> 42	0
+    print(match effects(page) { ok v => v, Refused => 0 }, match effects(song) { ok v => v, Refused => 0 }) --> 42	0
   end
   print(either(true).title, either(false).title) --> a	b
   print(checks(page, "done"), checks(page, nil), checks(talk, nil), checks(song, "unread")) --> done	unread	90	Song

@@ -17,20 +17,20 @@ export local sessionLength = 60 * 60 * 24 * 90
 -- Accounts --------------------------------------------------------------------
 
 export fn hasUsers(): boolean fails SqliteError requires Db
-  return Db.first("SELECT id FROM users LIMIT 1") ~= nil
+  return Db.first("SELECT id FROM users LIMIT 1")? ~= nil
 end
 
 -- Makes the only account. Gives nil if there is one already.
 export fn createOwner(name: string, password: string): User? fails SqliteError requires Db & Fiber
   local hash = hashPassword(password)
   return Db.transaction(fn(): User? fails SqliteError requires Db
-    if hasUsers() then return nil end
-    return Db.first("INSERT INTO users (name, password) VALUES (?, ?) RETURNING id, name", name, hash)
-  end)
+    if hasUsers()? then return nil end
+    return Db.first("INSERT INTO users (name, password) VALUES (?, ?) RETURNING id, name", name, hash)?
+  end)?
 end
 
 export fn checkLogin(name: string, password: string): User? fails SqliteError requires Db & Fiber
-  local found = Db.first("SELECT id, name, password FROM users WHERE name = ?", name)
+  local found = Db.first("SELECT id, name, password FROM users WHERE name = ?", name)?
   if not found then
     checkPassword(password, nil)
     return nil
@@ -42,8 +42,8 @@ end
 -- Gives the token for the cookie.
 export fn startSession(user: User, now: number): string fails SqliteError requires Db
   local token = randomToken()
-  Db.execute("DELETE FROM sessions WHERE expires <= ?", now)
-  Db.execute("INSERT INTO sessions (token, owner, expires) VALUES (?, ?, ?)", digest(token), user.id, now + sessionLength)
+  Db.execute("DELETE FROM sessions WHERE expires <= ?", now)?
+  Db.execute("INSERT INTO sessions (token, owner, expires) VALUES (?, ?, ?)", digest(token), user.id, now + sessionLength)?
   return token
 end
 
@@ -52,11 +52,11 @@ export fn sessionUser(token: string, now: number): User? fails SqliteError requi
     "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token = ? AND s.expires > ?",
     digest(token),
     now
-  )
+  )?
 end
 
 export fn endSession(token: string) fails SqliteError requires Db
-  Db.execute("DELETE FROM sessions WHERE token = ?", digest(token))
+  Db.execute("DELETE FROM sessions WHERE token = ?", digest(token))?
 end
 
 -- Bookmarks ---------------------------------------------------------------------
@@ -85,9 +85,9 @@ fn wordsOf(draft: Draft): string
 end
 
 fn saveTags(bookmark: number, tags: string[]) fails SqliteError requires Db
-  Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)
+  Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)?
   for _, tag in ipairs(tags) do
-    Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)
+    Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)?
   end
 end
 
@@ -102,11 +102,11 @@ export fn add(user: User, draft: Draft, now: number): number? fails SqliteError 
       draft.note,
       wordsOf(draft),
       now
-    )
+    )?
     if not new then return nil end
-    saveTags(new.id, draft.tags)
+    saveTags(new.id, draft.tags)?
     return new.id
-  end)
+  end)?
 end
 
 -- False if there is no such bookmark.
@@ -120,15 +120,15 @@ export fn change(user: User, id: number, draft: Draft): boolean fails SqliteErro
       wordsOf(draft),
       id,
       user.id
-    )
+    )?
     if changed == 0 then return false end
-    saveTags(id, draft.tags)
+    saveTags(id, draft.tags)?
     return true
-  end)
+  end)?
 end
 
 export fn remove(user: User, id: number) fails SqliteError requires Db
-  Db.execute("DELETE FROM bookmarks WHERE id = ? AND owner = ?", id, user.id)
+  Db.execute("DELETE FROM bookmarks WHERE id = ? AND owner = ?", id, user.id)?
 end
 
 export fn find(user: User, id: number): Bookmark? fails SqliteError requires Db
@@ -137,11 +137,11 @@ export fn find(user: User, id: number): Bookmark? fails SqliteError requires Db
       (SELECT group_concat(name, ' ') FROM tags WHERE bookmark = b.id) AS tags
     FROM bookmarks b
     WHERE id = ? AND owner = ?
-  ]], id, user.id)
+  ]], id, user.id)?
 end
 
 export fn idOf(user: User, url: string): number? fails SqliteError requires Db
-  local row = Db.first("SELECT id FROM bookmarks WHERE owner = ? AND url = ?", user.id, url)
+  local row = Db.first("SELECT id FROM bookmarks WHERE owner = ? AND url = ?", user.id, url)?
   return row and row.id
 end
 
@@ -161,7 +161,7 @@ export fn search(user: User, text: string, limit: number, skip: number): Bookmar
       AND instr(words, ?) > 0 AND instr(words, ?) > 0
     ORDER BY added DESC, id DESC
     LIMIT ? OFFSET ?
-  ]], user.id, words[1] or "", words[2] or "", words[3] or "", words[4] or "", words[5] or "", limit, skip)
+  ]], user.id, words[1] or "", words[2] or "", words[3] or "", words[4] or "", words[5] or "", limit, skip)?
 end
 
 -- The tags in use, the most used first.
@@ -173,5 +173,5 @@ export fn tags(user: User): Tag[] fails SqliteError requires Db
     GROUP BY t.name
     ORDER BY uses DESC, t.name
     LIMIT 40
-  ]], user.id)
+  ]], user.id)?
 end

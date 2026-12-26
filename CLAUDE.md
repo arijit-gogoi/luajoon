@@ -34,6 +34,7 @@ details; add to it when you make another choice.
 | Unions of records and texts, and `match` | Done |
 | Methods, interfaces, operators, `read` fields and lists | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
+| Calls that can fail: `f()?`, `match f() { ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
@@ -51,8 +52,8 @@ details; add to it when you make another choice.
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
-What comes next is undecided. Not planned: a formatter, classes and metatables, `catch`
-around a block, concurrency syntax.
+What comes next is undecided. Not planned: a formatter, classes and metatables, a block that
+handles the errors of all its statements, concurrency syntax.
 
 ## Layout
 
@@ -60,6 +61,7 @@ around a block, concurrency syntax.
 src/lexer.rs, parser.rs, ast.rs   text to syntax tree
 src/html.rs                       the part of the lexer that reads HTML in code, and its rules
 src/check/                        types and effects; mod.rs explains the passes, matching.rs has `match`, members.rs methods, interfaces and operators
+src/check/attempt.rs              calls that can fail, and `?`, `match` and `expect` after them
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres

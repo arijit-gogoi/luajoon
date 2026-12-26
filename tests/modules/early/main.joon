@@ -6,7 +6,7 @@ import { split, Word } from "words"
 
 record Config derives Json { name: string, limit: number, tags: string[] }
 
-const config = Config.fromJson(readFile("config.json"))
+const config = Config.fromJson(readFile("config.json")?)?
 
 fn squares(n: number): number[]
   local out: number[] = {}
@@ -27,7 +27,7 @@ fn sum(xs: number[]): number
   return t
 end
 
-export const words = split("some words here")
+export const words = split("some words here")?
 const byName: {[string]: number} = { ["a b"] = 1, ["end"] = 2, plain = 3, ["quote\""] = 4 }
 const odd: number[] = { 1 / 4, 1e300, -0.5, 3 / 1, math.huge }
 const nothing: string? = nil

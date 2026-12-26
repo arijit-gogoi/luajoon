@@ -37,7 +37,7 @@ fn waveOf(
 
   local wave = 1
   for _, need in ipairs(task.needs) do
-    wave = math.max(wave, waveOf(need, name, byName, waves, path) + 1)
+    wave = math.max(wave, waveOf(need, name, byName, waves, path)? + 1)
   end
   table.remove(path)
   waves[name] = wave
@@ -46,14 +46,14 @@ end
 
 -- Plans the tasks in `goals` and what they need, or everything without goals.
 export fn plan(tasks: Task[], goals: string[]): Task[][] fails PlanError
-  local byName = index(tasks)
+  local byName = index(tasks)?
   local waves: {[string]: number} = {}
   local wanted = goals
   if #goals == 0 then wanted = map(tasks, fn(t) => t.name) end
 
   local last = 0
   for _, goal in ipairs(wanted) do
-    last = math.max(last, waveOf(goal, nil, byName, waves, {}))
+    last = math.max(last, waveOf(goal, nil, byName, waves, {})?)
   end
   local out: Task[][] = {}
   for wave = 1, last do

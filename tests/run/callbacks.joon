@@ -4,7 +4,7 @@ error E2 {}
 record Node<T> { value: T, next: Node<T>? }
 record Handler { run: fn(x: number): number fails E1 requires Fiber }
 fn compose<A, B, C, fails e1, fails e2, requires r1, requires r2>(f: fn(A): B fails e1 requires r1, g: fn(B): C fails e2 requires r2): fn(A): C fails e1 | e2 requires r1 & r2
-  return fn(a) => g(f(a))
+  return fn(a) => g(f(a)?)?
 end
 fn half(n: number): number fails E1
   if n % 2 == 1 then fail E1 { n = n } end
@@ -26,11 +26,11 @@ end
 local h: Handler = { run = half }
 local ops: {[string]: fn(number): number} = { double = fn(x) => x * 2 }
 fn thunk<T, fails e, requires r>(f: fn(): T fails e requires r): fn(): T fails e requires r
-  return fn() => f()
+  return fn() => f()?
 end
 fn try(n: number)
   local f = compose(half, small)
-  return f(n) catch { E1 e => "odd " .. e.n, E2 => "big" }
+  return match f(n) { ok v => v, E1 e => "odd " .. e.n, E2 => "big" }
 end
 fn nested(n: number)
   fn go(i: number)
@@ -46,15 +46,18 @@ fn main()
   if d then print(d(4)) end
   local op = ops["nope"] or fn(x) => x
   print(op(1))
-  print((h.run(8) catch E1 => 0) == 4)
+  print((match h.run(8) { ok v => v, E1 => 0 }) == 4)
   print(nested(4))
-  print(thunk(fn() => half(3))() catch _ e => e.n)
+  print(match thunk(fn() => half(3)?)() { ok v => v, _ e => e.n })
   local fs: (fn(): string)[] = {}
   for i = 1, 3 do fs[i] = fn() => "f" .. i end
   for _, f in ipairs(fs) do io.write(f(), ";") end
   print()
-  local x = (half(3) catch E1 =>
-      -1) +
+  local x = (match half(3) {
+    ok v => v,
+    E1 =>
+      -1,
+  }) +
     1
   print(x)
   local t = {
@@ -62,8 +65,8 @@ fn main()
     [2] = "b"
   }
   print(t[2])
-  if (half(4) catch E1 => 0) == 2 and
-    (small(1) catch E2 => "x") == "small"
+  if (match half(4) { ok v => v, E1 => 0 }) == 2 and
+    (match small(1) { ok v => v, E2 => "x" }) == "small"
   then print("multi") end
   do return end
 end

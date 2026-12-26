@@ -20,9 +20,9 @@ use crate::project::{analyze, Analysis, STACK};
 use crate::types::{Decl, FnTy, Generic, Ty, World};
 
 const KEYWORDS: &[&str] = &[
-    "and", "break", "catch", "do", "else", "elseif", "end", "export", "fail", "fails", "false", "fn", "for", "if",
-    "in", "layer", "local", "nil", "not", "or", "provide", "repeat", "requires", "return", "then", "true", "until",
-    "while",
+    "and", "break", "do", "else", "elseif", "end", "expect", "export", "fail", "fails", "false", "fn", "for", "if",
+    "in", "layer", "local", "match", "nil", "not", "or", "provide", "repeat", "requires", "return", "then", "true",
+    "until", "while",
 ];
 
 /// Serve an editor until it says to stop. Returns the exit status.
@@ -360,7 +360,7 @@ impl Server {
 /// The text with a placeholder at the cursor, and whatever else it takes to
 /// parse. Code that is being written is rarely complete.
 fn repaired(before: &str, after: &str) -> Option<String> {
-    let endings = ["()", "", " => nil", "() then end", "() do end", "() end", "())"];
+    let endings = ["()", "", " => nil", " => nil }", "() then end", "() do end", "() end", "())"];
     let (_, below) = after.split_at(after.find('\n').unwrap_or(after.len()));
     for tail in ["", "\nend", "\nend end", "\nend end end"] {
         for rest in [after, below] {

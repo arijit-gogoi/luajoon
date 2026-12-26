@@ -17,15 +17,15 @@ end
 -- A retry written in LuaJoon: `e` stands for whatever `body` can fail with.
 fn retryIf<T, fails e, requires r>(times: number, again: fn(e): boolean, body: fn(): T fails e requires r): T fails e requires r & Fiber
   fn failed(err: e): T fails e requires r & Fiber
-    if times > 0 and again(err) then return retryIf(times - 1, again, body) end
+    if times > 0 and again(err) then return retryIf(times - 1, again, body)? end
     fail err
   end
-  return body() catch _ err => failed(err)
+  return match body() { ok v => v, _ err => failed(err)? }
 end
 
--- `catch` by name first, then the rest.
+-- By name first, then the rest.
 fn quietly<fails e>(body: fn() fails Busy | e): string requires Fiber
-  body() catch { Busy b => print("busy " .. b.try), _ => print("other") }
+  match body() { ok => nil, Busy b => print("busy " .. b.try), _ => print("other") }
   return "ok"
 end
 
@@ -65,27 +65,27 @@ fn failsLater(): string fails Broken requires Fiber
       fail Broken {}
     end)
     sleep(3)
-    return wait()
-  end)
+    return wait()?
+  end)?
 end
 
 fn main()
   provide Log = { line = print } in
-    print(retry(2, failing(2)) catch Busy => "gave up")
+    print(match retry(2, failing(2)) { ok v => v, Busy => "gave up" })
     --> try 1
     --> try 2
     --> try 3
     --> done
-    print(retry(1, failing(9), fn(attempt) => attempt * 2) catch Busy e => "gave up after " .. e.try)
+    print(match retry(1, failing(9), fn(attempt) => attempt * 2) { ok v => v, Busy e => "gave up after " .. e.try })
     --> try 1
     --> try 2
     --> gave up after 2
     -- The type of `e` is worked out from the function that can fail.
-    print(retryIf(5, fn(e) => e.try < 2, failing(9)) catch Busy e => "stopped at " .. e.try)
+    print(match retryIf(5, fn(e) => e.try < 2, failing(9)) { ok v => v, Busy e => "stopped at " .. e.try })
     --> try 1
     --> try 2
     --> stopped at 2
-    print(timeout(60000, together) catch Timeout => "stuck")
+    print(match timeout(60000, together) { ok v => v, Timeout => "stuck" })
     --> both started
     --> start a
     --> start b
@@ -101,7 +101,7 @@ fn main()
     --> start long
     print("stopped") --> stopped
   end
-  print(failsLater() catch Broken => "broken") --> broken
+  print(match failsLater() { ok v => v, Broken => "broken" }) --> broken
   print(quietly(fn() fail Busy { try = 7 } end))
   --> busy 7
   --> ok

@@ -68,7 +68,7 @@ fn main()
       fn() print(send("POST", "/votes/9", "bob", "").status) end,
       fn() print(send("POST", "/options", "bob", '{"suggestion":" Hot  <milk> ","problem":""}').body) end,
     }
-    timeout(3000, fn()
+    match timeout(3000, fn()
       if live == nil then return end
       forEach({ 1, 2 }, fn(which)
         if which == 1 then live(fn(event) print(summary(event)) end) end
@@ -78,7 +78,7 @@ fn main()
         end
         sleep(60000)
       end)
-    end) catch Timeout => print("left")
+    end) { ok => nil, Timeout => print("left") }
     --> Tea 0, Coffee 0 | 0 votes, 1 person looking now
     --> 204
     --> Tea 1*, Coffee 0 | 1 vote, 1 person looking now

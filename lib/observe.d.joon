@@ -35,7 +35,7 @@ end
 --     redisPassword: Secret,                  -- REDIS_PASSWORD
 --     region as "AWS_REGION": string?,
 --   }
---   local settings = Settings.fromEnv() catch ConfigError e => error(e.message)
+--   local settings = Settings.fromEnv() expect "the settings"
 -- Stability: unstable
 extern module "luajoon.config"
   -- Names every setting that is missing or wrong.

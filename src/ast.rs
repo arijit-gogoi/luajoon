@@ -44,7 +44,10 @@ pub enum ExprKind {
     Binary(&'static str, Box<Expr>, Box<Expr>),
     Fail(Box<Expr>),
     Cast(Box<Expr>, Type),
-    Catch(Box<Expr>, Vec<Arm>),
+    /// `load(id)?`, which passes the errors of the call on.
+    Try(Box<Expr>),
+    /// `load(id) expect "why"`, which stops the program if the call fails.
+    Expect(Box<Expr>, Box<Expr>),
     Fn(Box<FnDef>),
     /// `layer Db => expr`. The function has no parameters and gives the service.
     Layer(Name, Box<FnDef>),
@@ -60,6 +63,36 @@ pub enum ExprKind {
     Text(Vec<TextPart>),
     /// `...list`, only as the last argument of a call.
     Spread(Box<Expr>),
+}
+
+impl Expr {
+    /// Without parentheses around it.
+    pub fn bare(&self) -> &Expr {
+        match &self.kind {
+            ExprKind::Paren(e) => e.bare(),
+            _ => self,
+        }
+    }
+
+    /// Whether this is a call, which can give several values.
+    pub fn is_call(&self) -> bool {
+        match &self.kind {
+            ExprKind::Call(..) | ExprKind::Method(..) => true,
+            ExprKind::Try(e) | ExprKind::Expect(e, _) => e.is_call(),
+            _ => false,
+        }
+    }
+
+    /// Whether this runs something that may fail: a call, a check with `as`, or an operator,
+    /// which a record can define.
+    pub fn is_attempt(&self) -> bool {
+        match &self.kind {
+            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Cast(..) => true,
+            ExprKind::Unary(op, _) => *op != "not",
+            ExprKind::Binary(op, ..) => !matches!(*op, "and" | "or"),
+            _ => false,
+        }
+    }
 }
 
 /// A part of a text with values in it.
@@ -85,17 +118,6 @@ pub enum Item {
     Keyed(Expr, Expr),
 }
 
-/// `NotFound e => handler`, or `_ e => handler` when `error` is `None`.
-#[derive(Clone, Debug)]
-pub struct Arm {
-    pub span: Span,
-    pub error: Option<Name>,
-    pub binding: Option<Name>,
-    pub body: Expr,
-    /// Whether the handler mentions a variable called `e`.
-    pub mentions_e: bool,
-}
-
 /// One line of a `match`.
 #[derive(Clone, Debug)]
 pub struct Case {
@@ -105,8 +127,21 @@ pub struct Case {
     pub body: CaseBody,
 }
 
+impl Case {
+    /// Whether this is `ok user => user`, which gives what it matched and nothing else.
+    pub fn is_plain(&self) -> bool {
+        match (&self.binding, &self.body) {
+            (Some(b), CaseBody::Expr(e)) => matches!(&e.kind, ExprKind::Name(n) if *n == b.s),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Pattern {
+    /// `ok user`, for a call that didn't fail. These are names for its second and later
+    /// values.
+    Ok(Vec<Name>),
     /// Records or errors.
     Names(Vec<Name>),
     /// Texts, without quotes.
@@ -281,7 +316,7 @@ pub struct Stat {
 pub enum StatKind {
     Local(Vec<(Name, Option<Type>)>, Vec<Expr>),
     Assign(Vec<Expr>, Vec<Expr>),
-    /// A call, a `fail`, or a `catch` around one.
+    /// A call, also with `?` or `expect`, a `fail` or a `match`.
     Expr(Expr),
     Do(Block),
     While(Expr, Block),

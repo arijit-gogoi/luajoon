@@ -347,7 +347,7 @@ impl Checker<'_> {
         let place = self.place_in(id, name);
         let what = super::What::Function(Ty::Fn(std::rc::Rc::new(f.clone())));
         self.mark(&Name { s: name.to_string(), span: at }, what, place);
-        self.acc.add(&f.eff, &Origin { span: o.span, callee: Some(shown) });
+        self.ran(o.id, &f.eff, Origin::new(o.span, Some(shown)));
         if self.muted == 0 {
             if let Some(view) = self.view_of(&own.1.non_nil()) {
                 self.notes.operators.insert(o.id, (view.table, name));

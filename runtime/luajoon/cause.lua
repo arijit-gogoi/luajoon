@@ -77,6 +77,9 @@ local function show(value)
   return tostring(value._tag or "table") .. " { " .. table.concat(parts, ", ") .. " }"
 end
 
+---An error or defect on one line.
+Cause.show = show
+
 ---A readable, multi-line description.
 function Cause.pretty(cause)
   local lines = {}

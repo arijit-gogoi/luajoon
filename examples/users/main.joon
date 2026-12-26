@@ -3,7 +3,7 @@ local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
 fn nameOf(id: string): string requires Db
-  local user = getUser(id) catch NotFound => guest
+  local user = match getUser(id) { ok user => user, NotFound => guest }
   return user.name
 end
 

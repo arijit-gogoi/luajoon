@@ -1,0 +1,130 @@
+-- What happens to a call that can fail: `?`, `match` and `expect`.
+import { CastError, timeout, Timeout } from "luajoon.std"
+
+error NotFound { id: string }
+error Busy { message: string }
+service Names find: fn(id: string): string fails NotFound end
+
+record Money { cents: number }
+fn Money:half(): Money fails NotFound
+  if self.cents == 1 then fail NotFound { id = "half" } end
+  return Money { cents = self.cents / 2 }
+end
+fn Money:__div(by: number): number fails Busy
+  if by == 0 then fail Busy { message = "zero" } end
+  return self.cents / by
+end
+fn Money:__eq(other: Money): boolean fails Busy
+  if other.cents < 0 then fail Busy { message = "negative" } end
+  return self.cents == other.cents
+end
+fn Money:__lt(other: Money): boolean fails Busy
+  if other.cents < 0 then fail Busy { message = "negative" } end
+  return self.cents < other.cents
+end
+
+fn load(id: string): string fails NotFound | Busy
+  if id == "none" then fail NotFound { id = id } end
+  if id == "busy" then fail Busy { message = "try later" } end
+  return "user " .. id
+end
+
+fn pair(id: string): (string, number) fails NotFound
+  if id == "none" then fail NotFound { id = id } end
+  return id, 3
+end
+
+fn check(id: string) fails NotFound
+  if id == "none" then fail NotFound { id = id } end
+end
+
+fn describe(id: string): string requires Fiber
+  return match load(id) {
+    ok user => user,
+    NotFound e => "no " .. e.id,
+    _ e => e.message,
+  }
+end
+
+-- Without a word, an error goes no further than its call. `?` passes it on.
+fn size(id: string): number fails NotFound | Busy
+  local text = load(id)?
+  print("loaded", text)
+  return #text
+end
+
+-- One error of several is handled, and the others go on.
+fn unlessBusy(id: string): string fails NotFound requires Fiber
+  return match load(id) { ok v => v, Busy => "later", NotFound e => fail e }
+end
+
+-- What a block returns leaves the function, and so does a `?` in a case.
+fn blocks(id: string): string fails NotFound requires Fiber
+  match pair(id) {
+    ok name, n => do
+      if n == 3 then return name .. " " .. n end
+    end,
+    NotFound e => do
+      local other = unlessBusy(e.id == "none" and "busy" or e.id)?
+      return "instead " .. other
+    end,
+  }
+  return "never"
+end
+
+-- The errors of an argument don't belong to the call around it.
+fn outside(id: string): string fails NotFound | Busy requires Fiber
+  return match pair(load(id)?) { ok name => name, NotFound => "inner" }
+end
+
+fn main()
+  print(describe("ari"), describe("none"), describe("busy")) --> user ari	no none	try later
+  print(match size("ari") { ok n => n, _ => 0 })
+  --> loaded	user ari
+  --> 8
+  print(match size("none") { ok n => n, _ => 0 }) --> 0
+  print(match unlessBusy("busy") { ok v => v, NotFound => "none" }, match unlessBusy("none") { ok v => v, NotFound => "none" }) --> later	none
+  print(blocks("ari") expect "a name", blocks("none") expect "a name") --> ari 3	instead later
+  print(match outside("none") { ok v => v, NotFound => "outer", Busy => "busy" }) --> outer
+
+  -- Several values, none, and only the first.
+  match pair("a") { ok name, n => print(name, n), NotFound => nil } --> a	3
+  match pair("none") { ok name, n => print(name, n), NotFound e => print(e.id) } --> none
+  match check("none") { ok => print("fine"), NotFound e => print("not", e.id) } --> not	none
+  match check("a") { ok => print("fine"), NotFound => nil } --> fine
+  local name, n = pair("b") expect "a pair"
+  print(name, n) --> b	3
+  print((pair("c") expect "a pair")) --> c
+  check("a") expect "a check"
+
+  -- Methods, functions of records, services, and values of functions.
+  local one = Money { cents = 1 }
+  print(match one:half() { ok m => tostring(m.cents), NotFound e => e.id }) --> half
+  print(((Money { cents = 3 }):half() expect "a half").cents) --> 1.5
+  provide Names = { find = fn(id) => load(id == "busy" and "none" or id) expect "never busy" } in
+    print(match Names.find("x") { ok v => v, NotFound => "?" }) --> user x
+  end
+  local fs: (fn(string): string fails NotFound | Busy)[] = { load }
+  for _, f in ipairs(fs) do print(match f("busy") { ok v => v, _ => "one of a list" }) end --> one of a list
+
+  -- Operators and `as`.
+  print(match one / 0 { ok v => tostring(v), Busy e => e.message }, (one / 2) expect "a half") --> zero	0.5
+  local two = Money { cents = 2 }
+  local owed = Money { cents = -1 }
+  print(match one == owed { ok same => tostring(same), Busy e => e.message }, (one == one) expect "the same") --> negative	true
+  print(match one ~= two { ok other => tostring(other), Busy e => e.message }) --> true
+  print(match one > two { ok more => tostring(more), Busy e => e.message }) --> false
+  local value: unknown = "text"
+  print(match value as number { ok v => tostring(v), CastError e => e.message }) --> this must be a number, but is a string
+  print((value as string expect "a text"):upper()) --> TEXT
+
+  -- Around code that waits, and inside a loop.
+  print(match timeout(5000, fn() => load("none")?) { ok v => v, Timeout => "late", _ => "failed" }) --> failed
+  for _, id in ipairs({ "none", "a", "busy", "b" }) do
+    match load(id) { ok v => print(v), NotFound => do continue end, Busy => do break end } --> user a
+  end
+
+  -- `expect` is a defect, with the error's own message.
+  local fine, why = pcall(fn() => load("busy") expect `the user {n}`)
+  print(fine, (tostring(why):gsub("^.-: ", ""))) --> false	the user 3: try later
+end

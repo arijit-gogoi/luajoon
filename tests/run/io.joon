@@ -4,13 +4,13 @@ import { async, all, sleep, timeout, Timeout } from "luajoon.std"
 service Config path: string end
 
 fn save(text: string) fails FsError requires Config
-  writeFile(Config.path, text)
+  writeFile(Config.path, text)?
 end
 
 fn roundTrip(): string fails FsError requires Config
-  save("one\n")
-  appendFile(Config.path, "two\n")
-  return readFile(Config.path)
+  save("one\n")?
+  appendFile(Config.path, "two\n")?
+  return readFile(Config.path)?
 end
 
 fn busy(): string requires Fiber
@@ -20,19 +20,19 @@ end
 fn main()
   local path = os.tmpname()
   provide Config = { path = path } in
-    io.write(roundTrip() catch FsError e => "failed: " .. e.message .. "\n")
+    io.write(match roundTrip() { ok v => v, FsError e => "failed: " .. e.message .. "\n" })
     --> one
     --> two
     local big = ("0123456789"):rep(20000)
-    save(big) catch FsError => nil
-    print((readFile(path) catch FsError => "") == big) --> true
-    save("") catch FsError => nil
-    print(#(readFile(path) catch FsError => "x")) --> 0
+    match save(big) { ok => nil, FsError => nil }
+    print((match readFile(path) { ok v => v, FsError => "" }) == big) --> true
+    match save("") { ok => nil, FsError => nil }
+    print(#(match readFile(path) { ok v => v, FsError => "x" })) --> 0
   end
   os.remove(path)
-  local missing = readFile("/no/such/file") catch FsError e => "no " .. e.path
+  local missing = match readFile("/no/such/file") { ok v => v, FsError e => "no " .. e.path }
   print(missing) --> no /no/such/file
-  print((readFile("/") catch FsError => "a directory")) --> a directory
+  print((match readFile("/") { ok v => v, FsError => "a directory" })) --> a directory
 
   local greeting = async(fn(resume: fn(string))
     resume("hello")
@@ -42,10 +42,10 @@ fn main()
   async(fn(resume: fn()) resume() end)
 
   local canceled = false
-  local r = timeout(5, fn() => async(fn(resume: fn(string)) => fn() canceled = true end)) catch Timeout => "gave up"
+  local r = match timeout(5, fn() => async(fn(resume: fn(string)) => fn() canceled = true end)) { ok v => v, Timeout => "gave up" }
   print(r, canceled) --> gave up	true
 
   -- A fiber that never rests doesn't keep the timer from firing.
-  print(timeout(5, busy) catch Timeout => "stopped") --> stopped
+  print(match timeout(5, busy) { ok v => v, Timeout => "stopped" }) --> stopped
   print(table.concat(all({ fn() => "x", fn() => "y" }))) --> xy
 end

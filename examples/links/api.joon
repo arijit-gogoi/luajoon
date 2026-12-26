@@ -27,7 +27,10 @@ export fn codeFor(url: string): string
 end
 
 fn create(req: Request): Response fails BadRequest | Taken | Unavailable requires Links & Fiber
-  local new = NewLink.fromJson(req.body) catch JsonError e => fail BadRequest { message = e.message }
+  local new = match NewLink.fromJson(req.body) {
+    ok link => link,
+    JsonError e => fail BadRequest { message = e.message },
+  }
   local url = new.url
   if not url:match("^https?://[%w.-]+[^%s%c]*$") then
     fail BadRequest { message = "`url` must be an http or https address" }
@@ -39,24 +42,24 @@ fn create(req: Request): Response fails BadRequest | Taken | Unavailable require
 
   if code == "links" or code == "check" then fail Taken { code = code } end
 
-  local old = Links.find(code)
+  local old = Links.find(code)?
   if old and old.url == url then return json(200, old) end
   local link = Link { code = code, url = url, visits = 0 }
-  Links.add(link)
+  Links.add(link)?
   return json(201, link)
 end
 
 fn follow(code: string): Response fails NotFound | Unavailable requires Links & Fiber
-  local link = Links.find(code) or fail NotFound { what = "link `" .. code .. "`" }
-  Links.visit(code)
+  local link = Links.find(code)? or fail NotFound { what = "link `" .. code .. "`" }
+  Links.visit(code)?
   return Response { status = 302, headers = { Location = link.url }, body = "" }
 end
 
 -- Asks every address at the same time, and gives each one second. On a public
 -- server this would let strangers probe your network, so keep it private.
 fn check(): Response fails Unavailable requires Links & Web
-  local results = forEach(Links.all(), fn(link)
-    local up = timeout(1000, fn() => Web.reachable(link.url)) catch Timeout => false
+  local results = forEach(Links.all()?, fn(link)
+    local up = match timeout(1000, fn() => Web.reachable(link.url)) { ok yes => yes, Timeout => false }
     return Status { code = link.code, status = up and "up" or "down" }
   end, 20)
   return json(200, results)
@@ -65,17 +68,18 @@ end
 fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable requires Links & Web
   return route req {
     GET "/" => text(200, "POST /links with a url, then GET /its-code\n"),
-    GET "/links" => json(200, Links.all()),
-    POST "/links" => create(req),
-    GET "/check" => check(),
-    GET "/:code" => follow(code),
+    GET "/links" => json(200, Links.all()?),
+    POST "/links" => create(req)?,
+    GET "/check" => check()?,
+    GET "/:code" => follow(code)?,
     _ => fail NotFound { what = req.method .. " " .. req.path },
   }
 end
 
 -- Every error has an answer. Leaving one out doesn't compile.
 export fn handle(req: Request): Response requires Links & Web
-  return answer(req) catch {
+  return match answer(req) {
+    ok res => res,
     BadRequest e => json(400, Problem { error = e.message }),
     NotFound e => json(404, Problem { error = "there is no " .. e.what }),
     Taken e => json(409, Problem { error = "`" .. e.code .. "` is taken" }),

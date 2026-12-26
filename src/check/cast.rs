@@ -85,7 +85,7 @@ impl Checker<'_> {
         };
         if let Some(id) = self.library_error("luajoon.std", "CastError") {
             let eff = Eff { errs: Set::from([id]), ..Eff::default() }.normal();
-            self.acc.add(&eff, &Origin { span: e.span, callee: None });
+            self.ran(e.id, &eff, Origin::new(e.span, None));
         }
         to
     }
@@ -127,7 +127,7 @@ impl Checker<'_> {
                 code, describe it in a `.d.joon` file"
                 .into()),
             Ty::Var(_) => Err(format!("`{}` can be any type, and types are gone when the program runs", shown())),
-            Ty::Errs(..) => Err("an error comes from `fail`, and `catch` says which one it is".into()),
+            Ty::Errs(..) => Err("an error comes from `fail`, and `match` says which one it is".into()),
             Ty::Nil => Err("compare it with `nil` instead".into()),
             _ => Err(format!("a running program can't recognize `{}`", shown())),
         }

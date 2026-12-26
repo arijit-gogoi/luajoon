@@ -30,12 +30,16 @@ fn condition(a: number)
   if a == 1 { return } --! a block has no braces
 end
 
-fn handler()
-  local a = risky() catch (e) => 1 --! or `catch _ e => ...` for every error
+fn spaced()
+  local a = risky() ? --! LuaJoon has no `? :`
+end
+
+fn why()
+  local a = risky() expect reason --! `expect` needs a text
 end
 
 fn block()
-  risky() catch Bad e do return end --! a handler is one expression
+  match risky() { ok => nil, Bad e do return end } --! expected
 end
 
 fn numbers(a: number): string

@@ -24,15 +24,15 @@ end
 fn build(path: string, goals: string[]): number
     fails FsError | SyntaxError | UnknownTask | DuplicateTask | Cycle | LockHeld
     requires Cache & Clock & Files & Log & Shell
-  local waves = plan(parse(readFile(path)), goals)
+  local waves = plan(parse(readFile(path)?)?, goals)?
   return scoped(fn()
-    lock(path .. ".lock")
+    lock(path .. ".lock")?
     local started = Clock.now()
     local results = runAll(waves, 4, show)
     local failed = failures(results)
     Log.line(#results .. " tasks, " .. failed .. " failed, " .. (Clock.now() - started) .. " ms")
     return failed
-  end)
+  end)?
 end
 
 fn problem(text: string): number
@@ -53,7 +53,8 @@ fn main()
 
   local failed = 0
   provide system, fileCache(path .. ".cache") in
-    failed = build(path, goals) catch {
+    failed = match build(path, goals) {
+      ok count => count,
       FsError e => problem(e.message),
       SyntaxError e => problem(path .. ":" .. e.line .. ": " .. e.message),
       UnknownTask e => problem("there is no task `" .. e.name .. "`" .. neededBy(e.neededBy)),

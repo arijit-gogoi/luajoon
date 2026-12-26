@@ -14,29 +14,29 @@ fn fresh()
 end
 
 fn problem<fails e, requires r>(body: fn() fails e | SqliteError requires r) fails e requires r & Fiber
-  body() catch SqliteError e => print(e.message)
+  match body() { ok => nil, SqliteError e => print(e.message), _ e => fail e }
 end
 
 fn notes(): string fails SqliteError requires Full
-  local rows = Full.unchecked("SELECT version, description, success, length(checksum) AS size, execution_time >= 0 AS timed FROM _sqlx_migrations ORDER BY version")
+  local rows = Full.unchecked("SELECT version, description, success, length(checksum) AS size, execution_time >= 0 AS timed FROM _sqlx_migrations ORDER BY version")?
   local out = ""
   for _, row in ipairs(rows) do out ..= encode(row) .. "\n" end
   return out
 end
 
 fn full() fails SqliteError requires Fiber
-  provide layer Full => Full.open("migrations.db") in
-    for _, row in ipairs(Full.query("SELECT name, count, color FROM items ORDER BY id")) do print(row.name, row.count, row.color) end
+  provide layer Full => Full.open("migrations.db")? in
+    for _, row in ipairs(Full.query("SELECT name, count, color FROM items ORDER BY id")?) do print(row.name, row.count, row.color) end
     -- The migration that turned this off is over.
-    print(encode(Full.unchecked("PRAGMA foreign_keys")))
-    Full.execute("INSERT INTO items (name, color) VALUES (?, ?)", "new", "blue")
+    print(encode(Full.unchecked("PRAGMA foreign_keys")?))
+    Full.execute("INSERT INTO items (name, color) VALUES (?, ?)", "new", "blue")?
   end
 end
 
 fn main()
   fresh()
   problem(full) --> [{"foreign_keys":1}]
-  problem(fn() provide layer Full => Full.open("migrations.db") in print(notes()) end end)
+  problem(fn() provide layer Full => Full.open("migrations.db")? in print(notes()?) end end)
   --> {"description":"schema","size":48,"success":1,"timed":1,"version":1}
   --> {"description":"colors","size":48,"success":1,"timed":1,"version":2}
   --> {"description":"items again","size":48,"success":1,"timed":1,"version":3}
@@ -44,27 +44,27 @@ fn main()
   problem(full)
   --> new	1	blue
   --> [{"foreign_keys":1}]
-  problem(fn() provide layer Changed => Changed.open("migrations.db") in print("open") end end)
+  problem(fn() provide layer Changed => Changed.open("migrations.db")? in print("open") end end)
   --> migration 1 (schema) has changed since it ran. Undo the change to its file, and put what is new in another migration
-  problem(fn() provide layer Short => Short.open("migrations.db") in print("open") end end)
+  problem(fn() provide layer Short => Short.open("migrations.db")? in print("open") end end)
   --> migration 2 (colors) has run on this database, but its file is missing. Maybe a newer version of the program ran it
-  problem(fn() provide layer Short => Short.open("migrations.db", { ignoreMissing = true }) in print("open") end end) --> open
+  problem(fn() provide layer Short => Short.open("migrations.db", { ignoreMissing = true })? in print("open") end end) --> open
 
   -- A file from a program with a schema file keeps what it has, and gets the rest.
   fresh()
-  problem(fn() provide layer First => First.open("migrations.db") in
-    First.execute("INSERT INTO items (name) VALUES (?)", "old")
+  problem(fn() provide layer First => First.open("migrations.db")? in
+    First.execute("INSERT INTO items (name) VALUES (?)", "old")?
   end end)
-  problem(fn() provide layer Full => Full.open("migrations.db", { migrate = false }) in print("open") end end)
+  problem(fn() provide layer Full => Full.open("migrations.db", { migrate = false })? in print("open") end end)
   --> 3 migrations haven't run on this database: 1 (schema), 2 (colors), 3 (items again). `luajoon migrate run` runs them
   problem(full)
   --> old	2	nil
   --> [{"foreign_keys":1}]
-  problem(fn() provide layer Full => Full.open("migrations.db", { migrate = false }) in print("open") end end) --> open
+  problem(fn() provide layer Full => Full.open("migrations.db", { migrate = false })? in print("open") end end) --> open
 
   fresh()
-  problem(fn() provide layer First => First.open("migrations.db") in print("open") end end) --> open
-  problem(fn() provide layer Changed => Changed.open("migrations.db") in print("open") end end)
+  problem(fn() provide layer First => First.open("migrations.db")? in print("open") end end) --> open
+  problem(fn() provide layer Changed => Changed.open("migrations.db")? in print("open") end end)
   --> this file was made by a program with a schema file, and its statement 1 was `CREATE TABLE items ( id INTEGER PRIMARY KEY , name TEXT NOT NULL )`, which isn't what migration 1 (schema) has there. The first migrations must be what the schema file was
   fresh()
 end

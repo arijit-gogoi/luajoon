@@ -8,11 +8,11 @@ import { Db } from "store"
 local path = os.getenv("GOAT_DB") or "data/goat.db"
 
 fn main()
-  run() catch SqliteError e => error("the database: " .. e.message)
+  run() expect "the database"
 end
 
 fn run() fails SqliteError requires Fiber
-  provide layer Db => Db.open(path) in
-    serve(handle)
+  provide layer Db => Db.open(path)? in
+    serve(handle)?
   end
 end

@@ -22,8 +22,6 @@ struct Parser<'a> {
     toks: Vec<Token>,
     pos: usize,
     next_id: ExprId,
-    /// Inside a handler, where `catch` belongs to the enclosing expression.
-    no_catch: bool,
     /// Between `match` and its `{`, which doesn't start a record there.
     no_record: bool,
     /// The next `match` is a statement, so its cases can be blocks.
@@ -70,7 +68,6 @@ pub fn parse_all(text: &str, declarations: bool) -> Parsed {
         toks,
         pos: 0,
         next_id: 0,
-        no_catch: false,
         no_record: false,
         match_stat: false,
         declarations,
@@ -115,7 +112,7 @@ fn show(tok: &Tok) -> String {
 
 /// Words that start a statement in other languages, and what to write here.
 const FOREIGN: &[(&str, &str)] = &[
-    ("try", "LuaJoon has no `try`; handle the errors of a call right there, as in `load(x) catch NotFound => nil`"),
+    ("try", "LuaJoon has no `try`; write `load(x)?` to pass an error on, or `match load(x) { ok v => ..., NotFound => ... }`"),
     ("switch", "LuaJoon has no `switch`; write `match x { \"a\" => ..., _ => ... }`"),
     (
         "class",
@@ -392,7 +389,7 @@ impl Parser<'_> {
             if let Err(d) = self.items(&mut m, declarations) {
                 self.problems.push(d);
                 *complete = false;
-                (self.no_catch, self.no_record, self.match_stat, self.depth) = (false, false, false, 0);
+                (self.no_record, self.match_stat, self.depth) = (false, false, 0);
                 self.crooked = None;
                 if self.pos == start {
                     self.bump();
@@ -927,7 +924,6 @@ impl Parser<'_> {
 
     /// Statements up to a token that ends a block, which isn't consumed.
     fn block(&mut self) -> Res<Block> {
-        let outer = std::mem::replace(&mut self.no_catch, false);
         let outer_record = std::mem::replace(&mut self.no_record, false);
         let r = self.deeper(|p| {
             let mut stats = Vec::new();
@@ -958,7 +954,6 @@ impl Parser<'_> {
                 }
             }
         });
-        self.no_catch = outer;
         self.no_record = outer_record;
         r
     }
@@ -1230,16 +1225,12 @@ impl Parser<'_> {
             }
             return Ok(StatKind::Assign(targets, self.expr_list()?));
         }
-        let mut inner = &first;
-        while let ExprKind::Catch(body, _) = &inner.kind {
-            inner = body;
-        }
-        if let (ExprKind::Match(_, cases), true) = (&inner.kind, !std::ptr::eq(inner, &first)) {
-            if let Some(c) = cases.iter().find(|c| matches!(c.body, CaseBody::Block(_))) {
-                return Err(Diag::new(c.span, "`do` can't be used in a `match` with a `catch` around it"));
-            }
-        }
-        if !matches!(inner.kind, ExprKind::Match(..) | ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Fail(_)) {
+        // Lua takes only calls as statements, and not in parentheses.
+        let stands = match &first.kind {
+            ExprKind::Match(..) | ExprKind::Fail(_) | ExprKind::Expect(..) => true,
+            _ => first.is_call(),
+        };
+        if !stands {
             return Err(Diag::new(first.span, "expected a statement, found an expression")
                 .note("only a call can stand on its own"));
         }
@@ -1309,7 +1300,7 @@ impl Parser<'_> {
                 self.note(self.span(), "`=>` is only for functions without a name; write `return` and `end`");
             }
             self.bump();
-            let body = self.deeper(|p| p.expr_inheriting())?;
+            let body = self.deeper(|p| p.operand(0))?;
             let span = start.to(self.prev());
             let (owner, sig) = (None, Sig::default());
             return Ok(FnDef { span, name, owner, generics, params, rest, sig, body: FnBody::Expr(body) });
@@ -1333,74 +1324,12 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    /// An expression in a fresh context, where `catch` is allowed again.
+    /// An expression in a fresh context, where a record can start with its name.
     fn expr(&mut self) -> Res<Expr> {
-        let outer = std::mem::replace(&mut self.no_catch, false);
         let outer_record = std::mem::replace(&mut self.no_record, false);
-        let r = self.deeper(|p| p.expr_inheriting());
-        self.no_catch = outer;
+        let r = self.deeper(|p| p.operand(0));
         self.no_record = outer_record;
         r
-    }
-
-    fn expr_inheriting(&mut self) -> Res<Expr> {
-        let mut e = self.operand(0)?;
-        while !self.no_catch && self.is_kw("catch") {
-            self.bump();
-            let mut arms = Vec::new();
-            if self.is_op("{") {
-                let open = self.bump();
-                while !self.is_op("}") {
-                    arms.push(self.arm()?);
-                    if !self.eat_op(",") {
-                        break;
-                    }
-                }
-                self.close("}", open, "list of handlers")?;
-                if arms.is_empty() {
-                    return Err(Diag::new(open, "`catch` needs at least one handler"));
-                }
-            } else {
-                arms.push(self.arm()?);
-            }
-            let span = e.span.to(self.prev());
-            e = self.expr_node(span, ExprKind::Catch(Box::new(e), arms));
-        }
-        Ok(e)
-    }
-
-    fn arm(&mut self) -> Res<Arm> {
-        let start = self.span();
-        let paren = self.is_op("(");
-        let error = self.name("an error name or `_`").map_err(|d| {
-            if paren {
-                d.note("write `catch NotFound e => ...`, or `catch _ e => ...` for every error")
-            } else {
-                d
-            }
-        })?;
-        let binding = if self.is_op("=>") { None } else { Some(self.name("a name for the error, or `=>`")?) };
-        let block = self.is_kw("do") || self.is_op("{");
-        self.op("=>").map_err(|d| {
-            if block {
-                d.note("a handler is one expression; for more, call a function")
-            } else {
-                d
-            }
-        })?;
-        let first = self.pos;
-        let outer = std::mem::replace(&mut self.no_catch, true);
-        let body = self.deeper(|p| p.operand(0));
-        self.no_catch = outer;
-        let body = body?;
-        let mentions_e = self.toks[first..self.pos].iter().any(|t| matches!(&t.tok, Tok::Name(n) if n == "e"));
-        Ok(Arm {
-            span: start.to(self.prev()),
-            error: (error.s != "_").then_some(error),
-            binding: binding.filter(|b| b.s != "_"),
-            body,
-            mentions_e,
-        })
     }
 
     /// Lua's binary operators by precedence. `min` is the weakest allowed.
@@ -1447,7 +1376,8 @@ impl Parser<'_> {
                     }
                     "?" => {
                         let d = Diag::new(self.span(), "LuaJoon has no `? :`");
-                        return Err(d.note("write `check and a or b`, or an `if` when `a` can be nil or false"));
+                        let d = d.note("write `check and a or b`, or an `if` when `a` can be nil or false");
+                        return Err(d.note("to pass an error on, write `?` right after the call, without a space"));
                     }
                     "&" | "|" => return Err(Diag::new(self.span(), "LuaJoon has no bitwise operators")),
                     _ => return Ok(left),
@@ -1631,6 +1561,10 @@ impl Parser<'_> {
                 self.bump();
                 Pattern::Rest
             }
+            Tok::Name(n) if n == "ok" => {
+                self.bump();
+                Pattern::Ok(Vec::new())
+            }
             Tok::Num(_) | Tok::Kw("true" | "false") => {
                 let d = Diag::new(start, "a `match` can't look for numbers or booleans");
                 return Err(d.note("compare them with `if` and `elseif`"));
@@ -1644,6 +1578,12 @@ impl Parser<'_> {
             ));
         }
         let binding = if self.is_op("=>") { None } else { Some(self.name("a name for the value, or `=>`")?) };
+        let mut pattern = pattern;
+        if let (Pattern::Ok(more), true) = (&mut pattern, binding.is_some()) {
+            while self.eat_op(",") {
+                more.push(self.name("a name for the next value")?);
+            }
+        }
         self.op("=>")?;
         let body = if self.is_kw("do") {
             let at = self.bump();
@@ -1731,11 +1671,16 @@ impl Parser<'_> {
             if all.is_empty() {
                 return Err(Diag::new(open, "`layer { }` needs at least one layer"));
             }
-            return Ok(self.expr_node(start.to(self.prev()), ExprKind::Layers(all)));
+            let e = self.expr_node(start.to(self.prev()), ExprKind::Layers(all));
+            if !self.at_try(&e) {
+                return Ok(e);
+            }
+            self.bump();
+            return Ok(self.expr_node(start.to(self.prev()), ExprKind::Try(Box::new(e))));
         }
         let name = self.name("a service")?;
         self.op("=>")?;
-        let body = self.deeper(|p| p.expr_inheriting())?;
+        let body = self.deeper(|p| p.operand(0))?;
         let span = start.to(self.prev());
         let def = FnDef {
             span,
@@ -1750,14 +1695,40 @@ impl Parser<'_> {
         Ok(self.expr_node(span, ExprKind::Layer(name, Box::new(def))))
     }
 
+    /// `x as T` and `f(x) expect "why"`, which bind more tightly than operators.
     fn cast(&mut self, mut e: Expr) -> Res<Expr> {
-        while self.is_word("as") && self.span().line == self.prev().line {
-            self.bump();
-            let ty = self.ty()?;
-            let span = e.span.to(ty.span);
-            e = self.expr_node(span, ExprKind::Cast(Box::new(e), ty));
+        while self.span().line == self.prev().line {
+            if self.is_word("as") {
+                self.bump();
+                let ty = self.ty()?;
+                let span = e.span.to(ty.span);
+                e = self.expr_node(span, ExprKind::Cast(Box::new(e), ty));
+            } else if self.is_word("expect") && matches!(self.ahead(1), Tok::Str(_) | Tok::TextStart) {
+                self.bump();
+                let message = if let Tok::Str(raw) = self.tok().clone() {
+                    let at = self.bump();
+                    self.expr_node(at, ExprKind::Str(raw))
+                } else {
+                    self.text()?
+                };
+                let span = e.span.to(message.span);
+                e = self.expr_node(span, ExprKind::Expect(Box::new(e), Box::new(message)));
+            } else if self.is_word("expect") && matches!(self.ahead(1), Tok::Name(_) | Tok::Kw(_)) {
+                let d = Diag::new(self.span(), "`expect` needs a text that says what went wrong");
+                return Err(d.note("write `expect \"why\"`, or `` expect `why: {value}` ``"));
+            } else {
+                break;
+            }
         }
         Ok(e)
+    }
+
+    /// Whether this is a `?` that passes errors on, and not a habit from another language.
+    fn at_try(&self, e: &Expr) -> bool {
+        self.is_op("?")
+            && self.span().start == self.prev().end
+            && !self.joined("?")
+            && (!self.joined(".") || e.is_attempt() || matches!(e.kind, ExprKind::Paren(_)))
     }
 
     fn table(&mut self) -> Res<Vec<Item>> {
@@ -1859,6 +1830,10 @@ impl Parser<'_> {
                 Tok::Op("{") if self.no_record => return self.cast(e),
                 Tok::Op("{") | Tok::Str(_) | Tok::TextStart if same_line => {
                     return Err(Diag::new(self.span(), "a call needs parentheses, as in `f(x)`"));
+                }
+                _ if self.at_try(&e) => {
+                    self.bump();
+                    ExprKind::Try(Box::new(e))
                 }
                 _ => return self.cast(e),
             };

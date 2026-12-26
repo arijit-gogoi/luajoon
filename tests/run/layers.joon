@@ -15,13 +15,13 @@ fn openDb(): Db fails Refused requires Config & Log & Scope
     Log.line("open " .. url)
     local db: Db = { find = fn(id) => id .. "@" .. url }
     return db
-  end, fn(db) Log.line("close " .. url) end)
+  end, fn(db) Log.line("close " .. url) end)?
 end
 
 local console = layer Log => { line = print }
 
 -- What building it takes is worked out: `Refused`, `Config` and `Log`.
-local database = layer Db => openDb()
+local database = layer Db => openDb()?
 
 fn config(db: string): layer Config
   return layer Config => { get = fn(key) => key == "db" and db or nil }
@@ -36,7 +36,7 @@ end
 
 -- Listed in any order: each is built after what it needs.
 fn app(db: string): string fails Refused requires Fiber
-  provide mail, database, config(db), console in
+  provide mail, database?, config(db), console in
     Mail.send(Db.find("ari"))
     return "done"
   end
@@ -62,20 +62,20 @@ fn counted(): Config requires Log
 end
 
 fn using<T, fails e, requires r>(db: layer Db fails e requires r, body: fn(): T requires Db): T fails e requires r & Fiber
-  provide db in return body() end
+  provide db? in return body() end
 end
 
 fn main()
-  print(app("main") catch Refused => "refused")
+  print(match app("main") { ok v => v, Refused => "refused" })
   --> open main
   --> mail as robot@main
   --> mail to ari@main
   --> close main
   --> done
-  print(app("bad") catch Refused e => "refused " .. e.url) --> refused bad
+  print(match app("bad") { ok v => v, Refused e => "refused " .. e.url }) --> refused bad
 
   provide console in
-    mixed() catch Refused => nil
+    match mixed() { ok => nil, Refused => nil }
     --> open hidden
     --> x@hidden	outer
     --> close hidden
@@ -91,16 +91,16 @@ fn main()
     --> built
     --> two
 
-    print(using(storage, fn() => Db.find("y")) catch Refused => "refused")
+    print(match using(storage, fn() => Db.find("y")) { ok v => v, Refused => "refused" })
     --> open hidden
     --> close hidden
     --> y@hidden
 
     -- Released on failure and on a timeout too.
     fn slow() fails Refused requires Log
-      provide storage in sleep(60000) end
+      provide storage? in sleep(60000) end
     end
-    timeout(5, slow) catch { Timeout => print("late"), Refused => nil }
+    match timeout(5, slow) { ok => nil, Timeout => print("late"), Refused => nil }
     --> open hidden
     --> close hidden
     --> late
@@ -112,7 +112,7 @@ fn main()
 end
 
 fn mixed() fails Refused requires Log
-  provide Config = { get = fn(key) => "outer" }, storage in
+  provide Config = { get = fn(key) => "outer" }, storage? in
     print(Db.find("x"), Config.get("db"))
   end
 end

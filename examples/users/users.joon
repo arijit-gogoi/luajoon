@@ -8,6 +8,6 @@ end
 
 export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
   local out: U[] = {}
-  for i, x in ipairs(xs) do out[i] = f(x) end
+  for i, x in ipairs(xs) do out[i] = f(x)? end
   return out
 end

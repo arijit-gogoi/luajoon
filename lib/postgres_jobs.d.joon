@@ -9,7 +9,7 @@ import { Postgres, PostgresError } from "luajoon.postgres"
 -- `FailedJob` are from `luajoon.jobs`.
 --
 --   local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
---   provide layer Blog => Blog.open(url), layer Postgres => Blog.postgres() in ... end
+--   provide layer Blog => Blog.open(url)?, layer Postgres => Blog.postgres() in ... end
 --
 -- A job that is added inside `Blog.transaction` then exists only if that succeeds. The
 -- tables `luajoon_jobs` and `luajoon_schedules` are made when they are first needed.

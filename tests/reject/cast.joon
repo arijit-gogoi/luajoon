@@ -29,9 +29,14 @@ fn generic<T>(x: unknown): T
 end
 
 fn silent(x: unknown): Plain
-  return x as Plain --! add `fails CastError`
+  return (x as Plain)? --! add `fails CastError`
+end
+
+fn unhandled(x: unknown): string requires Fiber
+  local n = x as number expect "a number"
+  return tostring(n) .. (x as Plain).id --! write `(x as T)?`, with parentheses, to pass that on
 end
 
 fn undeclared(x: unknown): Plain fails CastError --! add `import { CastError } from "luajoon.std"`
-  return x as Plain --! `undeclared` can fail with `CastError`
+  return (x as Plain)? --! `undeclared` can fail with `CastError`
 end

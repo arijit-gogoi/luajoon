@@ -58,9 +58,9 @@ end
 fn main()
   local user = User.new(1, "Ann")
   print(user:greet("Hi")) --> Hi Ann
-  user:rename("Bob") catch Empty => nil
+  match user:rename("Bob") { ok => nil, Empty => nil }
   print(user:greet("Hello")) --> Hello Bob
-  user:rename("") catch Empty => print("empty") --> empty
+  match user:rename("") { ok => nil, Empty => print("empty") } --> empty
   user.nick = "Bo"
   print(user:copy():greet("Hey")) --> Hey Bo
   local User = "hidden"
@@ -84,7 +84,7 @@ fn main()
   counter:add(2)
   print(counter:add(3)) --> 5
 
-  local note = Note.fromJson('{"title":"milk","done":true}') catch _ => Note.empty()
+  local note = match Note.fromJson('{"title":"milk","done":true}') { ok v => v, _ => Note.empty() }
   print(note:line()) --> [x] MILK
   print(Note.toJson(note)) --> {"title":"milk","done":true}
   print(early) --> At compile time, Early

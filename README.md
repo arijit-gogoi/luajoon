@@ -14,12 +14,12 @@ end
 
 fn main()
   provide Db = { find = fn(id) => id == "a" and "Ari" or nil } in
-    print(getName("a") catch NotFound => "guest")
+    print(match getName("a") { ok name => name, NotFound => "guest" })
   end
 end
 ```
 
-Leave out the `catch` or the `provide`, and it doesn't compile.
+Leave out the `match` or the `provide`, and it doesn't compile.
 
 A layer builds a service from others, and closes what it opened afterwards. List
 them in any order, and the compiler wires them together:
@@ -29,7 +29,7 @@ local database = layer Db => openDb()   -- needs Config and Log
 
 fn main()
   provide database, config, console in
-    print(getName("a") catch NotFound => "guest")
+    print(match getName("a") { ok name => name, NotFound => "guest" })
   end
 end
 ```

@@ -13,7 +13,7 @@ import { Time } from "luajoon.time"
 --   type Mail derives Json = Welcome | Digest
 --   export local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 --
---   mails:add(Welcome { to = "ann@example.com" })
+--   mails:add(Welcome { to = "ann@example.com" })?
 --   work(mails, fn(mail) => send(mail))      -- does them, and never ends
 --
 -- `Sqlite` can be the file of a checked database: `layer Sqlite => Notes.sqlite()`. A job

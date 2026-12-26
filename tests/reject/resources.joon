@@ -15,7 +15,7 @@ fn failingRelease(): number requires Scope
 end
 
 fn needs(): string[] requires Fiber
-  return all({ fn() => Db.find("a"), fn() => fail Bad {} }) --! needs the service `Db` --! can fail with `Bad`
+  return all({ fn() => Db.find("a"), fn() => fail Bad {} })? --! needs the service `Db` --! can fail with `Bad`
 end
 
 fn mixed() requires Fiber
@@ -42,6 +42,6 @@ end
 fn waits() requires Fiber
   scoped(fn() --! `waits` can fail with `Bad`
     local wait = start(fn(): number fails Bad fail Bad {} end)
-    wait()
-  end)
+    wait()?
+  end)?
 end

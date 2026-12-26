@@ -26,7 +26,7 @@ end
 -- ten times a second, because nginx's workers can't wake each other.
 fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
   scoped(fn()
-    acquireRelease(fn() Poll.arrive() end, fn(_) Poll.leave() end)
+    acquireRelease(fn() Poll.arrive()? end, fn(_) Poll.leave() end)?
     local seen = ""
     while true do
       local version = Poll.version()
@@ -36,11 +36,11 @@ fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
       end
       sleep(100)
     end
-  end)
+  end)?
 end
 
 fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
-  local sent = Form.fromJson(signals(req))
+  local sent = Form.fromJson(signals(req))?
   local name = (sent.suggestion:gsub("%s+", " ")):match("^ ?(.-) ?$") or ""
   local options = Poll.options()
   local problem = ""
@@ -51,12 +51,12 @@ fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
     if option.name:lower() == name:lower() then problem = "That one is there already." end
   end
   if problem ~= "" then return json(200, Form { suggestion = sent.suggestion, problem = problem }) end
-  Poll.add(name)
+  Poll.add(name)?
   return json(200, Form { suggestion = "", problem = "" })
 end
 
 fn vote(voter: string, option: number): Response fails SharedFull requires Poll
-  Poll.vote(voter, option)
+  Poll.vote(voter, option)?
   -- Every open page hears of it from `follow`, this one too.
   return Response { status = 204, headers = {}, body = "" }
 end
@@ -66,16 +66,17 @@ fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & F
   local voter = cookie(req, "voter") or ""
   return route req {
     GET "/" => index(req),
-    GET "/live" => live(fn(page) follow(page, voter) catch SharedFull => print("the poll's memory is full") end),
-    POST "/votes/:option(number)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option),
-    POST "/options" => suggest(req),
+    GET "/live" => live(fn(page) match follow(page, voter) { ok => nil, SharedFull => print("the poll's memory is full") } end),
+    POST "/votes/:option(number)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option)?,
+    POST "/options" => suggest(req)?,
     GET "/app.css" => stylesheet(),
     GET "/datastar.js" => script(),
   }
 end
 
 export fn handle(req: Request): Response requires Poll & Fiber
-  return answer(req) catch {
+  return match answer(req) {
+    ok res => res,
     JsonError e => text(400, e.message .. "\n"),
     SharedFull => text(503, "The poll is full.\n"),
   }

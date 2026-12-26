@@ -27,11 +27,11 @@ error Missing { id: number }
 
 -- One note. It must exist.
 export fn find(id: number): Note fails Missing | SqliteError requires Db
-  return Db.first("SELECT id, title FROM notes WHERE id = ?", id) or fail Missing { id = id }
+  return Db.first("SELECT id, title FROM notes WHERE id = ?", id)? or fail Missing { id = id }
 end
 
 export fn rename(id: number, title: string) fails SqliteError requires Db
-  Db.execute("UPDATE notes SET title = ? WHERE id = ?", title, id)
+  Db.execute("UPDATE notes SET title = ? WHERE id = ?", title, id)?
 end
 "#;
 const NAMES: &str = "service Names
@@ -50,19 +50,19 @@ import { Names } from "names"
 import { Db, find, Missing, rename } from "store"
 
 fn show(id: number): Response fails Missing | SqliteError requires Db
-  local note = find(id)
+  local note = find(id)?
   return text(200, note.title)
 end
 
 fn change(id: number): Response fails SqliteError requires Db & Names
-  rename(id, Names.clean("a  b"))
+  rename(id, Names.clean("a  b"))?
   return text(200, "")
 end
 
 export fn answer(req: Request): Response fails SqliteError requires Db & Names
   return route req {
-    GET "/notes/:id(number)" => show(id) catch Missing => text(404, ""),
-    POST "/notes/:id(number)" => change(id),
+    GET "/notes/:id(number)" => match show(id) { ok res => res, Missing => text(404, ""), _ e => fail e },
+    POST "/notes/:id(number)" => change(id)?,
   }
 end
 "#;
@@ -73,22 +73,22 @@ import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 
 fn main()
-  run() catch SqliteError e => error(e.message)
+  match run() { ok => nil, SqliteError e => error(e.message) }
 end
 
 fn run() fails SqliteError requires Fiber
-  provide Names = plain(), layer Db => Db.open("notes.db") in serve(answer) end
+  provide Names = plain(), layer Db => Db.open("notes.db")? in serve(answer)? end
 end
 "#;
 const TEST: &str = r#"import { SqliteError } from "luajoon.sqlite"
 import { Db, find, Missing } from "store"
 
 fn main()
-  run() catch _ => print("none")
+  match run() { ok => nil, _ => print("none") }
 end
 
 fn run() fails Missing | SqliteError requires Fiber
-  provide layer Db => Db.open(":memory:") in print(find(1).title) end
+  provide layer Db => Db.open(":memory:")? in print(find(1)?.title) end
 end
 "#;
 const SQL: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY);
@@ -123,7 +123,7 @@ fn find(id: number): Note fails Missing | SqliteError requires Db
   store.joon:8
 
 Used in 1 place:
-  app.joon:7  show  local note = find(id)
+  app.joon:7  show  local note = find(id)?
 
 Through them it reaches:
   app.joon: answer
@@ -138,8 +138,8 @@ If it can fail with a new error:
   app.joon: show, answer
   main.joon: run
   and 1 function in tests
- or catch it before it gets to
-  main.joon:8  run() catch SqliteError e => error(e.message)
+ or handle it before it gets to
+  main.joon:8  match run() { ok => nil, SqliteError e => error(e.message) }
 
 If it needs a new service:
  add it to `requires` of
@@ -147,8 +147,8 @@ If it needs a new service:
   main.joon: run
   and 1 function in tests
  or provide it before it gets to
-  main.joon:8  run() catch SqliteError e => error(e.message)
-  test.joon:5  run() catch _ => print(\"none\")
+  main.joon:8  match run() { ok => nil, SqliteError e => error(e.message) }
+  test.joon:5  match run() { ok => nil, _ => print(\"none\") }
 
 Tests that reach it: luajoon test test.joon  (1 use in them)
 ";
@@ -164,7 +164,7 @@ fn follows_services() {
     assert!(shown.contains("app.joon: change, answer\n") && shown.contains("names.joon: Names.clean\n"), "{shown}");
     assert!(shown.contains("Routes: POST /notes/:id(number)\n"), "{shown}");
     // The type of the member can't take a new error by itself.
-    assert!(shown.contains(" catch or provide it before it gets to\n  names.joon:8  return {"), "{shown}");
+    assert!(shown.contains(" handle or provide it before it gets to\n  names.joon:8  return {"), "{shown}");
 
     let shown = ask(&dir, &["impact", "Names"]);
     assert!(shown.contains("Need it:\n  app.joon: change, answer\n"), "{shown}");
@@ -184,7 +184,7 @@ fn follows_sql() {
     assert!(ask(&dir, &["impact", "Note.title"]).contains("store.joon:9  find  "));
     // A view reads the tables behind it.
     let more = STORE.to_string()
-        + "\nexport fn titles(): number fails SqliteError requires Db\n  return #Db.query(\"SELECT title FROM titles\")\nend\n";
+        + "\nexport fn titles(): number fails SqliteError requires Db\n  return #Db.query(\"SELECT title FROM titles\")?\nend\n";
     std::fs::write(dir.join("store.joon"), more).expect("write file");
     assert!(ask(&dir, &["impact", "notes.title"]).contains("  titles reads it  "));
 }
@@ -197,7 +197,7 @@ fn finds_names() {
     for name in ["find", "store.find", "store.joon:9", "./store.joon:8"] {
         assert_eq!(of(name), find, "{name}");
     }
-    assert_eq!(of("POST /notes/:id(number)"), "POST /notes/:id(number) => change(id)\n  app.joon:19");
+    assert_eq!(of("POST /notes/:id(number)"), "POST /notes/:id(number) => change(id)?\n  app.joon:19");
     assert_eq!(of("clean"), "Names.clean: fn(string): string\n  names.joon:2");
     assert_eq!(of("Missing"), "error Missing { id: number }\n  store.joon:5");
     assert_eq!(of("text"), "fn text(number, string): Response\n  from \"luajoon.openresty\"");
@@ -229,7 +229,7 @@ fn answers_as_json() {
     let shown = ask(&app("json"), &["impact", "--json", "find"]);
     for part in [
         r#"{"errors":0,"found":[{"kind":"function","name":"find","module":"store","file":"store.joon","line":8,"#,
-        r#"{"file":"app.joon","line":7,"in":"show","text":"local note = find(id)","test":false,"changes":false}"#,
+        r#"{"file":"app.joon","line":7,"in":"show","text":"local note = find(id)?","test":false,"changes":false}"#,
         r#""reads":[{"name":"notes","file":"schema.sql","line":2}],"changes":[],"tests":["test.joon"]"#,
         r#""newError":{"signatures":[{"name":"answer","file":"app.joon","line":16},"#,
     ] {
@@ -244,7 +244,7 @@ fn draws_a_map() {
         "store.joon  Keeps the notes.\n  database Db from \"schema.sql\"\n    table notes(id, title)\n      read by find\n      changed by rename\n",
         "  record Note { id: number, title: string }\n",
         "app.joon\n  uses names, store\n  fn answer(",
-        "Names\n  GET /notes/:id(number) => show(id) catch Missing => text(404, \"\")\n",
+        "Names\n  GET /notes/:id(number) => match show(id) { ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
         "  service Names clean: fn(string): string end\n  fn plain(): Names\n  inside: trim\n",
         "\nTests: test.joon\n",
     ] {
@@ -263,7 +263,7 @@ fn follows_methods_and_operators() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/modules/members");
     let shown = ask(&dir, &["impact", "Square.grow"]);
     assert!(shown.starts_with("fn Square:grow(by: number = 1): Square fails TooBig\n"), "{shown}");
-    assert!(shown.contains("main  local big = square(5):grow(9) catch TooBig e"), "{shown}");
+    assert!(shown.contains("main  local big = match square(5):grow(9) { ok v => v, TooBig e"), "{shown}");
     assert_eq!(shown, ask(&dir, &["impact", "Square:grow"]));
     // Through a union, and where a record becomes an interface.
     let shown = ask(&dir, &["impact", "Square:area"]);
@@ -298,6 +298,6 @@ fn predicts_what_the_compiler_says() {
     edit("test.joon", "{ Db,", "{ Extra, Db,");
     edit("test.joon", "fails Missing", "fails Extra | Missing");
     let (shown, ok) = luajoon(&dir, &["check", "main.joon", "test.joon"]);
-    assert!(!ok && shown.contains("main.joon:8:3: error: `main` can fail with `Extra`"), "{shown}");
+    assert!(!ok && shown.contains("main.joon:8:3: error: this `match` doesn't cover `Extra`"), "{shown}");
     assert!(shown.ends_with("\n1 error\n"), "{shown}");
 }

@@ -72,7 +72,7 @@ impl Scan {
 
     /// With what a `for` loop goes over, which it may call each time.
     pub fn iterating(mut self, e: &Expr) -> Scan {
-        if !matches!(e.kind, ExprKind::Call(..) | ExprKind::Method(..)) {
+        if !e.is_call() {
             self.calls.insert(String::new(), e.span);
         }
         self.and(e)
@@ -156,7 +156,7 @@ impl Scan {
             }
             StatKind::GenFor(names, iter, b) => {
                 names.iter().for_each(|n| self.declare(n));
-                if !matches!(iter.kind, ExprKind::Call(..) | ExprKind::Method(..)) {
+                if !iter.is_call() {
                     self.calls.insert(String::new(), iter.span);
                 }
                 self.visit_expr(iter);
@@ -194,6 +194,7 @@ impl Scan {
             | ExprKind::Field(a, _)
             | ExprKind::Unary(_, a)
             | ExprKind::Fail(a)
+            | ExprKind::Try(a)
             | ExprKind::Spread(a) => {
                 self.visit_expr(a);
             }
@@ -232,9 +233,13 @@ impl Scan {
             }
             ExprKind::Match(subject, cases) => {
                 self.visit_expr(subject);
-                for c in cases {
-                    c.binding.iter().for_each(|b| self.declare(b));
-                    self.bound.extend(c.binding.iter().map(|b| b.s.clone()));
+                // A variable that only gives its value isn't written at all.
+                for c in cases.iter().filter(|c| !c.is_plain()) {
+                    let more: &[Name] = if let Pattern::Ok(more) = &c.pattern { more } else { &[] };
+                    for name in c.binding.iter().chain(more) {
+                        self.declare(name);
+                        self.bound.insert(name.s.clone());
+                    }
                     match &c.body {
                         CaseBody::Expr(e) => self.visit_expr(e),
                         CaseBody::Block(b) => self.visit_block(b),
@@ -263,12 +268,9 @@ impl Scan {
                     }
                 }
             }
-            ExprKind::Catch(body, arms) => {
-                self.visit_expr(body);
-                for arm in arms {
-                    arm.binding.iter().for_each(|b| self.declare(b));
-                    self.visit_expr(&arm.body);
-                }
+            ExprKind::Expect(a, message) => {
+                self.visit_expr(a);
+                self.visit_expr(message);
             }
             ExprKind::Fn(f) | ExprKind::Layer(_, f) => self.visit_fn(f),
             ExprKind::Layers(all) => all.iter().for_each(|e| self.visit_expr(e)),

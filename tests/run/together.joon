@@ -39,7 +39,7 @@ fn main()
   local sh: Shape = pick(true) or Sq { s = 1 }
   print(sh:area())
   for i = 1, 3 do
-    local v = risky(i) catch Bad => 0
+    local v = match risky(i) { ok v => v, Bad => 0 }
     if v == 0 then continue end
     for j = 1, 2 do
       if j == 1 then continue end

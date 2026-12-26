@@ -2,28 +2,28 @@
 
 export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
   local out: U[] = {}
-  for i, x in ipairs(xs) do out[i] = f(x) end
+  for i, x in ipairs(xs) do out[i] = f(x)? end
   return out
 end
 
 export fn filter<T, fails e, requires r>(xs: T[], keep: fn(T): boolean fails e requires r): T[] fails e requires r
   local out: T[] = {}
   for _, x in ipairs(xs) do
-    if keep(x) then table.insert(out, x) end
+    if keep(x)? then table.insert(out, x) end
   end
   return out
 end
 
 export fn find<T, fails e, requires r>(xs: T[], test: fn(T): boolean fails e requires r): T? fails e requires r
   for _, x in ipairs(xs) do
-    if test(x) then return x end
+    if test(x)? then return x end
   end
   return nil
 end
 
 export fn fold<T, A, fails e, requires r>(xs: T[], start: A, f: fn(A, T): A fails e requires r): A fails e requires r
   local acc = start
-  for _, x in ipairs(xs) do acc = f(acc, x) end
+  for _, x in ipairs(xs) do acc = f(acc, x)? end
   return acc
 end
 

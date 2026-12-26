@@ -106,11 +106,11 @@ fn caches() requires Fiber
       sleep(5)
       if id > 9 then fail Missing { id = id } end
       return "name " .. id
-    end, 60)
+    end, 60)?
   end
   fn show(id: number) requires Fiber
-    local ask = fn() => nameOf(id)
-    print(table.concat(all({ ask, ask, ask }) catch Missing e => { "no " .. e.id }, ", "))
+    local ask = fn() => nameOf(id)?
+    print(table.concat(match all({ ask, ask, ask }) { ok v => v, Missing e => { "no " .. e.id } }, ", "))
   end
   show(1)
   show(1)

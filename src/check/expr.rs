@@ -53,10 +53,7 @@ pub(super) fn describe(e: &Expr) -> String {
 }
 
 pub(super) fn unwrap_parens(e: &Expr) -> &Expr {
-    match &e.kind {
-        ExprKind::Paren(e) => unwrap_parens(e),
-        _ => e,
-    }
+    e.bare()
 }
 
 /// Whether a type mentions the errors of a parameter such as `fails e` as values.
@@ -122,7 +119,11 @@ impl Checker<'_> {
             ExprKind::Layers(all) => self.layers(e.id, all),
             ExprKind::Html(parts) => self.html(parts),
             ExprKind::Route(req, arms) => self.route(e, req, arms, want),
-            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Catch(..) | ExprKind::Match(..) => {
+            ExprKind::Call(..)
+            | ExprKind::Method(..)
+            | ExprKind::Try(_)
+            | ExprKind::Expect(..)
+            | ExprKind::Match(..) => {
                 let mut all = self.check_multi(e, want);
                 if all.is_empty() {
                     self.error(e.span, "this returns nothing, so it can't be used as a value");
@@ -154,7 +155,8 @@ impl Checker<'_> {
         let rets = match &e.kind {
             ExprKind::Call(f, args) => self.call_expr(e, f, args, want),
             ExprKind::Method(base, name, args) => self.method(e, base, name, args, want),
-            ExprKind::Catch(body, arms) => self.catch(e, body, arms, want),
+            ExprKind::Try(inner) => self.pass_on(e, inner, want),
+            ExprKind::Expect(inner, message) => self.or_stop(e, inner, message, want),
             ExprKind::Match(subject, cases) => self.match_expr(e, subject, cases, want),
             _ => return vec![self.check(e, want)],
         };
@@ -185,6 +187,9 @@ impl Checker<'_> {
                     .iter()
                     .find_map(|(have, miss)| miss.iter().find_map(|id| have.get(id)))
                     .or(acc.fiber.as_ref());
+                if origin.is_some_and(|o| o.reported) {
+                    return false;
+                }
                 if let Some(o) = origin {
                     d = d.note_at(o.span, "this is what needs it");
                 }
@@ -414,7 +419,7 @@ impl Checker<'_> {
                     self.error_hint(name.span, format!("the service `{n}` has no `{}`", name.s), hint);
                 }
                 let eff = Eff { svcs: Set::from([id]), ..Eff::default() }.normal();
-                self.acc.add(&eff, &Origin { span: base.span, callee: None });
+                self.acc.add(&eff, &Origin::new(base.span, None));
                 Some(t.unwrap_or(Ty::Bad))
             }
         }
@@ -1118,7 +1123,7 @@ impl Checker<'_> {
 
     fn fail(&mut self, e: &Expr, value: &Expr) -> Ty {
         let t = self.check(value, None);
-        let origin = Origin { span: e.span, callee: None };
+        let origin = Origin::new(e.span, None);
         match self.shallow(&t) {
             Ty::Errs(errs, err_vars) => {
                 self.acc.add(&Eff { errs, err_vars, fiber: true, ..Eff::default() }, &origin);
@@ -1131,73 +1136,6 @@ impl Checker<'_> {
             }
         }
         Ty::Never
-    }
-
-    fn catch(&mut self, e: &Expr, body: &Expr, arms: &[Arm], want: Option<&Ty>) -> Vec<Ty> {
-        let discard = std::mem::replace(&mut self.discard, false);
-        let outer = std::mem::take(&mut self.acc);
-        let start = self.state.clone();
-        // An arm runs after some of the body.
-        self.forget_changes(&Scan::expr(body));
-        let before = std::mem::replace(&mut self.state, start);
-        let mut body_rets = self.check_multi(body, want);
-        self.adapt_first(body, &mut body_rets, want);
-        let mut left = std::mem::replace(&mut self.acc, outer);
-        let mut after = self.state.clone();
-        let mut results = vec![(body.span, body_rets)];
-        let mut caught = Set::new();
-
-        for (i, arm) in arms.iter().enumerate() {
-            let errs = match &arm.error {
-                Some(name) => self.caught_error(name, arm, &mut left, &mut caught),
-                None => self.caught_rest(arm, i + 1 == arms.len(), &mut left),
-            };
-            self.state = before.clone();
-            self.scopes.push(Default::default());
-            if let Some(b) = &arm.binding {
-                self.add_var(b, errs, VarKind::Local, None);
-            }
-            let mut rets = self.check_multi(&arm.body, want);
-            self.adapt_first(&arm.body, &mut rets, want);
-            self.scopes.pop();
-            after = self.merge_states(after, self.state.clone());
-            results.push((arm.body.span, rets));
-        }
-        self.state = after;
-        left.fiber = None;
-        self.acc.merge(left);
-        self.acc.fiber.get_or_insert(Origin { span: e.span, callee: None });
-        if discard {
-            return Vec::new();
-        }
-
-        let more = self.join_more(&results);
-        let Some(out) = self.join_results(results, want) else { return Vec::new() };
-        for part in std::iter::once(body).chain(arms.iter().map(|a| &a.body)) {
-            // Only what the whole `catch` gives matters.
-            self.notes.truncate.remove(&part.id);
-        }
-        if !more.is_empty() {
-            self.notes.many_caught.insert(e.id);
-        }
-        std::iter::once(out).chain(more).collect()
-    }
-
-    /// The types of the second and later values, where a `catch` gives several.
-    fn join_more(&self, results: &[(Span, Vec<Ty>)]) -> Vec<Ty> {
-        let all: Vec<&Vec<Ty>> = results.iter().map(|(_, r)| r).filter(|r| **r != [Ty::Never]).collect();
-        let count = all.iter().map(|r| r.len()).max().unwrap_or(0);
-        let mut out = Vec::new();
-        for i in 1..count {
-            let mut here = Some(Ty::Never);
-            for r in &all {
-                let t = self.apply(r.get(i).unwrap_or(&Ty::Nil));
-                here = here.and_then(|h| self.join(&h, &t));
-            }
-            let Some(t) = here else { break };
-            out.push(t);
-        }
-        out
     }
 
     pub(super) fn adapt_first(&mut self, e: &Expr, rets: &mut [Ty], want: Option<&Ty>) {
@@ -1235,46 +1173,6 @@ impl Checker<'_> {
             }
         }
         Some(out)
-    }
-
-    /// Take the error an arm names out of `left`, and return its type.
-    fn caught_error(&mut self, name: &Name, arm: &Arm, left: &mut Acc, caught: &mut Set) -> Ty {
-        let id = match self.find_type_at(name) {
-            Some(TypeDef::Error(id)) => id,
-            Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
-            Some(_) => {
-                self.error(name.span, format!("`{}` isn't an error", name.s));
-                return Ty::Bad;
-            }
-            None => {
-                let small = name.s.starts_with(|c: char| c.is_ascii_lowercase());
-                let any = || Some(format!("to catch every error, write `catch _ {} => ...`", name.s));
-                let hint = if small { any() } else { self.hint_type(&name.s) };
-                self.error_hint(name.span, format!("there is no error `{}`", name.s), hint);
-                return Ty::Bad;
-            }
-        };
-        self.notes.arms.insert(arm.body.id, self.world.errors[id as usize].tag());
-        if !caught.insert(id) {
-            self.error(name.span, format!("`{}` is already caught here", name.s));
-        } else if left.errs.remove(&id).is_none() && left.err_vars.is_empty() {
-            self.error(name.span, format!("`{}` can't happen here, so this `catch` does nothing", name.s));
-        }
-        Ty::Errs(Set::from([id]), Set::new())
-    }
-
-    /// Take every remaining error out of `left`, and return their union.
-    fn caught_rest(&mut self, arm: &Arm, last: bool, left: &mut Acc) -> Ty {
-        if !last {
-            self.error(arm.span, "`_` catches everything, so it must come last");
-        }
-        let all: Set = std::mem::take(&mut left.errs).into_keys().collect();
-        let vars: Set = std::mem::take(&mut left.err_vars).into_keys().collect();
-        if all.is_empty() && vars.is_empty() {
-            self.error(arm.span, "nothing can fail here, so this `catch` does nothing");
-            return Ty::Bad;
-        }
-        Ty::Errs(all, vars)
     }
 
     // Functions ----------------------------------------------------------------------------
@@ -1498,6 +1396,14 @@ impl Checker<'_> {
         }
     }
 
+    /// Lua forgets the line of a call that is all of a `return`, and `expect` shows it. In
+    /// parentheses, the call is no longer that.
+    fn keep_line(&mut self, e: &Expr) {
+        if let ExprKind::Expect(..) = e.kind {
+            self.notes.truncate.insert(e.id);
+        }
+    }
+
     /// The same for one value.
     pub(super) fn return_value(&mut self, e: &Expr) {
         let (want, hint) = match &self.ctx.returns {
@@ -1506,7 +1412,10 @@ impl Checker<'_> {
         };
         if let Some(rets) = want {
             match rets.first() {
-                Some(want) => self.expect(e, want),
+                Some(want) => {
+                    self.expect(e, want);
+                    self.keep_line(e);
+                }
                 None => {
                     let got = self.check_multi(e, None);
                     if !got.is_empty() && got != [Ty::Never] && got != [Ty::Bad] {
@@ -1527,6 +1436,7 @@ impl Checker<'_> {
         if got.len() > 1 {
             self.notes.truncate.insert(e.id);
         }
+        self.keep_line(e);
         if first == Ty::EmptyTable && hint.is_none() {
             self.error(e.span, "nothing says what this table holds; write the function's result type");
         }
@@ -1555,7 +1465,7 @@ impl Checker<'_> {
                     t = Ty::Fn(Rc::new(at));
                 }
                 self.sends = self.sets_signals(f, &t);
-                self.call(&t, &describe(f), f.span, e.span, None, args, want)
+                self.call(&t, &describe(f), f.span, e, None, args, want)
             }
         };
         self.called(f, None, e.span);
@@ -1577,7 +1487,7 @@ impl Checker<'_> {
         let recv = self.shallow(&recv);
         let label = format!("{}:{}", describe(base).replace("this function", "..."), name.s);
         if let Some(f) = self.find_method(e, &recv, name) {
-            let rets = self.call(&f, &label, name.span, e.span, None, args, want);
+            let rets = self.call(&f, &label, name.span, e, None, args, want);
             self.forget_fields(Lost::Changed(e.span));
             return rets;
         }
@@ -1599,7 +1509,7 @@ impl Checker<'_> {
         } else {
             self.field_of(&recv, base, name)
         };
-        let rets = self.call(&f, &label, name.span, e.span, Some((recv.clone(), base.span)), args, want);
+        let rets = self.call(&f, &label, name.span, e, Some((recv.clone(), base.span)), args, want);
         self.called(base, Some((&recv, name)), e.span);
         rets
     }
@@ -1610,11 +1520,12 @@ impl Checker<'_> {
         callee: &Ty,
         name: &str,
         name_span: Span,
-        span: Span,
+        whole: &Expr,
         recv: Option<(Ty, Span)>,
         args: &[Expr],
         want: Option<&Ty>,
     ) -> Vec<Ty> {
+        let (id, span) = (whole.id, whole.span);
         let sends = std::mem::take(&mut self.sends);
         let callee = self.shallow(callee);
         let f = match &callee {
@@ -1699,7 +1610,7 @@ impl Checker<'_> {
                     }
                     continue;
                 }
-                let spreads = i + 1 == args.len() && matches!(arg.kind, ExprKind::Call(..) | ExprKind::Method(..));
+                let spreads = i + 1 == args.len() && arg.is_call();
                 if !spreads {
                     let got = self.check(arg, Some(p));
                     if sends {
@@ -1759,7 +1670,7 @@ impl Checker<'_> {
             }
         }
         let eff = self.apply_eff(&f.eff);
-        self.acc.add(&eff, &Origin { span: name_span, callee: Some(name.to_string()) });
+        self.ran(id, &eff, Origin::new(name_span, Some(name.to_string())));
         f.rets.iter().map(|r| self.settle(r)).collect()
     }
 }

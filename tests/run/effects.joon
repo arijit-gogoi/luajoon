@@ -21,7 +21,7 @@ local db: Db = {
 }
 
 fn each<T, fails e, requires r>(xs: T[], f: fn(T) fails e requires r) fails e requires r
-  for _, x in ipairs(xs) do f(x) end
+  for _, x in ipairs(xs) do f(x)? end
 end
 
 fn slow(ms: number)
@@ -31,7 +31,7 @@ end
 
 fn load(id: string)
   if id == "" then fail Denied {} end
-  return Db.find(id)
+  return Db.find(id)?
 end
 
 fn main()
@@ -39,7 +39,8 @@ fn main()
     provide Db = db in
       each({ "a", "b", "" }, fn(id)
         local e = "outer"
-        local name = load(id) catch {
+        local name = match load(id) {
+          ok v => v,
           NotFound err => "no " .. err.id,
           Denied => "denied " .. e,
         }
@@ -52,8 +53,8 @@ fn main()
   --> log: find b
   --> no b
   --> denied outer
-  print(timeout(60000, fn() => slow(1)) catch Timeout => "late") --> slept
-  print(timeout(5, fn() => slow(60000)) catch Timeout => "late") --> late
+  print(match timeout(60000, fn() => slow(1)) { ok v => v, Timeout => "late" }) --> slept
+  print(match timeout(5, fn() => slow(60000)) { ok v => v, Timeout => "late" }) --> late
   local shown = tail("x")
   print(shown) --> tail x
 

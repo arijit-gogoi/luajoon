@@ -48,7 +48,7 @@ fn read(url: string): string? fails HttpError requires Fiber
   local at: string? = url
   for _ = 1, 5 do
     if not at then return nil end
-    local answer = fetch(at, { limit = 200000, headers = { accept = "text/html" } })
+    local answer = fetch(at, { limit = 200000, headers = { accept = "text/html" } })?
     if answer.status < 300 or answer.status > 399 then return titleIn(answer.body) end
     at = follow(at, answer.headers.location or "")
   end
@@ -56,5 +56,5 @@ fn read(url: string): string? fails HttpError requires Fiber
 end
 
 export local titles = layer Titles => {
-  find = fn(url) => timeout(5000, fn() => read(url)) catch { HttpError => nil, Timeout => nil },
+  find = fn(url) => match timeout(5000, fn() => read(url)?) { ok title => title, HttpError => nil, Timeout => nil },
 }

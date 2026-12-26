@@ -10,15 +10,13 @@ local payments = newCap("payments", 2)
 error Wrong {}
 
 fn logIn(name: string, password: string) fails TooMany | Wrong
-  logins.take(name)
+  logins.take(name)?
   if password ~= "right" then fail Wrong {} end
   logins.reset(name)
 end
 
 fn try(name: string, password: string)
-  logIn(name, password)
-    catch TooMany e => print(`{e.limit}: wait {e.seconds}`)
-    catch Wrong => print("wrong")
+  match logIn(name, password) { ok => nil, TooMany e => print(`{e.limit}: wait {e.seconds}`), Wrong => print("wrong") }
 end
 
 fn main()
@@ -41,7 +39,7 @@ fn main()
   end
   print(table.concat(all({ pay, pay, pay, pay }), " "), most) --> paid paid paid paid	2
 
-  print(payments.run(fn() => payments.run(fn() => payments.tryRun(fn() => "free") catch Busy b => b.cap))) --> payments
+  print(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { ok v => v, Busy b => b.cap }))) --> payments
 
   local req = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
   print(visitor(req)) --> unknown

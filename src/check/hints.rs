@@ -30,7 +30,7 @@ const NAMES: &[(&str, &str)] = &[
     ("next", "write `for k, v in pairs(map) do ... end`"),
     ("self", "only a method has it, as in `fn User:greet() ... end`, with a colon"),
     ("this", "write `self`, in a method such as `fn User:greet() ... end`"),
-    ("xpcall", "write `pcall`, which catches bugs; for expected errors, write `fail` and `catch`"),
+    ("xpcall", "write `pcall`, which catches bugs; for expected errors, write `fail` and `match`"),
     ("coroutine", COROUTINES),
     ("debug", "print what you want to know; an error in the program names its line"),
     ("JSON", "derive it, as in `record Note derives Json`, or import `encode` from `luajoon.json`"),

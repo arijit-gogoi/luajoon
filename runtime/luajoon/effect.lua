@@ -10,6 +10,7 @@ local YIELD = base.YIELD
 local captureDefect, defectOf = base.captureDefect, base.defectOf
 local class = base.class
 local methods = base.methods
+local unpack = unpack or table.unpack
 
 ---@class Effect
 local Effect = {}
@@ -400,48 +401,52 @@ end
 local GenFrame = {}
 GenFrame.__index = GenFrame
 
-function GenFrame:onSuccess(value, fiber)
-  local co = self.co
-  local ok, a, b = coroutines.resume(co, value)
+---Go on after the coroutine of `frame` stopped or yielded.
+local function step(frame, fiber, ok, a, b)
+  local co = frame.co
   if not ok then return Exit.die(a, debug.traceback(co, tostring(a))) end
   if coroutines.status(co) == "dead" then return Exit.succeed(a) end
   if a ~= MARK then
     return Exit.die("Effect.gen: the coroutine yielded without run(); "
       .. "don't call coroutine.yield directly inside gen", debug.traceback(co))
   end
-  fiber:push(self)
+  fiber:push(frame)
   return b
 end
 
-local function start(body, fiber)
+function GenFrame:onSuccess(value, fiber)
+  return step(self, fiber, coroutines.resume(self.co, value))
+end
+
+local function start(body, fiber, ...)
   local co = coroutines.create(body)
   genCoroutines[co] = fiber
-  return GenFrame.onSuccess(setmetatable({ co = co }, GenFrame), Effect.run, fiber)
+  return step(setmetatable({ co = co }, GenFrame), fiber, coroutines.resume(co, ...))
 end
 
 local Gen = class("Gen")
-function Gen:evaluate(fiber) return start(self.body, fiber) end
+function Gen:evaluate(fiber) return start(self.body, fiber, Effect.run) end
 
 ---Write effects as straight-line code: `body(run)` calls `run(eff)`.
 function Effect.gen(body) return setmetatable({ body = body }, Gen) end
 
-local Catching = class("Catching")
-function Catching:evaluate(fiber)
+local Attempt = class("Attempt")
+function Attempt:evaluate(fiber)
   fiber:push(self)
-  return start(self.body, fiber)
+  return start(self.body, fiber, unpack(self, 1, self.n))
 end
-function Catching:onFailure(cause)
+function Attempt:onFailure(cause)
   local reason = Cause.findFail(cause)
-  if reason then
-    local err, handlers = reason.error, self.handlers
-    local handler = type(err) == "table" and handlers[err._tag] or handlers._
-    if handler then return Effect.gen(function() return handler(err) end) end
-  end
-  return Exit.failCause(cause)
+  if not reason then return Exit.failCause(cause) end
+  self.failed, self.error = true, reason.error
+  return Exit.succeed(nil)
 end
 
----The same as `gen(body):catchTags(...)`, with handlers that are straight-line code too.
-function Effect.catching(body, handlers) return setmetatable({ body = body, handlers = handlers }, Catching) end
+---Call `body` with the arguments, as straight-line code. If it fails, this succeeds, and
+---notes that in its own fields `failed` and `error`. So each one is for running once.
+function Effect.attempt(body, ...)
+  return setmetatable({ body = body, n = select("#", ...), ... }, Attempt)
+end
 
 -- Fibers ---------------------------------------------------------------------------
 

@@ -12,107 +12,108 @@ database Counts from "counts.sql"
 
 fn get(req: Request): Response fails HttpError requires Fiber
   local headers = { ["X-Test"] = req.query.header or "yes", ["Connection"] = "ignored" }
-  local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body, limit = tonumber(req.query.limit or "") })
+  local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body, limit = tonumber(req.query.limit or "") })?
   return Response { status = answer.status, headers = answer.headers, body = answer.body }
 end
 
 fn problem(commands: string[][]): string requires Redis & Fiber
-  return encode(Redis.pipeline(commands)) catch RedisError e => e.message
+  return match Redis.pipeline(commands) { ok v => encode(v), RedisError e => e.message }
 end
 
 fn redis(): string[] fails RedisError requires Redis
   local out: string[] = {}
   fn show(value: unknown) table.insert(out, encode(value)) end
-  Redis.call({ "FLUSHDB" })
-  show(Redis.get("name"))
-  Redis.set("name", "line\r\nbreak \0 é")
-  show(#(Redis.get("name") or ""))
-  show(Redis.increment("n"))
-  show(Redis.increment("n", 41))
-  show(Redis.increment("n", -2))
-  show(Redis.delete("n"))
-  show(Redis.delete("n"))
-  Redis.set("short", "x", 100)
-  local left = asNumber(Redis.call({ "PTTL", "short" })) or 0
+  Redis.call({ "FLUSHDB" })?
+  show(Redis.get("name")?)
+  Redis.set("name", "line\r\nbreak \0 é")?
+  show(#(Redis.get("name")? or ""))
+  show(Redis.increment("n")?)
+  show(Redis.increment("n", 41)?)
+  show(Redis.increment("n", -2)?)
+  show(Redis.delete("n")?)
+  show(Redis.delete("n")?)
+  Redis.set("short", "x", 100)?
+  local left = asNumber(Redis.call({ "PTTL", "short" })?) or 0
   show(left > 90000 and left <= 100000)
-  show(Redis.call({ "MGET", "short", "none", "short" }))
-  show(asString((asList(Redis.call({ "MGET", "none" })) or {})[1]))
-  show(Redis.pipeline({ { "RPUSH", "list", "a", "b" }, { "LRANGE", "list", "0", "-1" }, { "LRANGE", "none", "0", "-1" } }))
-  show(Redis.pipeline({ { "MULTI" }, { "INCR", "n" }, { "INCR", "n" }, { "EXEC" } }))
-  show(Redis.pipeline({}))
+  show(Redis.call({ "MGET", "short", "none", "short" })?)
+  show(asString((asList(Redis.call({ "MGET", "none" })?) or {})[1]))
+  show(Redis.pipeline({ { "RPUSH", "list", "a", "b" }, { "LRANGE", "list", "0", "-1" }, { "LRANGE", "none", "0", "-1" } })?)
+  show(Redis.pipeline({ { "MULTI" }, { "INCR", "n" }, { "INCR", "n" }, { "EXEC" } })?)
+  show(Redis.pipeline({})?)
   -- An error in the middle doesn't confuse what comes next.
   show(problem({ { "SET", "a", "1" }, { "INCR", "name" }, { "SET", "b", "2" } }))
   show(problem({ { "MULTI" }, { "INCR", "name" }, { "EXEC" } }))
-  show(Redis.get("b"))
+  show(Redis.get("b")?)
   -- These would change a connection for whoever gets it next.
-  Redis.call({ "SELECT", "5" })
-  show(Redis.get("b"))
-  Redis.pipeline({ { "MULTI" }, { "GET", "b" } })
-  show(Redis.get("b"))
-  show(timeout(50, fn() => Redis.call({ "BLPOP", "none", "0" })) catch Timeout => "late")
-  show(Redis.get("b"))
-  show(#forEach({ 1, 2, 3, 4, 5, 6, 7, 8 }, fn(i) => Redis.increment("many")))
-  show(Redis.get("many"))
+  Redis.call({ "SELECT", "5" })?
+  show(Redis.get("b")?)
+  Redis.pipeline({ { "MULTI" }, { "GET", "b" } })?
+  show(Redis.get("b")?)
+  show(match timeout(50, fn() => Redis.call({ "BLPOP", "none", "0" })?) { ok v => v, Timeout => "late", RedisError e => fail e })
+  show(Redis.get("b")?)
+  show(#forEach({ 1, 2, 3, 4, 5, 6, 7, 8 }, fn(i) => Redis.increment("many")?)?)
+  show(Redis.get("many")?)
   return out
 end
 
 -- Reads a number, waits, and writes the next one.
 fn count(path: string): number fails SqliteError requires Fiber
-  provide layer Sqlite => open(path) in
+  provide layer Sqlite => open(path)? in
     return Sqlite.transaction(fn()
-      Sqlite.script("CREATE TABLE IF NOT EXISTS counts (n)")
-      local row = Sqlite.query("SELECT count(*) AS n FROM counts")[1]
+      Sqlite.script("CREATE TABLE IF NOT EXISTS counts (n)")?
+      local row = Sqlite.query("SELECT count(*) AS n FROM counts")?[1]
       sleep(5)
-      Sqlite.execute("INSERT INTO counts VALUES (1)")
+      Sqlite.execute("INSERT INTO counts VALUES (1)")?
       return (row and asNumber(row.n) or 0) + 1
-    end)
+    end)?
   end
 end
 
 -- The same with checked SQL, which also makes the table.
 fn visit(path: string): string fails SqliteError requires Fiber
-  provide layer Counts => Counts.open(path) in
-    Counts.execute("INSERT INTO visits (kept) VALUES (?)", true)
-    local row = Counts.first("SELECT count(*) AS n, min(kept) AS kept FROM visits")
+  provide layer Counts => Counts.open(path)? in
+    Counts.execute("INSERT INTO visits (kept) VALUES (?)", true)?
+    local row = Counts.first("SELECT count(*) AS n, min(kept) AS kept FROM visits")?
     return row and row.n .. " " .. tostring(row.kept) or ""
   end
 end
 
 -- Counts to `n` in one query, after a write that a deadline should undo.
 fn slow(path: string, n: number): Response fails SqliteError requires Fiber
-  provide layer Sqlite => open(path) in
-    Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")
-    return timeout(2000, fn() => Sqlite.transaction(fn()
-      Sqlite.execute("INSERT INTO slow VALUES (1)")
-      local row = Sqlite.query("SELECT max(n) AS n FROM (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT n FROM c)", { n })[1]
-      Sqlite.execute("DELETE FROM slow")
+  provide layer Sqlite => open(path)? in
+    Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")?
+    return match timeout(2000, fn() => Sqlite.transaction(fn()
+      Sqlite.execute("INSERT INTO slow VALUES (1)")?
+      local row = Sqlite.query("SELECT max(n) AS n FROM (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) SELECT n FROM c)", { n })?[1]
+      Sqlite.execute("DELETE FROM slow")?
       return text(200, encode(row and row.n))
-    end)) catch Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow") .. " rows")
+    end)?) { ok v => v, Timeout => text(504, "late, " .. #Sqlite.query("SELECT * FROM slow")? .. " rows"), SqliteError e => fail e }
   end
 end
 
 fn route(req: Request): Response fails HttpError | RedisError | SqliteError requires Fiber
   local port = tonumber(req.query.port or "")
-  if req.path == "/get" then return get(req) end
+  if req.path == "/get" then return get(req)? end
   if req.path == "/late" then
-    return timeout(100, fn() => get(req)) catch Timeout => text(504, "late")
+    return match timeout(100, fn() => get(req)?) { ok v => v, Timeout => text(504, "late"), HttpError e => fail e }
   end
   if req.path == "/twice" then
-    get(req)
-    return get(req)
+    get(req)?
+    return get(req)?
   end
-  if req.path == "/slow" then return slow(req.query.file or "", tonumber(req.query.n or "") or 0) end
-  if req.path == "/count" then return text(200, "" .. count(req.query.file or "")) end
-  if req.path == "/visit" then return text(200, visit(req.query.file or "")) end
+  if req.path == "/slow" then return slow(req.query.file or "", tonumber(req.query.n or "") or 0)? end
+  if req.path == "/count" then return text(200, "" .. count(req.query.file or "")?) end
+  if req.path == "/visit" then return text(200, visit(req.query.file or "")?) end
   if req.path == "/escape" then return text(200, escape("a b&c/é~")) end
   provide Redis = connect({ port = port, database = 1, password = req.query.password }) in
-    if req.path == "/connections" then return text(200, asString(Redis.call({ "INFO", "stats" })) or "") end
-    return json(200, redis())
+    if req.path == "/connections" then return text(200, asString(Redis.call({ "INFO", "stats" })?) or "") end
+    return json(200, redis()?)
   end
 end
 
 fn main()
-  serve(fn(req) => route(req) catch {
+  serve(fn(req) => match route(req) {
+    ok v => v,
     HttpError e => text(502, e.message),
     RedisError e => text(503, e.message),
     SqliteError e => text(500, e.message),

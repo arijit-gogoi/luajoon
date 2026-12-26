@@ -307,9 +307,9 @@ fn show_ripples(g: &Graph, key: &Key) -> String {
     let service = g.ripple(key, Effect::Service, &read);
     if error == service {
         let what = "If it can fail with a new error, or needs a new service";
-        return show_ripple(g, &error, what, "`fails` or `requires`", "catch or provide it before it gets to");
+        return show_ripple(g, &error, what, "`fails` or `requires`", "handle or provide it before it gets to");
     }
-    show_ripple(g, &error, "If it can fail with a new error", "`fails`", "catch it before it gets to")
+    show_ripple(g, &error, "If it can fail with a new error", "`fails`", "handle it before it gets to")
         + &show_ripple(g, &service, "If it needs a new service", "`requires`", "provide it before it gets to")
 }
 

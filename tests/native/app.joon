@@ -2,7 +2,7 @@
 
 import { add } from "native"
 import { blocks, breaks, doze, Late } from "native.slow"
-import { serve, text } from "luajoon.openresty"
+import { serve, text } from "luajoon.server"
 import { shout } from "words"
 
 fn broken(): string requires Fiber

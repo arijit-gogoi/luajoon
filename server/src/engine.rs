@@ -592,7 +592,7 @@ pub struct Common {
     arguments: Option<Arc<Vec<String>>>,
 }
 
-/// The function for background work, in `luajoon.openresty`.
+/// The function for background work, in `luajoon.server`.
 const BACKGROUND: &str = "serveAndRun";
 
 impl Common {

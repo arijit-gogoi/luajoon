@@ -1,7 +1,7 @@
 import { Page, signals } from "luajoon.datastar"
 import { Html } from "luajoon.html"
 import { JsonError } from "luajoon.json"
-import { Request, Response, text } from "luajoon.openresty"
+import { Request, Response, text } from "luajoon.server"
 
 record Vote derives Json { choice: string, chioce: string, about: Name, _secret: number, extra: string? }
 record Name derives Json { frist: string }

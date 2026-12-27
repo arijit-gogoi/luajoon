@@ -1,6 +1,6 @@
 -- Cookies, forms and requests from other sites.
 
-import { Request, text } from "luajoon.openresty"
+import { Request, text } from "luajoon.server"
 import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
 
 fn request(method: string, headers: {[string]: string}, body: string): Request

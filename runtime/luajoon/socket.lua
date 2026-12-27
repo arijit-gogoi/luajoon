@@ -3,7 +3,7 @@
 
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
-local openresty = require("luajoon.openresty")
+local server = require("luajoon.server")
 
 local socket = {}
 
@@ -80,7 +80,7 @@ function socket.run(toError, body)
   if not (host or rawget(_G, "ngx") and ngx.socket) then
     error("network clients work only in `luajoon serve` and inside OpenResty", 0)
   end
-  local result = openresty.blocking(function()
+  local result = server.blocking(function()
     local mine = {}
     if host then opened[coroutine.running()] = mine end
     local ok, value = pcall(body)

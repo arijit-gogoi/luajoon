@@ -43,7 +43,7 @@ details; add to it when you make another choice.
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
-| Web apps (`luajoon.openresty`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
+| Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |

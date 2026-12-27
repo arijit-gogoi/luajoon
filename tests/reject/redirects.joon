@@ -1,4 +1,4 @@
-import { Request, Response, text } from "luajoon.openresty"
+import { Request, Response, text } from "luajoon.server"
 import { redirect } from "luajoon.web"
 
 fn answer(req: Request): Response

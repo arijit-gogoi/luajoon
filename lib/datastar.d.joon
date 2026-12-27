@@ -2,7 +2,7 @@
 -- script that `script()` serves; see https://data-star.dev.
 
 import { Html } from "luajoon.html"
-import { Request, Response } from "luajoon.openresty"
+import { Request, Response } from "luajoon.server"
 
 -- Stability: unstable
 extern module "luajoon.datastar"
@@ -29,7 +29,7 @@ extern module "luajoon.datastar"
   }
   -- Answers a request that Datastar made, such as `@get('/feed')`, and can go on
   -- changing the page until `body` ends or the visitor leaves. See `stream` in
-  -- `luajoon.openresty`. For a single change, `html(200, elements)` and
+  -- `luajoon.server`. For a single change, `html(200, elements)` and
   -- `json(200, signals)` do as well.
   fn live<requires r>(body: fn(page: Page) requires r): Response requires r & Fiber
   -- The signals that Datastar sent, as JSON. A record that derives `Json` reads

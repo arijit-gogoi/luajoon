@@ -2,7 +2,7 @@
 -- Rust library, through native/src/markdown.rs.
 
 import { Html, trusted } from "luajoon.html"
-import { html, Request, Response } from "luajoon.openresty"
+import { html, Request, Response } from "luajoon.server"
 import { Form, form, FormError } from "luajoon.web"
 import { render, TooLong } from "native.markdown"
 

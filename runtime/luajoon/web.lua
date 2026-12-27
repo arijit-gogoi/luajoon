@@ -108,7 +108,7 @@ function web.setCookie(response, name, value, options)
   local text = name .. "=" .. value .. "; Path=/; HttpOnly; SameSite=Lax"
   if options.seconds then text = text .. "; Max-Age=" .. ("%d"):format(options.seconds) end
   if options.secure then text = text .. "; Secure" end
-  -- A response has one value for each header. openresty.lua takes this one apart.
+  -- A response has one value for each header. server.lua takes this one apart.
   local before = response.headers["Set-Cookie"]
   return withHeader(response, "Set-Cookie", before and before .. "\n" .. text or text)
 end

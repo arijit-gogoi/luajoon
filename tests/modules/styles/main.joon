@@ -1,7 +1,7 @@
 -- `styles Card from "card.css"`: classes that the compiler knows.
 
 import { classes, Html, render } from "luajoon.html"
-import { stylesheet, stylesheetUrl } from "luajoon.openresty"
+import { stylesheet, stylesheetUrl } from "luajoon.server"
 import { button } from "ui.button"
 
 styles Card from "card.css"

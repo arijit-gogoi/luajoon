@@ -1,7 +1,7 @@
 -- What the pages look like.
 
 import { classes, each, Html } from "luajoon.html"
-import { stylesheetUrl } from "luajoon.openresty"
+import { stylesheetUrl } from "luajoon.server"
 import { Bookmark, Draft, readTags, Tag, User } from "store"
 
 styles Base from "base.css"

@@ -5,7 +5,7 @@
 local Effect = require("luajoon.effect")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
-local openresty = require("luajoon.openresty")
+local server = require("luajoon.server")
 
 local datastar = {}
 
@@ -65,7 +65,7 @@ local function page(send)
 end
 
 function datastar.live(body)
-  return openresty.stream(200, "text/event-stream", function(send)
+  return server.stream(200, "text/event-stream", function(send)
     local quiet = true
     local function sendEvent(text)
       quiet = false

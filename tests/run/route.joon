@@ -1,6 +1,6 @@
 -- Finding what answers a request.
 
-import { Request, Response, text } from "luajoon.openresty"
+import { Request, Response, text } from "luajoon.server"
 import { sleep } from "luajoon.std"
 
 error NotFound { what: string }

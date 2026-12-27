@@ -44,7 +44,7 @@ export fn plain(): Names
   return { clean = fn(name) => trim(name) }
 end
 ";
-const APP: &str = r#"import { Request, Response, text } from "luajoon.openresty"
+const APP: &str = r#"import { Request, Response, text } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { Names } from "names"
 import { Db, find, Missing, rename } from "store"
@@ -68,7 +68,7 @@ end
 "#;
 const MAIN: &str = r#"import { answer } from "app"
 import { Names, plain } from "names"
-import { serve } from "luajoon.openresty"
+import { serve } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 
@@ -200,7 +200,7 @@ fn finds_names() {
     assert_eq!(of("POST /notes/:id(number)"), "POST /notes/:id(number) => change(id)?\n  app.joon:19");
     assert_eq!(of("clean"), "fn Names.clean(string): string\n  names.joon:2");
     assert_eq!(of("Missing"), "error Missing { id: number }\n  store.joon:5");
-    assert_eq!(of("text"), "fn text(number, string): Response\n  from \"luajoon.openresty\"");
+    assert_eq!(of("text"), "fn text(number, string): Response\n  from \"luajoon.server\"");
     let shown = ask(&dir, &["impact", "Missing"]);
     assert!(shown.contains("Can fail with it:\n  app.joon: show\n  store.joon: find\n"), "{shown}");
 
@@ -326,7 +326,7 @@ end
     let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
     assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form"), "{shown}");
     let moved = "import { redirect } from \"luajoon.web\"
-import { Response } from \"luajoon.openresty\"
+import { Response } from \"luajoon.server\"
 
 export fn page(id: number): Response
   return redirect(`/notes/{id}`)

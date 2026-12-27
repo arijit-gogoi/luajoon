@@ -2,7 +2,7 @@
 
 import { seen, short } from "keeper"
 import { newSet } from "luajoon.collections"
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 
 -- nginx runs this file for every request, so this starts empty each time.
 local own = newSet({ 0 })

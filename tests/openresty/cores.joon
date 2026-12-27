@@ -1,6 +1,6 @@
 -- For tests/serve.rs, which runs it on several processor cores.
 
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 import { worker } from "native"
 
 -- Computes for some milliseconds, without letting anything else run.

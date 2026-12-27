@@ -1,7 +1,7 @@
 -- Tests the app without a server. The Rust functions are the real ones.
 
 import { handle } from "app"
-import { Request } from "luajoon.openresty"
+import { Request } from "luajoon.server"
 
 fn show(method: string, body: string) requires Fiber
   local headers = { ["content-type"] = "application/x-www-form-urlencoded" }

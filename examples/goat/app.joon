@@ -3,7 +3,7 @@
 import { back, choose, next, quit, State, tapPlank } from "lesson"
 import { randomToken } from "luajoon.auth"
 import { script } from "luajoon.datastar"
-import { html, Request, Response, stylesheet, text } from "luajoon.openresty"
+import { html, Request, Response, stylesheet, text } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { cookie, sameSite, setCookie } from "luajoon.web"
 import { layout, lesson } from "page"

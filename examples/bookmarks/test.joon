@@ -1,7 +1,7 @@
 -- Uses the app as a browser would, without nginx and with a pretend web.
 
 import { handle } from "app"
-import { Request, Response } from "luajoon.openresty"
+import { Request, Response } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { add, Db, Draft, find, User } from "store"
 import { follow, titleIn, Titles } from "titles"

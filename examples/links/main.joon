@@ -2,7 +2,7 @@
 
 import { handle } from "api"
 import { ConfigError } from "luajoon.config"
-import { serve } from "luajoon.openresty"
+import { serve } from "luajoon.server"
 import { services } from "services"
 
 fn main()

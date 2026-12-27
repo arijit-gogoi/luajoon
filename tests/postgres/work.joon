@@ -1,7 +1,7 @@
 -- Background work and jobs in Postgres, for tests/postgres.rs, which also kills a server.
 
 import { Jobs, newJobs, work } from "luajoon.postgres_jobs"
-import { Request, Response, serveAndRun, text } from "luajoon.openresty"
+import { Request, Response, serveAndRun, text } from "luajoon.server"
 import { every } from "luajoon.schedule"
 import { dictionary, SharedFull } from "luajoon.shared"
 import { Postgres, PostgresError } from "luajoon.postgres"

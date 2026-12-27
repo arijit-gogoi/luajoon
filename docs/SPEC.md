@@ -9,7 +9,7 @@ The reference for the language as the compiler has it, on 2026-12-26. It replace
 LuaJoon is a typed Lua dialect. The compiler works out which errors a function can fail with and which services it needs, and rejects a program that forgets one. It writes plain Lua that runs on the LuaJoon runtime.
 
 - **Source files** end in `.joon`, and declarations for Lua code in `.d.joon`. The command, packages and Lua modules are called `luajoon`.
-- **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, password hashing and functions in Rust need LuaJIT. Postgres works in `luajoon serve`, `run` and `test`.
+- **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, `luajoon.auth` and functions in Rust need LuaJIT. Postgres works in `luajoon serve`, `run` and `test`.
 - **Calling a function runs it.** To delay, retry or time out work, pass a function.
 - **Nothing is stable yet.** Every module of the library is labelled `unstable`, and the language can still change too.
 

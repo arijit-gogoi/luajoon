@@ -1,8 +1,13 @@
--- OpenSSL's C library through LuaJIT's FFI, for auth.lua. It may run on an nginx
--- worker thread, which has a Lua state of its own, so it uses nothing else from
--- the runtime.
+-- C libraries through LuaJIT's FFI, for auth.lua: libargon2 for passwords, and OpenSSL for
+-- the rest. `luajoon serve` puts server/src/secrets.rs in place of this file, so this is for
+-- OpenResty and LuaJIT by itself. It may run on an nginx worker thread, which has a Lua state
+-- of its own, so it uses nothing else from the runtime.
 
-local ffi, C
+-- What OWASP recommends first: 19 MB, twice. secrets.rs has the same numbers. A hash holds
+-- those it was made with, so these can grow later.
+local MEMORY, PASSES, LANES = 19 * 1024, 2, 1
+
+local ffi, C, argon2
 
 ---Find the C library, or raise what went wrong.
 local function load()
@@ -36,7 +41,51 @@ local function load()
   error("OpenSSL's crypto library isn't installed", 0)
 end
 
+---The same for libargon2, which only passwords need.
+local function loadArgon2()
+  if argon2 then return end
+  load()
+  pcall(ffi.cdef, [[
+    int argon2id_hash_encoded(uint32_t t, uint32_t m, uint32_t p, const void *pass, size_t passlen,
+      const void *salt, size_t saltlen, size_t hashlen, char *encoded, size_t encodedlen);
+    int argon2id_verify(const char *encoded, const void *pass, size_t passlen);
+    const char *argon2_error_message(int code);
+  ]])
+  for _, name in ipairs({ "argon2", "libargon2.so.1", "libargon2", "/opt/homebrew/lib/libargon2.dylib" }) do
+    local ok, lib = pcall(ffi.load, name)
+    if ok then
+      argon2 = lib
+      return
+    end
+  end
+  error("passwords need the library libargon2 here (on Debian and Ubuntu, the package `libargon2-1`)", 0)
+end
+
+local function wrong(code)
+  error("can't work out a password's hash: " .. ffi.string(argon2.argon2_error_message(code)), 0)
+end
+
 local native = {}
+
+---The usual text for an Argon2id hash, such as `$argon2id$v=19$m=19456,t=2,p=1$...`, with a
+---new salt.
+---@param password string
+function native.hash(password)
+  loadArgon2()
+  local salt, out = native.random(16), ffi.new("char[128]")
+  local code = argon2.argon2id_hash_encoded(PASSES, MEMORY, LANES, password, #password, salt, #salt, 32, out, 128)
+  if code ~= 0 then wrong(code) end
+  return ffi.string(out)
+end
+
+---@param password string
+---@param hash string
+function native.verify(password, hash)
+  loadArgon2()
+  local code = argon2.argon2id_verify(hash, password, #password)
+  if code ~= 0 and code ~= -35 then wrong(code) end -- ARGON2_VERIFY_MISMATCH
+  return code == 0
+end
 
 ---@param size number of bytes
 function native.random(size)
@@ -54,6 +103,7 @@ function native.sha256(text)
   return ffi.string(out, 32)
 end
 
+---For hashes from before Argon2id.
 ---@param text string
 ---@param salt string
 ---@param n number a power of 2; memory and time grow with it

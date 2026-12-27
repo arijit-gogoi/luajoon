@@ -120,7 +120,17 @@ fn needs_server(modules: &[Output]) -> bool {
     modules.iter().any(|m| m.lua.contains("\"luajoon.postgres\"") || m.lua.contains("{ postgres = true, migrations"))
 }
 
-/// Why this can't run such a program.
+/// Whether to use the server's Lua: if a program needs it, or if it has passwords or tokens,
+/// which need libraries of the system on another Lua.
+fn runs_here(modules: &[Output], lua: Option<&str>) -> Result<bool, String> {
+    if needs_server(modules) {
+        return no_server(lua).map_or(Ok(true), Err);
+    }
+    let auth = || modules.iter().any(|m| m.lua.contains("\"luajoon.auth\""));
+    Ok(cfg!(feature = "serve") && lua.is_none() && auth())
+}
+
+/// Why this can't run a program that needs the server.
 fn no_server(lua: Option<&str>) -> Option<String> {
     if let Some(lua) = lua {
         return Some(format!("error: a program with Postgres runs on the Lua in `luajoon`, not on `{lua}`\n"));
@@ -169,8 +179,8 @@ pub(crate) fn no_lua(lua: Option<&str>) -> String {
 /// Run a program in place of this one, with the same input and output. With `trace`, it
 /// also writes what `luajoon.log` calls a trace.
 pub fn run(entry: &Path, lua: Option<&str>, trace: bool, args: &[&str]) -> ExitCode {
-    let prepared = compiled(entry).and_then(|modules| match needs_server(&modules) {
-        true => no_server(lua).map_or(Ok(Err(modules)), Err),
+    let prepared = compiled(entry).and_then(|modules| match runs_here(&modules, lua)? {
+        true => Ok(Err(modules)),
         false => write_bundle(entry, &modules).map(Ok),
     });
     let path = match prepared {
@@ -282,10 +292,7 @@ fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
     let modules = compiled(entry)?;
     let mut commands = Vec::new();
     let mut path = None;
-    if needs_server(&modules) {
-        if let Some(problem) = no_server(lua) {
-            return Err(problem);
-        }
+    if runs_here(&modules, lua)? {
         // In a process of its own, so that it can be stopped.
         let this = std::env::current_exe().map_err(|e| format!("error: can't find `luajoon`: {e}\n"))?;
         let mut command = Command::new(this);

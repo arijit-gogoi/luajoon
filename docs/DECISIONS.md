@@ -1155,8 +1155,8 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   library.
 - **`luajoon build --program`** writes a crate to `target/luajoon/program/`, with the server's
   source, which `luajoon` contains, and lets Cargo compile it. The first time takes
-  minutes, later ones seconds. SQLite and OpenSSL's crypto library are still loaded from the system by the
-  modules that use them, and the system's C library must not be older than the one it was
+  minutes, later ones seconds. SQLite is still loaded from the system by the
+  module that uses it, and the system's C library must not be older than the one it was
   built with. Lua files with a `.d.joon` are included; what those load themselves isn't.
 - `syn` reads the Rust. Rama and mlua need it anyway, and its places in the text make good
   messages.
@@ -1240,8 +1240,18 @@ it returns become members, such as `Signup.fromForm`.
 - `luajoon.web` has forms, cookies, redirects and `sameSite`. Cookies always get
   `HttpOnly` and `SameSite=Lax`. `sameSite` goes by `Sec-Fetch-Site`, or else
   `Origin`, so forms need no hidden tokens.
-- `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
-  threads. A session is a random token, of which the app keeps only a digest.
+- `luajoon.auth` hashes passwords with Argon2id, on threads. A session is a random token, of
+  which the app keeps only a digest.
+- The numbers for Argon2id are those that OWASP recommends first: 19 MB, 2 passes, 1 lane. The hash is
+  the usual text (`$argon2id$v=19$m=19456,t=2,p=1$...`), which other languages read too.
+- `luajoon serve`, `run`, `test` and `build --program` do all of it in Rust (`server/src/secrets.rs`),
+  so they need no OpenSSL. `run` and `test` use the server's Lua for a program with
+  `luajoon.auth`, as for Postgres. `--lua` still chooses another one.
+- OpenResty and LuaJIT by itself use `libargon2`, the library of Argon2's authors. OpenSSL has
+  Argon2id only since 3.2, and Ubuntu 24.04 has 3.0. Without the library, passwords are an
+  error that names it. They don't fall back to scrypt, so that every new hash is Argon2id.
+- LuaJoon first used scrypt. `checkPassword` still takes those hashes, so that nobody is locked
+  out. They stay as they are until the app hashes the password again.
 - An app limits guesses with `luajoon.limits`. `examples/bookmarks` counts them for each
   address and not for each name, since anyone could lock out the owner otherwise.
 - A list of all requests is the job of the server in front.

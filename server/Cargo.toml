@@ -12,6 +12,12 @@ workspace = true
 mlua = { version = "0.12.3", features = ["luajit", "vendored"] }
 # Lua and Rust both allocate a lot, which was a quarter of the time for a page with glibc.
 mimalloc = { version = "0.1", default-features = false }
+# Only src/secrets.rs uses these five. Scrypt is for passwords from before Argon2id.
+argon2 = "0.6"
+getrandom = "0.4"
+scrypt = "0.12"
+sha2 = "0.11"
+subtle = "2.6"
 futures-util = { version = "0.3", default-features = false }
 # Only src/web.rs knows about Rama.
 rama = { version = "0.5.0", default-features = false, features = ["http-backend", "tcp"] }

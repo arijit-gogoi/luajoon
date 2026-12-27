@@ -106,10 +106,10 @@ lua5.4 /usr/bin/busted
 On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 `tests/postgres.rs` starts a Postgres of its own, and is skipped without the package `postgresql`, unless `CI_POSTGRES=1`.
-`tests/luajit/` needs `libsqlite3-0` and `libssl3`. `tests/openresty.rs` is skipped without
+`tests/luajit/` needs `libsqlite3-0`, `libssl3` and `libargon2-1`. `tests/openresty.rs` is skipped without
 nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the same programs with
 `luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install
-`luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
+`luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl libargon2-1`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.
 
 GitHub keeps compiled libraries between runs; `.github/workflows/ci.yml` explains how. The first run

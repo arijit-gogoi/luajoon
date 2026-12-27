@@ -93,6 +93,24 @@ end
     assert_eq!(lines.lines().filter(|l| l.starts_with("{\"resourceSpans\":[")).count(), 2, "{lines}");
 }
 
+/// `luajoon` has all that `luajoon.auth` needs. Another Lua takes it from the system.
+#[cfg(all(feature = "serve", target_os = "linux"))]
+#[test]
+fn needs_no_libraries_for_passwords() {
+    let broken = [("libcrypto.so", ""), ("libcrypto.so.3", ""), ("libcrypto.so.1.1", ""), ("libargon2.so.1", "")];
+    let program = include_str!("luajit/auth.joon");
+    let dir = dir("auth", &[&broken[..], &[("libargon2.so", ""), ("auth_test.joon", program)]].concat());
+    let test = |lua: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+        command.arg("test").args(lua).current_dir(&dir).env("LD_LIBRARY_PATH", &dir);
+        command.output().expect("run luajoon")
+    };
+    let here = test(&[]);
+    assert!(here.status.success(), "{}", text(&here.stdout));
+    let other = test(&["--lua", "luajit"]);
+    assert!(text(&other.stdout).contains("OpenSSL's crypto library isn't installed"), "{}", text(&other.stdout));
+}
+
 #[test]
 fn runs_tests() {
     let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";

@@ -8,6 +8,7 @@
 //! - `socket.rs` has the connections to other servers.
 //! - `postgres/` has the connections to Postgres.
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
+//! - `secrets.rs` hashes passwords and makes tokens.
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
@@ -24,6 +25,7 @@ mod engine;
 mod options;
 mod permits;
 mod postgres;
+mod secrets;
 mod shared;
 mod socket;
 mod threads;

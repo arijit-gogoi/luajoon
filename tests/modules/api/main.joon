@@ -1,0 +1,53 @@
+-- Asks the API of app.joon with the client made from its own description, own.openapi.json.
+
+import { answer } from "app"
+import { Request, Response } from "luajoon.server"
+import { deleteNotesNote, getNotesId, getNotesIdExact, health, list, Label, NewNote, Own, OwnError, postNotes, size } from "own"
+
+fn ask(method: string, address: string, body: string = "", headers: {[string]: string}?): Response requires Fiber
+  local path, rest = address:match("^([^?]*)%??(.*)$")
+  local query: {[string]: string} = {}
+  for name, value in (rest or ""):gmatch("(%w+)=(%w+)") do query[name] = value end
+  local lower: {[string]: string} = {}
+  for name, value in pairs(headers or {}) do lower[name:lower()] = value end
+  return answer(Request { method = method, path = path or "", query = query, headers = lower, body = body })
+end
+
+fn client(token: string?): Own
+  return {
+    send = fn(method, path, headers, body)
+      if token then headers.Authorization = "Bearer " .. token end
+      local got = ask(method, path, body, headers)
+      return { status = got.status, headers = got.headers, body = got.body }
+    end,
+  }
+end
+
+fn description() requires Fiber
+  local own = ask("GET", "/openapi.json")
+  print(own.status, own.headers["Content-Type"]) --> 200	application/json
+  print(own.body:sub(1, 66)) --> {"openapi":"3.1.0","info":{"title":"Notes","version":"2.1"},"paths
+end
+
+fn try() fails OwnError requires Own
+  local new = postNotes(NewNote { title = "Tea", due_date = "2027-01-02", mark = Label { text = "x" } })?
+  print(new.title, new.due) --> Tea	2027-01-02
+  print(getNotesId(3)?.made, getNotesIdExact(3)?.made) --> 1970-01-01T00:00:03.000Z	3
+  deleteNotesNote(3)?
+  print(table.concat(list({ q = "tea", size = 5 })?.items, ",")) --> tea
+  print(health()?.ok, size("a/b", "four", { from = 1 })?) --> true	3
+end
+
+fn main()
+  description()
+  provide client("secret"): Own in
+    try() expect "it is as described"
+    match getNotesId(10) { Ok => nil, OwnError e => print(e.status, e.body) } --> 404	{"error":"no such note","id":10}
+    match list({ size = 1000 }) { Ok => nil, OwnError e => print(e.status, e.body) }
+    --> 400	{"error":"`size` must be at most 100, but is 1000"}
+    match health({ xStop = "1" }) { Ok => nil, OwnError e => print(e.status, e.body) } --> 503	closed for today
+  end
+  provide client(nil): Own in
+    match deleteNotesNote(1) { Ok => nil, OwnError e => print(e.status, e.body) } --> 401	{"error":"log in first"}
+  end
+end

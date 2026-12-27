@@ -199,6 +199,16 @@ impl<'a> Sandbox<'a> {
         });
         result.unwrap_or_else(|e| Err(explain(&e)))
     }
+
+    /// Run the function that `lua` gives, which returns a text.
+    pub fn text(&mut self, lua: &str) -> Result<String, String> {
+        let result = self.with(|r| r.api.get::<Function>("value")?.call::<(bool, String)>((lua, "compiler")));
+        match result {
+            Ok((true, text)) => Ok(text),
+            Ok((false, problem)) => Err(problem),
+            Err(e) => Err(explain(&e).msg),
+        }
+    }
 }
 
 fn explain(e: &mlua::Error) -> Problem {

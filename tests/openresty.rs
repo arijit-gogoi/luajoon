@@ -698,6 +698,7 @@ fn links_example() {
     app.expect("GET", "/check", "", 200, r#"[{"code":"gone","status":"down"},{"code":"up","status":"up"}]"#);
     app.expect("POST", "/links", r#"{"url":"http://lua.org","code":"up"}"#, 409, "`up` is taken");
     app.expect("POST", "/links", "oops", 400, "expected a value at character 1");
+    app.expect("GET", "/openapi.json", "", 200, "\"/check\"");
     start("links-down", 1).expect("nginx").expect("GET", "/links", "", 503, "try again later");
 }
 

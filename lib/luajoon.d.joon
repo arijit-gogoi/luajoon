@@ -254,6 +254,12 @@ extern module "luajoon.server"
   fn stylesheetUrl(path: string): string
   -- `value` is written as JSON.
   fn json(status: number, value: unknown): Response
+  -- What a description of the API says about it as a whole. `url` is where the API is, for
+  -- who reads the description elsewhere.
+  record About { title: string?, version: string?, description: string?, url: string? }
+  -- The program's own API as OpenAPI 3.1, for a route such as `GET "/openapi.json"`. The
+  -- compiler works it out from every `route`; `luajoon openapi main.joon` shows the same.
+  fn openapi(about: About?): Response
   -- Answers bit by bit: the visitor gets each text as soon as `send` has it, and
   -- the answer ends when `body` does. `send` waits while the visitor's connection
   -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`

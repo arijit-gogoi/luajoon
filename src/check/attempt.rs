@@ -53,6 +53,9 @@ impl Checker<'_> {
     /// Note what the call `id` does.
     pub(super) fn ran(&mut self, id: ExprId, eff: &Eff, mut origin: Origin) {
         let found = Failures::of(eff);
+        if self.muted == 0 && !found.errs.is_empty() {
+            self.facts.failures.insert(id, found.errs.clone());
+        }
         match self.handled.remove(&id) {
             Some(how) => {
                 self.failures.insert(id, found);

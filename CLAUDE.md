@@ -27,6 +27,7 @@ details; add to it when you make another choice.
 | HTML in code (`<p>{text}</p>`) | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`) | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`) | Done |
+| The program's own API as OpenAPI (`luajoon openapi`, `openapi()`) | Done |
 | Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`) | Done |
 | Values worked out while compiling (`const table = build()`) | Done |
 | Own derives (`derives Form`, where `Form` is a function) | Done |
@@ -74,6 +75,7 @@ src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luaj
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
+src/describe/                     describes the program's own API as OpenAPI; answers.rs follows a request, shapes.rs names the types
 src/native/                       reads Rust functions, writes the code around them and runs Cargo; mod.rs explains it
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules

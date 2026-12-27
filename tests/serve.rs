@@ -782,6 +782,13 @@ fn poll_counts_right() {
     assert_eq!(page.matches("class=\"poll__option\"").count(), 3, "{page}");
 }
 
+/// The program's own API, which the compiler works out. Needs no Redis.
+#[test]
+fn describes_its_api() {
+    let app = App::start("examples/links/main.joon");
+    app.expect("GET", "/openapi.json", "", 200, "\"openapi\":\"3.1.0\"");
+}
+
 /// Two visitors of the poll, of whom one watches while the other votes.
 #[test]
 fn poll_example() {

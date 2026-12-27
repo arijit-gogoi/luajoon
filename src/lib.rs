@@ -6,6 +6,7 @@ pub mod bench;
 mod check;
 mod css;
 mod datastar;
+mod describe;
 mod diag;
 pub mod doc;
 mod emit;

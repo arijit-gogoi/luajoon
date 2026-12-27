@@ -1169,6 +1169,47 @@ end
   `docs/DECISIONS.md` has every rule.
 - Values in HTML are escaped. Never build HTML or SQL by joining strings.
 
+For an API, `json(200, value)` answers with a record. `luajoon openapi main.joon` describes
+the whole API as OpenAPI, and `GET "/openapi.json" => openapi()` lets the app do so itself.
+You write nothing extra: it follows each line of a `route` through your functions, to the
+records that it reads and gives, every status, and the answer to every error.
+
+```joon
+import { JsonError } from "luajoon.json"
+import { json, openapi, Request, Response } from "luajoon.server"
+
+record NewNote derives Json { title: string with { min = 1, description = "Shown in lists" } }
+record Problem { error: string }
+
+fn create(req: Request): Response requires Fiber
+  return match NewNote.fromJson(req.body) {
+    Ok note => json(201, note),
+    JsonError e => json(400, Problem { error = e.message }),
+  }
+end
+
+fn answer(req: Request): Response requires Fiber
+  return route req {
+    -- Adds a note.
+    POST "/notes" => create(req),
+    GET "/openapi.json" => openapi({ title = "Notes", version = "1.2.0" }),
+  }
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/openapi.json", query = {}, headers = {}, body = "" }
+  local api = answer(req).body
+  print(api:match('"summary":"[^"]*"')) --> "summary":"Adds a note"
+  print(api:match('"201"') and api:match('"400"') and "both answers") --> both answers
+end
+```
+
+- A comment right above a line of the `route` or above a record goes into the description.
+- Answer with records. The compiler warns where a type is `unknown`, which says nothing.
+- `Search.fromForm(req.query)`, with `record Search derives Form`, gives the parameters after
+  `?` their types and rules.
+- Lines that answer with HTML are left out.
+
 ## Databases
 
 `database` declares a service from a directory of migrations, which are SQL files that make

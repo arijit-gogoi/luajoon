@@ -325,3 +325,55 @@ end
     assert_eq!(calls.iter().filter(|c| **c).count(), 1, "{lua}");
     assert!(calls[6], "{lua}");
 }
+
+/// tests/modules/api/main.joon asks the program with the client that its description gives.
+#[test]
+fn describes_an_api() {
+    let api = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/modules/api");
+    let out = luajoon(&api, &["openapi", "app.joon"]);
+    let expected = std::fs::read_to_string(api.join("own.openapi.json")).expect("a description");
+    assert_eq!(text(&out.stdout), expected, "`luajoon openapi app.joon > own.openapi.json` writes it anew");
+    assert_eq!(
+        text(&out.stderr),
+        "note: left out 2 lines of a `route` for pages, which answer with HTML or the like\n\n"
+    );
+}
+
+#[test]
+fn says_what_a_description_lacks() {
+    let app = r#"import { decode, JsonError, Problem } from "luajoon.json"
+import { json, openapi, Request, Response } from "luajoon.server"
+
+fn again(n: number): Response
+  if n > 3 then return json(200, n) end
+  return again(n + 1)
+end
+
+fn wrong(problems: Problem[]): Response return json(400, problems) end
+
+fn answer(req: Request): Response requires Fiber
+  return route req {
+    GET "/a/:id(number)" => again(1),
+    GET "/a/:name" => json(200, name),
+    POST "/b" => match decode(req.body) { Ok v => json(200, v), JsonError e => wrong(e.problems) },
+    GET "/api" => openapi(),
+  }
+end
+
+fn main()
+  print(answer(Request { method = "GET", path = "/api", query = {}, headers = {}, body = "" }).status)
+end
+"#;
+    let dir = dir("cli-lacks", &[("main.joon", app), ("none.joon", "fn main() end\n")]);
+    let out = luajoon(&dir, &["openapi", "main.joon"]);
+    let (shown, said) = (text(&out.stdout), text(&out.stderr));
+    assert!(said.contains("main.joon:15:61: warning: the description can't say what this is"), "{said}");
+    assert!(said.contains("main.joon:14:9: warning: OpenAPI can't tell this from another path"), "{said}");
+    assert!(shown.contains("\"/a/{id}\"") && !shown.contains("{name}"), "{shown}");
+    assert!(shown.contains("\"Problem\"") && shown.contains("\"operationId\": \"postB\""), "{shown}");
+    // They matter to a program only if it answers with its description.
+    let strict = luajoon(&dir, &["check", "--strict", "main.joon"]);
+    assert!(!strict.status.success() && text(&strict.stderr).contains("2 warnings"), "{}", text(&strict.stderr));
+    let none = luajoon(&dir, &["openapi", "none.joon"]);
+    assert!(text(&none.stderr).contains("no request gets to a `route`"), "{}", text(&none.stderr));
+}

@@ -98,6 +98,49 @@ impl From<Vec<Json>> for Json {
     }
 }
 
+impl Json {
+    /// Text with a line for each part, for people.
+    pub fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.lines(0, &mut out);
+        out
+    }
+
+    fn lines(&self, depth: usize, out: &mut String) {
+        let start = |out: &mut String, depth: usize| *out += &format!("\n{}", "  ".repeat(depth));
+        let simple = |v: &Json| !matches!(v, Json::Arr(_) | Json::Obj(_));
+        match self {
+            Json::Arr(all) if !all.iter().all(simple) => {
+                for (i, v) in all.iter().enumerate() {
+                    out.push(if i > 0 { ',' } else { '[' });
+                    start(out, depth + 1);
+                    v.lines(depth + 1, out);
+                }
+                start(out, depth);
+                out.push(']');
+            }
+            Json::Arr(all) => {
+                let all: Vec<String> = all.iter().map(Json::to_string).collect();
+                *out += &format!("[{}]", all.join(", "));
+            }
+            Json::Obj(all) if all.len() == 1 && simple(&all[0].1) => {
+                *out += &format!("{{ {}: {} }}", Json::from(all[0].0.as_str()), all[0].1);
+            }
+            Json::Obj(all) if !all.is_empty() => {
+                for (i, (k, v)) in all.iter().enumerate() {
+                    out.push(if i > 0 { ',' } else { '{' });
+                    start(out, depth + 1);
+                    *out += &format!("{}: ", Json::from(k.as_str()));
+                    v.lines(depth + 1, out);
+                }
+                start(out, depth);
+                out.push('}');
+            }
+            v => *out += &v.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for Json {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {

@@ -1,0 +1,99 @@
+-- The lines of the API that are about notes.
+
+import { JsonError } from "luajoon.json"
+import { json, Request, Response } from "luajoon.server"
+import { Date, fromSeconds, Time } from "luajoon.time"
+import { Form, FormError } from "luajoon.web"
+
+error NotFound { id: number }
+error Invalid { message: string }
+error Refused {}
+
+record Problem { error: string, id: number? }
+
+-- Something to remember.
+record Note derives Json {
+  id: number,
+  title: string,
+  due as "due_date": Date?,
+  made: Time with { format = "seconds" },
+  mark: Mark?,
+}
+
+record NewNote derives Json {
+  title: string with { min = 1, max = 80, description = "Shown in lists" },
+  due as "due_date": Date?,
+  mark: Mark?,
+}
+
+-- What a note is marked with.
+enum Mark derives Json {
+  Star,
+  Label { text: string },
+}
+
+record Page<T> { items: T[], next: number? }
+record Search derives Form { text as "q": string?, size: number? with { min = 1, max = 100, whole = true }, state: ("open" | "done")? }
+
+fn page<T>(items: T[]): Page<T>
+  return Page { items = items, next = nil }
+end
+
+fn created<T>(value: T): Response
+  return json(201, value)
+end
+
+fn problem(status: number, message: string): Response
+  return json(status, Problem { error = message })
+end
+
+fn read<T>(req: Request, from: fn(text: string): T fails JsonError): T fails Invalid
+  return match from(req.body) { Ok value => value, JsonError e => fail Invalid { message = e.message } }
+end
+
+fn list(req: Request): Response fails Invalid
+  local search = match Search.fromForm(req.query) {
+    Ok search => search,
+    FormError e => fail Invalid { message = e.message },
+  }
+  local names: string[] = { search.text or "all" }
+  return json(200, page(names))
+end
+
+fn find(id: number): Note fails NotFound
+  if id > 9 then fail NotFound { id = id } end
+  return Note { id = id, title = "Milk", made = fromSeconds(id) }
+end
+
+fn guarded(req: Request, next: fn(): Response fails NotFound | Invalid): Response fails NotFound | Invalid | Refused
+  local token = req.headers.authorization
+  if token == nil or token:match("^Bearer (.+)$") ~= "secret" then fail Refused {} end
+  return next()?
+end
+
+export fn notes(req: Request): Response fails NotFound | Invalid | Refused
+  return route req {
+    -- Every note, a page at a time. The newest come first.
+    GET "/notes" => list(req)?,
+    POST "/notes" => guarded(req, fn() => created(read(req, NewNote.fromJson)?))?,
+    GET "/notes/:id(number)" => json(200, find(id)?),
+    DELETE "/notes/:note(number)" => guarded(req, fn()
+      find(note)?
+      return Response { status = 204, headers = {}, body = "" }
+    end)?,
+    GET "/notes/:id(number)/exact" => Response {
+      status = 200,
+      headers = { ["Content-Type"] = "application/json" },
+      body = Note.toJson(find(id)?),
+    },
+  }
+end
+
+-- One function answers every error, and each line still has only its own.
+export fn explain(e: NotFound | Invalid | Refused): Response
+  return match e {
+    NotFound { id } => json(404, Problem { error = "no such note", id = id }),
+    Invalid { message } => problem(400, message),
+    Refused => problem(401, "log in first"),
+  }
+end

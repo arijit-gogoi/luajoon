@@ -274,6 +274,19 @@ local pets = layer Pets => connectPets("https://pets.example", { Authorization =
 
 `luajoon client pets.openapi.json` lists what it offers.
 
+## A description of your own API
+
+`luajoon openapi main.joon` describes the API that your program offers, as OpenAPI 3.1, for
+documentation, for tools and for clients in other languages. There is nothing to write for it:
+the compiler follows every route to the records it takes and gives, and to the answer for each
+error. A program can also serve it:
+
+```
+import { openapi } from "luajoon.server"
+
+GET "/openapi.json" => openapi(),
+```
+
 ## Checked CSS
 
 ```

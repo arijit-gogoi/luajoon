@@ -535,7 +535,7 @@ pub struct Module {
     pub types: Vec<TypeDecl>,
     pub stats: Vec<TopStat>,
     pub externs: Vec<Extern>,
-    /// What the attributes for Datastar say, and where forms are sent.
+    /// What the attributes for Datastar say, and where forms and links lead.
     pub datastar: Vec<Claims>,
     pub end: Span,
 }

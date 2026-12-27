@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Table, Test, UnitTest, View};
+use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Shape, Table, Test, UnitTest, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::lexer::KEYWORDS;
@@ -45,6 +45,8 @@ struct Emitter<'a> {
     tables: Vec<String>,
     /// What the list of `Notes::kinds` is called.
     kinds: String,
+    /// What a function is told about its types, with the start of its definition behind it.
+    shapes: String,
     frames: Vec<Frame>,
     next_local: usize,
     diags: Vec<Diag>,
@@ -143,6 +145,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         value: unused_name(text, "value"),
         tag: unused_name(text, "tag"),
         kinds: unused_name(text, "kinds"),
+        shapes: unused_name(text, "shapes"),
         tables: Vec::new(),
         frames: Vec::new(),
         next_local: 0,
@@ -717,6 +720,13 @@ impl Emitter<'_> {
         names.extend(def.rest.iter().map(|_| "..."));
         self.put(&format!("({})", names.join(", ")));
         def.params.iter().for_each(|p| self.local(&p.name.s, p.name.span));
+        if self.notes.makers.contains(&def.span.start) {
+            let name = format!("{}_{}", self.shapes, def.span.start);
+            self.put(&format!(" local {name} = "));
+            self.runtime("shapes");
+            self.put(");");
+            self.local(&name, def.span);
+        }
         for p in &def.params {
             if let Some(value) = &p.default {
                 self.put(&format!(" if {0} == nil then {0} = ", p.name.s));
@@ -776,10 +786,42 @@ impl Emitter<'_> {
         if truncate {
             self.put("(");
         }
-        self.expr_inner(e);
+        if let Some(shapes) = self.notes.shapes.get(&e.id) {
+            self.shaped(e, shapes);
+        } else {
+            self.expr_inner(e);
+        }
         if truncate {
             self.put(")");
         }
+    }
+
+    /// A function with a description of the types that it can't know itself.
+    fn shaped(&mut self, e: &Expr, shapes: &[Option<Shape>]) {
+        self.sync(e.span);
+        self.runtime("shaped");
+        self.expr_inner(e);
+        self.put(", { ");
+        let kinds = self.kinds.clone();
+        for (i, shape) in shapes.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            let Some(shape) = shape else {
+                self.put("nil");
+                continue;
+            };
+            self.used(&kinds);
+            let kind = format!("{kinds}[{}]", shape.kind);
+            let Some(of) = shape.of else {
+                self.put(&kind);
+                continue;
+            };
+            let known = format!("{}_{of}", self.shapes);
+            self.used(&known);
+            self.put(&format!("{{ within = {kind}, shapes = {known} }}"));
+        }
+        self.put(" })");
     }
 
     fn expr_inner(&mut self, e: &Expr) {

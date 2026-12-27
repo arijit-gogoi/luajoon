@@ -1,0 +1,16 @@
+import { json, Response } from "luajoon.server"
+
+record Box<T> { value: T }
+
+-- Only a function can be told what `T` is where it is called.
+fn Box<T>:send(): Response
+  return json(200, self) --! `json` can't know what `T` is here
+end
+
+fn Box.open<T>(value: T): Response
+  return json(200, value)
+end
+
+fn answer<T>(value: T): Response
+  return json(200, { value })
+end

@@ -135,8 +135,9 @@ fn serves_requests() {
         "/echo/a%20b?x=1&x=2&flag&y=%C3%A9",
         "12345",
         200,
-        r#"{"header":"yes","method":"PUT","path":"/echo/a b","query":{"flag":"","x":"1","y":"é"},"size":5}"#,
+        r#"{"method":"PUT","path":"/echo/a b","query":{"flag":"","x":"1","y":"é"},"x-test":"yes","size":5}"#,
     );
+    app.expect("GET", "/echo/a%20b", "", 200, r#""query":{}"#);
     app.expect("POST", "/echo/a%20b", &"x".repeat(200_000), 200, "\"size\":200000");
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "<p>Hi &lt;b&gt;</p>");
     app.expect("GET", "/tags/a%2Fb%3F?x=/y", "", 200, "\r\n\r\ntag a/b?");

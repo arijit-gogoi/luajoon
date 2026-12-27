@@ -252,7 +252,7 @@ extern module "luajoon.server"
   -- to it with `stylesheetUrl("/app.css")`, which changes when the CSS does.
   fn stylesheet(): Response
   fn stylesheetUrl(path: string): string
-  -- `value` is written as JSON.
+  -- `value` is written as JSON, in the same way as `toJson` does it.
   fn json(status: number, value: unknown): Response
   -- What a description of the API says about it as a whole. `url` is where the API is, for
   -- who reads the description elsewhere.

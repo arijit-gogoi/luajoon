@@ -179,6 +179,7 @@ impl Checker<'_> {
         let fits = self.sub(got, want);
         if fits.is_ok() {
             self.note_view(e, got, want);
+            self.note_passed(e, got, want);
         }
         if let Err(m) = &fits {
             let (got, want) = (self.apply(got), self.apply(want));
@@ -1428,6 +1429,7 @@ impl Checker<'_> {
             None => Returns::Known(sig.rets.clone()),
         };
         let ctx = FnCtx { returns, loops: 0, return_blocked: false, provides: Vec::new() };
+        self.note_maker(def, sig);
         let outer_ctx = std::mem::replace(&mut self.ctx, ctx);
         let outer_acc = std::mem::take(&mut self.acc);
         let outer_state = self.state.clone();
@@ -1712,6 +1714,7 @@ impl Checker<'_> {
         self.called(f, None, e.span);
         self.signals_read(f, args, &rets);
         self.redirected(f, args);
+        self.note_json(f, args);
         rets
     }
 
@@ -1775,7 +1778,13 @@ impl Checker<'_> {
         let sends = std::mem::take(&mut self.sends);
         let callee = self.shallow(callee);
         let f = match &callee {
-            Ty::Fn(f) => self.instantiate(f),
+            Ty::Fn(f) => {
+                let (f, given) = self.instantiate_with(f);
+                if let ExprKind::Call(callee, _) = &whole.kind {
+                    self.note_shaped(callee, given);
+                }
+                f
+            }
             other => {
                 match other {
                     Ty::Bad | Ty::Never => {}

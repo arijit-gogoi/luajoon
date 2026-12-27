@@ -6,8 +6,8 @@ import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoo
 import { fromSeconds, now, parseTime, zone } from "luajoon.time"
 import { nginxSleep } from "native"
 
-record Echo {
-  method: string, path: string, query: {[string]: string}, header: string?, size: number,
+record Echo derives Json {
+  method: string, path: string, query: {[string]: string}, header as "x-test": string?, size: number,
 }
 
 fn handle(req: Request): Response requires Fiber

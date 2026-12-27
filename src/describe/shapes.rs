@@ -10,7 +10,7 @@ use crate::types::*;
 /// A record, an enum or an error that gets a schema with a name.
 struct Shape {
     ty: Ty,
-    /// Written as `toJson` does it and `fromJson` reads it. The JSON of `json(200, value)` has
+    /// Written as `toJson` does it and `fromJson` reads it. The JSON of `encode(value)` has
     /// the program's own names for fields, and every time as text.
     derived: bool,
     name: String,
@@ -69,7 +69,7 @@ impl<'a> Shapes<'a> {
         at as u32
     }
 
-    /// Whether `toJson` writes this in another way than `json(200, value)`.
+    /// Whether `toJson` writes this in another way than `encode(value)`.
     fn differs(&self, t: &Ty, seen: &mut Vec<u32>) -> bool {
         match t {
             Ty::Opt(t) | Ty::Array(t) | Ty::Read(t) | Ty::Map(_, t) => self.differs(t, seen),

@@ -27,6 +27,8 @@ mod probe;
 mod relate;
 mod route;
 mod rules;
+mod sent;
+pub use sent::Shape;
 mod stat;
 mod styles;
 
@@ -104,6 +106,10 @@ pub struct Notes {
     pub made: Vec<(String, &'static str, String)>,
     /// The type that each `x as T` checks: a word for `derive.cast`, or one of `kinds`.
     pub casts: HashMap<ExprId, CastTo>,
+    /// What to tell each function that has to know its types; see sent.rs.
+    pub shapes: HashMap<ExprId, Vec<Option<sent::Shape>>>,
+    /// The starts of the functions of this module that are told.
+    pub makers: BTreeSet<u32>,
     /// Descriptions of types for lang.lua, which refer to each other by number.
     pub kinds: Vec<String>,
     /// For each call that runs checked SQL, which columns to convert, as Lua for
@@ -411,6 +417,10 @@ pub struct Checker<'a> {
     places: HashMap<String, (String, Span)>,
     /// The types behind `Notes::kinds`.
     kinds: Vec<Ty>,
+    /// For sent.rs: uses of functions with type parameters, and those of this module by
+    /// their starts.
+    sites: HashMap<ExprId, sent::Site>,
+    makers: BTreeMap<u32, sent::Maker>,
     /// The next call sets signals of a page.
     sends: bool,
     facts: Facts,
@@ -511,6 +521,8 @@ impl<'a> Checker<'a> {
             uses: BTreeMap::new(),
             places: HashMap::new(),
             kinds: Vec::new(),
+            sites: HashMap::new(),
+            makers: BTreeMap::new(),
             sends: false,
             asked: false,
             facts: Facts::default(),
@@ -656,6 +668,7 @@ impl<'a> Checker<'a> {
         }
         self.check_rules(ast);
         self.check_texts(ast);
+        self.finish_shapes();
         self.plan_consts(ast);
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };

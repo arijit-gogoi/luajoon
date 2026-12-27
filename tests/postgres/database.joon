@@ -54,6 +54,9 @@ fn checked() fails PostgresError requires Blog & Fiber
   local post = Blog.first("INSERT INTO posts (author, title, price, meta) VALUES (?, ?, ?, ?) RETURNING id, price, meta->>'k' AS k, meta->>'?' AS none", 1, "It's ? é", 12.5, "{\"k\": \"v\"}")?
   if post then print(post.id, post.price, post.k, post.none) end --> 1	12.5	v	nil
 
+  -- Letters, and not bytes: each of these has three.
+  print(encode(Blog.unchecked("SELECT left('নদী', 2) AS a, length('নদী') AS b")?)) --> [{"a":"নদ","b":3}]
+
   refused(fn() add("bob")? end) --> 23505	users_email_key
   refused(fn() Blog.execute("INSERT INTO posts (author, title) VALUES (?, ?)", 99, "x")? end) --> 23503	posts_author_fkey
   problem(fn() Blog.unchecked("SELECT nothing FROM users")? end) --> column "nothing" does not exist

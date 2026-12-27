@@ -1,0 +1,49 @@
+import { Html } from "luajoon.html"
+import { Request, Response, text } from "luajoon.openresty"
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => text(200, "start"),
+    GET "/search" => text(200, "search"),
+    GET "/my~notes" => text(200, "mine"),
+    POST "/logout" => text(200, "bye"),
+    POST "/notes/:id(number)/delete" => text(200, `deleted {id}`),
+    PUT "/files/:name" => text(200, name),
+  }
+end
+
+fn good(id: number, address: string, method: string): Html
+  return <div>
+    <form action="/"/>
+    <form action="/search?all=1#top"/>
+    <form action="/my%7Enotes"/>
+    <form action="/logout" method="POST"><button formaction="/search" formmethod="get">Search</button></form>
+    <form method="post" action="/notes/{id}/delete"/>
+    <form method={method} action="/logout"/>
+    <form method="post" action={address}/>
+    <form method="post" action={"/elsewhere"}/>
+    <form method="post" action="{address}/x"/>
+    <form method="post" action="https://example.com/x"/>
+    <form method="post" action="//example.com/x"/>
+    <form method="post" action="elsewhere"/>
+    <form method="dialog" action="/nowhere"/>
+    <button formaction="/logout">Log out</button>
+    <form id="f" method="get"><button form="g" formaction="/logout">Log out</button></form>
+  </div>
+end
+
+fn bad(id: number, method: string): Html
+  return <div>
+    <form method="post" action="/logot"/> --! did you mean `/logout`?
+    <form action="/logout"/> --! there is `POST "/logout"`, so write `method="post"`
+    <form action="/search" method="post"/> --! there is `GET "/search"`, so write `method="get"`
+    <form method="delete" action="/logout"/> --! no route takes GET for `/logout`
+    <form method="post" action="/files/{id}"/> --! there is `PUT "/files/:name"`, but a form can only send GET and POST
+    <form method="post" action="/notes/{id}/remove"/> --! no route takes `/notes/{}/remove`
+    <form method="post" action="/notes/all/delete"/> --! no route takes `/notes/all/delete`
+    <form method={method} action="/quite/another"/> --! the program's routes for GET and POST are `/`, `/search`
+    <form method="post"><button formaction="/search">Search</button></form> --! no route takes POST for `/search`
+    <button formaction="/logot">Log out</button> --! did you mean `/logout`?
+    <form method="post" action="/logout"><input type="submit" formaction="/logot"></form> --! did you mean `/logout`?
+  </div>
+end

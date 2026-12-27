@@ -302,3 +302,23 @@ fn predicts_what_the_compiler_says() {
     assert!(!ok && shown.contains("main.joon:8:3: error: this `match` doesn't cover `Extra`"), "{shown}");
     assert!(shown.ends_with("\n1 error\n"), "{shown}");
 }
+
+#[test]
+fn finds_the_forms_of_a_route() {
+    let dir = app("forms");
+    let page = "import { Html } from \"luajoon.html\"
+
+export fn page(id: number): Html
+  return <form method=\"post\" action=\"/notes/{id}\"><button>Save</button></form>
+end
+";
+    std::fs::write(dir.join("page.joon"), page).expect("write file");
+    std::fs::write(dir.join("app.joon"), format!("import {{ page }} from \"page\"\n{APP}")).expect("write file");
+    let shown = ask(&dir, &["impact", "POST /notes/:id(number)"]);
+    assert!(
+        shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form method=\"post\""),
+        "{shown}"
+    );
+    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    assert!(shown.contains("No form asks for it, and nothing with Datastar. Links aren't known here."), "{shown}");
+}

@@ -5,7 +5,7 @@
 //! that is ready to be sent. A mistake that a browser would silently repair, such
 //! as a `<div>` inside a `<p>`, is an error.
 
-use crate::datastar::Attribute;
+use crate::datastar::{form_ask, Attribute, Claims, VALUE};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 
@@ -474,6 +474,16 @@ fn listed(names: &[&str]) -> String {
 struct Open {
     name: String,
     span: Span,
+    /// How a `<form>` sends, if that is known.
+    method: Option<String>,
+}
+
+/// An attribute's value.
+enum Written {
+    /// There is none, or it is all in braces.
+    Unknown,
+    /// What the source has between the quotes, with [`VALUE`] for values.
+    Text(String, Span),
 }
 
 /// HTML that is being read.
@@ -541,6 +551,36 @@ fn error<T>(span: Span, msg: impl Into<String>) -> Result<T, Diag> {
     Err(Diag::new(span, msg))
 }
 
+/// Note where a form is sent, given a tag's attributes: `action`, or `formaction` of a button.
+/// Gives the method of a `<form>`, for the buttons inside.
+fn sends(m: &mut Markup, element: &str, attributes: &[(String, Written)]) -> Option<String> {
+    let find = |name: &str| attributes.iter().find(|(n, _)| n == name).map(|(_, written)| written);
+    // Browsers send with GET when the method is missing, or one that forms don't have.
+    let known = |written: &Written| match written {
+        Written::Text(text, _) if !text.contains(VALUE) => Some(match text.to_ascii_uppercase().as_str() {
+            method @ ("POST" | "DIALOG") => method.to_string(),
+            _ => "GET".to_string(),
+        }),
+        _ => None,
+    };
+    let (address, method) = match element {
+        "form" => (find("action"), find("method").map_or(Some("GET".to_string()), known)),
+        "button" | "input" => {
+            let form = m.within(&["form"]).filter(|_| find("form").is_none());
+            let method = find("formmethod").map_or_else(|| form.and_then(|f| f.method.clone()), known);
+            (find("formaction"), method)
+        }
+        _ => return None,
+    };
+    if let (Some(Written::Text(text, at)), true) = (address, method.as_deref() != Some("DIALOG")) {
+        if let Some(ask) = form_ask(method.as_deref(), &text.replace("&amp;", "&"), *at) {
+            m.flush(*at);
+            m.out.push(Token { tok: Tok::Datastar(Claims { asks: vec![ask], ..Claims::default() }), span: *at });
+        }
+    }
+    method
+}
+
 impl Lexer<'_> {
     /// Whether HTML starts here, given that an operand can.
     pub fn at_markup(&self) -> bool {
@@ -590,7 +630,7 @@ impl Lexer<'_> {
             }
             (b'<', b'!') => Err(Diag::new(self.here(2), "leave this out").note("`<html>` gets its doctype by itself")),
             (b'<', b'>') => {
-                m.open.push(Open { name: String::new(), span: self.here(2) });
+                m.open.push(Open { name: String::new(), span: self.here(2), method: None });
                 self.pos += 2;
                 Ok(())
             }
@@ -740,7 +780,7 @@ impl Lexer<'_> {
             m.ready.push_str("<!DOCTYPE html>");
         }
         m.ready.push_str(&format!("<{name}"));
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: Vec<(String, Written)> = Vec::new();
         loop {
             let space = self.spaces() > 0;
             match (self.peek(0), self.peek(1)) {
@@ -754,6 +794,7 @@ impl Lexer<'_> {
                     // Browsers ignore the slash, so write what it means.
                     let void = VOID.contains(&name.as_str());
                     m.ready.push_str(&if void { ">".into() } else { format!("></{name}>") });
+                    sends(m, &name, &seen);
                     return Ok(());
                 }
                 (b'{', _) => return error(self.here(1), "write an attribute as `name={value}`"),
@@ -767,12 +808,13 @@ impl Lexer<'_> {
                 }
                 return error(self.here(1), "expected an attribute or `>`");
             }
-            if seen.contains(&attribute) {
+            if seen.iter().any(|(name, _)| *name == attribute) {
                 return error(at, format!("`{attribute}` is written twice"));
             }
-            self.attribute(m, &name, &attribute, at, custom || name == "svg" || name == "math")?;
-            seen.push(attribute);
+            let written = self.attribute(m, &name, &attribute, at, custom || name == "svg" || name == "math")?;
+            seen.push((attribute, written));
         }
+        let method = sends(m, &name, &seen);
         if VOID.contains(&name.as_str()) && !foreign {
             return Ok(());
         }
@@ -785,13 +827,21 @@ impl Lexer<'_> {
             self.pos += len;
             m.ready.push_str(&rest[..len]);
         }
-        m.open.push(Open { name, span });
+        m.open.push(Open { name, span, method });
         Ok(())
     }
 
-    fn attribute(&mut self, m: &mut Markup, element: &str, name: &str, at: Span, custom: bool) -> Result<(), Diag> {
+    fn attribute(
+        &mut self,
+        m: &mut Markup,
+        element: &str,
+        name: &str,
+        at: Span,
+        custom: bool,
+    ) -> Result<Written, Diag> {
         if let Some(datastar) = Attribute::read(name, at)? {
-            return self.datastar(m, name, at, &datastar);
+            self.datastar(m, name, at, &datastar)?;
+            return Ok(Written::Unknown);
         }
         let code = is_code(name);
         let own = find(OWN, element).unwrap_or(&[]);
@@ -809,7 +859,7 @@ impl Lexer<'_> {
             |span: Span| error(span, "which script to run can't come from a value; start the address with text");
         if self.peek(0) != b'=' {
             m.ready.push_str(&format!(" {name}"));
-            return Ok(());
+            return Ok(Written::Unknown);
         }
         self.pos += 1;
         let quote = self.peek(0);
@@ -834,7 +884,8 @@ impl Lexer<'_> {
             } else {
                 Hole::Attribute(name)
             };
-            return self.hole(kind, m);
+            self.hole(kind, m)?;
+            return Ok(Written::Unknown);
         }
         if quote != b'"' && quote != b'\'' {
             return error(self.here(1), "put the value in quotes, or in braces if it is an expression");
@@ -847,6 +898,7 @@ impl Lexer<'_> {
         self.pos += 1;
         m.ready.push_str(&format!(" {name}=\""));
         let mut first = true;
+        let mut text = String::new();
         loop {
             let rest = &self.text[self.pos..];
             let Some(len) = rest.find(|c| c == char::from(quote) || c == '{' || c == '}') else {
@@ -855,6 +907,7 @@ impl Lexer<'_> {
             self.line += rest[..len].matches('\n').count() as u32;
             self.pos += len;
             self.ready_text(m, &rest[..len]);
+            text.push_str(&rest[..len]);
             first &= len == 0;
             let here = self.here(1);
             match self.peek(0) {
@@ -876,12 +929,13 @@ impl Lexer<'_> {
                     };
                     m.flush(here);
                     self.hole(kind, m)?;
+                    text.push(VALUE);
                     first = false;
                 }
                 _ => {
                     self.pos += 1;
                     m.ready.push('"');
-                    return Ok(());
+                    return Ok(Written::Text(text, open.to(self.here(0))));
                 }
             }
         }

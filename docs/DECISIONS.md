@@ -462,7 +462,7 @@ as the fallback: every program must run on both.
 - `Vote.fromJson(signals(req))` checks that the pages have every signal that `Vote` needs.
   Types aren't compared; `fromJson` does that when the program runs.
 - Like the warnings about CSS, the checks on routes and signals need the whole program,
-  so the editor doesn't show them.
+  so the editor doesn't show them. The same goes for forms.
 - The script turns text into code, so a page with a `Content-Security-Policy` must allow
   `'unsafe-eval'`.
 
@@ -1071,6 +1071,13 @@ end
 - Addresses: `href={url}` allows http, https, mailto, tel, sms and relative ones,
   and gives `#blocked` for others, such as `javascript:`. After the start, as in
   `"/notes/{id}"`, a value is percent-encoded, so it can't add a `/` or `?`.
+- **Forms:** `action`, and `formaction` of a button, must fit a line of some `route` in the
+  program, by the rules for [Datastar](#datastar)'s addresses. The method counts: without
+  one, or with one that forms don't have, such as `delete`, a browser sends GET. If the
+  method is a value, or a button's form isn't around it in the same piece of HTML, either
+  GET or POST will do. `action={address}` isn't checked, which also serves for what the
+  program doesn't answer itself, such as another server behind the same proxy. Links
+  aren't checked.
 - Spaces and line breaks become one space, as browsers show them, and go away next
   to blocks such as `<p>`. `<pre>` and `<textarea>` keep them.
 - `<html>` gets its doctype. `<div/>` means `<div></div>`, unlike in browsers.

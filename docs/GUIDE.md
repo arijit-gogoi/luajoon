@@ -1153,6 +1153,8 @@ end
 ```
 
 - A real app has `serve(answer)` in `main`.
+- `action="/notes/{id}"` of a form must fit a `route` of the program, and so must its method.
+  To send it somewhere else on the same site, write `action={"/other"}`.
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler

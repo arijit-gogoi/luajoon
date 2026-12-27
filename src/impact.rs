@@ -333,7 +333,7 @@ fn show_impact(g: &Graph, key: &Key) -> String {
     out += &match places.len() {
         0 if r.tests.is_empty() && n.name == "main" => "\nThis is where the program starts.\n".to_string(),
         0 if r.tests.is_empty() && n.kind == Kind::Route => {
-            "\nNo page asks for it with Datastar. Links and forms aren't known here.\n".to_string()
+            "\nNo form asks for it, and nothing with Datastar. Links aren't known here.\n".to_string()
         }
         0 if r.tests.is_empty() => "\nNothing uses it.\n".to_string(),
         0 => "\nOnly tests use it.\n".to_string(),

@@ -3,7 +3,7 @@
 
 import { Html } from "luajoon.html"
 import { newLimit, TooMany, visitor } from "luajoon.limits"
-import { html, Request, Response, stylesheet } from "luajoon.openresty"
+import { html, Request, Response, stylesheet } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
 import { editor, layout, list, Listing, login, message } from "pages"

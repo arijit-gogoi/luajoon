@@ -1,7 +1,7 @@
 -- Tests the app without nginx, with the poll in a table.
 
 import { handle } from "app"
-import { Request, Response } from "luajoon.openresty"
+import { Request, Response } from "luajoon.server"
 import { Dictionary } from "luajoon.shared"
 import { forEach, sleep, timeout, Timeout } from "luajoon.std"
 import { Poll, pollIn } from "poll"

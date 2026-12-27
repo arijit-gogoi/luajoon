@@ -3,7 +3,7 @@
 import { randomToken } from "luajoon.auth"
 import { live, Page, script, signals } from "luajoon.datastar"
 import { JsonError } from "luajoon.json"
-import { html, json, Request, Response, stylesheet, text } from "luajoon.openresty"
+import { html, json, Request, Response, stylesheet, text } from "luajoon.server"
 import { SharedFull } from "luajoon.shared"
 import { acquireRelease, scoped, sleep } from "luajoon.std"
 import { cookie, sameSite, setCookie } from "luajoon.web"

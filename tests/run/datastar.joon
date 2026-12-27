@@ -2,7 +2,7 @@
 
 import { isDatastar, live, scriptTag, signals } from "luajoon.datastar"
 import { render } from "luajoon.html"
-import { Request, Response, stream } from "luajoon.openresty"
+import { Request, Response, stream } from "luajoon.server"
 import { acquireRelease, scoped, sleep, timeout, Timeout } from "luajoon.std"
 import { setCookie } from "luajoon.web"
 

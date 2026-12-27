@@ -93,7 +93,7 @@ run without it too, but then `sleep` keeps the CPU busy.
 `main` runs once for each request, and `serve` answers it:
 
 ```
-import { serve, text } from "luajoon.openresty"
+import { serve, text } from "luajoon.server"
 
 fn main()
   serve(fn(req) => text(200, "You asked for " .. req.path))
@@ -207,7 +207,7 @@ fn page(title: string, names: string[]): Html
 end
 ```
 
-`html(200, page("Users", names))` from `luajoon.openresty` makes a response of it.
+`html(200, page("Users", names))` from `luajoon.server` makes a response of it.
 
 ## Routes
 

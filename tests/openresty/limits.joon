@@ -1,7 +1,7 @@
 -- Limits and caps, for tests/openresty.rs and tests/serve.rs, which run several Luas.
 
 import { newCap, newLimit, TooMany, Busy, visitor } from "luajoon.limits"
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 import { dictionary, SharedFull } from "luajoon.shared"
 import { sleep } from "luajoon.std"
 

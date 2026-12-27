@@ -3,7 +3,7 @@
 
 import { escape, fetch, HttpError } from "luajoon.http"
 import { asList, asNumber, asString, encode } from "luajoon.json"
-import { json, Request, Response, serve, text } from "luajoon.openresty"
+import { json, Request, Response, serve, text } from "luajoon.server"
 import { connect, Redis, RedisError } from "luajoon.redis"
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 import { forEach, sleep, timeout, Timeout } from "luajoon.std"

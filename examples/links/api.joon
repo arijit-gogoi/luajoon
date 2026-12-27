@@ -3,7 +3,7 @@
 
 import { BadRequest, Link, Links, NotFound, Taken, Unavailable, Web } from "links"
 import { JsonError } from "luajoon.json"
-import { json, Request, Response, text } from "luajoon.openresty"
+import { json, Request, Response, text } from "luajoon.server"
 import { forEach, timeout, Timeout } from "luajoon.std"
 
 record Status { code: string, status: string }

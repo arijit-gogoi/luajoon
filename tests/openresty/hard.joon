@@ -1,6 +1,6 @@
 -- A program with bugs that could stop a whole server, for tests/serve.rs.
 
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 import { sleep } from "luajoon.std"
 
 fn forever(): Response

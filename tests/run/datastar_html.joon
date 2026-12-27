@@ -4,7 +4,7 @@
 import { live, signals } from "luajoon.datastar"
 import { Html, render } from "luajoon.html"
 import { JsonError } from "luajoon.json"
-import { json, Request, Response, text } from "luajoon.openresty"
+import { json, Request, Response, text } from "luajoon.server"
 
 record Filter { word: string, tags: string[] }
 record Search derives Json { filter: Word, onlyNew as "only-new": boolean, page: number? }

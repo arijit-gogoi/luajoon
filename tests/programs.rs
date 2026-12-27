@@ -447,7 +447,7 @@ fn reports_mistakes_in_routes() {
         ("GET \"/:x\" => y, _ => 1", "`y` isn't defined"),
         ("GET \"/:x(number)\" => x:upper(), _ => \"\"", "`number`"),
     ] {
-        let import = "import { Request } from \"luajoon.openresty\"";
+        let import = "import { Request } from \"luajoon.server\"";
         let source = format!("{import}\nfn page(req: Request): unknown\n  return route req {{ {routes} }}\nend\n");
         let got = compile(Path::new("main.joon"), &|_| Some(source.clone())).err().map(|e| e.join("\n"));
         let got = got.unwrap_or_default();

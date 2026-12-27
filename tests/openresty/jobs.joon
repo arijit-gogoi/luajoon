@@ -1,7 +1,7 @@
 -- Background work and jobs in a file, for tests/serve.rs, which also kills the server.
 
 import { Jobs, newJobs, work } from "luajoon.jobs"
-import { Request, Response, serveAndRun, text } from "luajoon.openresty"
+import { Request, Response, serveAndRun, text } from "luajoon.server"
 import { every } from "luajoon.schedule"
 import { dictionary, SharedFull } from "luajoon.shared"
 import { SqliteError, Sqlite } from "luajoon.sqlite"

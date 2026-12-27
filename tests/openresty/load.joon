@@ -2,7 +2,7 @@
 
 import { slow } from "keeper"
 import { logInfo } from "luajoon.log"
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 import { async, sleep } from "luajoon.std"
 
 error Broken {}

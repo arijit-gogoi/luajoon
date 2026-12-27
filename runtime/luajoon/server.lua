@@ -8,7 +8,7 @@ local json = require("luajoon.json")
 local log = require("luajoon.log")
 local styles = require("luajoon.styles")
 
-local openresty = {}
+local server = {}
 
 local function readBody(ngx)
   ngx.req.read_body()
@@ -57,7 +57,7 @@ local function writeStream(ngx, response, scheduler)
   end
   -- On a thread of its own, so that a slow client holds up only the fiber that sends.
   local function flushed(text)
-    openresty.blocking(function()
+    server.blocking(function()
       local ok = ngx.print(text) and ngx.flush(true)
       if not ok then scheduler:leave() end
     end)
@@ -89,7 +89,7 @@ local function writeResponse(ngx, response, method, scheduler)
   ngx.print(response.body)
 end
 
-function openresty.serve(handler)
+function server.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
   local scheduler = Effect.currentFiber().scheduler
@@ -108,7 +108,7 @@ end
 
 local backgroundWarned = false
 
-function openresty.serveAndRun(handler, background)
+function server.serveAndRun(handler, background)
   if host and Effect.currentFiber().scheduler.background then return background() end
   local ngx = rawget(_G, "ngx")
   if ngx and not backgroundWarned then
@@ -116,10 +116,10 @@ function openresty.serveAndRun(handler, background)
     ngx.log(ngx.WARN, "luajoon: nginx doesn't run the background work of `serveAndRun`; ",
       "run it in a program of its own, or use `luajoon serve`")
   end
-  return openresty.serve(handler)
+  return server.serve(handler)
 end
 
-function openresty.blocking(body)
+function server.blocking(body)
   return Effect.run(Effect.withFiber(function(fiber)
     local scheduler = fiber.scheduler
     if not scheduler.spawn then return Effect.sync(body) end
@@ -133,7 +133,7 @@ end
 
 ---The body runs later, when `serve` has the response, but with the services that
 ---were there when `stream` was called.
-function openresty.stream(status, contentType, body)
+function server.stream(status, contentType, body)
   return Effect.run(Effect.withFiber(function(fiber)
     local context = fiber.context
     return Effect.succeed({
@@ -148,23 +148,23 @@ function openresty.stream(status, contentType, body)
   end))
 end
 
-function openresty.text(status, body)
+function server.text(status, body)
   return { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = body }
 end
 
-function openresty.html(status, page)
+function server.html(status, page)
   return { status = status, headers = { ["Content-Type"] = "text/html; charset=utf-8" }, body = html.render(page) }
 end
 
-function openresty.stylesheet()
+function server.stylesheet()
   local headers = { ["Content-Type"] = "text/css; charset=utf-8", ["Cache-Control"] = "public, max-age=31536000, immutable" }
   return { status = 200, headers = headers, body = styles.css() }
 end
 
-function openresty.stylesheetUrl(path) return path .. "?v=" .. styles.version() end
+function server.stylesheetUrl(path) return path .. "?v=" .. styles.version() end
 
-function openresty.json(status, value)
+function server.json(status, value)
   return { status = status, headers = { ["Content-Type"] = "application/json" }, body = json.encode(value) }
 end
 
-return openresty
+return server

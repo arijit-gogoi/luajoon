@@ -2,7 +2,7 @@
 
 import { handle } from "app"
 import { begin, search, State } from "lesson"
-import { Request, Response } from "luajoon.openresty"
+import { Request, Response } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 

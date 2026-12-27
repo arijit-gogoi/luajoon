@@ -716,7 +716,7 @@ end
 ### Routes
 
 ```joon
-import { Request, Response, text } from "luajoon.openresty"
+import { Request, Response, text } from "luajoon.server"
 
 fn answer(req: Request): Response
   return route req {

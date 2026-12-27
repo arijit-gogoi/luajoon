@@ -1,7 +1,7 @@
 -- One program for tests/openresty.rs, which asks for each path.
 
 import { live, script } from "luajoon.datastar"
-import { blocking, html, json, Request, Response, serve, stream, text } from "luajoon.openresty"
+import { blocking, html, json, Request, Response, serve, stream, text } from "luajoon.server"
 import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
 import { fromSeconds, now, parseTime, zone } from "luajoon.time"
 import { nginxSleep } from "native"

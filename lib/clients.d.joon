@@ -2,7 +2,7 @@
 
 import { DeriveError, Shape } from "luajoon.derive"
 import { Problem } from "luajoon.json"
-import { Request, Response } from "luajoon.openresty"
+import { Request, Response } from "luajoon.server"
 import { Scope } from "luajoon.std"
 
 -- Asking other servers, in `luajoon serve` and in OpenResty.

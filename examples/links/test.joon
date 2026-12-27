@@ -2,7 +2,7 @@
 
 import { handle } from "api"
 import { Link, Links, Taken, Web } from "links"
-import { Request } from "luajoon.openresty"
+import { Request } from "luajoon.server"
 import { sleep } from "luajoon.std"
 
 fn memoryLinks(): Links

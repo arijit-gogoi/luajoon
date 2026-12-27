@@ -1,7 +1,7 @@
 -- A bookmark manager. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "app"
-import { serve } from "luajoon.openresty"
+import { serve } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 import { titles } from "titles"

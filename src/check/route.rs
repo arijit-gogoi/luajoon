@@ -62,7 +62,7 @@ fn is_number(t: &str) -> bool {
 
 impl Checker<'_> {
     pub(super) fn route(&mut self, e: &Expr, req: &Expr, arms: &[RouteArm], want: Option<&Ty>) -> Ty {
-        let library = |name: &str| match self.modules.get("luajoon.openresty").and_then(|m| m.types.get(name)) {
+        let library = |name: &str| match self.modules.get("luajoon.server").and_then(|m| m.types.get(name)) {
             Some(TypeDef::Record(id)) => Ty::Rec(*id, Vec::new()),
             _ => Ty::Bad,
         };

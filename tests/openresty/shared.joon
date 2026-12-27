@@ -1,6 +1,6 @@
 -- Shared dictionaries, for tests/openresty.rs, which runs several workers.
 
-import { Request, Response, serve, text } from "luajoon.openresty"
+import { Request, Response, serve, text } from "luajoon.server"
 import { dictionary, SharedFull } from "luajoon.shared"
 import { sleep, timeout, Timeout } from "luajoon.std"
 import { worker } from "native"

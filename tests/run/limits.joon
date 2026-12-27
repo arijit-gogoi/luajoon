@@ -1,7 +1,7 @@
 -- Limits and caps in a program without a server.
 
 import { Busy, newCap, newLimit, TooMany, visitor } from "luajoon.limits"
-import { Request } from "luajoon.openresty"
+import { Request } from "luajoon.server"
 import { all, sleep } from "luajoon.std"
 
 local logins = newLimit("login", 2, 60)

@@ -2,7 +2,7 @@
 
 import { scriptTag } from "luajoon.datastar"
 import { each, Html } from "luajoon.html"
-import { stylesheetUrl } from "luajoon.openresty"
+import { stylesheetUrl } from "luajoon.server"
 import { Option } from "poll"
 
 styles Poll from "poll.css"

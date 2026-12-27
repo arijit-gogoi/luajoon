@@ -3,7 +3,7 @@
 
 import { scriptTag } from "luajoon.datastar"
 import { classes, each, Html } from "luajoon.html"
-import { stylesheetUrl } from "luajoon.openresty"
+import { stylesheetUrl } from "luajoon.server"
 import {
   Code, has, left, optionsOf, pairsOf, Pick, Quiz, Recap, Squares, State, Step, stepOf, steps, Walk
 } from "lesson"

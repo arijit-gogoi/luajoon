@@ -1,6 +1,6 @@
 -- A web app on Postgres, for tests/postgres.rs.
 
-import { serve, text } from "luajoon.openresty"
+import { serve, text } from "luajoon.server"
 import { PostgresError } from "luajoon.postgres"
 import { sleep } from "luajoon.std"
 

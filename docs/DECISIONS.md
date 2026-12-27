@@ -328,8 +328,8 @@ end
 It is the main server, since one bad request there doesn't harm the others. OpenResty stays
 as the fallback: every program must run on both.
 
-- **The same programs run on both.** `main` runs once for each request, `luajoon.openresty`
-  keeps its name, and the results and problems are nginx's. `tests/serve.rs` runs the
+- **The same programs run on both.** `main` runs once for each request, both have
+  `luajoon.server`, and the results and problems are nginx's. `tests/serve.rs` runs the
   programs of `tests/openresty.rs`.
 - **Rust does the waiting.** A thread with a Lua runs the fibers of many requests.
   Whatever takes time (timers, sockets, SQLite, passwords) runs elsewhere, and its end is an

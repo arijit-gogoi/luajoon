@@ -325,4 +325,14 @@ end
     std::fs::write(dir.join("page.joon"), linked).expect("write file");
     let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
     assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form"), "{shown}");
+    let moved = "import { redirect } from \"luajoon.web\"
+import { Response } from \"luajoon.openresty\"
+
+export fn page(id: number): Response
+  return redirect(`/notes/{id}`)
+end
+";
+    std::fs::write(dir.join("page.joon"), moved).expect("write file");
+    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:5  page  return redirect("), "{shown}");
 }

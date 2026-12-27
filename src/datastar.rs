@@ -4,7 +4,8 @@
 //! the server. The lexer reads them here: it makes places for values safe, and notes
 //! which signals and addresses each attribute names. Once the whole program is
 //! checked, [`Program`] compares those with its routes and signals. The addresses of
-//! plain forms and links, which src/html.rs finds, are compared here too.
+//! plain forms and links, which src/html.rs finds, are compared here too, and so are
+//! those of `redirect`, from src/check/datastar.rs.
 //!
 //! What Datastar takes is in library/src/engine/engine.ts and
 //! library/src/plugins/attributes of its repository.
@@ -35,9 +36,11 @@ pub enum By {
     Datastar,
     Form,
     Link,
+    Redirect,
 }
 
-/// `@post('/votes/{id}')`, `<form method="post" action="/votes/{id}">` or `<a href="/votes">`
+/// `@post('/votes/{id}')`, `<form method="post" action="/votes/{id}">`, `<a href="/votes">`
+/// or `redirect("/votes")`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     /// `None` if a form's method can't be known here.
@@ -604,7 +607,7 @@ pub struct Read {
     pub span: Span,
 }
 
-/// What a module says about Datastar outside of attributes.
+/// What a module says about Datastar outside of attributes, and where it redirects to.
 #[derive(Debug, Default)]
 pub struct Notes {
     /// Signals that the server sets, or that `data-signals={record}` makes.
@@ -612,6 +615,7 @@ pub struct Notes {
     /// It sets signals whose names aren't known.
     pub open: bool,
     pub reads: Vec<Read>,
+    pub asks: Vec<Ask>,
 }
 
 /// Whether a line of a `route` takes what an attribute asks for.
@@ -680,7 +684,7 @@ impl Program {
     pub fn check(&self, claims: &[Claims], notes: &Notes) -> Vec<Diag> {
         let mut out: Vec<Diag> = Vec::new();
         if !self.routes.is_empty() {
-            out.extend(claims.iter().flat_map(|c| &c.asks).filter_map(|a| self.check_ask(a)));
+            out.extend(claims.iter().flat_map(|c| &c.asks).chain(&notes.asks).filter_map(|a| self.check_ask(a)));
         }
         if !self.open {
             for (path, span) in claims.iter().flat_map(|c| &c.reads) {
@@ -717,6 +721,7 @@ impl Program {
                 (By::Form, Some(_)) => format!("{there}, so write `method=\"{action}\"`"),
                 (By::Form, None) => format!("{there}, but a form can only send GET and POST"),
                 (By::Link, Some(_)) => format!("{there}, which takes a `<form method=\"{action}\">`, not a link"),
+                (By::Redirect, _) => format!("{there}, but after a redirect, a browser sends GET"),
                 (By::Link, None) => format!("{there}, but a link can only send GET"),
             }));
         }

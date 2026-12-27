@@ -1,12 +1,14 @@
-//! Signals of a page that come from records, for `src/datastar.rs`.
+//! Signals of a page that come from records, and where `redirect` leads, for `src/datastar.rs`.
 
 use super::{Checker, TypeDef, VarKind};
 use crate::ast::*;
-use crate::datastar::{Path, Read};
-use crate::diag::Diag;
+use crate::datastar::{ask, By, Path, Read, VALUE};
+use crate::diag::{Diag, Span};
+use crate::lexer::unquote;
 use crate::types::*;
 
 const MODULE: &str = "luajoon.datastar";
+const WEB: &str = "luajoon.web";
 
 /// Whether to call fields what the program calls them, or what JSON does.
 #[derive(Clone, Copy, PartialEq)]
@@ -114,5 +116,56 @@ impl Checker<'_> {
         self.paths(t, Names::Json, true, &mut Vec::new(), &mut fields);
         let record = self.world.records[*id as usize].name.clone();
         self.notes.datastar.reads.push(Read { record, fields, span: f.span });
+    }
+
+    /// Note where `redirect("/notes")` leads.
+    pub(super) fn redirected(&mut self, f: &Expr, args: &[Expr]) {
+        let (ExprKind::Name(name), [address]) = (&f.kind, args) else { return };
+        let ours = self.modules.get(WEB).and_then(|m| m.places.get("redirect"));
+        let imported = self.find_var(name).is_some_and(|v| matches!(self.vars[v].kind, VarKind::Import))
+            && self.places.get(name).is_some_and(|(module, at)| module == WEB && Some(at) == ours);
+        if self.muted > 0 || !imported {
+            return;
+        }
+        let mut found = Vec::new();
+        addresses(address, &mut found);
+        let asks = found.iter().filter_map(|(text, at)| ask(By::Redirect, Some("GET"), text, *at));
+        self.notes.datastar.asks.extend(asks);
+    }
+}
+
+/// The addresses that an argument can be, with `VALUE` for what isn't known here. One that is
+/// a value from its start on isn't an address that anyone could check.
+fn addresses(e: &Expr, out: &mut Vec<(String, Span)>) {
+    match &e.bare().kind {
+        ExprKind::Binary("and", _, then) => addresses(then, out),
+        ExprKind::Binary("or", first, second) => {
+            addresses(first, out);
+            addresses(second, out);
+        }
+        _ => {
+            let mut text = String::new();
+            written(e, &mut text);
+            out.push((text, e.span));
+        }
+    }
+}
+
+fn written(e: &Expr, out: &mut String) {
+    match &e.bare().kind {
+        ExprKind::Str(raw) => out.push_str(&unquote(raw).0),
+        ExprKind::Text(parts) => {
+            for part in parts {
+                match part {
+                    TextPart::Ready(raw) => out.push_str(&unquote(raw).0),
+                    TextPart::Value(e) => written(e, out),
+                }
+            }
+        }
+        ExprKind::Binary("..", a, b) => {
+            written(a, out);
+            written(b, out);
+        }
+        _ => out.push(VALUE),
     }
 }

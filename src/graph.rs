@@ -505,11 +505,11 @@ impl Graph {
         }
     }
 
-    /// Note which links, forms and attributes for Datastar ask for which routes.
+    /// Note which links, forms, redirects and attributes for Datastar ask for which routes.
     fn ask(&mut self, s: &Survey, scopes: &[Vec<Scope>]) {
         let mut found = Vec::new();
         for (m, scopes) in s.modules.iter().zip(scopes) {
-            for ask in m.ast.datastar.iter().flat_map(|c| &c.asks) {
+            for ask in m.ast.datastar.iter().flat_map(|c| &c.asks).chain(&m.redirects) {
                 for other in &s.modules {
                     let file = shown_path(Path::new(&other.source.path));
                     for r in &other.facts.routes {

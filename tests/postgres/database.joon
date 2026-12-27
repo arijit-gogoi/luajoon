@@ -22,6 +22,14 @@ fn names(): string fails PostgresError requires Blog
   return row and row.emails or "nobody"
 end
 
+-- Gives up after a while, so that a mistake can't stop the test forever.
+fn waitFor(ready: fn(): boolean) requires Fiber
+  for _ = 1, 5000 do
+    if ready() then return end
+    sleep(1)
+  end
+end
+
 -- What Postgres refused, by its code and the name of the rule.
 fn refused<fails e, requires r>(body: fn() fails e | PostgresError requires r) fails e requires r & Fiber
   match body() { Ok => nil, PostgresError e => print(e.code, e.constraint), _ e => fail e }
@@ -94,12 +102,16 @@ fn transactions() fails PostgresError requires Blog & Fiber
 
   -- Its fibers share a transaction, and others have a connection of their own.
   scoped(fn()
+    -- They wait for each other, since a slow computer can take any time for a statement.
+    local added, seen = false, false
     local inside = start(fn() Blog.transaction(fn()
       forEach({ "x", "y" }, fn(name) add(name)? end)?
-      sleep(60)
+      added = true
+      waitFor(fn() => seen)
     end)? end)
-    sleep(30)
+    waitFor(fn() => added)
     print(names()?) --> cy di
+    seen = true
     inside()?
     print(names()?) --> cy di x y
   end)?

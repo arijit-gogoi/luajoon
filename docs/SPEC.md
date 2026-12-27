@@ -711,6 +711,7 @@ end
 - Addresses are checked: `href={url}` lets `https:` and the like through and blocks `javascript:`. Values can't go into `<script>`, `<style>`, or attributes that hold code, such as `onclick`.
 - Attributes of [Datastar](https://data-star.dev), such as `data-on:click`, are known by name. Their addresses are checked against the program's routes, and every `$signal` must be made somewhere.
 - Where a link leads (`<a href="/notes">`), and where a form is sent, by `action` or a button's `formaction`, is checked against the routes too, along with the form's method. Not checked are addresses that are all in braces, relative ones and those of other sites, and programs without a `route`.
+- `redirect("/notes")` of `luajoon.web` must fit a route for `GET` in the same way, also when the address is put together, as in `` redirect(`/notes/{id}`) ``, or chosen, as in `redirect(new and "/new" or "/")`. An address that starts with a value, such as a variable, isn't checked.
 
 ### Routes
 

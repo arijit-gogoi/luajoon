@@ -1705,6 +1705,7 @@ impl Checker<'_> {
         };
         self.called(f, None, e.span);
         self.signals_read(f, args, &rets);
+        self.redirected(f, args);
         rets
     }
 

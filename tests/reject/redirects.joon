@@ -1,0 +1,43 @@
+import { Request, Response, text } from "luajoon.openresty"
+import { redirect } from "luajoon.web"
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => text(200, "start"),
+    GET "/new" => text(200, "new"),
+    GET "/notes/:id(number)" => text(200, `note {id}`),
+    POST "/logout" => text(200, "bye"),
+  }
+end
+
+fn good(id: number, address: string, new: boolean): Response[]
+  local elsewhere = "/elsewhere"
+  return {
+    redirect("/"),
+    redirect("/?saved=1#top"),
+    redirect("/notes/7"),
+    redirect(`/notes/{id}?old=1`),
+    redirect("/notes/" .. string.format("%d", id) .. "?old=1"),
+    redirect(new and "/new" or "/"),
+    redirect(address),
+    redirect(elsewhere),
+    redirect(address .. "/x"),
+    redirect("https://example.com/x"),
+    redirect("//example.com/x"),
+  }
+end
+
+fn bad(id: number, new: boolean): Response[]
+  return {
+    redirect("/nwe"), --! no route takes `/nwe`
+    redirect(`/note/{id}`), --! no route takes `/note/{}`
+    redirect("/note/" .. id .. "?old=1"), --! no route takes `/note/{}`
+    redirect(new and "/new" or "/old"), --! no route takes `/old`
+    redirect("/logout"), --! there is `POST "/logout"`, but after a redirect, a browser sends GET
+  }
+end
+
+-- One of the program's own isn't checked.
+fn own(redirect: fn(path: string): string): string
+  return redirect("/nowhere")
+end

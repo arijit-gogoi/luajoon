@@ -1107,7 +1107,8 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
   follows it through services, routes and SQL, which a search can't.
 - The part about a new error is not a guess: the compiler checks the program as if the
   change were made. Edit the signatures listed there in one go.
-- It doesn't see addresses in links and forms, or code that isn't LuaJoon.
+- For a route, it lists the links, forms and redirects that lead there. It doesn't see addresses
+  that come from a value, or code that isn't LuaJoon.
 - `luajoon map` is an overview of a program you don't know: each file with what it
   offers, its routes and tables. `--json` works with both.
 
@@ -1154,8 +1155,9 @@ end
 
 - A real app has `serve(answer)` in `main`.
 - `href="/notes/{id}"` of an `<a>` and `action="/notes/{id}"` of a form must fit a `route` of
-  the program, and so must the form's method. For something else on the same site, such as a
-  file that another server gives, write `href={"/other"}`.
+  the program, and so must the form's method, and `redirect("/notes/" .. id)`. For something else on
+  the same site, such as a file that another server gives, write `href={"/other"}`, or put the
+  address in a variable for `redirect(other)`.
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler

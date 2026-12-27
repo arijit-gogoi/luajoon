@@ -1078,7 +1078,12 @@ end
   a value, or a button's form isn't around it in the same piece of HTML, either GET or POST
   will do. `href={address}` isn't checked, which also serves for what the program doesn't
   answer itself, such as another server behind the same proxy. Other addresses aren't
-  checked: those of a `<link>`, an `<img>`, htmx or `redirect`.
+  checked: those of a `<link>`, an `<img>` or htmx.
+- **Redirects:** `redirect` of `luajoon.web` is found by its import.
+  What it is given is read as far as it is written there: texts, `..`, and both sides of `and` and
+  `or`. A value in it counts as one part between slashes, as in a link, although nothing encodes it
+  here. The browser asks with GET, since `redirect` answers 303. `redirect(address)` isn't checked,
+  which serves for other servers behind the same proxy.
 - Spaces and line breaks become one space, as browsers show them, and go away next
   to blocks such as `<p>`. `<pre>` and `<textarea>` keep them.
 - `<html>` gets its doctype. `<div/>` means `<div></div>`, unlike in browsers.

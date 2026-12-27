@@ -239,6 +239,35 @@ pub struct Decl {
     pub schema: Option<Rc<Schema>>,
     /// Where each field is.
     pub places: HashMap<String, Span>,
+    /// Set for a case of an enum, which is a record too.
+    pub case: Option<Variant>,
+}
+
+/// What makes a record a case of an enum. It isn't among the fields, since programs don't see it.
+#[derive(Clone, Debug)]
+pub struct Variant {
+    /// Which of [`World::enums`].
+    pub of: u32,
+    /// The field that says which case this is, and what it holds.
+    pub tag: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Enum {
+    /// Its name, type parameters, methods and other functions.
+    pub decl: Decl,
+    /// The records, sorted, by the type parameters of the enum that each one uses.
+    pub cases: Vec<(u32, Vec<Ty>)>,
+    /// One of the cases has an error.
+    pub broken: bool,
+}
+
+/// What functions can belong to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Holder {
+    Record(u32),
+    Enum(u32),
 }
 
 impl Decl {
@@ -280,6 +309,7 @@ impl Decl {
 #[derive(Default)]
 pub struct World {
     pub records: Vec<Decl>,
+    pub enums: Vec<Enum>,
     pub errors: Vec<Decl>,
     pub services: Vec<Decl>,
     /// The names of `newtype`s.
@@ -334,20 +364,106 @@ impl World {
         names.join(sep)
     }
 
-    /// The field that tells these records apart: its type is one text, and a
-    /// different one in each.
+    /// The field that tells these cases apart: the same one in all, with a different text in
+    /// each.
     pub fn tag_field(&self, members: &[(u32, Vec<Ty>)]) -> Option<String> {
-        let first = &self.records[members.first()?.0 as usize];
-        let tells = |name: &str| {
-            let mut seen = BTreeSet::new();
-            members.iter().all(|(id, _)| self.fixed_text(*id, name).is_some_and(|t| seen.insert(t.to_string())))
-        };
-        first.fields.iter().map(|(n, _)| n).find(|n| tells(n)).cloned()
+        let tag = &self.case(members.first()?.0)?.tag;
+        let mut seen = BTreeSet::new();
+        let tells = |c: &Variant| c.tag == *tag && seen.insert(c.text.clone());
+        members
+            .iter()
+            .map(|(id, _)| self.case(*id))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .all(tells)
+            .then(|| tag.clone())
     }
 
-    /// The text that a field of a record always holds.
-    pub fn fixed_text(&self, record: u32, field: &str) -> Option<&str> {
-        self.records[record as usize].field(field)?.only_text()
+    pub fn case(&self, record: u32) -> Option<&Variant> {
+        self.records[record as usize].case.as_ref()
+    }
+
+    /// What the tag of a case holds.
+    pub fn case_text(&self, record: u32) -> &str {
+        self.case(record).map_or("", |c| &c.text)
+    }
+
+    pub fn holder(&self, h: Holder) -> &Decl {
+        match h {
+            Holder::Record(id) => &self.records[id as usize],
+            Holder::Enum(id) => &self.enums[id as usize].decl,
+        }
+    }
+
+    pub fn holder_mut(&mut self, h: Holder) -> &mut Decl {
+        match h {
+            Holder::Record(id) => &mut self.records[id as usize],
+            Holder::Enum(id) => &mut self.enums[id as usize].decl,
+        }
+    }
+
+    /// What declares a method that a record has: the record, or the enum that it is a case of.
+    pub fn home(&self, record: u32, method: &str) -> Holder {
+        match self.case(record) {
+            Some(c) if self.enums[c.of as usize].decl.method(method).is_some() => Holder::Enum(c.of),
+            _ => Holder::Record(record),
+        }
+    }
+
+    /// The method `name` of the enum that all of these are cases of. Type parameters of the
+    /// enum that they say nothing about become the method's own.
+    pub fn enum_method(&self, members: &[(u32, Vec<Ty>)], name: &str) -> Option<(u32, FnTy)> {
+        let (of, known) = self.enum_of(members)?;
+        let decl = &self.enums[of as usize].decl;
+        let mut f = known.function(decl.method(name)?);
+        let open = decl.generics.iter().filter(|g| !known.types.contains_key(&g.id));
+        f.generics = open.chain(&f.generics).cloned().collect();
+        Some((of, f))
+    }
+
+    /// The enum with these type arguments.
+    pub fn enum_ty(&self, id: u32, args: &[Ty]) -> Ty {
+        let e = &self.enums[id as usize];
+        if e.broken {
+            return Ty::Bad;
+        }
+        let s = Subst::for_generics(&e.decl.generics, args);
+        Ty::records(e.cases.iter().map(|(id, args)| (*id, args.iter().map(|a| s.ty(a)).collect())).collect())
+    }
+
+    /// The enum that all of these are cases of, and what is known of its type arguments.
+    pub fn enum_of(&self, members: &[(u32, Vec<Ty>)]) -> Option<(u32, Subst)> {
+        let of = self.case(members.first()?.0)?.of;
+        let mut known = Subst::default();
+        for (id, args) in members {
+            if self.case(*id)?.of != of {
+                return None;
+            }
+            let (_, params) = self.enums[of as usize].cases.iter().find(|(other, _)| other == id)?;
+            for (param, arg) in params.iter().zip(args) {
+                let Ty::Var(param) = param else { continue };
+                if known.types.insert(*param, arg.clone()).is_some_and(|old| old != *arg) {
+                    return None;
+                }
+            }
+        }
+        Some((of, known))
+    }
+
+    /// The whole enum, if these are cases of one, and they say what its type arguments are.
+    pub fn whole_enum(&self, members: &[(u32, Vec<Ty>)]) -> Option<Ty> {
+        let (of, known) = self.enum_of(members)?;
+        let generics = &self.enums[of as usize].decl.generics;
+        let args = generics.iter().map(|g| known.types.get(&g.id).cloned()).collect::<Option<Vec<_>>>()?;
+        Some(self.enum_ty(of, &args))
+    }
+
+    fn show_with(&self, name: &str, args: &[Ty]) -> String {
+        if args.is_empty() {
+            return name.to_string();
+        }
+        let args: Vec<String> = args.iter().map(|a| self.show(a)).collect();
+        format!("{name}<{}>", args.join(", "))
     }
 
     /// The effects as written in a signature, with a leading space, or nothing.
@@ -384,17 +500,17 @@ impl World {
                 all.join(" | ")
             }
             Ty::Union(all) => {
+                if let Some((of, known)) =
+                    self.enum_of(all).filter(|(of, _)| self.enums[*of as usize].cases.len() == all.len())
+                {
+                    let decl = &self.enums[of as usize].decl;
+                    let arg = |g: &Generic| known.types.get(&g.id).cloned().unwrap_or(Ty::Bad);
+                    return self.show_with(&decl.name, &decl.generics.iter().map(arg).collect::<Vec<_>>());
+                }
                 let all: Vec<String> = all.iter().map(|(id, args)| self.show(&Ty::Rec(*id, args.clone()))).collect();
                 all.join(" | ")
             }
-            Ty::Rec(id, args) => {
-                let name = &self.records[*id as usize].name;
-                if args.is_empty() {
-                    return name.clone();
-                }
-                let args: Vec<String> = args.iter().map(|a| self.show(a)).collect();
-                format!("{name}<{}>", args.join(", "))
-            }
+            Ty::Rec(id, args) => self.show_with(&self.records[*id as usize].name, args),
             Ty::Errs(set, vars) => self.list(set, &self.errors, vars, " | "),
             Ty::Svc(id) => self.services[*id as usize].name.clone(),
             Ty::New(id, _) => self.newtypes[*id as usize].clone(),
@@ -410,6 +526,7 @@ impl World {
     fn show_atom(&self, t: &Ty) -> String {
         let s = self.show(t);
         match t {
+            Ty::Union(_) if !s.contains(" | ") => s,
             Ty::Fn(_) | Ty::Layer(_) | Ty::Union(_) | Ty::Read(_) => format!("({s})"),
             Ty::Texts(all) if all.len() > 1 => format!("({s})"),
             Ty::Errs(set, vars) if set.len() + vars.len() > 1 => format!("({s})"),

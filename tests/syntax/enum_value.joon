@@ -1,0 +1,1 @@
+enum Order { Paid = 1, Unpaid } --! a case has no value of its own

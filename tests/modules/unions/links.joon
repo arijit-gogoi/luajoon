@@ -2,9 +2,17 @@ import { About } from "about"
 
 export type Status = "unread" | "done"
 
-export record Page derives Json, About { kind: "page", title: string, status: Status }
-export record Video derives Json { kind: "video", title: string, minutes: number }
-export type Link derives Json = Page | Video
+export enum Link derives Json, About {
+  Page { title: string, status: Status },
+  Video { title: string, minutes: number },
+}
+
+fn Link:show(): string
+  return match self {
+    Page p => p.title .. " " .. p.status,
+    Video v => v.title .. " " .. v.minutes,
+  }
+end
 
 export record Shelf derives About { name: string, first: Link?, counts: {[Status]: number} }
 

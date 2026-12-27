@@ -47,5 +47,6 @@ fn main()
   local m, k = Money { cents = 1 }, Money { cents = 2 }
   print(m <= k, m >= k) --> true	false
   -- Without `__eq`, two records are equal if they are the same table.
-  print(m == m, m == Money { cents = 1 }) --> true	false
+  local same = Money { cents = 1 }
+  print(m == m, m == same) --> true	false
 end

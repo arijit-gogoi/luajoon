@@ -29,10 +29,8 @@ fn Box.of<T>(value: T): Box<T> return Box { value = value } end
 fn Box<V>:get(): V return self.value end
 fn Box<T>:map<U>(f: fn(T): U): Box<U> return Box { value = f(self.value) } end
 
--- A union has the methods that all of its records have.
-record Circle { kind: "circle", radius: number }
-record Square { kind: "square", side: number }
-type Shape = Circle | Square
+-- An enum has the methods that all of its cases have.
+enum Shape { Circle { radius: number }, Square { side: number } }
 
 fn Circle:area(): number return 3 * self.radius * self.radius end
 fn Square:area(): number return self.side * self.side end

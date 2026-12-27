@@ -1,0 +1,2 @@
+enum Order { Paid, Unpaid }
+local order = Order::Paid --! there is no `goto`

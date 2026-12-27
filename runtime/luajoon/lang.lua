@@ -157,6 +157,14 @@ function rt.viewUnion(value, tag, records)
   return rt.view(value, records[value[tag]] or rt.unmatched(value[tag]))
 end
 
+---The methods of an enum are methods of each case, too.
+function rt.cases(enum, cases)
+  for _, case in ipairs(cases) do setmetatable(case, { __index = enum }) end
+end
+
+---Whether a value is the case that has `text` in the field `tag`.
+function rt.is(value, tag, text) return type(value) == "table" and value[tag] == text end
+
 ---`a == b` where a record defines it. Nil is only equal to nil.
 function rt.equals(equal, a, b)
   if rawequal(a, b) then return true end

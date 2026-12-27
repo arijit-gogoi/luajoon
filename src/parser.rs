@@ -125,12 +125,25 @@ const FOREIGN: &[(&str, &str)] = &[
     ("trait", "write `interface Name { fn method(): string }`"),
     ("protocol", "write `interface Name { fn method(): string }`"),
     ("impl", "write each method as `fn Name:method() ... end`; a record fits an interface without saying so"),
-    ("enum", "write the choices as a type, as in `type Status = \"open\" | \"done\"`"),
+    ("enum", "write `enum Name { First { field: string }, Second }`"),
     ("elif", "write `elseif`"),
     ("async", "leave `async` out; any function can wait, and calling it waits for its result"),
     ("def", "write `fn name(x: string): string ... end`"),
     ("func", "write `fn name(x: string): string ... end`"),
 ];
+
+/// What says in JSON that a value is this case: `notPaid` for `NotPaid`, and `url` for `URL`.
+pub(crate) fn case_text(name: &str) -> String {
+    let upper = name.chars().take_while(char::is_ascii_uppercase).count();
+    let lower = if upper > 1 && upper < name.len() { upper - 1 } else { upper };
+    name[..lower].to_ascii_lowercase() + &name[lower..]
+}
+
+/// For `Order.Paid`.
+fn qualified(case: &Name) -> Diag {
+    let d = Diag::new(case.span, "a case of an enum goes by its own name");
+    d.note(format!("write `{}`, without the enum before it", case.s))
+}
 
 /// What a `route` can match. `GET` also answers `HEAD`.
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
@@ -439,7 +452,7 @@ impl Parser<'_> {
                 return self.unexpected("`extern module`");
             }
             let exported = self.eat_kw("export");
-            if let Some(t) = self.type_decl()? {
+            if let Some(t) = self.type_decl(&mut m.types)? {
                 m.types.push(t);
                 self.eat_op(";");
                 continue;
@@ -469,7 +482,10 @@ impl Parser<'_> {
     /// Whether a declaration such as `record` or `service` starts here.
     fn at_type_decl(&self) -> bool {
         let word = |w: &str| {
-            matches!(w, "record" | "interface" | "error" | "service" | "type" | "newtype" | "database" | "styles")
+            matches!(
+                w,
+                "record" | "enum" | "interface" | "error" | "service" | "type" | "newtype" | "database" | "styles"
+            )
         };
         matches!(self.ahead(1), Tok::Name(_)) && matches!(self.tok(), Tok::Name(w) if word(w))
     }
@@ -510,7 +526,7 @@ impl Parser<'_> {
         let (module, span) = self.string("the module name")?;
         let mut e = Extern { module, span, types: Vec::new(), members: Vec::new() };
         while !self.is_kw("end") {
-            if let Some(t) = self.type_decl()? {
+            if let Some(t) = self.type_decl(&mut e.types)? {
                 e.types.push(t);
             } else if let Some(member) = self.member()? {
                 e.members.push(member);
@@ -525,19 +541,19 @@ impl Parser<'_> {
         Ok(e)
     }
 
-    /// `record`, `interface`, `error`, `service`, `type`, `newtype`, `database` and `styles` start a declaration only when a
-    /// name follows, so `error("x")` and `type(x)` are still calls.
-    fn type_decl(&mut self) -> Res<Option<TypeDecl>> {
+    /// Words such as `record` and `type` start a declaration only when a name follows, so
+    /// `error("x")` and `type(x)` are still calls. The cases of an enum are added to `cases`.
+    fn type_decl(&mut self, cases: &mut Vec<TypeDecl>) -> Res<Option<TypeDecl>> {
         let word = match self.tok() {
             Tok::Name(w) if self.at_type_decl() => w.clone(),
             _ => return Ok(None),
         };
         self.bump();
         let name = self.name("a name")?;
-        let open = matches!(word.as_str(), "record" | "interface" | "type");
+        let open = matches!(word.as_str(), "record" | "enum" | "interface" | "type");
         let generics = if open { self.generics()? } else { Vec::new() };
         let mut derives = Vec::new();
-        if matches!(word.as_str(), "record" | "type") && self.is_word("derives") {
+        if matches!(word.as_str(), "record" | "enum" | "type") && self.is_word("derives") {
             self.bump();
             derives = self.names(",", "what to derive, such as `Json`")?;
         }
@@ -558,6 +574,7 @@ impl Parser<'_> {
                     _ => TypeDeclKind::Error(fields),
                 }
             }
+            "enum" => TypeDeclKind::Enum(self.cases(&name, &generics, &derives, cases)?),
             "database" => {
                 if !self.is_word("from") {
                     return self.unexpected("`from` and what makes the tables, as in `from \"migrations\"`");
@@ -598,7 +615,100 @@ impl Parser<'_> {
             }
         };
         let Body { renamed, options, read, methods, .. } = body;
-        Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, kind }))
+        Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, case: None, kind }))
+    }
+
+    /// `with { tag = "type" } { Paid as "payment.paid" { total: number }, Unpaid }`. Adds the
+    /// cases to `out`, and returns their names.
+    fn cases(
+        &mut self,
+        of: &Name,
+        generics: &[GenericName],
+        derives: &[Name],
+        out: &mut Vec<TypeDecl>,
+    ) -> Res<Vec<Name>> {
+        let mut tag = "kind".to_string();
+        if self.is_word("with") {
+            self.bump();
+            for (name, value) in self.options()? {
+                match value {
+                    OptionValue::Literal(s) if name.s == "tag" && s.starts_with(['"', '\'']) => tag = unquote(&s).0,
+                    _ => {
+                        let d = Diag::new(name.span, "the only option of an enum is `tag`, a text");
+                        return Err(
+                            d.note("it names the field that says which case it is, as in `with { tag = \"type\" }`")
+                        );
+                    }
+                }
+                if tag == "_tag" || tag.is_empty() {
+                    return Err(Diag::new(name.span, format!("the tag can't be called \"{tag}\"")));
+                }
+            }
+        }
+        let open = self.op("{")?;
+        let mut names: Vec<Name> = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
+        while !self.is_op("}") {
+            if self.is_kw("fn") {
+                let d = Diag::new(self.span(), "a method goes below the enum it belongs to");
+                return Err(d.note(format!("write `fn {}:name() ... end` there", of.s)));
+            }
+            let name = self.name("the name of a case")?;
+            if self.is_op("=") {
+                let d = Diag::new(self.span(), "a case has no value of its own");
+                return Err(d.note(format!("to choose its text in JSON, write `{} as \"text\"`", name.s)));
+            }
+            let mut text = case_text(&name.s);
+            if self.is_word("as") {
+                self.bump();
+                text = self.string("the text of this case")?.0;
+            }
+            if let Some(i) = texts.iter().position(|t| *t == text) {
+                let msg = format!("`{}` and `{}` both have the text \"{text}\"", names[i].s, name.s);
+                return Err(Diag::new(name.span, msg).note("give one of them another, as in `Name as \"text\"`"));
+            }
+            if self.is_op("(") {
+                let d = Diag::new(self.span(), "the fields of a case have names");
+                return Err(d.note(format!("write them in braces, as in `{} {{ value: number }}`", name.s)));
+            }
+            let body = if self.is_op("{") { self.fields("case")? } else { Body::default() };
+            let renamed = body.renamed.iter().filter(|(_, outside)| *outside == tag).map(|(n, _)| n);
+            let named = body.fields.iter().map(|(n, _)| n).filter(|n| n.s == tag);
+            if let Some(field) = named.chain(renamed).next() {
+                let d = Diag::new(field.span, format!("`{tag}` is the field that says which case this is"));
+                return Err(d.note(format!(
+                    "call this one something else, or the other, as in `enum {} with {{ tag = \"case\" }}`",
+                    of.s
+                )));
+            }
+            let used = |g: &&GenericName| {
+                g.kind == GenericKind::Type && body.fields.iter().any(|(_, t)| t.mentions(&g.name.s))
+            };
+            out.push(TypeDecl {
+                name: name.clone(),
+                generics: generics.iter().filter(used).cloned().collect(),
+                derives: derives.to_vec(),
+                renamed: body.renamed,
+                options: body.options,
+                read: body.read,
+                methods: Vec::new(),
+                case: Some(CaseOf { tag: tag.clone(), text: text.clone() }),
+                kind: TypeDeclKind::Record(body.fields),
+            });
+            names.push(name);
+            texts.push(text);
+            if !self.eat_op(",") {
+                if !self.is_op("}") {
+                    return self.unexpected("`,` or `}` after a case");
+                }
+                break;
+            }
+        }
+        self.close("}", open, "list of cases")?;
+        if names.is_empty() {
+            return Err(Diag::new(of.span, format!("the enum `{}` needs at least one case", of.s)));
+        }
+        Ok(names)
     }
 
     /// In a service or an `extern module`: `fn find(id: string): User?` or `path: string`,
@@ -1696,6 +1806,16 @@ impl Parser<'_> {
             }
             _ => Pattern::Names(self.names("|", "a record, a text, a number, `nil` or `_`")?),
         };
+        if let Pattern::Names(all) = &pattern {
+            let last = &all[all.len() - 1];
+            if let (true, Tok::Name(n)) = (self.is_op("."), self.ahead(1)) {
+                return Err(qualified(&Name { s: n.clone(), span: last.span }));
+            }
+            if self.is_op("(") {
+                let d = Diag::new(self.span(), "a pattern names fields in braces");
+                return Err(d.note(format!("write `{} {{ total }}`, with the name of a field", last.s)));
+            }
+        }
         let fields = if self.is_op("{") {
             if !matches!(pattern, Pattern::Names(_) | Pattern::Ok(_)) {
                 let d = Diag::new(self.span(), "only a record or an error has fields to look at");
@@ -2014,6 +2134,12 @@ impl Parser<'_> {
                 }
                 Tok::Op("{") if self.no_record => return self.cast(e),
                 Tok::Op("{") | Tok::Str(_) | Tok::TextStart if same_line => {
+                    let upper = |s: &str| s.starts_with(|c: char| c.is_ascii_uppercase());
+                    if let ExprKind::Field(of, case) = &e.kind {
+                        if matches!(&of.kind, ExprKind::Name(of) if upper(of)) && upper(&case.s) && self.is_op("{") {
+                            return Err(qualified(case));
+                        }
+                    }
                     return Err(Diag::new(self.span(), "a call needs parentheses, as in `f(x)`"));
                 }
                 _ if self.at_try(&e) => {

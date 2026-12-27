@@ -5,14 +5,16 @@
 //! so everything after it works as for a module written by hand. What a program
 //! doesn't use isn't written to its output.
 //!
-//! One of several objects becomes a union if a field tells them apart. What has no
-//! type in LuaJoon, such as text or a number, becomes `unknown`.
+//! One of several objects becomes an enum if a field tells them apart. A schema can be a case
+//! of only one enum, so another choice that has it joins the cases, as in `type Animal = Cat |
+//! Bird`. What has no type in LuaJoon, such as text or a number, becomes `unknown`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::json::Json;
 use crate::lexer::{lex, Tok};
+use crate::parser::case_text;
 
 const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "options", "head"];
 
@@ -82,8 +84,10 @@ struct Generator<'a> {
     names: HashSet<String>,
     /// The LuaJoon name of each schema that has one.
     schemas: HashMap<String, String>,
-    /// The text in a field of a schema that tells it from the others of a union.
-    tags: HashMap<(String, String), String>,
+    /// The field of a schema that tells it from the others of a union, and its text.
+    tags: HashMap<String, (String, String)>,
+    /// The schemas that are cases, with the schema of their enum if that has a name.
+    owned: HashMap<String, Option<String>>,
     out: String,
 }
 
@@ -226,6 +230,7 @@ pub fn generate(text: &str, module: &str) -> Result<String, String> {
         names: TAKEN.iter().map(|s| s.to_string()).chain([api.clone(), format!("{api}Error")]).collect(),
         schemas: HashMap::new(),
         tags: HashMap::new(),
+        owned: HashMap::new(),
         out: String::new(),
         api,
     };
@@ -303,16 +308,29 @@ end
             self.schemas.insert(name.clone(), ours);
         }
         for (name, schema) in schemas {
+            for one in self.named_choice(schema).into_iter().flatten().filter_map(target) {
+                self.owned.entry(one.to_string()).or_insert_with(|| Some(name.clone()));
+            }
+        }
+        for (name, schema) in schemas {
+            // Its enum has it.
+            if self.tags.contains_key(name) {
+                continue;
+            }
             let ours = self.schemas[name].clone();
             self.out.push('\n');
             comment(&mut self.out, schema.at(&["description"]).str().unwrap_or(""));
             match self.fields_of(schema) {
-                Some(fields) => {
-                    let tag = fields.iter().find_map(|(f, ..)| {
-                        let text = self.tags.get(&(name.clone(), f.clone()))?;
-                        Some((f.clone(), text.clone()))
-                    });
-                    self.record(&ours, &fields, tag);
+                Some(fields) => self.record(&ours, &fields, None),
+                None if self.named_choice(schema).is_some() => {
+                    let all = choices(schema).unwrap_or_default();
+                    let members = self.enum_of(schema, &all, &ours, Some(name)).unwrap_or_default();
+                    if members != [ours.clone()] {
+                        if self.out.ends_with("}\n") {
+                            self.out.push('\n');
+                        }
+                        let _ = writeln!(self.out, "type {ours} derives Json = {}", members.join(" | "));
+                    }
                 }
                 None => {
                     let ty = self.type_of(schema, &ours, &mut vec![name.clone()]);
@@ -328,6 +346,16 @@ end
                     self.operation(path, method, item, op);
                 }
             }
+        }
+        // The choice that one of these is in couldn't be an enum.
+        for (name, schema) in schemas {
+            if self.owned.contains_key(name) || !self.tags.contains_key(name) {
+                continue;
+            }
+            self.out.push('\n');
+            comment(&mut self.out, schema.at(&["description"]).str().unwrap_or(""));
+            let fields = self.fields_of(schema).unwrap_or_default();
+            self.record(&self.schemas[name].clone(), &fields, self.tags.get(name).cloned());
         }
     }
 
@@ -403,12 +431,7 @@ end
         for name in names {
             let mut texts: Vec<String> = Vec::new();
             for (one, fields) in all.iter().zip(&records) {
-                // It must have the same name in every record.
-                let clash = |f: &str| f != name && value_name(f) == value_name(name);
-                let Some((_, field, true)) = fields.iter().find(|f| f.0 == name) else { break };
-                if !is_name(name) && fields.iter().any(|f| clash(&f.0)) {
-                    break;
-                }
+                let Some((_, field, true)) = fields.iter().find(|f| f.0 == name && name != "_tag") else { break };
                 let field = self.follow(field);
                 let text = match only_text(field) {
                     Some(text) => Some(text.to_string()),
@@ -431,7 +454,7 @@ end
             if let Some((field, texts)) = self.tag_of(v, &all) {
                 for (one, text) in all.iter().zip(texts) {
                     if let Some(name) = target(one) {
-                        self.tags.entry((name.to_string(), field.clone())).or_insert(text);
+                        self.tags.entry(name.to_string()).or_insert((field.clone(), text));
                     }
                 }
             }
@@ -443,40 +466,89 @@ end
         }
     }
 
-    /// One of several objects, if they can be told apart.
-    fn union(&mut self, schema: &Json, all: &[&Json], name: &str) -> Option<String> {
+    /// The field that tells the objects of a choice apart, and the text in each. A schema can be
+    /// in several, but has one tag.
+    fn told_apart(&self, schema: &Json, all: &[&Json]) -> Option<(String, Vec<String>)> {
         let (field, texts) = self.tag_of(schema, all)?;
         let known = |one: &&Json, text: &String| {
-            // A schema can be in several unions, but has one text.
-            target(one).is_none_or(|t| self.tags.get(&(t.to_string(), field.clone())) == Some(text))
+            target(one).is_none_or(|t| self.tags.get(t).is_some_and(|(f, t)| *f == field && t == text))
         };
-        if !all.iter().zip(&texts).all(|(one, text)| known(one, text)) {
-            return None;
-        }
-        let mut out = Vec::new();
-        for (one, text) in all.iter().zip(texts) {
-            if let Some(ours) = target(one).and_then(|t| self.schemas.get(t)) {
-                out.push(ours.clone());
-                continue;
-            }
-            let fields = self.fields_of(one)?;
-            let ours = fresh(&format!("{name}{}", type_name(&text)), &mut self.names);
-            self.record(&ours, &fields, Some((field.clone(), text)));
-            self.out.push('\n');
-            out.push(ours);
-        }
-        Some(format!("({})", out.join(" | ")))
+        all.iter().zip(&texts).all(|(one, text)| known(one, text)).then_some((field, texts))
     }
 
-    fn record(&mut self, name: &str, fields: &[(String, &Json, bool)], tag: Option<(String, String)>) {
-        let mut taken = HashSet::from(["_tag".to_string()]);
+    /// The parts of a schema that is a choice between objects, and not also null.
+    fn named_choice<'v>(&self, schema: &'v Json) -> Option<Vec<&'v Json>> {
+        let all = choices(schema)?;
+        let whole = !nullable(schema) && ["oneOf", "anyOf"].iter().any(|k| schema.at(&[k]).items().len() == all.len());
+        (whole && self.told_apart(schema, &all).is_some()).then_some(all)
+    }
+
+    /// Write an enum for one of several objects, if they can be told apart. Returns its name, or
+    /// all the cases if some of them belong to another enum. `of` is the schema that this is.
+    fn enum_of(&mut self, schema: &Json, all: &[&Json], name: &str, of: Option<&String>) -> Option<Vec<String>> {
+        let (tag, texts) = self.told_apart(schema, all)?;
+        let is_new = |one: &&Json| {
+            target(one).is_none_or(|t| self.owned.get(t).is_none_or(|by| of.is_some() && by.as_ref() == of))
+        };
+        let new: Vec<bool> = all.iter().map(is_new).collect();
+        let whole = new.iter().all(|n| *n);
+        let name = match of {
+            Some(_) if whole => name.to_string(),
+            Some(_) => fresh(&format!("{name}Case"), &mut self.names),
+            None => fresh(name, &mut self.names),
+        };
+        for one in all.iter().zip(&new).filter(|(_, new)| **new).filter_map(|(one, _)| target(one)) {
+            self.owned.entry(one.to_string()).or_insert(None);
+        }
+        let (mut names, mut cases) = (Vec::new(), String::new());
+        for ((one, text), new) in all.iter().zip(texts).zip(new) {
+            let ours = match target(one).and_then(|t| self.schemas.get(t)) {
+                Some(ours) => ours.clone(),
+                None => fresh(&format!("{name}{}", type_name(&text)), &mut self.names),
+            };
+            names.push(ours.clone());
+            if !new {
+                continue;
+            }
+            let full = self.follow(one);
+            comment(&mut cases, full.at(&["description"]).str().unwrap_or(""));
+            let written = if text == case_text(&ours) { String::new() } else { format!(" as {}", quoted(&text)) };
+            let mut fields = self.fields_of(full)?;
+            fields.retain(|f| f.0 != tag);
+            let lines = self.field_lines(&ours, &fields, Some(&tag), None);
+            let body = if fields.is_empty() { String::new() } else { format!(" {{\n{lines}}}") };
+            let _ = writeln!(cases, "{ours}{written}{body},");
+        }
+        if !cases.is_empty() {
+            let with = if tag == "kind" { String::new() } else { format!(" with {{ tag = {} }}", quoted(&tag)) };
+            let cases: String = cases.lines().map(|l| format!("  {l}\n")).collect();
+            let _ = writeln!(self.out, "enum {name} derives Json{with} {{\n{cases}}}");
+        }
+        Some(if whole { vec![name] } else { names })
+    }
+
+    fn record(&mut self, name: &str, fields: &[(String, &Json, bool)], fixed: Option<(String, String)>) {
+        let lines = self.field_lines(name, fields, None, fixed);
+        let _ = writeln!(self.out, "record {name} derives Json {{\n{lines}}}");
+    }
+
+    /// The fields of a record or case. `tag` is a name that none can have, and `fixed` one that
+    /// always holds this text.
+    fn field_lines(
+        &mut self,
+        name: &str,
+        fields: &[(String, &Json, bool)],
+        tag: Option<&str>,
+        fixed: Option<(String, String)>,
+    ) -> String {
+        let mut taken: HashSet<String> = ["_tag"].into_iter().chain(tag).map(String::from).collect();
         let mut lines = String::new();
         // Types of fields may add records of their own, which go before this one.
         for (original, schema, required) in fields {
             let ours = if is_name(original) { original.clone() } else { value_name(original) };
             let ours = fresh(&ours, &mut taken);
             let inner = format!("{name}{}", type_name(original));
-            let ty = match &tag {
+            let ty = match &fixed {
                 Some((field, text)) if field == original => quoted(text),
                 _ => self.type_of(schema, &inner, &mut Vec::new()),
             };
@@ -484,7 +556,7 @@ end
             let rename = if ours == *original { String::new() } else { format!(" as {}", quoted(original)) };
             let _ = writeln!(lines, "  {ours}{rename}: {ty},");
         }
-        let _ = writeln!(self.out, "record {name} derives Json {{\n{lines}}}");
+        lines
     }
 
     /// The type for a schema. An object inside another gets a record called `name`.
@@ -543,7 +615,14 @@ end
             let rest: Vec<&Json> = all.iter().filter(|s| !is_null(s)).collect();
             let ty = match rest.as_slice() {
                 [one] => self.type_of(one, name, within),
-                _ => self.union(schema, &rest, name).unwrap_or("unknown".into()),
+                _ => match self.enum_of(schema, &rest, name, None).as_deref() {
+                    Some([one]) => {
+                        self.out.push('\n');
+                        one.clone()
+                    }
+                    Some(all) => format!("({})", all.join(" | ")),
+                    None => "unknown".into(),
+                },
             };
             return if rest.len() < all.len() { optional(ty) } else { ty };
         }
@@ -611,8 +690,10 @@ end
                 continue;
             }
             let schema = self.follow(p.at(&["schema"])).clone();
+            let is_object = self.fields_of(&schema).is_some()
+                || choices(&schema).is_some_and(|all| self.told_apart(&schema, &all).is_some());
             let ty = match self.type_of(&schema, &format!("{name}{}", type_name(original)), &mut Vec::new()) {
-                t if t.starts_with(['{', 'u', '(']) || self.fields_of(&schema).is_some() => {
+                t if t.starts_with(['{', 'u', '(']) || is_object => {
                     if t == "unknown[]" {
                         t
                     } else {

@@ -14,9 +14,7 @@ database Blog from postgres "migrations"
 error Refused { why: string }
 error Stop {}
 
-record Welcome derives Json { kind: "welcome", to: string }
-record Digest derives Json { kind: "digest", page: number }
-type Mail derives Json = Welcome | Digest
+enum Mail derives Json { Welcome { to: string }, Digest { page: number } }
 
 local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 local others: Jobs<Mail> = newJobs("others", Mail.toJson, Mail.fromJson)
@@ -167,7 +165,7 @@ fn shared() fails PostgresError requires Postgres & Fiber
   local pages: number[] = {}
   local counts = forEach({ 1, 2, 3, 4 }, fn(_) => runDue(others, fn(mail: Mail)
     sleep(5)
-    if mail.kind == "digest" then table.insert(pages, mail.page) end
+    match mail { Digest d => table.insert(pages, d.page), _ => nil }
   end)?)?
   table.sort(pages)
   print(#pages, pages[1], pages[12], (counts[1] or 12) < 12) --> 12	1	12	true

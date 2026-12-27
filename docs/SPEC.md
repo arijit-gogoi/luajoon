@@ -107,9 +107,11 @@ The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and 
 ```
 module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] "local" ... | stat }
 import    = "import" "{" list(Name) "}" "from" String
-decl      = record | interface | error | service | alias | newtype | const | database | styles
+decl      = record | enum | interface | error | service | alias | newtype | const | database | styles
 
 record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
+enum      = "enum" Name [ generics ] [ derives ] [ "with" "{" "tag" "=" String "}" ] "{" list(variant) "}"
+variant   = Name [ "as" String ] [ "{" [ list(field) ] "}" ]
 interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
 error     = "error" Name "{" [ list(plain) ] "}"
 service   = "service" Name { named [ "," ] } "end"
@@ -224,14 +226,14 @@ Checking is local: parameters are annotated, expected types flow inward to table
 | `T[]` | A list. It can't hold nil. |
 | `{[K]: V}` | A map |
 | `read T[]`, `read {[K]: V}` | A list or map that can't be changed through this name |
-| A record, error, service or interface | By name, such as `User` or `Box<number>` |
+| A record, enum, case of an enum, error, service or interface | By name, such as `User` or `Box<number>` |
 | `fn(T, U): V fails E requires S` | A function |
 | `layer S fails E requires R` | A recipe for a service |
 
 - **Names count:** two records with the same fields are different types. A table literal is accepted where a record, an error or a service is expected, if its fields match.
 - **Lists and maps:** indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Setting an entry of a map to nil removes it.
 - **What they hold must match exactly**, because they can be written to: a `Page[]` isn't a `Link[]`. It is a `read Link[]`, since nothing can be added through that.
-- **Unions** join texts, records or errors, never a mix. See [Unions and match](#unions-and-match).
+- **Enums** list the cases of a type, and `|` joins texts, cases or errors, never a mix. See [Enums and match](#enums-and-match).
 - **`x as T`** works only on `unknown`. The running program checks the value, with the rules on its fields, and gives a copy with the parts that `T` has. It fails with `CastError` of `luajoon.std` if the value doesn't fit. Functions, interfaces, services, errors and type parameters can't be checked, so the compiler refuses them.
 - **`==`** between types that have no value in common is an error.
 - **`a and b or c`** has the type of `b` or `c`. It gives `c` when `b` is nil or false, as in Lua.
@@ -319,7 +321,7 @@ end
 ```
 
 - `...user` comes first and only once. What follows takes the place of what it copies, also in `read` fields, and `age = nil` leaves a field empty.
-- It works on a record or an error whose type is known, not on a list, a map or a union. Use `match` to see which record of a union it is.
+- It works on a record, a case of an enum or an error, not on a list, a map or an enum. Use `match` to see which case an enum is.
 - The copy isn't deep: a list in it is the same list. Only the fields that the type declares are copied.
 
 ### Operators
@@ -332,11 +334,11 @@ end
 
 ### Interfaces
 
-`interface Named { read name: string, fn show(): string }` is met by every record, or union, that has all of it. Nothing has to be declared.
+`interface Named { read name: string, fn show(): string }` is met by every record, or enum, that has all of it. Nothing has to be declared.
 
 - A field without `read` can be assigned, so the record's field must have exactly that type and not be `read` itself.
 - A record gets a metatable when it becomes an interface with methods. That happens to the value itself, so a `User[]` isn't a `Named[]`.
-- A union can't contain an interface, and `match` can't take one apart.
+- `|` can't join interfaces, and `match` can't take one apart.
 
 ## Functions
 
@@ -415,46 +417,62 @@ end
 - **`sortBy`** takes keys that are numbers, strings, dates or times. Items with the same key keep their order.
 - A result that nothing uses, as in the statement `posts:sortBy(...)`, is an error.
 
-## Unions and match
+## Enums and match
 
 ```joon
 type Status = "open" | "done"
-record Page { kind: "page", title: string, status: Status }
-record Video { kind: "video", title: string, minutes: number }
-type Link = Page | Video
 
-fn label(link: Link): string
-  return match link {
+enum Link {
+  Page { title: string, status: Status },
+  Video { title: string, minutes: number },
+  Missing,
+}
+
+fn Link:label(): string
+  return match self {
     Page p => p.title,
-    Video v => `{v.title} ({v.minutes} min)`,
+    Video { title, minutes } => `{title} ({minutes} min)`,
+    Missing => "nothing here",
   }
 end
+
+fn Video:hours(): number return self.minutes / 60 end
 
 fn main()
   local links: Link[] = {
     Page { title = "Lua", status = "open" },
-    Video { title = "Rust", minutes = 5 },
+    Video { title = "Rust", minutes = 90 },
+    Missing,
   }
-  for link in links do print(label(link)) end
+  for link in links do print(link:label()) end
   --> Lua
-  --> Rust (5 min)
+  --> Rust (90 min)
+  --> nothing here
+  print((Video { title = "Zig", minutes = 90 }):hours()) --> 1.5
 end
 ```
 
+- **An enum** is a type whose values are one of its cases. A case goes by its own name, `Page` and not `Link.Page`, so two cases in one module can't share a name, nor a case and a record. Importing a case needs its name too: `import { Link, Page } from "links"`.
+- **Each case is a type of its own**, with everything that a record has: `with`, `read`, `as`, copies and methods. A function can take only a `Page`. A `Page` is a `Link`, and a `Link` becomes a `Page` through `match`.
+- **A case without fields** is written as just its name, also as a value.
+- **Methods:** `fn Link:label()` belongs to every case, and `fn Video:hours()` to one. A method of the enum can't have the name of a field or a method of a case. `fn Link.parse(text: string): Link` has no `self`. Operators such as `__add` and `__eq` work as in a record.
+- **`==` with a case that has no fields** asks whether it is that one, and narrows like a check for nil. Two other values are equal only if they are the same table, unless `__eq` says otherwise.
+- **Fields and methods** that all cases have, with one type, can be used without a `match`.
+- **Type parameters** belong to the enum: `enum Maybe<T> { Some { value: T }, None }`.
+- **`|` joins cases** where a type needs only some, as in `Page | Video`, also those of different enums. It doesn't join records: `match` couldn't tell them apart.
 - **Texts:** `Status` fits `string`. A `string` doesn't fit `Status` until a `match` has looked at it. A text in the program is a `string` unless a choice is expected there.
-- **Records:** those of a union need a field that is one text, and a different one in each. It can have any name. The compiler fills it in when a record is made by name.
-- **Fields** that all records have, with one type, can be used without a `match`. So can methods that all have with the same parameters.
-- **A union is never guessed:** `flag and page or video` needs a place that expects one.
-- **`if link.kind == "page"`** narrows like a check for nil.
-- **`match`** works on unions, records, choices, strings, numbers, booleans and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
+- **`flag and Page { ... } or Missing`** is a `Link`, since both are cases of it. Cases of different enums need a place that expects them.
+- **`match`** works on enums, records, choices, strings, numbers, booleans and errors, each also with nil. Every case must be covered, and one that can't happen or happens twice is an error. `_` takes the rest and comes last.
 - **`match` on a call that can fail** looks at whether it did, not at the value. See [Calls that can fail](#calls-that-can-fail).
 
 ### Cases that look inside
 
 ```joon
-record Home { place: "home", city: string }
-record Shop { place: "shop", name: string, open: boolean }
-record Order { total: number, express: boolean, to: Home | Shop, note: string? }
+enum Place {
+  Home { city: string },
+  Shop { name: string, open: boolean },
+}
+record Order { total: number, express: boolean, to: Place, note: string? }
 
 fn plan(order: Order): string
   return match order {
@@ -479,7 +497,7 @@ fn main()
 end
 ```
 
-- **`Order { total }`** names the field `total`. `total = 5`, `kind = "a" | "b"`, `note = nil` and `to = Home { city }` ask something of a field, and the case applies only if all of it holds. Fields that aren't listed can be anything.
+- **`Order { total }`** names the field `total`. `total = 5`, `state = "a" | "b"`, `note = nil` and `to = Home { city }` ask something of a field, and the case applies only if all of it holds. Fields that aren't listed can be anything.
 - **A name after a pattern** names that value: `to = Home h`. So `total = _ sum` gives a field another name.
 - **`if`** after a pattern adds a condition, which can use the names.
 - **Every value needs a case**, and the message names one without: `Order { express = false }`. A case with an `if` doesn't count for this, since its condition may be false.
@@ -612,7 +630,7 @@ end
 
 ### Derives
 
-`derives` gives a record members that convert it. The compiler checks that every field can be converted.
+`derives` gives a record or an enum members that convert it. The compiler checks that every field can be converted.
 
 | Written | Members |
 |---|---|
@@ -623,8 +641,9 @@ end
 
 - `fromJson` checks everything, and fails with a `JsonError` that has every mistake and where it is. Fields that the record doesn't have are ignored.
 - `url as "html_url": string` is a field with another name outside.
-- A union can derive `Json`, as in `type Link derives Json = Page | Video`, if its records do.
-- `Date` and `Time` of `luajoon.time` can be fields. A record with type parameters can't derive anything.
+- **An enum** derives for all its cases, so `Link.fromJson` gives a `Link` and `Page.fromJson` a `Page`. In JSON, the field `kind` says which case it is, with the name of the case starting small: `SentBack` is `"sentBack"`. `enum Event derives Json with { tag = "type" } { Paid as "payment.paid" { ... } }` chooses both. `derives Text` is only for records.
+- `type Quiet derives Json = Unpaid | Lost` does the same for cases that `|` joins, if they have the same tag.
+- `Date` and `Time` of `luajoon.time` can be fields. A record or enum with type parameters can't derive anything.
 - **Own derives** are functions such as `fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError`, from another module. The function runs in the compiler, where a `DeriveError` is a compile error, and again when the program starts.
 
 ### Rules on fields
@@ -811,7 +830,7 @@ end
 
 ### OpenAPI
 
-`import { getPet, Pet } from "pets"` reads `pets.openapi.json`: a record for each schema, a function for each operation, and one service that sends requests. `luajoon client pets.openapi.json` shows it as LuaJoon.
+`import { getPet, Pet } from "pets"` reads `pets.openapi.json`: a record or an enum for each schema, a function for each operation, and one service that sends requests. `luajoon client pets.openapi.json` shows it as LuaJoon.
 
 ## Compilation to Lua
 
@@ -843,6 +862,8 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `x += 1` | `x = x + 1` |
 | `continue` | `goto continue` |
 | `f(...list)` | `f(rt.unpack(list))` |
+| `Page { title = "Lua" }`, a case of an enum | `{ kind = "page", title = "Lua" }` |
+| `Unpaid`, `x == Unpaid` | `{ kind = "unpaid" }`, `x.kind == "unpaid"` |
 | `match x { Page p => a, _ => b }` | `if x.kind == "page" then local p = x; ... else ... end` |
 | `match x { P { a = 1, b } if b > 2 => c, _ => d }` | `if x.a == 1 then local b = x.b; if b > 2 then c goto matched end end do d end ::matched::` |
 | `route req { ... }` | `rt.route(req, "1 GET /notes/:id", { function(id) ... end })` |
@@ -869,7 +890,9 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.provide(id, impl, body)` | Runs `body` with the service added. The one before returns afterwards, also after a failure. |
 | `rt.layer`, `rt.layers`, `rt.provideAll` | Make a layer, join several, and run a body with what they give, releasing it afterwards |
 | `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
-| `rt.view`, `rt.viewUnion` | Let a record find its methods, where it becomes an interface |
+| `rt.cases(enum, cases)` | Gives the cases the methods of their enum |
+| `rt.is(value, tag, text)` | Whether a value that may be nil is this case |
+| `rt.view`, `rt.viewUnion` | Let a record or an enum find its methods, where it becomes an interface |
 | `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
 | `rt.list`, `rt.iterator` | The methods of lists and iterators |
 | `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
@@ -907,7 +930,7 @@ The compiler's tests in `tests/` cover these and many more.
 | `pcall` around a failing call | The failure passes through it |
 | 10,000 nested calls that each handle errors | No stack overflow |
 | `break` out of `provide` | Rejected |
-| A `match` on a union without one of its records | Rejected: names the one that is missing |
+| A `match` on an enum without one of its cases | Rejected: names the one that is missing |
 | A `match` whose cases ask for `express = true` only | Rejected: names `Order { express = false }` |
 | A `string` or an `OrderId` where a `UserId` is expected | Rejected |
 | A checked field used after a call that may change it | Rejected: points to the call |

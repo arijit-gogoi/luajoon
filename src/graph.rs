@@ -25,6 +25,9 @@ pub enum Kind {
     Function,
     Value,
     Record,
+    Enum,
+    /// One of an enum.
+    Case,
     Interface,
     Error,
     Service,
@@ -46,6 +49,8 @@ impl Kind {
             Kind::Function => "function",
             Kind::Value => "variable",
             Kind::Record => "record",
+            Kind::Enum => "enum",
+            Kind::Case => "case",
             Kind::Interface => "interface",
             Kind::Error => "error",
             Kind::Service => "service",
@@ -275,6 +280,8 @@ impl Graph {
         for d in &m.ast.types {
             let key = format!("{file}#{}", d.name.s);
             let (kind, fields) = match &d.kind {
+                TypeDeclKind::Record(f) if d.case.is_some() => (Kind::Case, f.as_slice()),
+                TypeDeclKind::Enum(_) => (Kind::Enum, &[][..]),
                 TypeDeclKind::Record(f) => (Kind::Record, f.as_slice()),
                 TypeDeclKind::Interface(f) => (Kind::Interface, f.as_slice()),
                 TypeDeclKind::Error(f) => (Kind::Error, f.as_slice()),
@@ -284,7 +291,7 @@ impl Graph {
                 TypeDeclKind::Database(_) => (Kind::Database, &[][..]),
             };
             let mut all = short(&shown(d.name.span, &d.name.s), 400);
-            if let (Kind::Record, Some(i)) = (kind, all.find(", fn ").or(all.find(" fn "))) {
+            if let (Kind::Record | Kind::Enum | Kind::Case, Some(i)) = (kind, all.find(", fn ").or(all.find(" fn "))) {
                 // Its methods are nodes of their own.
                 all.replace_range(i.., " }");
             }

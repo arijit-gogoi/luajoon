@@ -311,13 +311,17 @@ impl Checker<'_> {
             (Ty::New(_, base), t) | (t, Ty::New(_, base)) if !matches!(t, Ty::New(..)) && t.plain() == **base => {
                 t.plain()
             }
-            // Two records only become a union where one is written.
+            // Two records only become a union where one is written, unless both are cases of
+            // the same enum.
             (Ty::Rec(..) | Ty::Union(_), Ty::Rec(..) | Ty::Union(_)) => {
                 let all = Ty::records(united(&a.members(), &b.members())?);
                 if all != *a && all != *b {
-                    return None;
+                    let members = all.members();
+                    self.world.enum_of(&members)?;
+                    self.world.whole_enum(&members).unwrap_or(all)
+                } else {
+                    all
                 }
-                all
             }
             (Ty::EmptyTable, t @ (Ty::Array(_) | Ty::Map(..) | Ty::Read(_)))
             | (t @ (Ty::Array(_) | Ty::Map(..) | Ty::Read(_)), Ty::EmptyTable) => t.clone(),
@@ -344,24 +348,24 @@ impl Checker<'_> {
         })
     }
 
-    /// Like [`Checker::join`], but two records give a union. Only for types that
-    /// come from one that is written somewhere.
+    /// Like [`Checker::join`], but two records give a union of just these. Only for types
+    /// that come from one that is written somewhere.
     pub(super) fn unite(&self, a: &Ty, b: &Ty) -> Option<Ty> {
-        if let Some(t) = self.join(a, b) {
-            return Some(t);
-        }
-        let all = Ty::records(united(&a.non_nil().members(), &b.non_nil().members())?);
+        let Some(all) = united(&a.non_nil().members(), &b.non_nil().members()) else { return self.join(a, b) };
+        let all = Ty::records(all);
         Some(if a.accepts_nil() || b.accepts_nil() { all.opt() } else { all })
     }
 
     /// Join two results where `want` is expected, which can be a union.
     pub(super) fn join_for(&mut self, a: &Ty, b: &Ty, want: Option<&Ty>) -> Option<Ty> {
-        if let Some(t) = self.join(a, b) {
-            return Some(t);
+        let joined = self.join(a, b);
+        let Some(want) = want.map(|w| self.apply(w)).filter(|w| matches!(w.non_nil(), Ty::Union(_))) else {
+            return joined;
+        };
+        match self.unite(a, b) {
+            Some(all) if matches!(all.non_nil(), Ty::Union(_)) && self.sub(&all, &want.opt()).is_ok() => Some(all),
+            _ => joined,
         }
-        let want = self.apply(want?);
-        let all = self.unite(a, b)?;
-        (matches!(want.non_nil(), Ty::Union(_)) && self.sub(&all, &want.opt()).is_ok()).then_some(all)
     }
 
     /// Whether some value could have both types.

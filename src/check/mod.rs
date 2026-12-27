@@ -58,6 +58,7 @@ pub enum TypeDef {
     Error(u32),
     Service(u32),
     Alias(Vec<Generic>, Ty),
+    Enum(u32),
     /// Holds a [`Ty::New`].
     New(Ty),
     /// A CSS file, or `None` if it has errors.
@@ -119,6 +120,12 @@ pub struct Notes {
     pub fills: HashMap<ExprId, Vec<(String, String)>>,
     /// The fields that `{ ...user, age = 3 }` takes from `user`.
     pub copies: HashMap<ExprId, Vec<String>>,
+    /// Names of cases without fields that stand for a value: the tag and its text.
+    pub units: HashMap<ExprId, (String, String)>,
+    /// `order == Unpaid`, which looks only at the tag.
+    pub is_unit: HashMap<ExprId, UnitTest>,
+    /// The enums of this module with methods, and their cases, which have these too.
+    pub enums: Vec<(String, Vec<String>)>,
     /// Calls such as `UserId(text)`, which are only the text when the program runs.
     pub erased: HashSet<ExprId>,
     /// What records derive with functions of the program: the record, the
@@ -153,6 +160,17 @@ pub struct Notes {
     pub values: HashMap<usize, String>,
     pub has_main: bool,
     pub datastar: crate::datastar::Notes,
+}
+
+/// How to compare a value with a case that has no fields.
+#[derive(Clone, Debug)]
+pub struct UnitTest {
+    /// The case comes first.
+    pub on_left: bool,
+    /// The other side is a variable or field that surely has the tag.
+    pub direct: bool,
+    pub tag: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -393,8 +411,6 @@ pub struct Checker<'a> {
     places: HashMap<String, (String, Span)>,
     /// The types behind `Notes::kinds`.
     kinds: Vec<Ty>,
-    /// Unions that are written, to be checked once every record has its fields.
-    unions: Vec<(Span, Ty)>,
     /// The next call sets signals of a page.
     sends: bool,
     facts: Facts,
@@ -415,7 +431,6 @@ pub fn check_module(world: &mut World, modules: &Modules, name: &str, ast: &Modu
     c.imports(&ast.imports);
     c.declare_types(&ast.types);
     let info = c.module_body(ast, entry);
-    c.check_unions();
     Checked { info, notes: c.notes, facts: c.facts, diags: c.diags }
 }
 
@@ -442,7 +457,6 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
         info.places = names_of(&ext.types).chain(ext.members.iter().map(|(n, _)| (n.s.clone(), n.span))).collect();
         for (name, ty) in &ext.members {
             let t = c.resolve(ty);
-            c.check_unions();
             if info.values.insert(name.s.clone(), t).is_some() {
                 c.error(name.span, format!("`{}` is declared twice", name.s));
             }
@@ -497,7 +511,6 @@ impl<'a> Checker<'a> {
             uses: BTreeMap::new(),
             places: HashMap::new(),
             kinds: Vec::new(),
-            unions: Vec::new(),
             sends: false,
             asked: false,
             facts: Facts::default(),
@@ -583,6 +596,10 @@ impl<'a> Checker<'a> {
                 }
                 let made = match ty {
                     Some(TypeDef::Record(id)) => self.world.records[*id as usize].is_value(),
+                    Some(TypeDef::Enum(id)) => {
+                        let decl = &self.world.enums[*id as usize].decl;
+                        !decl.native && !(decl.methods.is_empty() && decl.statics.is_empty())
+                    }
                     Some(TypeDef::Service(id)) => self.world.services[*id as usize].schema.is_some(),
                     Some(TypeDef::Alias(..)) => {
                         self.world.unions.contains_key(&(self.places[&n.s].0.clone(), n.s.clone()))
@@ -674,7 +691,12 @@ impl<'a> Checker<'a> {
                     self.report(d);
                 }
                 if let Some(
-                    TypeDef::Record(_) | TypeDef::Error(_) | TypeDef::Service(_) | TypeDef::New(_) | TypeDef::Styles(_),
+                    TypeDef::Record(_)
+                    | TypeDef::Enum(_)
+                    | TypeDef::Error(_)
+                    | TypeDef::Service(_)
+                    | TypeDef::New(_)
+                    | TypeDef::Styles(_),
                 ) = self.types.get(&name.s)
                 {
                     self.error(name.span, format!("`{}` is already the name of a type", name.s));

@@ -1,18 +1,15 @@
 type Status = "unread" | "reading" | "done"
 
-record Page { kind: "page", title: string, status: Status }
-record Video { kind: "video", title: string, minutes: number }
-record Audio { kind: "audio", title: string, minutes: number? }
+enum Link {
+  Page { title: string, status: Status },
+  Video { title: string, minutes: number },
+  Audio { title: string, minutes: number? },
+}
 type Media = Video | Audio
-type Link = Page | Media
 
-record Ok<T> { type: "ok", value: T }
-record Failed { type: "failed", why: string }
-type Result<T> = Ok<T> | Failed
+enum Result<T> { Ok { value: T }, Failed { why: string } }
 
-record Leaf { is: "leaf", value: number }
-record Branch { is: "branch", left: Tree, right: Tree }
-type Tree = Leaf | Branch
+enum Tree { Leaf { value: number }, Branch { left: Tree, right: Tree } }
 
 error Refused { why: string }
 error Busy {}
@@ -131,9 +128,7 @@ end
 
 fn checks(link: Link, status: Status?): string
   if status == "done" then return "done" end
-  if link.kind == "page" then return link.status end
-  if "video" ~= link.kind then return link.title end
-  return "" .. link.minutes
+  return match link { Page { status } => status, Audio => link.title, Video { minutes } => "" .. minutes }
 end
 
 fn lent(link: Link): string
@@ -143,10 +138,9 @@ end
 
 fn main()
   local page = Page { title = "Lua", status = "unread" }
-  local talk: Link = { kind = "video", title = "Fibers", minutes = 90 }
+  local talk: Link = Video { title = "Fibers", minutes = 90 }
   local song = Audio { title = "Song" }
   local links: Link[] = { page, page, song, talk, page }
-  print(page.kind, talk.kind, song.kind) --> page	video	audio
   print(label(page), label(talk), label(song)) --> Lua	Fibers (90 min)	Song (audio)
   print(length(page), length(talk), length(song), length(nil)) --> 0	90	0	-1
   print(next_("unread"), next_('done')) --> reading	done

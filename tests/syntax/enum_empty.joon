@@ -1,0 +1,1 @@
+enum Order {} --! needs at least one case

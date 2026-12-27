@@ -1,9 +1,10 @@
-export interface Shape { read kind: string, fn area(): number }
+export interface Shape { read name: string, fn area(): number }
 export error TooBig { size: number }
 
-export record Square { kind: "square", side: number }
-export record Circle { kind: "circle", r: number }
-export type Any = Square | Circle
+export enum Any {
+  Square { name: "square", side: number },
+  Circle { name: "circle", r: number },
+}
 
 fn Square.unit(): Square return Square { side = 1 } end
 fn Square:area(): number return self.side * self.side end

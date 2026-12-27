@@ -1,0 +1,2 @@
+enum Order { Paid { total: number }, Unpaid }
+local order = Order.Paid { total = 1 } --! a case of an enum goes by its own name

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::facts::What;
 use super::{Checker, TypeDef};
 use crate::ast::*;
-use crate::diag::Diag;
+use crate::diag::{Diag, Span};
 use crate::types::*;
 
 const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber", "layer"];
@@ -18,12 +18,16 @@ impl Checker<'_> {
         let mut open = Vec::new();
         for d in decls {
             let name = &d.name;
+            let mut taken = true;
             if BUILTIN_TYPES.contains(&name.s.as_str()) {
                 self.error(name.span, format!("`{}` is built in and can't be declared", name.s));
-                continue;
-            }
-            if self.types.contains_key(&name.s) || self.pending_aliases.contains_key(&name.s) {
+            } else if self.types.contains_key(&name.s) || self.pending_aliases.contains_key(&name.s) {
                 self.error(name.span, format!("`{}` is already defined", name.s));
+            } else {
+                taken = false;
+            }
+            // Its cases still need to know what they belong to.
+            if taken && !matches!(d.kind, TypeDeclKind::Enum(_)) {
                 continue;
             }
             let decl = Decl {
@@ -43,6 +47,7 @@ impl Checker<'_> {
                         f.iter().map(|(n, _)| n).chain(methods).map(|n| (n.s.clone(), n.span)).collect()
                     }
                     TypeDeclKind::Alias(_)
+                    | TypeDeclKind::Enum(_)
                     | TypeDeclKind::Newtype(_)
                     | TypeDeclKind::Database(_)
                     | TypeDeclKind::Styles(_) => Default::default(),
@@ -52,6 +57,8 @@ impl Checker<'_> {
                 methods: Vec::new(),
                 interface: matches!(d.kind, TypeDeclKind::Interface(_)),
                 native: self.native,
+                // `declare_enum` says which.
+                case: d.case.as_ref().map(|c| Variant { of: 0, tag: c.tag.clone(), text: c.text.clone() }),
             };
             for g in &d.generics {
                 if g.kind != GenericKind::Type {
@@ -62,6 +69,13 @@ impl Checker<'_> {
                 TypeDeclKind::Record(_) | TypeDeclKind::Interface(_) => {
                     self.world.records.push(decl);
                     TypeDef::Record(self.world.records.len() as u32 - 1)
+                }
+                TypeDeclKind::Enum(cases) => {
+                    let def = TypeDef::Enum(self.declare_enum(decl, cases));
+                    if taken {
+                        continue;
+                    }
+                    def
                 }
                 TypeDeclKind::Error(_) => {
                     if name.s == "Ok" {
@@ -139,7 +153,6 @@ impl Checker<'_> {
                 _ => {}
             }
         }
-        self.check_unions();
         for (name, _) in decls.iter().filter(|d| d.derives.is_empty()).flat_map(|d| &d.renamed) {
             self.error(name.span, "another name only matters for a record that derives `Json` or `Row`");
         }
@@ -155,35 +168,57 @@ impl Checker<'_> {
         }
     }
 
-    /// Check that the records of each union written so far can be told apart.
-    pub(super) fn check_unions(&mut self) {
-        for (span, t) in std::mem::take(&mut self.unions) {
-            let all = t.members();
-            if self.world.tag_field(&all).is_some() {
-                continue;
-            }
-            let name = |id: u32| self.world.records[id as usize].name.clone();
-            // Two with the same text in the same field are the likeliest mistake.
-            let mut same = None;
-            for (i, (b, _)) in all.iter().enumerate() {
-                for (a, _) in &all[..i] {
-                    for (field, _) in &self.world.records[*a as usize].fields {
-                        let text = self.world.fixed_text(*a, field);
-                        if text.is_some() && text == self.world.fixed_text(*b, field) {
-                            let text = text.unwrap_or_default();
-                            same.get_or_insert(format!(
-                                "`{}` and `{}` both have the `{field}` \"{text}\"",
-                                name(*a),
-                                name(*b)
-                            ));
-                        }
-                    }
-                }
-            }
-            let d = Diag::new(span, "nothing tells the records of this union apart");
-            let example = "give each a field with a text of its own, as in `kind: \"page\"`".to_string();
-            self.report(d.note(same.unwrap_or(example)));
+    /// Whether the records of a union can be told apart. Reports it if not.
+    fn is_union(&mut self, span: Span, t: &Ty) -> bool {
+        let all = t.members();
+        if all.len() < 2 || self.world.tag_field(&all).is_some() {
+            return true;
         }
+        let name = |id: u32| self.world.records[id as usize].name.clone();
+        if let Some((id, _)) = all.iter().find(|(id, _)| self.world.case(*id).is_none()) {
+            let d = Diag::new(span, format!("`|` joins the cases of enums, and `{}` is a record", name(*id)));
+            self.report(d.note(format!(
+                "declare an `enum`, with the fields in its cases or a record in each, as in `enum Name {{ First {{ value: {} }}, ... }}`",
+                name(*id)
+            )));
+            return false;
+        }
+        let cases: Vec<(u32, &Variant)> = all.iter().filter_map(|(id, _)| Some((*id, self.world.case(*id)?))).collect();
+        let (first, case) = &cases[0];
+        let d = if let Some((other, c)) = cases.iter().find(|(_, c)| c.tag != case.tag) {
+            let (a, b) = (name(*first), name(*other));
+            let msg = format!("`{}` tells which case `{a}` is, and `{}` which `{b}` is", case.tag, c.tag);
+            Diag::new(span, msg).note("give their enums the same `tag`, as in `enum Name with { tag = \"kind\" }`")
+        } else {
+            let twins = cases.iter().enumerate().find_map(|(i, (b, c))| {
+                cases[..i].iter().find(|(_, other)| other.text == c.text).map(|(a, _)| (*a, *b, c))
+            });
+            let Some((a, b, c)) = twins else { return true };
+            let msg = format!("`{}` and `{}` both have the text \"{}\"", name(a), name(b), c.text);
+            Diag::new(span, msg).note("give one of them another in its enum, as in `Name as \"text\"`")
+        };
+        self.report(d);
+        false
+    }
+
+    /// The cases are records that have been declared just before.
+    fn declare_enum(&mut self, decl: Decl, names: &[Name]) -> u32 {
+        let of = self.world.enums.len() as u32;
+        let mut cases = Vec::new();
+        for name in names {
+            let Some(TypeDef::Record(id)) = self.types.get(&name.s) else { continue };
+            let record = &mut self.world.records[*id as usize];
+            // Another type may have the name, which is an error already.
+            let own = record.module == self.module && cases.iter().all(|(other, _)| other != id);
+            let Some(case) = record.case.as_mut().filter(|c| own && c.of == 0) else { continue };
+            case.of = of;
+            let param =
+                |g: &Generic| decl.generics.iter().find(|p| p.name == g.name).map_or(Ty::Bad, |p| Ty::Var(p.id));
+            cases.push((*id, record.generics.iter().map(param).collect()));
+        }
+        let broken = cases.len() != names.len();
+        self.world.enums.push(Enum { decl, cases, broken });
+        of
     }
 
     pub(super) fn own_types(&self, decls: &[TypeDecl]) -> std::collections::HashMap<String, TypeDef> {
@@ -303,14 +338,15 @@ impl Checker<'_> {
                 }
                 let parts = out.non_nil().members();
                 if parts.len() > 1 && parts.iter().any(|(id, _)| self.world.records[*id as usize].interface) {
-                    let d = Diag::new(t.span, "a union can't contain an interface");
+                    let d = Diag::new(t.span, "`|` can't join interfaces");
                     self.report(d.note("nothing tells what stands behind an interface from the other records"));
                     return Ty::Bad;
                 }
-                if let u @ Ty::Union(_) = out.non_nil() {
-                    self.unions.push((t.span, u));
+                if self.is_union(t.span, &out.non_nil()) {
+                    out
+                } else {
+                    Ty::Bad
                 }
-                out
             }
             TypeKind::Tuple(_) => {
                 self.error(t.span, "several values are only allowed as the result of a declared function");
@@ -392,6 +428,14 @@ impl Checker<'_> {
                 let want = self.world.records[id as usize].generics.len();
                 if count(self, want) {
                     Ty::Rec(id, args_ty)
+                } else {
+                    Ty::Bad
+                }
+            }
+            Some(TypeDef::Enum(id)) => {
+                let want = self.world.enums[id as usize].decl.generics.len();
+                if count(self, want) {
+                    self.world.enum_ty(id, &args_ty)
                 } else {
                     Ty::Bad
                 }

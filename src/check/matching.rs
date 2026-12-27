@@ -12,7 +12,7 @@ use super::rules::number;
 use super::{Checker, Inside, MatchNote, Test, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::emit::lua_string;
+use crate::emit::{access, lua_string};
 use crate::types::*;
 
 type Members = Vec<(u32, Vec<Ty>)>;
@@ -334,7 +334,7 @@ impl Checker<'_> {
         let of_value = |c: &Case| match &c.look.pattern {
             Pattern::Texts(_) | Pattern::Plain(_) | Pattern::Nil => true,
             Pattern::Names(all) => all.iter().any(|n| match self.types.get(&n.s) {
-                Some(TypeDef::Record(_)) => true,
+                Some(TypeDef::Record(_) | TypeDef::Enum(_)) => true,
                 Some(TypeDef::Alias(_, t)) => matches!(t, Ty::Rec(..) | Ty::Union(_)),
                 _ => false,
             }),
@@ -539,11 +539,11 @@ impl Checker<'_> {
                 };
                 if let Some(field) = field {
                     let tag = |h: &Head| match h {
-                        Head::Record(id) => self.world.fixed_text(*id, &field).map(lua_string),
+                        Head::Record(id) => Some(lua_string(self.world.case_text(*id))),
                         Head::Error(id) => Some(lua_string(&self.world.errors[*id as usize].tag())),
                         _ => None,
                     };
-                    inside.tests.push((format!("{path}.{field}"), ids.iter().filter_map(tag).collect()));
+                    inside.tests.push((format!("{path}{}", access(&field)), ids.iter().filter_map(tag).collect()));
                 }
                 let fields = self.field_shapes(subject, look, &ty, &path, inside, named);
                 (Shape::Is(ids, fields), ty)
@@ -565,6 +565,7 @@ impl Checker<'_> {
     fn named(&mut self, name: &Name) -> Option<Ty> {
         match self.find_type_at(name) {
             Some(TypeDef::Record(id)) => Some(Ty::Rec(id, Vec::new())),
+            Some(TypeDef::Enum(id)) => Some(self.world.enum_ty(id, &[])).filter(|t| *t != Ty::Bad),
             Some(TypeDef::Error(id)) => Some(Ty::Errs(Set::from([id]), Set::new())),
             // Several can have a name together, as in `type Media = Video | Audio`.
             Some(TypeDef::Alias(_, t @ (Ty::Rec(..) | Ty::Union(_) | Ty::Errs(..)))) => Some(t),
@@ -700,7 +701,7 @@ impl Checker<'_> {
                         }
                         used.push(key);
                         records.extend(at.map(|at| left.records.remove(at)));
-                        tags.extend(field.and_then(|f| self.world.fixed_text(id, f)).map(lua_string));
+                        tags.extend(field.map(|_| lua_string(self.world.case_text(id))));
                     }
                 }
                 if !errs.is_empty() && records.is_empty() {

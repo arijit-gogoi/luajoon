@@ -120,10 +120,10 @@ impl Checker<'_> {
                 for (id, args) in all {
                     let record = Ty::Rec(*id, args.clone());
                     let kind = self.cast_record(*id, &record, kinds)?;
-                    let text = self.world.fixed_text(*id, &tag).unwrap_or_default();
+                    let text = self.world.case_text(*id);
                     cases.push(format!("{{ {}, {kind} }}", lua_string(text)));
                 }
-                Ok(format!("{{ union = {{ {} }}, tag = \"{tag}\" }}", cases.join(", ")))
+                Ok(format!("{{ union = {{ {} }}, tag = {} }}", cases.join(", "), lua_string(&tag)))
             }
             Ty::Fn(_) => Err("nothing tells what a function takes and gives until it is called; if it comes from Lua \
                 code, describe it in a `.d.joon` file"
@@ -165,6 +165,9 @@ impl Checker<'_> {
 
     fn cast_fields(&self, t: &Ty, kinds: &mut Kinds) -> Result<String, String> {
         let mut out = Vec::new();
+        if let Ty::Rec(id, _) = t {
+            out.extend(self.describe_tag(*id));
+        }
         for (name, field) in self.fields_of(t) {
             let kind = self.cast_kind(&field, kinds).map_err(|why| match field.non_nil() {
                 Ty::Fn(_) => format!("`{name}` is `{}`; {why}", self.world.show(&field)),

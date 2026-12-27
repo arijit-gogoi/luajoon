@@ -29,9 +29,7 @@ record Order derives Json {
   any: unknown,
 }
 
-record Leaf derives Json { is: "leaf", value: number }
-record Branch derives Json { is: "branch", left: Tree, right: Tree }
-type Tree derives Json = Leaf | Branch
+enum Tree derives Json with { tag = "is" } { Leaf { value: number }, Branch { left: Tree, right: Tree } }
 
 -- It can be worked out while compiling.
 const TREE = Tree.jsonSchema()

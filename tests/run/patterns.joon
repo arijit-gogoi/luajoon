@@ -1,10 +1,9 @@
 -- Cases of a `match` that look into fields, have a condition, or look for numbers.
-record Home { place: "home", city: string }
-record Shop { place: "shop", name: string, open: boolean }
-type Address = Home | Shop
-record Paid { state: "paid", total: number, express: boolean, to: Address? }
-record Unpaid { state: "unpaid", total: number, reminders: number }
-type Order = Paid | Unpaid
+enum Address with { tag = "the place" } { Home { city: string }, Shop { name: string, open: boolean } }
+enum Order {
+  Paid { total: number, express: boolean, to: Address? },
+  Unpaid { total: number, reminders: number },
+}
 record User { name: string, email: string?, admin: boolean, role: "editor" | "reader" }
 error NotFound { id: number }
 error Busy { seconds: number }

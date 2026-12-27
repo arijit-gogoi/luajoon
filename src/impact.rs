@@ -537,7 +537,8 @@ fn show_map(g: &Graph, full: bool, only: Option<&str>) -> String {
         let (mut hidden, mut offered) = (Vec::new(), Vec::new());
         for (_, n) in nodes {
             match n.kind {
-                Kind::Member | Kind::Loose | Kind::Column | Kind::Table => {}
+                // The enum shows its cases.
+                Kind::Member | Kind::Loose | Kind::Column | Kind::Table | Kind::Case => {}
                 Kind::Route if n.name == "_" => {}
                 Kind::Route => out += &format!("  {}\n", n.shown),
                 _ if !n.exported && only.is_none() => hidden.push(n.name.as_str()),

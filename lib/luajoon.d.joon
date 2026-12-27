@@ -161,7 +161,7 @@ extern module "luajoon.derive"
     name: string,
     -- What JSON or a table calls it. The same, unless written with `as`.
     outside: string,
-    -- A "choice" allows some texts, and a "union" some records. A "secret" is a
+    -- A "choice" allows some texts, and a "union" is an enum. A "secret" is a
     -- `Secret` from `luajoon.config`, "date" and "time" are from `luajoon.time`, and a
     -- "text" is a record that derives `Text`.
     kind: "string" | "number" | "boolean" | "unknown" | "list" | "map" | "record" | "choice" | "union" | "secret"
@@ -173,7 +173,7 @@ extern module "luajoon.derive"
     fields: fn(): Field[],
     -- The texts that a choice allows, and empty for other kinds.
     choices: string[],
-    -- For a union, the field that tells its records apart, and the fields of each
+    -- For a union, the field that tells its cases apart, and the fields of each
     -- record by the text in that field.
     tag: string?,
     cases: fn(): {[string]: Field[]},

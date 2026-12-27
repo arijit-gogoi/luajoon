@@ -271,7 +271,8 @@ impl Lexer<'_> {
             }
         }
         if rest.starts_with("::") {
-            return Err(Diag::new(self.here(2), "LuaJoon has no `::`; there is no `goto`"));
+            let d = Diag::new(self.here(2), "LuaJoon has no `::`; there is no `goto`");
+            return Err(d.note("a case of an enum goes by its own name: write `Paid`, not `Order::Paid`"));
         }
         if let Some(op) = OPS.iter().find(|op| rest.starts_with(**op)) {
             self.pos += op.len();

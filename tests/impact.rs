@@ -265,7 +265,7 @@ fn follows_methods_and_operators() {
     assert!(shown.starts_with("fn Square:grow(by: number = 1): Square fails TooBig\n"), "{shown}");
     assert!(shown.contains("main  local big = match square(5):grow(9) { Ok v => v, TooBig e"), "{shown}");
     assert_eq!(shown, ask(&dir, &["impact", "Square:grow"]));
-    // Through a union, and where a record becomes an interface.
+    // Through an enum, and where a record becomes an interface.
     let shown = ask(&dir, &["impact", "Square:area"]);
     assert!(shown.contains("main  for _, s in ipairs(some()) do print(s:area(), show(s)) end"), "{shown}");
     assert!(shown.contains("main  print(total(square(2), square(1)), total())"), "{shown}");
@@ -274,8 +274,9 @@ fn follows_methods_and_operators() {
     let shown = ask(&dir, &["impact", "Square.unit"]);
     assert!(shown.contains(" add it to `fails` of\n  shapes.joon: some\n"), "{shown}");
     let shown = ask(&dir, &["map", "shapes.joon"]);
-    assert!(shown.contains("  interface Shape { read kind: string, fn area(): number }\n"), "{shown}");
-    assert!(shown.contains("  record Circle { kind: \"circle\", r: number }\n"), "{shown}");
+    assert!(shown.contains("  interface Shape { read name: string, fn area(): number }\n"), "{shown}");
+    let any = "  enum Any { Square { name: \"square\", side: number }, Circle { name: \"circle\", r: number } }\n";
+    assert!(shown.contains(any), "{shown}");
     assert!(shown.contains("  fn Circle:area(): number\n"), "{shown}");
 }
 

@@ -1,0 +1,1 @@
+enum Order { Paid(number), Unpaid } --! the fields of a case have names

@@ -1,0 +1,1 @@
+enum Order { Paid Unpaid } --! expected `,` or `}` after a case, found `Unpaid`

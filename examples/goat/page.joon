@@ -27,7 +27,7 @@ end
 
 -- `named` marks the two ends as `left` and `right`.
 fn rack(step: Step, state: State, named: boolean = false): Html
-  local canTap = not state.done and (step.task.kind == "pick" or step.task.kind == "walk")
+  local canTap = not state.done and step.task:usesPlanks()
   local all = left(step, state)
   local top = math.max(1, ...step.row)
   local places: number[] = {}
@@ -170,7 +170,7 @@ export fn lesson(state: State): Html
       <div class={Page.progress}><span style="width: {state.step / #steps * 100}%"></span></div>
       <span class={Page.where}>{state.step} of {#steps}</span>
     </header>
-    {step.task.kind ~= "code" and <div class={Page.scene}>{river(state)}</div>}
+    {step.task:showsRiver() and <div class={Page.scene}>{river(state)}</div>}
     <main id="step-{state.step}" class={Page.step}>
       <h1>{step.title}</h1>
       {step.lead}

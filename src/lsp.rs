@@ -385,7 +385,27 @@ pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
         }
         What::Type(TypeDef::Record(id)) => {
             let decl = &world.records[*id as usize];
-            declaration(world, if decl.interface { "interface" } else { "record" }, decl)
+            let Some(case) = &decl.case else {
+                return declaration(world, if decl.interface { "interface" } else { "record" }, decl);
+            };
+            let of = &world.enums[case.of as usize].decl;
+            let own = |(n, _): &(String, FnTy)| of.method(n).is_none();
+            let methods = decl.methods.iter().filter(|m| own(m)).cloned().collect();
+            format!("{} of {}", declaration(world, "case", &Decl { methods, ..decl.clone() }), of.name)
+        }
+        What::Type(TypeDef::Enum(id)) => {
+            let e = &world.enums[*id as usize];
+            let mut lines = Vec::new();
+            for (id, _) in &e.cases {
+                let d = &world.records[*id as usize];
+                let fields: Vec<String> = d.fields.iter().map(|(n, t)| format!("{n}: {}", world.show(t))).collect();
+                let fields = if fields.is_empty() { String::new() } else { format!(" {{ {} }}", fields.join(", ")) };
+                lines.push(format!("  {}{fields},\n", d.name));
+            }
+            for (n, f) in &e.decl.methods {
+                lines.push(format!("  {},\n", signature(world, n, f)));
+            }
+            format!("enum {name}{} {{\n{}}}", generics(&e.decl.generics), lines.concat())
         }
         What::Type(TypeDef::Error(id)) => declaration(world, "error", &world.errors[*id as usize]),
         What::Type(TypeDef::Service(id)) => {
@@ -430,6 +450,7 @@ fn declaration(world: &World, word: &str, d: &Decl) -> String {
     let method = |(n, f): &(String, FnTy)| signature(world, n, f);
     let fields: Vec<String> = d.fields.iter().map(field).chain(d.methods.iter().map(method)).collect();
     match fields.as_slice() {
+        [] if d.case.is_some() => head,
         [] => format!("{head} {{}}"),
         [one] => format!("{head} {{ {one} }}"),
         many => format!("{head} {{\n  {},\n}}", many.join(",\n  ")),
@@ -480,6 +501,8 @@ fn symbols(text: &str) -> Json {
             | TypeDeclKind::Service(_)
             | TypeDeclKind::Database(_)
             | TypeDeclKind::Styles(_) => 11,
+            TypeDeclKind::Enum(_) => 10,
+            TypeDeclKind::Record(_) if t.case.is_some() => 22,
             TypeDeclKind::Record(_) | TypeDeclKind::Error(_) | TypeDeclKind::Alias(_) | TypeDeclKind::Newtype(_) => 23,
         };
         out.push((t.name.span, symbol(&t.name.s, kind, t.name.span, t.name.span)));

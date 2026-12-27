@@ -65,6 +65,8 @@
         { "type": "object", "required": ["type", "to"], "properties": { "type": { "const": "sold" }, "to": { "type": "string" } } }
       ] },
       "Born": { "type": "object", "required": ["type", "pet"], "properties": { "type": { "type": "string", "enum": ["born"] }, "pet": { "type": "string" }, "next": { "$ref": "#/components/schemas/Event" } } },
+      "Moved": { "type": "object", "required": ["type"], "properties": { "type": { "const": "moved" } } },
+      "Notice": { "oneOf": [{ "$ref": "#/components/schemas/Born" }, { "$ref": "#/components/schemas/Moved" }] },
       "Vet": { "type": "object", "required": ["who"], "properties": { "who": { "type": "string" }, "unclear": { "oneOf": [{ "$ref": "#/components/schemas/Born" }, { "$ref": "#/components/schemas/problem-info" }] } } },
       "Guest": { "type": "object", "required": ["who"], "properties": { "who": { "type": "string" }, "name": { "type": "string" } } },
       "problem-info": { "type": "object", "required": ["message"], "properties": { "message": { "type": "string" } } }

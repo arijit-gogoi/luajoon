@@ -8,9 +8,7 @@ import { Time } from "luajoon.time"
 -- Jobs are kept in an SQLite database until they are done, in tables of their own. For
 -- Postgres, import the same functions from `luajoon.postgres_jobs`.
 --
---   record Welcome derives Json { kind: "welcome", to: string }
---   record Digest derives Json { kind: "digest" }
---   type Mail derives Json = Welcome | Digest
+--   enum Mail derives Json { Welcome { to: string }, Digest }
 --   export local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 --
 --   mails:add(Welcome { to = "ann@example.com" })?

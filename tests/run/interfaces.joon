@@ -1,7 +1,7 @@
 -- An interface takes every record that has what it asks for.
 interface Named { name: string }
 interface Tagged { read id: number, read tags: read string[] }
-interface Shape { read kind: string, fn area(): number, fn scaled(by: number): Shape }
+interface Shape { read name: string, fn area(): number, fn scaled(by: number): Shape }
 interface Holder<T> { fn get(): T }
 interface Linked { read next: Linked? }
 error Empty {}
@@ -10,14 +10,15 @@ interface Source { fn read(): string fails Empty }
 record User { name: string, age: number }
 record Book { name: string, id: number, tags: string[], pages: number }
 
-record Circle { read kind: "circle", radius: number }
+enum Known {
+  Circle { read name: "circle", radius: number },
+  Square { read name: "square", side: number },
+}
 fn Circle:area(): number return 3 * self.radius * self.radius end
 fn Circle:scaled(by: number): Shape return Circle { radius = self.radius * by } end
 
-record Square { read kind: "square", side: number }
 fn Square:area(): number return self.side * self.side end
 fn Square:scaled(by: number): Shape return Square { side = self.side * by } end
-type Known = Circle | Square
 
 record Box<T> { value: T }
 fn Box<T>:get(): T return self.value end
@@ -75,7 +76,7 @@ fn main()
   table.insert(shapes, Square { side = 3 })
   print(sum(shapes)) --> 16
   local shape: Shape = circle
-  print(shape:scaled(2):area(), shape.kind) --> 12	circle
+  print(shape:scaled(2):area(), shape.name) --> 12	circle
   print(open(Box { value = 4 })) --> 5
   print(length(Node { text = "a", next = Node { text = "b" } })) --> 2
   for i = 0, 3 do

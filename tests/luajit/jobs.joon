@@ -12,9 +12,7 @@ database Notes from "notes.sql"
 error Refused { why: string }
 error Stop {}
 
-record Welcome derives Json { kind: "welcome", to: string }
-record Digest derives Json { kind: "digest", page: number }
-type Mail derives Json = Welcome | Digest
+enum Mail derives Json { Welcome { to: string }, Digest { page: number } }
 
 local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 local others: Jobs<Mail> = newJobs("others", Mail.toJson, Mail.fromJson)

@@ -139,6 +139,27 @@ fn runs_luajit_programs() {
     }
 }
 
+/// OpenSSL's cleaning up at exit crashed threads that ended just then. Here it would abort.
+#[test]
+fn openssl_leaves_exiting_alone() {
+    let script = r#"
+        assert(#require("luajoon.auth_native").random(8) == 8)
+        local ffi = require("ffi")
+        ffi.cdef("int OPENSSL_atexit(void (*handler)(void)); void abort(void);")
+        local found, crypto = pcall(ffi.load, "crypto")
+        if not found then crypto = ffi.load("libcrypto.so.3") end
+        assert(crypto.OPENSSL_atexit(ffi.C.abort) == 1)
+        io.write("done")
+    "#;
+    let out = Command::new("luajit")
+        .args(["-e", script])
+        .env("LUA_PATH", root().join("runtime/?.lua"))
+        .output()
+        .expect("run luajit");
+    assert!(out.status.success(), "{}: {}", out.status, String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done");
+}
+
 /// The example's tests replace its shell, files and clock with fakes.
 #[test]
 fn task_runner_example() {

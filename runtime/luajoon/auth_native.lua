@@ -17,6 +17,7 @@ local function load()
     int CRYPTO_memcmp(const void *a, const void *b, size_t len);
     int EVP_PBE_scrypt(const char *pass, size_t passlen, const unsigned char *salt, size_t saltlen,
       uint64_t N, uint64_t r, uint64_t p, uint64_t maxmem, unsigned char *key, size_t keylen);
+    int OPENSSL_init_crypto(uint64_t opts, const void *settings);
   ]])
   -- nginx usually has the library already. Another version next to it could clash.
   if pcall(function() return ffi.C.EVP_PBE_scrypt end) then
@@ -29,6 +30,9 @@ local function load()
   }) do
     local ok, lib = pcall(ffi.load, name)
     if ok then
+      -- OPENSSL_INIT_NO_ATEXIT, which only counts before anything else. Otherwise OpenSSL
+      -- frees what it holds while the program exits, and a thread that ends just then crashes.
+      lib.OPENSSL_init_crypto(0x80000, nil)
       C = lib
       return
     end

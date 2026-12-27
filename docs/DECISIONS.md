@@ -1242,6 +1242,8 @@ it returns become members, such as `Signup.fromForm`.
   `Origin`, so forms need no hidden tokens.
 - `luajoon.auth` hashes passwords with OpenSSL's scrypt, at 32 MB, on nginx's
   threads. A session is a random token, of which the app keeps only a digest.
+- OpenSSL is told not to clean up when the program exits. It did so while threads that had
+  used it were still ending, and now and then a program crashed after its work was done.
 - An app limits guesses with `luajoon.limits`. `examples/bookmarks` counts them for each
   address and not for each name, since anyone could lock out the owner otherwise.
 - A list of all requests is the job of the server in front.

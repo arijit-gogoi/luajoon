@@ -1,6 +1,6 @@
 -- What a library that records can derive looks like.
 
-import { DeriveError, Field, Shape, ShapeError } from "luajoon.derive"
+import { BooleanField, DeriveError, Field, NumberField, Shape, ShapeError, StringField } from "luajoon.derive"
 import { asNumber, asString } from "luajoon.json"
 
 export error FormError { problems: {[string]: string} }
@@ -18,12 +18,12 @@ end
 fn problem(field: Field, text: string?): string?
   local max = asNumber(field.option("max"))
   if not text or text == "" then
-    if field.optional or field.kind == "boolean" then
+    if field.optional or field.kind == BooleanField then
       return nil
     end
     return label(field) .. " is needed"
   end
-  if field.kind == "number" and not tonumber(text) then
+  if field.kind == NumberField and not tonumber(text) then
     return label(field) .. " must be a number"
   end
   if max and #text > max then
@@ -36,9 +36,10 @@ export fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
   for _, field in ipairs(shape.fields) do
     field.option("max")
     field.option("label")
-    if field.kind ~= "string" and field.kind ~= "number" and field.kind ~= "boolean" then
-      fail DeriveError { field = field.name, message = "a form can't hold a " .. field.kind }
-    end
+    match field.kind {
+      StringField | NumberField | BooleanField => nil,
+      _ => fail DeriveError { field = field.name, message = "a form can't hold " .. field.wanted },
+    }
   end
   return Forms {
     labels = fn()
@@ -58,12 +59,12 @@ export fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
         if wrong then
           problems[field.name] = wrong
           bad = true
-        elseif field.kind == "number" and field.problem(tonumber(text or "")) then
+        elseif field.kind == NumberField and field.problem(tonumber(text or "")) then
           problems[field.name] = field.problem(tonumber(text or "")) or ""
           bad = true
-        elseif field.kind == "number" then
+        elseif field.kind == NumberField then
           values[field.name] = tonumber(text or "")
-        elseif field.kind == "boolean" then
+        elseif field.kind == BooleanField then
           values[field.name] = text ~= nil
         elseif text ~= "" then
           values[field.name] = text

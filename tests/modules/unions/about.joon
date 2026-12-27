@@ -1,4 +1,4 @@
-import { Field, Shape, ShapeError } from "luajoon.derive"
+import { ChoiceField, EnumField, Field, ListField, MapField, Shape, ShapeError, StringField } from "luajoon.derive"
 
 export record Abouts<T> {
   about: fn(): string,
@@ -6,14 +6,15 @@ export record Abouts<T> {
 }
 
 fn about(f: Field): string
-  local item = f.item
-  local more = match f.kind {
-    "choice" => table.concat(f.choices, "/"),
-    "union" => (f.tag or "") .. " " .. #(f.cases().video or {}),
-    "map" | "list" => item and item.kind or "",
-    _ => "",
+  local held = match f.kind {
+    StringField => "string",
+    ChoiceField { texts } => `choice({table.concat(texts, "/")})`,
+    EnumField { tag, cases } => `enum({tag} {#(cases().video or {})})`,
+    MapField { item } => `map({item.wanted})`,
+    ListField { item } => `list({item.wanted})`,
+    _ => f.wanted,
   }
-  return f.name .. ":" .. f.kind .. "(" .. more .. ")"
+  return `{f.name}:{held}`
 end
 
 export fn About<T>(shape: Shape<T>): Abouts<T>

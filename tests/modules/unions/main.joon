@@ -28,8 +28,8 @@ fn main()
   --> b 2
   --> c
   print((match video { Page => 1, Video => 2 }), Silence:show(), page:show(), Link.show(page)) --> 2	...	a done	a done
-  print(Page.about()) --> title:string() status:choice(done/unread)
-  print(Shelf.about()) --> name:string() first:union(kind 2) counts:map(number)
+  print(Page.about()) --> title:string status:choice(done/unread)
+  print(Shelf.about()) --> name:string first:enum(kind 2) counts:map(a number)
   print(Page.try("done", "page"), Page.try("old", "page")) --> ok	status: `status` must be one of "done", "unread", but is "old"
   print(Shelf.try("done", "page")) --> ok
   print(Shelf.try("done", "audio")) --> first: `first.kind` must be one of "page", "video", but is "audio"

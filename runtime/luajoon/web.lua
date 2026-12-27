@@ -27,21 +27,22 @@ local KINDS = {
 ---What a record that derives `Form` gets. This also runs in the compiler.
 function web.Form(shape)
   for _, field in ipairs(shape.fields) do
-    if not KINDS[field.kind] then
+    if not KINDS[field.kind.kind] then
       Effect.run(Effect.fail({
         _tag = "luajoon.derive/DeriveError",
         field = field.name,
-        message = "a form sends text, a number, a boolean, a choice or a date, not a " .. field.kind,
+        message = "a form sends text, a number, a boolean, a choice or a date, not a " .. field.kind.kind,
       }))
     end
   end
 
   local function read(field, text)
-    if field.kind == "secret" then return secret.make(text) end
-    if field.kind == "string" or field.kind == "choice" then return field.fromText(text) end
+    local kind = field.kind.kind
+    if kind == "secret" then return secret.make(text) end
+    if kind == "string" or kind == "choice" then return field.fromText(text) end
     text = text:match("^%s*(.-)%s*$")
     -- What a browser sends for a checkbox without a value.
-    if field.kind == "boolean" and text == "on" then return true end
+    if kind == "boolean" and text == "on" then return true end
     return field.fromText(text)
   end
 
@@ -50,10 +51,10 @@ function web.Form(shape)
       local values, problems = {}, {}
       for _, field in ipairs(shape.fields) do
         local text, value, wrong = sent[field.outside], nil, nil
-        if text == nil and field.kind == "boolean" and not field.optional then
+        if text == nil and field.kind.kind == "boolean" and not field.optional then
           -- A browser leaves out a checkbox that isn't checked.
           value = false
-        elseif text == nil or text == "" and (field.optional or field.kind ~= "string") then
+        elseif text == nil or text == "" and (field.optional or field.kind.kind ~= "string") then
           -- A browser sends an empty text for a field that nobody filled in.
           if not field.optional then wrong = "is missing" end
         else

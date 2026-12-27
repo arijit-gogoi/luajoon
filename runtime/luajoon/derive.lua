@@ -560,7 +560,30 @@ function derive.cast(kind, value)
   return finish(found, "luajoon.std/CastError", take(found, kind, value, "", {}))
 end
 
-local function fieldsOf(record, options, noteOption)
+local fieldsOf
+
+---What a field holds, as one of the cases of `FieldKind`.
+local function fieldKind(kind, describeKind, noteOption)
+  if type(kind) == "string" then return { kind = nameOf(kind) } end
+  if kind.text then return { kind = "text" } end
+  if kind.choice then return { kind = "choice", texts = kind.choice } end
+  if kind.list then return { kind = "list", item = describeKind(kind.list) } end
+  if kind.map then return { kind = "map", item = describeKind(kind.map) } end
+  if kind.record then
+    return { kind = "record", fields = function() return fieldsOf(kind.record, {}, noteOption) end }
+  end
+  return {
+    kind = "enum",
+    tag = kind.tag,
+    cases = function()
+      local cases = {}
+      for _, case in ipairs(kind.union) do cases[case[1]] = fieldsOf(case[2], {}, noteOption) end
+      return cases
+    end,
+  }
+end
+
+function fieldsOf(record, options, noteOption)
   local out = {}
   for _, f in ipairs(described[record]) do
     local own = options[f[1]] or {}
@@ -571,20 +594,9 @@ local function fieldsOf(record, options, noteOption)
         name = f[1],
         outside = f[3] or f[1],
         optional = optional and true or false,
-        kind = nameOf(kind),
-        item = type(kind) == "table" and (kind.list or kind.map) and describeKind(kind.list or kind.map) or nil,
+        kind = fieldKind(kind, describeKind, noteOption),
         wanted = wantedOf(kind),
         fromText = function(text) return fromText(kind, text) end,
-        choices = type(kind) == "table" and kind.choice or {},
-        tag = type(kind) == "table" and kind.tag or nil,
-        cases = function()
-          local cases = {}
-          for _, case in ipairs(type(kind) == "table" and kind.union or {}) do
-            cases[case[1]] = fieldsOf(case[2], {}, noteOption)
-          end
-          return cases
-        end,
-        fields = function() return type(kind) == "table" and kind.record and fieldsOf(kind.record, {}, noteOption) or {} end,
         option = function(name)
           noteOption(f[1], name)
           if own[name] == nil and f.rules then return f.rules[name] end

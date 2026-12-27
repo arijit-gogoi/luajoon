@@ -505,7 +505,7 @@ impl Graph {
         }
     }
 
-    /// Note which attributes for Datastar ask for which routes.
+    /// Note which forms, and attributes for Datastar, ask for which routes.
     fn ask(&mut self, s: &Survey, scopes: &[Vec<Scope>]) {
         let mut found = Vec::new();
         for (m, scopes) in s.modules.iter().zip(scopes) {

@@ -20,7 +20,7 @@ pub enum Tok {
     HtmlStart,
     Html(String),
     HtmlHole(Hole),
-    /// What one of Datastar's attributes says; it adds nothing to the HTML.
+    /// What one of Datastar's attributes says, or where a form is sent; it adds nothing to the HTML.
     Datastar(Claims),
     HtmlEnd,
     /// Text with values in it, in the same way. The text is a literal as Lua writes it.

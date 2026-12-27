@@ -3,7 +3,8 @@
 //! They hold JavaScript, in which `$name` is a signal of the page and `@get(...)` asks
 //! the server. The lexer reads them here: it makes places for values safe, and notes
 //! which signals and addresses each attribute names. Once the whole program is
-//! checked, [`Program`] compares those with its routes and signals.
+//! checked, [`Program`] compares those with its routes and signals. The addresses of
+//! plain forms, which src/html.rs finds, are compared here too.
 //!
 //! What Datastar takes is in library/src/engine/engine.ts and
 //! library/src/plugins/attributes of its repository.
@@ -28,10 +29,13 @@ pub struct Claims {
     pub asks: Vec<Ask>,
 }
 
-/// `@post('/votes/{id}')`
+/// `@post('/votes/{id}')`, or `<form method="post" action="/votes/{id}">`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
-    pub method: String,
+    /// `None` if a form's method can't be known here.
+    pub method: Option<String>,
+    /// Whether a form asks, and not Datastar.
+    pub form: bool,
     /// The parts between slashes. `None` for one that has a value in it.
     pub path: Vec<Option<String>>,
     /// As written, with `{}` for values.
@@ -40,7 +44,7 @@ pub struct Ask {
 }
 
 /// Stands for a value inside a text.
-const VALUE: char = '\0';
+pub const VALUE: char = '\0';
 
 /// Attributes that hold JavaScript.
 const SCRIPTS: &[&str] = &[
@@ -469,7 +473,7 @@ impl Claims {
                     let mut after = script[i + 1..].iter().skip(1).skip_while(|(js, _)| matches!(js, Js::Signal(_)));
                     let whole = matches!(after.next(), Some((Js::Sign(')' | ','), _)));
                     if let (Some((Js::Text(text), at)), true) = (script.get(i + 1), whole) {
-                        self.asks.extend(ask(method, text, *at));
+                        self.asks.extend(ask(Some(method), text, *at));
                     }
                 }
                 _ => {}
@@ -533,12 +537,34 @@ impl Claims {
 }
 
 /// `None` for an address of another server, or one that depends on the page's own.
-fn ask(method: &str, text: &str, span: Span) -> Option<Ask> {
+fn ask(method: Option<&str>, text: &str, span: Span) -> Option<Ask> {
     let plain = text.split(['?', '#']).next().unwrap_or_default();
     let rest = plain.strip_prefix('/').filter(|r| !r.starts_with('/'))?;
-    let part = |p: &str| (!p.contains(VALUE)).then(|| p.to_string());
+    let part = |p: &str| (!p.contains(VALUE)).then(|| decode(p));
     let shown = plain.replace(VALUE, "{}");
-    Some(Ask { method: method.to_uppercase(), path: rest.split('/').map(part).collect(), shown, span })
+    let method = method.map(str::to_uppercase);
+    Some(Ask { method, form: false, path: rest.split('/').map(part).collect(), shown, span })
+}
+
+/// What a form asks for.
+pub fn form_ask(method: Option<&str>, text: &str, span: Span) -> Option<Ask> {
+    ask(method, text, span).map(|a| Ask { form: true, ..a })
+}
+
+/// `%20` is a space, as in route.lua.
+fn decode(part: &str) -> String {
+    let mut out = Vec::new();
+    let mut rest = part.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let digit = |i: usize| after.get(i).and_then(|&d| char::from(d).to_digit(16));
+        let (c, next) = match (first, digit(0), digit(1)) {
+            (b'%', Some(a), Some(b)) => ((a * 16 + b) as u8, &after[2..]),
+            _ => (first, after),
+        };
+        out.push(c);
+        rest = next;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The signals of a page, as a tree. One without fields can hold anything.
@@ -588,7 +614,14 @@ pub struct Notes {
 
 /// Whether a line of a `route` takes what an attribute asks for.
 pub fn takes(method: &str, path: &str, ask: &Ask) -> bool {
-    method == ask.method && Pattern { method: method.into(), path: path.into() }.takes(ask)
+    ask.with(method) && Pattern { method: method.into(), path: path.into() }.takes(ask)
+}
+
+impl Ask {
+    /// Whether it can ask with this method.
+    fn with(&self, method: &str) -> bool {
+        self.method.as_deref().map_or(matches!(method, "GET" | "POST"), |m| m == method)
+    }
 }
 
 struct Pattern {
@@ -667,22 +700,37 @@ impl Program {
 
     fn check_ask(&self, ask: &Ask) -> Option<Diag> {
         let fits: Vec<&Pattern> = self.routes.iter().filter(|r| r.takes(ask)).collect();
-        if fits.iter().any(|r| r.method == ask.method) {
+        if fits.iter().any(|r| ask.with(&r.method)) {
             return None;
         }
-        if let Some(other) = fits.first() {
-            let d = Diag::new(ask.span, format!("no route takes {} for `{}`", ask.method, ask.shown));
+        // A form can only send these two, so one of them helps it most.
+        let simple = fits.iter().find(|r| ask.form && matches!(r.method.as_str(), "GET" | "POST"));
+        if let Some(other) = simple.or(fits.first()) {
+            let asked = ask.method.as_deref().unwrap_or("GET or POST");
+            let d = Diag::new(ask.span, format!("no route takes {asked} for `{}`", ask.shown));
+            let there = format!("there is `{} \"{}\"`", other.method, other.path);
             let action = other.method.to_lowercase();
-            return Some(d.note(format!("there is `{} \"{}\"`, so write `@{action}(...)`", other.method, other.path)));
+            return Some(d.note(if !ask.form {
+                format!("{there}, so write `@{action}(...)`")
+            } else if simple.is_some() {
+                format!("{there}, so write `method=\"{action}\"`")
+            } else {
+                format!("{there}, but a form can only send GET and POST")
+            }));
         }
         let d = Diag::new(ask.span, format!("no route takes `{}`", ask.shown));
-        let same = self.routes.iter().filter(|r| r.method == ask.method);
-        let paths: Vec<String> = same.map(|r| r.path.clone()).collect();
+        let mut paths: Vec<String> = Vec::new();
+        for r in self.routes.iter().filter(|r| ask.with(&r.method)) {
+            if !paths.contains(&r.path) {
+                paths.push(r.path.clone());
+            }
+        }
         Some(match closest(&ask.shown, &paths) {
             Some(near) => d.note(format!("did you mean `{near}`?")),
             None if (1..=8).contains(&paths.len()) => {
                 let all: Vec<String> = paths.iter().map(|p| format!("`{p}`")).collect();
-                d.note(format!("the program's routes for {} are {}", ask.method, all.join(", ")))
+                let asked = ask.method.as_deref().unwrap_or("GET and POST");
+                d.note(format!("the program's routes for {asked} are {}", all.join(", ")))
             }
             None => d.note("only addresses in a `route` are known"),
         })

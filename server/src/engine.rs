@@ -516,9 +516,10 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
             return Ok((None, false));
         }
         let (id, desk) = (h.number(), h.desk.clone());
+        desk.wish(id);
         let task = h.runtime.spawn(async move {
             if let Ok(permit) = cap.acquire_owned().await {
-                desk.hold(id, permit);
+                desk.grant(id, permit);
                 let _ = desk.events.send(Event::Done(id, Done::Nothing));
             }
         });

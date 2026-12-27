@@ -188,11 +188,24 @@ local function exists(db)
   return #db.query("SELECT 1 FROM pg_database WHERE datname = ?", { plan.name }) > 0
 end
 
+---What texts are in that database, such as "UTF8".
+local function encoding(db, name)
+  local row = db.query("SELECT pg_encoding_to_char(encoding) AS name FROM pg_database WHERE datname = ?", { name })[1]
+  return row and row.name
+end
+
 local function create()
   if isPostgres then
     return onServer(function(db)
-      if exists(db) then return print(plan.title .. " is there already") end
-      db.execute("CREATE DATABASE " .. quoted(plan.name))
+      if exists(db) then
+        local has = encoding(db, plan.name)
+        local note = has == "UTF8" and "" or ("\n    careful: its texts are %s and not UTF8, so only a new one can hold every language well"):format(has)
+        return print(plan.title .. " is there already" .. note)
+      end
+      -- A new database is a copy of `template1`. On a server set up without a language, that one
+      -- counts bytes and not letters. Only `template0` may be copied with another encoding.
+      local other = encoding(db, "template1") == "UTF8" and "" or " ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0"
+      db.execute("CREATE DATABASE " .. quoted(plan.name) .. other)
       print("Created " .. plan.title)
     end)
   end

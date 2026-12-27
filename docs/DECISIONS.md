@@ -1009,6 +1009,9 @@ LuaJoon. Where something isn't mentioned here, do what sqlx does.
   such a file compares them with those of the migrations, notes the migrations that are covered,
   and runs the rest of one that is covered in part. The old table stays, so the previous version of the
   program still works if it has to come back.
+- **`luajoon database create` makes UTF-8 databases**, also where `initdb` ran without a language
+  and new ones would be `SQL_ASCII`. There Postgres counts bytes, so `left(name, 5)` cuts letters in
+  half. Such a database sorts by code, as `C` does. sqlx takes what the server has.
 - `src/migrate.lua` does the work of the command, on the server's Lua and with the runtime's
   `migrations.lua`, so that there is only one version of the rules.
 

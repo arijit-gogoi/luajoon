@@ -51,7 +51,8 @@ impl Postgres {
         }
         let data = dir.join("data");
         let mut make = command("initdb");
-        make.arg("-D").arg(&data).args(["-U", "ann", "-A", "trust", "--no-sync", "-E", "UTF8"]);
+        make.arg("-D").arg(&data).args(["-U", "ann", "-A", "trust", "--no-sync", "-E", "SQL_ASCII", "--locale=C"]);
+        // The hardest for `luajoon database create`, which makes them UTF8 anyway.
         let made = make.current_dir(&dir).output().expect("initdb");
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
@@ -355,6 +356,10 @@ fn migrates(url: &str) {
          Applied 1/migrate users\nApplied 2/migrate drop about\nApplied 3/migrate find\n"
     );
     assert_eq!(run(&["migrate", "run"]), "Nothing to run: the shop is up to date\n");
+    assert_eq!(run(&["database", "create"]), "the shop is there already\n");
+    let old =
+        luajoon(&dir, &["database", "create", "-D", &url.replace("/shop", "/postgres")]).output().expect("luajoon");
+    assert!(text(&old).ends_with("only a new one can hold every language well\n"), "{}", text(&old));
     assert_eq!(
         run(&["migrate", "revert", "--target-version", "1"]),
         "2 migrations to undo on the shop:\n  3 find\n  2 drop about\nApplied 3/revert find\nApplied 2/revert drop about\n"

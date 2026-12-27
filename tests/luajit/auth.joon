@@ -1,4 +1,4 @@
--- Passwords and tokens.
+-- Passwords and tokens. tests/cli.rs runs this on the server's Lua too.
 
 import { checkPassword, digest, hashPassword, randomToken } from "luajoon.auth"
 
@@ -8,10 +8,13 @@ fn main()
   print(#a, a:match("^%x+$") == a, a == b) --> 64	true	false
 
   local hash = hashPassword("correct horse")
-  print((hash:gsub("%x+$", "KEY"):gsub("%$%x+%$KEY$", "$SALT$KEY"))) --> scrypt$32768$8$3$SALT$KEY
+  print((hash:gsub("%$[%w+/]+%$[%w+/]+$", "$SALT$KEY"))) --> $argon2id$v=19$m=19456,t=2,p=1$SALT$KEY
   print(checkPassword("correct horse", hash), checkPassword("correct horsf", hash)) --> true	false
   print(hash == hashPassword("correct horse"), checkPassword("x", nil)) --> false	false
-  -- From RFC 7914.
-  local known = "scrypt$1024$8$16$4e61436c$fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
-  print(checkPassword("password", known), checkPassword("Password", known)) --> true	false
+  -- From the tests of Argon2's own library, with other numbers than ours.
+  local other = "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4"
+  print(checkPassword("password", other), checkPassword("Password", other)) --> true	false
+  -- LuaJoon made such hashes before it had Argon2id. This one is from RFC 7914.
+  local old = "scrypt$1024$8$16$4e61436c$fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
+  print(checkPassword("password", old), checkPassword("Password", old)) --> true	false
 end

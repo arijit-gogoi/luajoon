@@ -239,12 +239,14 @@ extern module "luajoon.web"
   fn sameSite(request: Request): boolean
 end
 
--- Passwords and tokens, on LuaJIT and in OpenResty. It needs OpenSSL, which nginx
--- has. In nginx, passwords are worked out on threads if nginx.conf has
--- `thread_pool luajoon threads=8;` at the top.
+-- Passwords and tokens. `luajoon serve`, `run` and `test` need nothing else for them.
+-- OpenResty needs the library libargon2 for passwords (on Debian and Ubuntu, the package
+-- `libargon2-1`), and works them out on threads if nginx.conf has
+-- `thread_pool luajoon threads=8;` at the top. LuaJIT by itself also needs OpenSSL.
 -- Stability: unstable
 extern module "luajoon.auth"
-  -- What to keep instead of the password. Slow on purpose, about 0.1 seconds.
+  -- What to keep instead of the password: an Argon2id hash in the usual format, about 100
+  -- letters long. Slow on purpose, and it takes 19 MB of memory for a moment.
   fn hashPassword(password: string): string requires Fiber
   -- Without a hash it takes as long and gives false, so that the time doesn't
   -- tell who has an account.

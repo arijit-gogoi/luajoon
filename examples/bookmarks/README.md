@@ -5,7 +5,7 @@ can open it. Everything is kept in one file, `data/bookmarks.db`.
 
 ## Run it
 
-You need SQLite, OpenSSL and `luajoon` (`cargo install --path .` in the root of this
+You need SQLite and `luajoon` (`cargo install --path .` in the root of this
 repository). Then, in this directory:
 
 ```sh
@@ -18,7 +18,8 @@ the last command starts it again.
 
 ### In OpenResty
 
-It also runs in [OpenResty](https://openresty.org/en/installation.html):
+It also runs in [OpenResty](https://openresty.org/en/installation.html), which needs the library
+libargon2 for passwords (`apt install libargon2-1` on Debian and Ubuntu, `brew install argon2` on macOS):
 
 ```sh
 luajoon build main.joon -o build
@@ -39,7 +40,8 @@ nu ../start.nu bookmarks
 
 It looks for OpenResty, SQLite, OpenSSL and certificates in the
 [Scoop](https://scoop.sh) packages `openresty`, `mingw-winlibs-llvm-ucrt` and `git`.
-`nu ../start.nu --help` lists options for files that are elsewhere. Errors go to
+For passwords, name libargon2's DLL with `--argon2`; MSYS2 has it in the package
+`mingw-w64-ucrt-x86_64-argon2`. `nu ../start.nu --help` lists options for files that are elsewhere. Errors go to
 `logs/error.log`.
 
 OpenResty must come with its `lualib` folder. The Windows package of 1.31.9.1 lacks it;

@@ -24,6 +24,7 @@ def main [
   --openresty: path      # OpenResty's folder
   --sqlite: path         # SQLite's DLL
   --crypto: path         # OpenSSL's libcrypto DLL
+  --argon2: path         # libargon2's DLL, for apps with passwords
   --certificates: path   # the certificates to trust, as one PEM file
 ] {
   let app = $here | path join $app
@@ -61,6 +62,7 @@ def main [
   for dll in [[from, to]; [$sqlite, build/dll/sqlite3.dll], [$crypto, build/dll/crypto.dll]] {
     if not ($dll.to | path exists) { cp $dll.from $dll.to }
   }
+  if $argon2 != null and not ("build/dll/argon2.dll" | path exists) { cp $argon2 build/dll/argon2.dll }
 
   let lib = $lualib | slashes
   let temporary = [client_body proxy fastcgi uwsgi scgi]

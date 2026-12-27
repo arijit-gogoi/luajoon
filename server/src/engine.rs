@@ -628,7 +628,7 @@ impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
         let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
-        // uses the FFI for SQLite and OpenSSL.
+        // uses the FFI for SQLite.
         let lua = unsafe { Lua::unsafe_new() };
         limit_memory(&lua, memory)?;
         add_modules(&lua, &program)?;

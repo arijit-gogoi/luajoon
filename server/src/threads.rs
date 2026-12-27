@@ -35,6 +35,7 @@ pub fn add_modules(lua: &Lua, program: &Program) -> mlua::Result<()> {
         };
         preload.set(m.name.as_str(), lua.create_function(load)?)?;
     }
+    preload.set("luajoon.auth_native", lua.create_function(|lua, ()| crate::secrets::module(lua))?)?;
     if let Some(call) = program.native {
         let address = move |_: &Lua, ()| Ok(LightUserData(call as *mut std::ffi::c_void));
         preload.set("luajoon.native_library", lua.create_function(address)?)?;

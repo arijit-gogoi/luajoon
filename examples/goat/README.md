@@ -10,7 +10,7 @@ into the page. The only JavaScript written for it scrolls to the top.
 
 ## Run it
 
-You need SQLite, OpenSSL and `luajoon` (`cargo install --path .` in the root of this
+You need SQLite and `luajoon` (`cargo install --path .` in the root of this
 repository). Then, in this directory:
 
 ```sh

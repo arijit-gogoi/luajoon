@@ -1,0 +1,78 @@
+-- `json(200, value)` writes the same as `toJson`, whatever is between it and the type.
+
+import { created, either, page, Page } from "answers"
+import { newOrderedMap, newSet, OrderedMap, Set } from "luajoon.collections"
+import { json, Response } from "luajoon.server"
+import { Date, fromSeconds, parseDate, Time } from "luajoon.time"
+
+record Money derives Text { cents: number }
+fn Money.fromText(text: string): Money?
+  local cents = tonumber(text)
+  return cents and Money { cents = cents }
+end
+fn Money:toText(): string return self.cents .. "c" end
+
+record Note derives Json {
+  id: number,
+  due as "due_date": Date?,
+  made as "made_at": Time with { format = "seconds" },
+  tags: {[string]: number},
+}
+enum Mark derives Json with { tag = "type" } { Star, Label as "text" { text as "label_text": string } }
+
+-- These derive nothing, but hold something that does.
+record Listing { note: Note, marks: Mark[], price: Money?, seen: {[string]: Note} }
+record Tree { name: string, below: Tree[], sizes: {[string]: number} }
+enum Change { Added { note: Note }, Removed { ids: {[string]: boolean} } }
+error Refused { note: Note }
+
+fn show(res: Response) print(res.status, res.body) end
+
+fn respond<T>(value: T, answer: fn(value: T): Response): Response
+  return answer(value)
+end
+
+fn main()
+  local note = Note { id = 1, due = parseDate("2027-01-02"), made = fromSeconds(5), tags = {} }
+  print(Note.toJson(note)) --> {"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}
+  show(json(200, note)) --> 200	{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}
+  show(json(200, { note })) --> 200	[{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}]
+
+  -- Through functions, also of another module, and as a value.
+  show(created(note)) --> 201	{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}
+  show(page({ note }, 2)) --> 201	{"items":[{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}],"next":2,"counts":{}}
+  show(either("a", note, false)) --> 200	[{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}]
+  show(either(note, 1)) --> 200	{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}
+  show(respond(note, created)) --> 201	{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}
+  local later = created
+  local byName: {[string]: Note} = { a = note }
+  show(later(byName)) --> 201	{"a":{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}}
+  -- The argument answers with something else first.
+  show(created(created(note).body)) --> 201	"{\"id\":1,\"due_date\":\"2027-01-02\",\"made_at\":5,\"tags\":{}}"
+
+  -- Inside other types.
+  local marks: Mark[] = { Star, Label { text = "x" } }
+  show(json(200, marks)) --> 200	[{"type":"star"},{"type":"text","label_text":"x"}]
+  show(json(200, Listing { note = note, marks = marks, price = Money { cents = 5 }, seen = {} }))
+  --> 200	{"note":{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}},"marks":[{"type":"star"},{"type":"text","label_text":"x"}],"price":"5c","seen":{}}
+  local leaf = Tree { name = "b", below = {}, sizes = {} }
+  show(json(200, Tree { name = "a", below = { leaf }, sizes = { x = 1 } }))
+  --> 200	{"name":"a","below":[{"name":"b","below":[],"sizes":{}}],"sizes":{"x":1}}
+  local changes: Change[] = { Added { note = note }, Removed { ids = {} } }
+  show(json(200, changes))
+  --> 200	[{"kind":"added","note":{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}},{"kind":"removed","ids":{}}]
+  show(json(409, Refused { note = note })) --> 409	{"_tag":"main/Refused","note":{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}}
+
+  -- Empty maps and lists, and nothing.
+  local none: {[string]: number} = {}
+  local empty: string[] = {}
+  local nothing: Note? = nil
+  show(json(200, none)) --> 200	{}
+  show(json(200, empty)) --> 200	[]
+  show(json(200, nothing)) --> 200	null
+  local set: Set<Note> = newSet({ note })
+  show(json(200, set)) --> 200	[{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}]
+  local map: OrderedMap<string, Note> = newOrderedMap()
+  map:set("z", note)
+  show(json(200, map)) --> 200	{"z":{"id":1,"due_date":"2027-01-02","made_at":5,"tags":{}}}
+end

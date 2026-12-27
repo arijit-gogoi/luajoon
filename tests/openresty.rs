@@ -159,9 +159,10 @@ fn serves_requests() {
         "/echo/a%20b?x=1&x=2&flag&y=%C3%A9",
         "12345",
         200,
-        r#"{"header":"yes","method":"PUT","path":"/echo/a b","query":{"flag":"","x":"1","y":"é"},"size":5}"#,
+        r#"{"method":"PUT","path":"/echo/a b","query":{"flag":"","x":"1","y":"é"},"x-test":"yes","size":5}"#,
     );
     // nginx puts a body of this size in a file.
+    app.expect("GET", "/echo/a%20b", "", 200, r#""query":{}"#);
     app.expect("POST", "/echo/a%20b", &"x".repeat(200_000), 200, "\"size\":200000");
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "Content-Type: text/html; charset=utf-8\r\n");
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "<p>Hi &lt;b&gt;</p>");
@@ -317,7 +318,7 @@ fn asks_other_servers() {
         &format!("/get?method=POST&body=12345&url=http://127.0.0.1:{to}/echo/a%2520b%3Fx=1"),
         "",
         200,
-        r#"{"header":"yes","method":"POST","path":"/echo/a b","query":{"x":"1"},"size":5}"#,
+        r#"{"method":"POST","path":"/echo/a b","query":{"x":"1"},"x-test":"yes","size":5}"#,
     );
     app.expect("GET", "/escape", "", 200, "a%20b%26c%2F%C3%A9~");
 

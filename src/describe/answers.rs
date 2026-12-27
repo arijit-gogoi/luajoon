@@ -21,7 +21,8 @@ const DATASTAR: &str = "luajoon.datastar";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
-    /// The type of the value, and whether its record wrote it with `toJson`.
+    /// The type of the value, and whether it is written as `toJson` does it. `encode` of
+    /// `luajoon.json` knows no types.
     Json(Ty, bool),
     /// Something else that a program may read, by its content type if that is known.
     Other(Option<String>),
@@ -617,7 +618,7 @@ impl<'a> Walk<'a> {
                     let at = args.get(1).map_or(e.span, |a| a.span);
                     self.doubt(m, at, "the description can't say what this is, because its type is `unknown`");
                 }
-                answer(statuses(values.first()), Content::Json(t, false));
+                answer(statuses(values.first()), Content::Json(t, true));
             }
             (SERVER, "text") => answer(statuses(values.first()), Content::Other(Some("text/plain".into()))),
             (SERVER, "html") => answer(statuses(values.first()), Content::Page("text/html".into())),

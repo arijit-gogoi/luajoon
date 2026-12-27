@@ -93,7 +93,7 @@
             "description": "Created",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/NewNote2" }
+                "schema": { "$ref": "#/components/schemas/NewNote" }
               }
             }
           },
@@ -245,7 +245,7 @@
             "description": "OK",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Note2" }
+                "schema": { "$ref": "#/components/schemas/Note" }
               }
             }
           },
@@ -475,52 +475,7 @@
         },
         "required": ["kind", "text"]
       },
-      "NewNote2": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80,
-            "description": "Shown in lists"
-          },
-          "due": {
-            "type": ["string", "null"],
-            "format": "date"
-          },
-          "mark": {
-            "anyOf": [
-              { "$ref": "#/components/schemas/Mark" },
-              { "type": "null" }
-            ]
-          }
-        },
-        "required": ["title"]
-      },
       "Note": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "number" },
-          "title": { "type": "string" },
-          "due": {
-            "type": ["string", "null"],
-            "format": "date"
-          },
-          "made": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "mark": {
-            "anyOf": [
-              { "$ref": "#/components/schemas/Mark" },
-              { "type": "null" }
-            ]
-          }
-        },
-        "required": ["id", "title", "made"],
-        "description": "Something to remember."
-      },
-      "Note2": {
         "type": "object",
         "properties": {
           "id": { "type": "number" },

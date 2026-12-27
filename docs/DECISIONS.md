@@ -1132,6 +1132,24 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
 
+## What `json(200, value)` writes
+
+The same as `toJson`: names after `as`, times in their `format`, and `{}` for an empty map.
+A value doesn't know its type when the program runs, so the compiler passes the type on, as
+it does for `x as T`. `src/check/sent.rs` does it, and `derive.write` writes the JSON.
+
+- It works for every type, also for records that derive nothing but hold one that does.
+- In `fn created<T>(value: T)` only the callers know `T`. Each passes it on without anything
+  to see in the source: `rt.shaped(created, { kinds[1] })(note)`. That also works through
+  several functions and modules, and for a function that is passed on. A call from Lua code
+  passes nothing, and then the value is written as it is.
+- A method can't be told, nor can a function of a record with type parameters. `json` with
+  such a type is an error there, not a warning, because the JSON would be wrong.
+- Behind an interface can be any record, and `unknown` can be anything. These are written as
+  they are, with the program's own names.
+- `encode` of `luajoon.json` takes any value and stays as it was: it knows no types.
+- A type whose JSON looks the same either way isn't passed on, which costs nothing.
+
 ## Describing an API as OpenAPI
 
 `luajoon openapi main.joon` prints the program's own API, and `openapi()` of `luajoon.server`
@@ -1151,9 +1169,8 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
   It is what clients name their functions after.
 - Comments above a line and above a record are published, those above functions aren't: they
   are for who reads the code. A field's text is its `description`.
-- Which fields a type has outside depends on who writes it. `toJson` and `fromJson` use the
-  names after `as`, `json(200, value)` the program's own. A record used in both ways has two
-  schemas, `Note` and `Note2`.
+- Fields have the names after `as`. Only `encode` of `luajoon.json` writes the program's own.
+  A record used in both ways has two schemas, `Note` and `Note2`.
 - `authorization` is a security scheme, not a parameter: OpenAPI ignores a parameter of that
   name. It is `bearer` if the program compares it with a text that starts with
   `Bearer`. It is optional unless the operation can answer 401 or 403.

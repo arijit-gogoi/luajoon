@@ -322,6 +322,8 @@ pub struct World {
     pub unions: HashMap<(String, String), Vec<(String, Ty)>>,
     /// What `with { ... }` asks of a field, by its record.
     pub rules: HashMap<(u32, String), Rules>,
+    /// Type parameters that a running function has to be told; see src/check/sent.rs.
+    pub shaped: Set,
     /// Set while the compiler finds out what a change would do.
     pub probe: Option<Probe>,
 }

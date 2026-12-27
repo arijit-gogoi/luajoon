@@ -13,7 +13,9 @@
 --
 -- Only `as` has these: `{ fields = { ... } }` is a record that derives nothing, `names`
 -- says what the names of a map are if not strings, and a number stands for the type in
--- that place of the module's list, so that records can contain each other.
+-- that place of the module's list, so that records can contain each other. `json(200, value)`
+-- has them too, and in a function with type parameters `{ shape = 1 }`, the first type that
+-- its caller tells it. `{ within = type, shapes = ... }` says what these are.
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
@@ -226,30 +228,81 @@ local function read(found, kind, value, path)
   return out
 end
 
----Unlike `json.encode`, this knows an empty map from an empty list.
-local function write(kind, value)
+---Unlike `json.encode`, this knows an empty map from an empty list. `shapes` has the types
+---that stand behind `{ shape = 1 }`.
+local function write(kind, value, shapes)
+  if type(kind) == "table" and kind.shape then
+    kind, shapes = shapes and shapes[kind.shape] or "unknown", nil
+  end
+  if type(kind) == "table" and kind.within then kind, shapes = kind.within, kind.shapes end
+  if type(kind) == "table" and kind.shape then return write(kind, value, shapes) end
+  if value == nil or value == json.NULL then return "null" end
   if UNITS[kind] then return json.encode(time.toNumber(value, kind)) end
   if type(kind) == "string" then return json.encode(value) end
-  if kind.optional then return value == nil and "null" or write(kind.optional, value) end
+  if kind.optional then return write(kind.optional, value, shapes) end
   if kind.text then return json.encode(kind.text.toText(value)) end
   if kind.choice then return json.encode(value) end
-  local out = {}
+  local out, meta = {}, getmetatable(value)
   if kind.list then
-    for i, item in ipairs(value) do out[i] = write(kind.list, item) end
+    local items = meta and json.lists[meta]
+    for i, item in ipairs(items and items(value) or value) do out[i] = write(kind.list, item, shapes) end
     return "[" .. table.concat(out, ",") .. "]"
   end
   if kind.map then
+    if meta and json.objects[meta] then
+      for name, item in json.objects[meta](value) do
+        out[#out + 1] = json.encode(tostring(name)) .. ":" .. write(kind.map, item, shapes)
+      end
+      return "{" .. table.concat(out, ",") .. "}"
+    end
     local names = {}
     for name in pairs(value) do names[#names + 1] = name end
-    table.sort(names)
-    for i, name in ipairs(names) do out[i] = json.encode(name) .. ":" .. write(kind.map, value[name]) end
-  else
-    for _, field in ipairs(described[kind.record or pick({}, kind, value, "")]) do
-      local item = value[field[1]]
-      if item ~= nil then out[#out + 1] = json.encode(field[3] or field[1]) .. ":" .. write(field[2], item) end
+    table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
+    for i, name in ipairs(names) do
+      out[i] = json.encode(tostring(name)) .. ":" .. write(kind.map, value[name], shapes)
+    end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  local record = kind
+  if kind.union then record = pick({}, kind, value, "") end
+  local fields = described[record] or described[record.record] or record.fields
+  if not fields then return write(record, value, shapes) end
+  for _, field in ipairs(fields) do
+    local item = value[field[1]]
+    if item ~= nil then
+      out[#out + 1] = json.encode(field[3] or field[1]) .. ":" .. write(field[2], item, shapes)
     end
   end
   return "{" .. table.concat(out, ",") .. "}"
+end
+
+---What the next function is told. It takes that as soon as it runs, so nothing comes between.
+local told
+
+---A function that needs to know the types behind its parameters, with those of one use.
+---@param f function
+---@param shapes table[] what the compiler describes
+function derive.shaped(f, shapes)
+  return function(...)
+    told = shapes
+    return f(...)
+  end
+end
+
+---What this call was told, or nil.
+---@return table[]?
+function derive.shapes()
+  local shapes = told
+  told = nil
+  return shapes
+end
+
+---@param value any
+---@param shapes table[]? what `json` was told: only the type of the value
+---@return string
+function derive.toJson(value, shapes)
+  if not shapes then return json.encode(value) end
+  return write(shapes[1], value)
 end
 
 ---Fail if there are problems.

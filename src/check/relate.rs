@@ -92,14 +92,21 @@ impl Checker<'_> {
 
     /// Replace a generic function's parameters with fresh unknowns.
     pub(super) fn instantiate(&mut self, f: &FnTy) -> FnTy {
+        self.instantiate_with(f).0
+    }
+
+    /// The same, with the unknown that stands for each type parameter.
+    pub(super) fn instantiate_with(&mut self, f: &FnTy) -> (FnTy, Vec<(u32, Ty)>) {
         if f.generics.is_empty() {
-            return f.clone();
+            return (f.clone(), Vec::new());
         }
+        let mut given = Vec::new();
         let mut s = Subst::default();
         for g in &f.generics {
             match g.kind {
                 GenericKind::Type => {
                     let t = self.fresh_infer();
+                    given.push((g.id, t.clone()));
                     s.types.insert(g.id, t);
                 }
                 GenericKind::Errors => {
@@ -116,7 +123,7 @@ impl Checker<'_> {
         }
         let bare = Ty::Fn(Rc::new(FnTy { generics: Vec::new(), ..f.clone() }));
         match s.ty(&bare) {
-            Ty::Fn(f) => (*f).clone(),
+            Ty::Fn(f) => ((*f).clone(), given),
             _ => unreachable!("a function stays a function"),
         }
     }

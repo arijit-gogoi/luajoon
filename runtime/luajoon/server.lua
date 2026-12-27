@@ -1,5 +1,6 @@
 -- Web apps for .joon programs, declared in lib/luajoon.d.joon.
 
+local derive = require("luajoon.derive")
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
 local host = require("luajoon.host")
@@ -164,7 +165,8 @@ end
 function server.stylesheetUrl(path) return path .. "?v=" .. styles.version() end
 
 function server.json(status, value)
-  return { status = status, headers = { ["Content-Type"] = "application/json" }, body = json.encode(value) }
+  local body = derive.toJson(value, derive.shapes())
+  return { status = status, headers = { ["Content-Type"] = "application/json" }, body = body }
 end
 
 function server.openapi(about)

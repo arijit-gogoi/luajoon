@@ -109,6 +109,12 @@ function rt.deriveUnion(...) require("luajoon.derive").union(...) end
 ---Describe the types that `as` checks; see derive.lua.
 function rt.kinds(all) return require("luajoon.derive").kinds(all) end
 
+---Tell a function what its type parameters are; see derive.lua.
+function rt.shaped(f, shapes) return require("luajoon.derive").shaped(f, shapes) end
+
+---What the function that has just been called was told.
+function rt.shapes() return require("luajoon.derive").shapes() end
+
 ---`value as T`: gives a `T`, or fails with a `CastError`.
 function rt.cast(kind, value) return require("luajoon.derive").cast(kind, value) end
 

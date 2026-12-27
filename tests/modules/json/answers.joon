@@ -1,0 +1,24 @@
+-- Answers for any type. Only their callers know which.
+
+import { json, Response } from "luajoon.server"
+
+export record Page<T> { items: T[], next: number?, counts: {[string]: number} }
+
+export fn created<T>(value: T): Response
+  return json(201, value)
+end
+
+-- It needs to know `T` only because `created` does.
+export fn page<T>(items: T[], next: number?): Response
+  return created(Page { items = items, next = next, counts = {} })
+end
+
+export fn either<A, B>(first: A, second: B, useFirst: boolean = true): Response
+  local answer = fn() => if_(useFirst, fn() => json(200, first), fn() => json(200, { second }))
+  return answer()
+end
+
+fn if_(test: boolean, yes: fn(): Response, no: fn(): Response): Response
+  if test then return yes() end
+  return no()
+end

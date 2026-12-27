@@ -641,6 +641,7 @@ end
 
 - `fromJson` checks everything, and fails with a `JsonError` that has every mistake and where it is. Fields that the record doesn't have are ignored.
 - `url as "html_url": string` is a field with another name outside.
+- `json(200, value)` of `luajoon.server` writes the same as `toJson`, for any type. A type parameter works in a function, as in `fn created<T>(value: T): Response`, but not in a method.
 - **An enum** derives for all its cases, so `Link.fromJson` gives a `Link` and `Page.fromJson` a `Page`. In JSON, the field `kind` says which case it is, with the name of the case starting small: `SentBack` is `"sentBack"`. `enum Event derives Json with { tag = "type" } { Paid as "payment.paid" { ... } }` chooses both. `derives Text` is only for records.
 - `type Quiet derives Json = Unpaid | Lost` does the same for cases that `|` joins, if they have the same tag.
 - `Date` and `Time` of `luajoon.time` can be fields. A record or enum with type parameters can't derive anything.

@@ -3,7 +3,7 @@
 
 import { BadRequest, Link, Links, NotFound, Taken, Unavailable, Web } from "links"
 import { JsonError } from "luajoon.json"
-import { json, Request, Response, text } from "luajoon.server"
+import { json, openapi, Request, Response, text } from "luajoon.server"
 import { forEach, timeout, Timeout } from "luajoon.std"
 
 record Status { code: string, status: string }
@@ -68,6 +68,8 @@ end
 fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable requires Links & Web
   return route req {
     GET "/" => text(200, "POST /links with a url, then GET /its-code\n"),
+    -- What this app offers, for other programs. The compiler works it out.
+    GET "/openapi.json" => openapi(),
     GET "/links" => json(200, Links.all()?),
     POST "/links" => create(req)?,
     GET "/check" => check()?,

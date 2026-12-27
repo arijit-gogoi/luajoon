@@ -1132,6 +1132,39 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   has more functions. GitHub's whole description compiles in about a second.
 - It has to be OpenAPI 3 in JSON. YAML would need a parser, and converters exist.
 
+## Describing an API as OpenAPI
+
+`luajoon openapi main.joon` prints the program's own API, and `openapi()` of `luajoon.server`
+serves it. `src/describe/` works it out: `answers.rs` walks the program as a request would,
+`shapes.rs` names the types, and `runtime/luajoon/schema.lua` writes them, as it does for
+`jsonSchema`.
+
+- There is no new syntax, and nothing to write next to a route. What a person writes beside
+  the code gets out of step with it, and everything needed is in the types already.
+- It walks instead of reading signatures, because `Response` doesn't say what is in it. So
+  calls, functions given as arguments, type parameters and defaults are followed, and a
+  status that a helper is given counts for the line that gives it. A status that can't
+  be known is OpenAPI's `default`.
+- An error leads to the `match` case that answers it, so each operation has only the answers
+  to its own errors, even if one function answers all of them.
+- `operationId` is the function that only this line calls, or else the method and the path.
+  It is what clients name their functions after.
+- Comments above a line and above a record are published, those above functions aren't: they
+  are for who reads the code. A field's text is its `description`.
+- Which fields a type has outside depends on who writes it. `toJson` and `fromJson` use the
+  names after `as`, `json(200, value)` the program's own. A record used in both ways has two
+  schemas, `Note` and `Note2`.
+- `authorization` is a security scheme, not a parameter: OpenAPI ignores a parameter of that
+  name. It is `bearer` if the program compares it with a text that starts with
+  `Bearer`. It is optional unless the operation can answer 401 or 403.
+- Pages are left out, and the command says how many. They aren't an API.
+- The warnings appear only for a program that imports `openapi`, and with the command.
+- It is 3.1, because its schemas are JSON Schema, as `jsonSchema` gives. 3.0 has its own dialect.
+- The compiler writes the description into the output as a module, `luajoon.description`, so
+  that nothing is worked out while serving.
+- `tests/modules/api` reads its own description with `import ... from "own"` and asks itself
+  through that client, so the two directions fit each other.
+
 ## Functions in Rust
 
 - **Importing `"native.pdf"` reads `native/src/pdf.rs`**, as importing an API's description

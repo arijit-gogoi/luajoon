@@ -9,8 +9,9 @@ use crate::ast::{Module, Name, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, is_rule, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::{Ask, Program};
+use crate::describe::{self, Description, Part};
 use crate::diag::{Diag, Source, Span};
-use crate::emit::{emit, runtime_name, Want};
+use crate::emit::{emit, lua_string, runtime_name, Want};
 use crate::json::{object, Json};
 use crate::lexer::{lex, Tok};
 use crate::native::{self, Glue};
@@ -292,8 +293,45 @@ pub fn compile_warning(entry: &Path, read: Reader) -> Result<(Vec<Output>, Error
 
 /// Like [`compile_warning`], with messages that can also be written as JSON.
 pub fn compile_messages(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>), Vec<Message>> {
+    on_stack(|| compile_here(entry, read))
+}
+
+/// What imports `openapi` of `luajoon.server` answers with it; see runtime/luajoon/server.lua.
+const DESCRIPTION: &str = "luajoon/description.lua";
+
+/// The program's API as OpenAPI, and what is worth knowing about it. Compiles the program first.
+pub fn openapi(entry: &Path, read: Reader) -> Result<(String, Vec<Message>), Vec<Message>> {
+    on_stack(|| {
+        let l = load(entry, read)?;
+        let (d, title) = l.described(entry)?;
+        let mut messages = l.doubts(&d);
+        if d.pages > 0 {
+            let lines = if d.pages == 1 { "a line".to_string() } else { format!("{} lines", d.pages) };
+            let text = format!("note: left out {lines} of a `route` for pages, which answer with HTML or the like\n");
+            messages.push(Message { text, json: Json::Null });
+        }
+        if d.pages == 0 && matches!(&d.rest[0].1, Json::Obj(all) if all.is_empty()) {
+            let text = "note: no request gets to a `route` in this program, and only those are described\n".to_string();
+            messages.push(Message { text, json: Json::Null });
+        }
+        let about = |name: &str| d.about.get(name).map(String::as_str);
+        let mut info = vec![("title".to_string(), Json::from(about("title").unwrap_or(&title)))];
+        info.push(("version".into(), about("version").unwrap_or(FIRST_VERSION).into()));
+        info.extend(about("description").map(|text| ("description".to_string(), text.into())));
+        let mut all = vec![("openapi".to_string(), describe::VERSION.into()), ("info".into(), Json::Obj(info))];
+        all.extend(about("url").map(|url| ("servers".into(), vec![object! { "url" => url }].into())));
+        all.extend(d.rest);
+        Ok((Json::Obj(all).pretty() + "\n", messages))
+    })
+}
+
+/// The version of an API that doesn't say it.
+const FIRST_VERSION: &str = "1.0.0";
+
+/// Run `body` with the stack that the checker needs.
+fn on_stack<T: Send>(body: impl FnOnce() -> Result<T, Vec<Message>> + Send) -> Result<T, Vec<Message>> {
     std::thread::scope(|s| {
-        let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, || compile_here(entry, read));
+        let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, body);
         match worker.map(|w| w.join()) {
             Ok(Ok(result)) => result,
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
@@ -302,7 +340,8 @@ pub fn compile_messages(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<
     })
 }
 
-fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>), Vec<Message>> {
+/// Load and check a program.
+fn load<'a>(entry: &Path, read: Reader<'a>) -> Result<Loader<'a>, Vec<Message>> {
     let name = entry.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".joon"));
     let Some(name) = name.filter(|n| !n.contains('.')) else {
         return Err(vec![Message::plain(format!("`{}` isn't a .joon source file", entry.display()))]);
@@ -319,8 +358,30 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
-    prune(&mut l.units);
+    Ok(l)
+}
+
+fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>), Vec<Message>> {
+    let mut l = load(entry, read)?;
+    let name = l.units.last().map(|u| u.name.clone()).unwrap_or_default();
     let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    let answers_it =
+        |u: &Unit| u.ast.imports.iter().any(|i| i.from == "luajoon.server" && i.names.iter().any(|n| n.s == "openapi"));
+    if l.units.iter().any(answers_it) {
+        let (d, title) = l.described(entry)?;
+        warnings = l.doubts(&d);
+        let rest: Vec<String> = d.rest.iter().map(|(k, v)| format!("{}:{v}", Json::from(k.as_str()))).collect();
+        let lua = format!(
+            "return {{ openapi = {}, title = {}, version = {}, rest = {} }}\n",
+            lua_string(describe::VERSION),
+            lua_string(&title),
+            lua_string(FIRST_VERSION),
+            lua_string(&rest.join(","))
+        );
+        out.push(Output { path: DESCRIPTION.into(), lua, runs: false, rust: None });
+    }
+    prune(&mut l.units);
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
@@ -339,7 +400,8 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     }
     if l.problems.is_empty() {
         out.append(&mut l.rust);
-        Ok((out, l.unused_classes()))
+        warnings.extend(l.unused_classes());
+        Ok((out, warnings))
     } else {
         Err(l.rendered())
     }
@@ -505,6 +567,22 @@ impl<'a> Loader<'a> {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));
         }
         l
+    }
+
+    /// Describe the program's API. Also gives what to call it.
+    fn described(&self, entry: &Path) -> Result<(Description, String), Vec<Message>> {
+        let units = self.units.iter();
+        let parts: Vec<Part> =
+            units.map(|u| Part { name: &u.name, source: &u.source, ast: &u.ast, facts: &u.facts }).collect();
+        let found = describe::describe(&parts, &self.world, &mut Sandbox::new(self.root.clone(), self.read));
+        let d = found.map_err(|e| vec![Message::plain(format!("can't describe the program: {e}"))])?;
+        let dir = entry.canonicalize().ok().and_then(|p| Some(p.parent()?.file_name()?.to_string_lossy().to_string()));
+        Ok((d, dir.unwrap_or("API".into())))
+    }
+
+    /// What a description can't say, as warnings.
+    fn doubts(&self, d: &Description) -> Vec<Message> {
+        d.doubts.iter().map(|(at, d)| Message::at("warning", &self.units[*at].source, d)).collect()
     }
 
     fn rendered(&self) -> Vec<Message> {

@@ -135,6 +135,7 @@ local SIMPLE = {
   string = { type = "string" },
   number = { type = "number" },
   boolean = { type = "boolean" },
+  null = { type = "null" },
   date = { type = "string", format = "date" },
   time = { type = "string", format = "date-time" },
   seconds = { type = "number", description = "Seconds since 1970-01-01T00:00:00Z" },
@@ -179,32 +180,16 @@ local function addRules(out, field)
   end
 end
 
----The schema of a type as JSON.
----@param kind string|table
----@param described table<table, table> the fields by record
----@param tags table<table, string> the names of records, such as `users/Signup`
----@return string
-function schema.text(kind, described, tags)
-  local root = kind.record
-  local definitions, taken, waiting = {}, {}, {}
-
-  local function reference(record)
-    if record == root then return "#" end
-    if not definitions[record] then
-      local name = tags[record]:match("[^/]*$")
-      if taken[name] then name = tags[record]:gsub("[^%w_]", ".") end
-      taken[name] = true
-      definitions[record] = name
-      waiting[#waiting + 1] = record
-    end
-    return "#/$defs/" .. definitions[record]
-  end
-
+---What describes types, given the fields of each record. `reference` gives the address of a
+---record's schema.
+---@param described table<table, table> the fields by record, or for an enum its cases
+---@param reference fun(record: table): string
+local function describer(described, reference)
   local describe
 
-  local function addRecord(out, record)
+  local function addFields(out, fields)
     local properties, required = object(), {}
-    for _, field in ipairs(described[record]) do
+    for _, field in ipairs(fields) do
       local name, kind = field[3] or field[1], field[2]
       local one = describe(kind)
       addRules(one, field)
@@ -242,6 +227,9 @@ function schema.text(kind, described, tags)
       typed("object")
       out.add("additionalProperties", describe(kind.map).text())
       if kind.keys then out.add("propertyNames", '{"enum":' .. listOf(quoted(kind.keys)) .. "}") end
+    elseif kind.fields then
+      addFields(out, kind.fields)
+      if optional then out.add("type", '["object","null"]') end
     else
       local cases = kind.record and { { nil, kind.record } } or kind.union
       local all = {}
@@ -255,6 +243,30 @@ function schema.text(kind, described, tags)
     end
     return out
   end
+
+  return describe, function(out, record) addFields(out, described[record]) end
+end
+
+---The schema of a type as JSON.
+---@param kind string|table
+---@param described table<table, table> the fields by record
+---@param tags table<table, string> the names of records, such as `users/Signup`
+---@return string
+function schema.text(kind, described, tags)
+  local root = kind.record
+  local definitions, taken, waiting = {}, {}, {}
+
+  local describe, addRecord = describer(described, function(record)
+    if record == root then return "#" end
+    if not definitions[record] then
+      local name = tags[record]:match("[^/]*$")
+      if taken[name] then name = tags[record]:gsub("[^%w_]", ".") end
+      taken[name] = true
+      definitions[record] = name
+      waiting[#waiting + 1] = record
+    end
+    return "#/$defs/" .. definitions[record]
+  end)
 
   local out = object()
   out.add("$schema", json.encode(DIALECT))
@@ -273,6 +285,34 @@ function schema.text(kind, described, tags)
   end
   if at > 1 then out.add("$defs", defs.text()) end
   return out.text()
+end
+
+---What src/describe puts into an OpenAPI description, as JSON: `types` has the schemas of
+---`kinds`, and `schemas` those of the records, by name.
+---@param kinds table[]
+---@param records table[] in the order to write them
+---@param described table<table, table> the fields by record. For an enum, `union` has its cases
+---@param names table<table, string>
+---@return string
+function schema.components(kinds, records, described, names)
+  local function reference(record) return "#/components/schemas/" .. names[record] end
+  local describe, addRecord = describer(described, reference)
+  local types, schemas = {}, object()
+  for i, kind in ipairs(kinds) do types[i] = describe(kind).text() end
+  for _, record in ipairs(records) do
+    local out, enum = object(), described[record]
+    if enum.union then
+      out = describe(enum)
+      local mapping = object()
+      for _, case in ipairs(enum.union) do mapping.add(case[1], json.encode(reference(case[2]))) end
+      local tag = json.encode(enum.tag)
+      out.add("discriminator", '{"propertyName":' .. tag .. ',"mapping":' .. mapping.text() .. "}")
+    else
+      addRecord(out, record)
+    end
+    schemas.add(names[record], out.text())
+  end
+  return '{"types":' .. listOf(types) .. ',"schemas":' .. schemas.text() .. "}"
 end
 
 return schema

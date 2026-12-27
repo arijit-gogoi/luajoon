@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use luajoon::project::{compile_messages, describe, describe_rust, json_report, Message, Output, RUNTIME};
+use luajoon::project::{compile_messages, describe, describe_rust, json_report, openapi, Message, Output, RUNTIME};
 use luajoon::run::count;
 use luajoon::{bench, doc, impact, run};
 
@@ -24,6 +24,7 @@ Usage:
                                          Make one program of a web app, with its server
   luajoon impact [--json] <name> [<path>] What a change to it would reach, before you make it
   luajoon map [--json] [<path>]          The modules of a program, with what each offers
+  luajoon openapi <file.joon>            Describe a program's own API as OpenAPI
   luajoon client <file.openapi.json>     Show what importing an API's description gives
   luajoon lsp                            Serve an editor over stdin and stdout
 
@@ -131,6 +132,13 @@ fn main() -> ExitCode {
             }
         },
         ["lsp"] | ["lsp", "--stdio"] => ExitCode::from(luajoon::lsp::run()),
+        ["openapi", file] if !file.starts_with('-') => match openapi(Path::new(file), &read) {
+            Ok((text, messages)) => {
+                messages.iter().for_each(|m| eprintln!("{}", m.text));
+                show(&text)
+            }
+            Err(errors) => report(true, &errors, how),
+        },
         ["client", file] => match describe(Path::new(file), &read) {
             Ok(text) => show(&text),
             Err(msg) => {

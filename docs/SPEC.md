@@ -737,6 +737,36 @@ end
 - The order doesn't matter: text wins over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
 - `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
 
+### Descriptions of an API
+
+```joon
+import { json, openapi, Request, Response } from "luajoon.server"
+
+record Note { id: number, title: string }
+
+fn answer(req: Request): Response
+  return route req {
+    -- One note.
+    GET "/notes/:id(number)" => json(200, Note { id = id, title = "Milk" }),
+    GET "/openapi.json" => openapi(),
+  }
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/openapi.json", query = {}, headers = {}, body = "" }
+  print(answer(req).body:match('"/notes/{id}"')) --> "/notes/{id}"
+end
+```
+
+`openapi(about?)` of `luajoon.server` answers with the program's own API as OpenAPI 3.1, and `luajoon openapi main.joon` prints it. The compiler works it out from the code, starting at `main`, or at the exported functions of a program without one:
+
+- Every line of a `route` that a request can get to is an operation, except those that only answer with HTML, CSS or Datastar's texts, or that read an HTML form.
+- Its answers are those that the line can give, followed through functions, with their statuses and the types given to `json`. An error counts with the answer of the `match` case that handles it.
+- Its parameters are those of the path, and what it reads from `req.query`, `req.headers` and `cookie`. Its body is the record whose `fromJson` reads `req.body`.
+- Rules on fields become limits. A comment right above a line or a record becomes its text.
+- `about` can have a `title`, `version`, `description` and `url`.
+- A type that is `unknown`, and two routes that OpenAPI can't tell apart, are warnings.
+
 ### CSS
 
 `styles Card from "card.css"` reads a CSS file next to the module. `Card.mainTitle` is the class `.main-title`, as a string. A class that isn't there is an error, and one that nothing uses is a warning. The classes get the file's name in front, so that files can't clash.
@@ -832,7 +862,7 @@ end
 
 ### OpenAPI
 
-`import { getPet, Pet } from "pets"` reads `pets.openapi.json`: a record or an enum for each schema, a function for each operation, and one service that sends requests. `luajoon client pets.openapi.json` shows it as LuaJoon.
+`import { getPet, Pet } from "pets"` reads `pets.openapi.json`: a record or an enum for each schema, a function for each operation, and one service that sends requests. `luajoon client pets.openapi.json` shows it as LuaJoon. The other direction is under [Descriptions of an API](#descriptions-of-an-api).
 
 ## Compilation to Lua
 

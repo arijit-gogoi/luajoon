@@ -167,4 +167,21 @@ function server.json(status, value)
   return { status = status, headers = { ["Content-Type"] = "application/json" }, body = json.encode(value) }
 end
 
+function server.openapi(about)
+  about = about or {}
+  -- The compiler writes this module for a program that imports `openapi`.
+  local own = require("luajoon.description")
+  local out = {
+    '{"openapi":' .. json.encode(own.openapi),
+    '"info":' .. json.encode({
+      title = about.title or own.title,
+      version = about.version or own.version,
+      description = about.description,
+    }),
+  }
+  if about.url then out[#out + 1] = '"servers":' .. json.encode({ { url = about.url } }) end
+  out[#out + 1] = own.rest .. "}"
+  return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = table.concat(out, ",") }
+end
+
 return server

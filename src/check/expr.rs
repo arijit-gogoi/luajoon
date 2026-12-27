@@ -638,6 +638,9 @@ impl Checker<'_> {
 
     fn table(&mut self, e: &Expr, items: &[Item], want: Option<&Ty>) -> Ty {
         let want = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w).readable());
+        if matches!(&want, Some(Ty::Rec(id, _)) if self.is_response(*id)) && self.muted == 0 {
+            self.facts.responses.insert(e.id);
+        }
         if let Some(Item::Copy(base)) = items.first() {
             return self.copied(e, base, items, want);
         }
@@ -1312,6 +1315,9 @@ impl Checker<'_> {
         let origin = Origin::new(e.span, None);
         match self.shallow(&t) {
             Ty::Errs(errs, err_vars) => {
+                if self.muted == 0 {
+                    self.facts.failures.insert(e.id, errs.clone());
+                }
                 self.acc.add(&Eff { errs, err_vars, fiber: true, ..Eff::default() }, &origin);
             }
             Ty::Bad => {}
@@ -1816,6 +1822,10 @@ impl Checker<'_> {
                 }
                 _ => false,
             };
+        // What a program sends, for its description; see src/describe.
+        let answers = matches!(f.rets.as_slice(), [Ty::Rec(id, _)] if self.is_response(*id));
+        let noted = self.muted == 0 && (answers || f.params.contains(&Ty::Unknown));
+        let mut sent: Vec<(ExprId, Ty)> = Vec::new();
         let mut fitted: Vec<(&Expr, Ty, Ty)> = Vec::new();
         let mut given = args.len();
         let mut lost = false;
@@ -1853,6 +1863,9 @@ impl Checker<'_> {
                 let spreads = i + 1 == args.len() && arg.is_call();
                 if !spreads {
                     let got = self.check(arg, Some(p));
+                    if noted {
+                        sent.push((arg.id, got.clone()));
+                    }
                     if sends {
                         self.signals_made(&got);
                     }
@@ -1862,6 +1875,9 @@ impl Checker<'_> {
                     continue;
                 }
                 let got = self.check_multi(arg, Some(p));
+                if let (true, Some(t)) = (noted, got.first()) {
+                    sent.push((arg.id, t.clone()));
+                }
                 if let (true, Some(t)) = (sends, got.first()) {
                     self.signals_made(t);
                 }
@@ -1880,6 +1896,11 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+
+        for (id, t) in sent {
+            let t = self.apply(&t);
+            self.facts.given.insert(id, t);
         }
 
         // Later arguments can add errors that an earlier one doesn't accept.

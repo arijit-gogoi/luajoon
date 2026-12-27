@@ -1,0 +1,30 @@
+-- An API that describes itself. tests/cli.rs compares that with own.openapi.json.
+
+import { html, json, openapi, Request, Response, text } from "luajoon.server"
+import { cookie, redirect } from "luajoon.web"
+import { explain, notes } from "notes"
+
+record Health { ok: boolean, queues: {[string]: number}, last: ("good" | "bad")? }
+
+fn health(req: Request): Response
+  local ok = req.query["deep"] ~= "yes"
+  return json(ok and 200 or 503, Health { ok = ok, queues = {} })
+end
+
+fn size(req: Request): Response
+  local from = tonumber(req.query.from or "0") or 0
+  return text(200, "" .. #req.body - from)
+end
+
+export fn answer(req: Request): Response requires Fiber
+  if req.headers["x-stop"] then return text(503, "closed for today") end
+  return route req {
+    GET "/" => html(200, <p>{cookie(req, "name") or "Hello"}</p>),
+    GET "/openapi.json" => openapi({ title = "Notes", version = "2.1" }),
+    GET "/health" => health(req),
+    -- How long a text is
+    PUT "/size/*name" => size(req),
+    GET "/old" => redirect("/notes"),
+    _ => match notes(req) { Ok res => res, _ e => explain(e) },
+  }
+end

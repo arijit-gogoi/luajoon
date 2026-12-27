@@ -1,10 +1,10 @@
 //! What an editor asks about: what each name in the source means, and what could
 //! be written at the cursor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{Checker, ModuleInfo, TypeDef, VarKind, AMBIENT};
-use crate::ast::Name;
+use crate::ast::{ExprId, Name};
 use crate::diag::Span;
 use crate::sql::Use;
 use crate::types::*;
@@ -82,6 +82,12 @@ pub struct Facts {
     pub rows: Vec<(Span, (String, Span))>,
     /// Where a record becomes an interface, and each thing in it that is needed there.
     pub views: Vec<(Span, (String, Span))>,
+    /// The errors of each call, check with `as` and `fail` that has some.
+    pub failures: HashMap<ExprId, Set>,
+    /// The types of what is passed to functions that give a `Response` or take anything.
+    pub given: HashMap<ExprId, Ty>,
+    /// Tables that are a `Response`.
+    pub responses: HashSet<ExprId>,
 }
 
 fn value(ty: Ty) -> What {
@@ -113,6 +119,12 @@ impl Checker<'_> {
             What::Type(d) => What::Type(d),
         };
         self.facts.marks.push(Mark { span: name.span, name: name.s.clone(), what, def });
+    }
+
+    /// Whether this is `Response` from `luajoon.server`.
+    pub(super) fn is_response(&self, record: u32) -> bool {
+        let response = self.modules.get("luajoon.server").and_then(|m| m.types.get("Response"));
+        matches!(response, Some(TypeDef::Record(id)) if *id == record)
     }
 
     /// Note a use of a variable, or its definition.

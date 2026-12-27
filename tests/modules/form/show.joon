@@ -1,4 +1,4 @@
-import { Field, Shape, ShapeError } from "luajoon.derive"
+import { Field, ListField, NumberField, RecordField, Shape, ShapeError } from "luajoon.derive"
 
 export record Shown<T> {
   show: fn(T): string,
@@ -9,11 +9,14 @@ export record Shown<T> {
 fn kinds(fields: Field[], prefix: string): string
   local out: string[] = {}
   for _, f in ipairs(fields) do
-    table.insert(out, prefix .. f.name .. ":" .. f.kind)
-    local item = f.item
-    if item then
-      table.insert(out, f.name .. ".item:" .. item.kind .. "(" .. #item.fields() .. ")")
-    end
+    match f.kind {
+      NumberField => table.insert(out, `{prefix}{f.name}:number`),
+      ListField { item = Field { kind = RecordField { fields } } } => do
+        table.insert(out, `{prefix}{f.name}:list`)
+        table.insert(out, `{f.name}.item:record({#fields()})`)
+      end,
+      _ => table.insert(out, `{prefix}{f.name}:other`),
+    }
   end
   return table.concat(out, " ")
 end

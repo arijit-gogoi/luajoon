@@ -22,7 +22,7 @@ end
 
 ---The value of a field, or nil and what it must be.
 local function parse(field, text)
-  if field.kind == "secret" then return secret.make(text) end
+  if field.kind.kind == "secret" then return secret.make(text) end
   local value = field.fromText(text)
   if value == nil then return nil, field.wanted end
   return value
@@ -36,7 +36,7 @@ end
 function config.Config(shape)
   local defaults = {}
   for _, field in ipairs(shape.fields) do
-    local kind, default = field.kind, field.option("default")
+    local kind, default = field.kind.kind, field.option("default")
     if not KINDS[kind] then
       refuse(field, "a setting is text, a number, a boolean, a choice, a date or a `Secret`, not a " .. kind)
     end

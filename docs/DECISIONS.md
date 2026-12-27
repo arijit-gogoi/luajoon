@@ -1195,9 +1195,10 @@ it returns become members, such as `Signup.fromForm`.
 - `title: string with { max = 80 }` gives a field options. An option that nothing asks
   for during compiling is an error, which catches misspelled ones. So a derive asks
   for all of its options up front.
-- `field.kind` is a choice, so a `match` on it notices a kind that is forgotten. For
-  a choice, `field.choices` has the texts, and for an enum, `field.cases()` has the
-  fields of each case.
+- `field.kind` is an enum, `FieldKind`, so a `match` on it notices a kind that is forgotten.
+  What only some kinds have is in their case, such as `ChoiceField { texts }`. The names end
+  in `Field` because a library imports them beside types such as `Date` and `Secret`.
+  `field.wanted` says what a field takes in words, for messages.
 
 ## Checked CSS
 

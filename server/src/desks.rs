@@ -61,8 +61,8 @@ pub struct Desk {
     /// What the requests that haven't ended ask for, also if the visitor has left.
     about: Mutex<HashMap<u64, String>>,
     /// Its places under the caps of `luajoon.limits`. They are here so that a Lua that is
-    /// stuck doesn't keep them.
-    permits: Mutex<HashMap<u64, OwnedSemaphorePermit>>,
+    /// stuck doesn't keep them. `None` is one that is still waited for.
+    permits: Mutex<HashMap<u64, Option<OwnedSemaphorePermit>>>,
     /// Its connections to Postgres, for the same reason.
     leases: Mutex<HashMap<u64, Place>>,
     /// The turn it was stuck in when another took its place.
@@ -103,10 +103,27 @@ impl Desk {
         // Locked until it is kept, so that `give_back` can't miss it.
         let mut permits = lock(&self.permits);
         if *lock(&self.stuck) != Some(self.turn.count.load(Ordering::Relaxed)) {
-            permits.insert(id, permit);
+            permits.insert(id, Some(permit));
         }
     }
 
+    /// Begin to wait for a place. It then comes with `grant`.
+    pub fn wish(&self, id: u64) {
+        lock(&self.permits).insert(id, None);
+    }
+
+    /// The same as `hold` for a place that was waited for. `release` can come first, from the
+    /// thread of the Lua, and then nobody would give the place back.
+    pub fn grant(&self, id: u64, permit: OwnedSemaphorePermit) {
+        let mut permits = lock(&self.permits);
+        if let Some(place) = permits.get_mut(&id) {
+            if *lock(&self.stuck) != Some(self.turn.count.load(Ordering::Relaxed)) {
+                *place = Some(permit);
+            }
+        }
+    }
+
+    /// Give a place back, or stop waiting for it.
     pub fn release(&self, id: u64) {
         let permit = lock(&self.permits).remove(&id);
         drop(permit);
@@ -134,7 +151,8 @@ impl Desk {
     fn give_back(&self) {
         let mut permits = lock(&self.permits);
         *lock(&self.stuck) = Some(self.turn.count.load(Ordering::Relaxed));
-        permits.clear();
+        // If it goes on after all, it still waits for the others.
+        permits.retain(|_, permit| permit.is_none());
         lock(&self.leases).clear();
     }
 
@@ -326,5 +344,41 @@ fn watch(engines: &Weak<Engines>) {
             }
         }
         seen = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::Semaphore;
+
+    /// A visitor can leave at the moment that a place becomes free for them.
+    #[test]
+    fn keeps_no_place_for_who_has_left() {
+        let (desk, cap) = (Desk::new(), Arc::new(Semaphore::new(1)));
+        let place = || cap.clone().try_acquire_owned().expect("the place is free");
+        desk.wish(1);
+        desk.grant(1, place());
+        assert_eq!(cap.available_permits(), 0);
+        desk.release(1);
+        desk.wish(2);
+        let granted = place();
+        desk.release(2);
+        desk.grant(2, granted);
+        assert_eq!(cap.available_permits(), 1);
+    }
+
+    /// A Lua that was stuck and goes on still gets what it waited for.
+    #[test]
+    fn keeps_wishes_of_a_stuck_lua() {
+        let (desk, cap) = (Desk::new(), Arc::new(Semaphore::new(2)));
+        let place = || cap.clone().try_acquire_owned().expect("a place is free");
+        desk.hold(1, place());
+        desk.wish(2);
+        desk.give_back();
+        assert_eq!(cap.available_permits(), 2);
+        desk.turn.next(0);
+        desk.grant(2, place());
+        assert_eq!(cap.available_permits(), 1);
     }
 }

@@ -1,19 +1,21 @@
 type Status = "unread" | "reading" | "done"
-record Page { kind: "page", title: string, n: number }
-record Video { kind: "video", title: string, n: string, minutes: number }
-record Audio { kind: "audio", title: string, n: number }
+enum All {
+  Page { title: string, n: number },
+  Video { title: string, n: string, minutes: number },
+  Audio { title: string, n: number },
+}
 type Link = Page | Video
-type All = Link | Audio
 
-record Clip { kind: "video" }
+enum Short { Clip as "video", Still }
+enum Other with { tag = "type" } { Text { text: string }, Blank }
 record Plain { title: string }
-record Box<T> { box: "box", value: T }
-record Empty { box: "empty" }
+enum Maybe<T> { Box { value: T }, Empty }
 error Refused { why: string }
 error Busy {}
 
-type NoTag = Page | Plain --! nothing tells the records of this union apart
-type SameTag = Video | Clip --! `Video` and `Clip` both have the `kind` "video"
+type NoTag = Page | Plain --! `|` joins the cases of enums, and `Plain` is a record
+type OtherTag = Page | Blank --! `kind` tells which case `Page` is, and `type` which `Blank` is
+type SameTag = Video | Clip --! `Video` and `Clip` both have the text "video"
 type Mixed = Page | "none" --! a union joins texts, records or errors, but not a mix of them
 type Numbers = string | number --! this is `number`, after `string`
 type Any = "a" | string --! `string` already allows every text
@@ -40,20 +42,19 @@ end
 fn records(link: Link, all: All, page: Page)
   print(link.minutes) --! this may be a `Page`, which has no field `minutes`
   print(link.n) --! `n` holds different things in `Page | Video`
-  print(link.nope) --! this may be a `Page`, which has no field `nope`
-  link.kind = "page" --! `kind` holds different things
-  page.kind = "video" --! expected `"page"`, found `"video"`
+  print(link.nope) --! `Page | Video` has no field `nope`
+  print(link.kind) --! here, `match` tells the cases apart
+  page.kind = "video" --! here, `match` tells the cases apart
   link.title = "fine"
-  local a: Link = all --! expected `Page | Video`, found `Page | Video | Audio`
+  local a: Link = all --! expected `Page | Video`, found `All`
   local b: Link[] = { page }
   local c: All[] = b --! must match exactly
-  local d: Link = { title = "x", n = 1 } --! this doesn't say which record of `Page | Video` it is
-  local e: Link = { kind = "video", title = "x", n = "1" } --! `Video` needs the field `minutes`
-  local f = Link { title = "x" } --! `Link` is a union; write the name of one of its records
-  local g = link.title == "x" and page or Audio { title = "x", n = 1 } --! the two sides have types that can't be combined
+  local d: Link = { title = "x", n = 1 } --! this doesn't say which case of `Page | Video` it is
+  local e: Link = Video { title = "x", n = "1" } --! `Video` needs the field `minutes`
+  local f = Link { title = "x" } --! `Link` is a union; write the name of one of its cases
+  local g = link.title == "x" and page or Plain { title = "x" } --! the two sides have types that can't be combined
   local h: Link = Audio { title = "x", n = 1 } --! expected `Page | Video`, found `Audio`
   local i: Page = link --! expected `Page`, found `Page | Video`
-  if link.kind == "audio" then print("x") end --! are never equal
 end
 
 fn uncovered(link: All, status: Status, text: string, maybe: Page?, n: number): string
@@ -61,11 +62,6 @@ fn uncovered(link: All, status: Status, text: string, maybe: Page?, n: number): 
   match status { "done" => nil } --! this `match` doesn't cover `"reading"`, `"unread"`
   match text { "done" => nil } --! this `match` needs a `_`, because a `string` can be any text
   match maybe { Page => nil } --! this `match` doesn't cover `nil`
-  if link.kind == "page" then
-    match link { Page => nil }
-  else
-    match link { Video => nil } --! this `match` doesn't cover `Audio`
-  end
   match link { --! this `match` doesn't cover `Audio`
     Page => do return "a" end,
     Video => do return "b" end,

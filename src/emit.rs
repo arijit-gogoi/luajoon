@@ -4,9 +4,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
-use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Table, Test, View};
+use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Table, Test, UnitTest, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
+use crate::lexer::KEYWORDS;
 use crate::scan::Scan;
 
 mod fuse;
@@ -94,6 +95,27 @@ fn condition(note: &MatchNote, case: usize, key: &str, value: &str) -> Option<St
             Some(all.collect::<Vec<_>>().join(" and "))
         }
     }
+}
+
+/// Whether Lua takes this as the name of a field without quotes.
+fn is_name(s: &str) -> bool {
+    let word = s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
+    word && !s.starts_with(|c: char| c.is_ascii_digit()) && !s.is_empty() && !KEYWORDS.contains(&s)
+}
+
+/// `.kind` or `["@type"]`, to go after a value.
+pub(crate) fn access(field: &str) -> String {
+    if is_name(field) {
+        format!(".{field}")
+    } else {
+        format!("[{}]", lua_string(field))
+    }
+}
+
+/// `kind = "paid"`, inside a table.
+fn entry(field: &str, text: &str) -> String {
+    let key = if is_name(field) { field.to_string() } else { format!("[{}]", lua_string(field)) };
+    format!("{key} = {}", lua_string(text))
 }
 
 /// Which part of a module to write.
@@ -313,7 +335,7 @@ impl Emitter<'_> {
         self.runtime(if view.tag.is_some() { "viewUnion" } else { "view" });
         value(self);
         self.put(&match &view.tag {
-            Some(tag) => format!(", \"{tag}\", {table})"),
+            Some(tag) => format!(", {}, {table})", lua_string(tag)),
             None => format!(", {table})"),
         });
     }
@@ -370,6 +392,11 @@ impl Emitter<'_> {
                 self.runtime(function);
                 self.put(&format!("{name}, {args})"));
             }
+        }
+        for (name, cases) in &self.notes.enums {
+            self.put("; ");
+            self.runtime("cases");
+            self.put(&format!("{name}, {{ {} }})", cases.join(", ")));
         }
         for (record, function, args) in &self.notes.with {
             self.put("; ");
@@ -760,6 +787,12 @@ impl Emitter<'_> {
         if let Some((table, name)) = self.notes.operators.get(&e.id) {
             return self.operator(e, *table, name);
         }
+        if let (ExprKind::Binary(op, a, b), Some(test)) = (&e.kind, self.notes.is_unit.get(&e.id)) {
+            return self.unit_test(op, if test.on_left { b } else { a }, test);
+        }
+        if let Some(unit) = self.unit(e) {
+            return self.put(&unit);
+        }
         match &e.kind {
             ExprKind::Call(_, args) if self.notes.erased.contains(&e.id) => {
                 let bare = matches!(
@@ -1093,6 +1126,26 @@ impl Emitter<'_> {
         }
     }
 
+    /// A case without fields, which is written as its name alone.
+    fn unit(&self, e: &Expr) -> Option<String> {
+        self.notes.units.get(&e.id).map(|(tag, text)| format!("{{ {} }}", entry(tag, text)))
+    }
+
+    /// `order == Unpaid`, by the tag.
+    fn unit_test(&mut self, op: &str, other: &Expr, test: &UnitTest) {
+        let text = lua_string(&test.text);
+        if test.direct {
+            self.expr(other);
+            return self.put(&format!("{} {op} {text}", access(&test.tag)));
+        }
+        if op == "~=" {
+            self.put("not ");
+        }
+        self.runtime("is");
+        self.expr(other);
+        self.put(&format!(", {}, {text})", lua_string(&test.tag)));
+    }
+
     /// An operator that a record defines, as a call.
     fn operator(&mut self, e: &Expr, table: usize, name: &str) {
         let function = format!("{}.{name}", self.tables[table]);
@@ -1137,7 +1190,7 @@ impl Emitter<'_> {
         let mut opened = true;
         let mut values = Vec::new();
         match &subject.kind {
-            ExprKind::Name(n) if note.attempt.is_none() => {
+            ExprKind::Name(n) if note.attempt.is_none() && !self.notes.units.contains_key(&subject.id) => {
                 value = n.clone();
                 self.used(n);
                 opened = note.field.is_some();
@@ -1167,7 +1220,7 @@ impl Emitter<'_> {
             Some(field) => {
                 let (tag, or_nil) =
                     (self.tag.clone(), if note.may_be_nil { format!("{value} and ") } else { String::new() });
-                self.put(&format!("local {tag} = {or_nil}{value}.{field}; "));
+                self.put(&format!("local {tag} = {or_nil}{value}{}; ", access(field)));
                 self.local(&tag, subject.span);
                 tag
             }
@@ -1423,7 +1476,7 @@ impl Emitter<'_> {
     /// Whether this can be written once for each field: a variable, or a field of one.
     fn is_place(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Name(_) => !self.notes.services.contains_key(&e.id),
+            ExprKind::Name(_) => !self.notes.services.contains_key(&e.id) && !self.notes.units.contains_key(&e.id),
             ExprKind::Field(base, _) => !self.notes.classes.contains_key(&base.id) && self.is_place(base),
             _ => false,
         }
@@ -1462,7 +1515,7 @@ impl Emitter<'_> {
         }
         self.put("{ ");
         let mut first: Vec<String> = tag.iter().map(|tag| format!("_tag = \"{tag}\"")).collect();
-        first.extend(fills.iter().map(|(name, text)| format!("{name} = {}", lua_string(text))));
+        first.extend(fills.iter().map(|(name, text)| entry(name, text)));
         first.extend(copied);
         self.put(&first.join(", "));
         for (i, item) in items.iter().enumerate() {

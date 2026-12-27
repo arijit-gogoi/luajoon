@@ -3,7 +3,7 @@ import { Square, Shape, some, square, total, split, TooBig } from "shapes"
 
 const unit = Square.unit():area() + 1
 
-fn show(s: Shape): string return `{s.kind} {s:area()}` end
+fn show(s: Shape): string return `{s.name} {s:area()}` end
 
 fn main()
   print(unit) --> 2

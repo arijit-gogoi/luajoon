@@ -1,0 +1,1 @@
+enum Order { Paid as "a", Late as "a" } --! `Paid` and `Late` both have the text "a"

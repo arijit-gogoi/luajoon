@@ -1,0 +1,1 @@
+enum Order with { name = "x" } { Paid } --! the only option of an enum is `tag`

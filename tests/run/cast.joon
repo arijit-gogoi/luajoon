@@ -25,9 +25,7 @@ fn Money:toText(): string return tostring(self.cents) end
 record Node { label: string, next: Node?, children: Node[] }
 record Box<T> { value: T, read tags: string[] }
 fn Box<T>:size(): number return #self.tags end
-record Page { kind: "page", title: string }
-record Video { kind: "video", owner: User }
-type Link = Page | Video
+enum Link { Page { title: string }, Video { owner: User }, Gone }
 record Bill { due: Date, total: Money, key: Secret? }
 
 fn load(x: unknown): User fails CastError
@@ -113,8 +111,10 @@ fn main()
 
   -- Unions, and types that are text outside.
   local video = raw({ kind = "video", owner = raw({ name = "Cy", age = 151 }) })
-  why(fn() print((video as Link)?.kind) end) --> `owner.age` must be at most 150, but is 151
-  why(fn() print((named as Link)?.kind) end) --> `kind` is missing
+  why(fn() print((video as Link)? == Gone) end) --> `owner.age` must be at most 150, but is 151
+  why(fn() print((named as Link)? == Gone) end) --> `kind` is missing
+  why(fn() print((raw({ kind = "gone" }) as Link)? == Gone) end) --> true
+  why(fn() print((video as Page)?.title) end) --> `kind` must be "page", but is "video"; `title` is missing
   local day = date(2026, 12, 24)
   local bill = raw({ due = day, total = Money { cents = 5 } })
   why(fn() print((bill as Bill)?.total.cents) end) --> 5

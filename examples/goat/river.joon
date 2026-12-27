@@ -3,7 +3,7 @@
 -- in river.css plays.
 
 import { each, Html } from "luajoon.html"
-import { over, State, stepOf } from "lesson"
+import { over, Pick, State, stepOf } from "lesson"
 
 styles River from "river.css"
 
@@ -53,12 +53,15 @@ export fn river(state: State): Html
   local step = stepOf(state)
   -- Room for the two longest planks where any two can be tried.
   local widest = step.gap * 1.22
-  if step.task.kind == "pick" then
-    local row: number[] = {}
-    for n in step.row do table.insert(row, n) end
-    table.sort(row, fn(a, b) => a > b)
-    widest = math.max(widest, (row[1] or 0) + (row[2] or 0))
-  end
+  match step.task {
+    Pick => do
+      local row: number[] = {}
+      for n in step.row do table.insert(row, n) end
+      table.sort(row, fn(a, b) => a > b)
+      widest = math.max(widest, (row[1] or 0) + (row[2] or 0))
+    end,
+    _ => nil,
+  }
   local unit = (360 - wall - 10) / widest
   local span = step.gap * unit
   local far = wall + span

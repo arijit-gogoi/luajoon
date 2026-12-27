@@ -34,16 +34,16 @@ record Sleeps derives sleep { id: number } --! `sleep` isn't a function that rec
 record Options derives Json { id: number with { label = "x" } } --! there is no rule `label`
 record NoDerive { id: number with { max = 1 } } --! options are for what a record derives
 
-record Known derives Json { kind: "known" }
-record Unknown { kind: "unknown" }
+enum Yes derives Json { Known, Sure { why: string } }
+enum No { Unknown }
 type OnlySome derives Json = Known | Unknown --! `OnlySome` can't derive `Json`
-type Texts derives Json = "a" | "b" --! only records and unions of them can derive `Json`
-record Third derives Json { kind: "third" }
-type AsRow derives Row = Known | Third --! only a record can derive `Row`
+type Texts derives Json = "a" | "b" --! only records, enums and unions of cases can derive `Json`
+enum More derives Json { Third }
+type AsRow derives Row = Known | Third --! only a record or an enum can derive `Row`
 type Underived = Known | Third
 type Derived derives Json = Known | Third
 fn unions()
   local a = Underived.fromJson("") --! `Underived` has no `fromJson`
   local b = Derived.fromRow({}) --! `Derived` has no `fromRow`
-  Derived.toJson({ kind = "unknown" }) --! which record of `Known | Third` it is
+  Derived.toJson({}) --! which case of `Known | Third` it is
 end

@@ -51,5 +51,5 @@ fn cases(user: UserId, price: Cents)
   match user { UserId => nil, _ => nil } --! this is a text, so `UserId` can't match it
 end
 
-fn UserId:short(): string return "" end --! `UserId` isn't a record, so it can't have functions
+fn UserId:short(): string return "" end --! `UserId` isn't a record or an enum, so it can't have functions
 fn OrderId() end --! `OrderId` is already the name of a type

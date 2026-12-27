@@ -48,9 +48,11 @@ end
 -- Fields ------------------------------------------------------------------------
 
 type Status = "open" | "done"
-record Page { kind: "page", title: string, about: string? }
-record Video { kind: "video", title: string, minutes: number? }
-type Link = Page | Video
+enum Link {
+  Page { title: string, about: string? },
+  Video { title: string, minutes: number? },
+  Gone { title: "gone" },
+}
 record Card { link: Link?, status: Status, tags: {[string]: string}, next: Card?, count: number?, done: fn(string): string? }
 
 fn bossOf(u: User): string
@@ -67,12 +69,15 @@ end
 fn about(c: Card): string
   if c.link == nil then return "empty" end
   local title = c.link.title
-  if c.link.kind == "page" then
-    -- Lua's own functions change nothing here.
-    print(title:upper())
-    return c.link.about or "nothing"
-  end
-  return "" .. (c.link.minutes or 0)
+  match c.link {
+    Page => do
+      -- Lua's own functions change nothing here.
+      print(title:upper())
+      return c.link.about or "nothing"
+    end,
+    Video => do return "" .. (c.link.minutes or 0) end,
+    Gone => do return "" end,
+  }
 end
 
 fn count(c: Card): number
@@ -104,6 +109,7 @@ fn state(c: Card): string
   return match c.link {
     Page => c.link.about or "page",
     Video v => v.title .. c.link.title,
+    Gone => "gone",
     nil => "none",
   }
 end

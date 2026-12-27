@@ -1,0 +1,78 @@
+-- Enums, their cases and their methods.
+import { JsonError } from "luajoon.json"
+record User { name: string }
+enum Order {
+  Paid { total: number, note: string? },
+  Refunded { total: number, reason: string },
+  Unpaid,
+}
+enum Taken { User { name: string }, Free } --! `User` is already defined
+enum Twice { Once, Once as "again" } --! `Once` is already defined
+enum Order { Other } --! `Order` is already defined
+enum Maybe<T> { Some { value: T }, None }
+enum Lone { Only { n: number } }
+enum Tried derives Json, Text { This, That { n: number } } --! an enum can't derive `Text`
+enum Open<T> derives Json { Full { value: T }, Vacant } --! an enum with type parameters can't derive anything yet
+enum Event derives Json { Sent { by: User }, Seen { at: fn() } } --! `Sent` can't derive `Json` because of `by` --! `Seen` can't derive `Json` because of `at`
+
+fn Order:label(): string return "" end
+fn Order:label(): string return "" end --! `Order` already has a method called `label`
+fn Order:total(): number return 1 end --! the case `Paid` already has a field called `total`
+fn Paid:label(): string return "" end --! `Paid` already has a method called `label`
+fn Paid:own(): string return self:label() .. self.total end
+fn Order:own(): string return "" end --! the case `Paid` already has a method called `own`
+fn Order:own2(): string return self.total .. "" end --! this may be a `Unpaid`, which has no field `total`
+fn Order:__index() end --! a type can't define `__index`
+fn Maybe:get() end --! name the type parameters of `Maybe` here
+fn Maybe<T>:get(): T? return match self { Some { value } => value } end --! this `match` doesn't cover `None`
+fn Order.new(): Order return Unpaid end
+
+fn values(order: Order, paid: Paid, maybe: Order?)
+  local a = Order { total = 1 } --! `Order` is an enum, so a value of it is one of its cases
+  local b: Order = Order --! `Order` is an enum, so a value of it is one of its cases
+  local c = Order.Paid --! `Paid` is a type of its own
+  local d = Paid --! `Paid` is a type; to make one, write `Paid { ... }`
+  local e = Unpaid { x = 1 } --! `Unpaid` has no field `x`
+  local f: Order = { total = 1 } --! this doesn't say which case of `Order` it is
+  local g = order.kind --! `Order` has no field `kind`
+  local h = order == Vacant --! `Order` and `Vacant` are never equal
+  local i = order == Paid { total = 1 } --! a new record equals only itself, so the answer is always the same
+  local j = Unpaid() --! `Unpaid` can't be called
+  local k = order.total --! this may be a `Unpaid`, which has no field `total`
+  local l: Paid = order --! expected `Paid`, found `Order`
+  local m: Paid = Unpaid --! expected `Paid`, found `Unpaid`
+  local n: Order = Some { value = 1 } --! expected `Order`, found `Some<number>`
+  local o = Paid { total = 1 }
+  o = Unpaid --! expected `Paid`, found `Unpaid`
+  local p = Paid { total = 1, kind = "paid" } --! `Paid` has no field `kind`
+  local q = maybe:label() --! `maybe` may be nil here; check it before using `.label`
+  local r = order:lable() --! `Order` has no method `lable`
+  local s = Order.lable --! the type `Order` has no `lable`
+  local t = order:own() --! this may be a `Refunded`, which has no method `own`
+  local u: Maybe<string> = Some { value = 1 } --! expected `string`, found `number`
+  local v: Order[] = { paid, 3 } --! expected `Order`, found `number`
+  local w = Order.fromJson("") --! `Order` has no `fromJson`
+  local x = Paid.fromJson("") --! `Paid` has no `fromJson`
+  local y = Unpaidd --! `Unpaidd` isn't defined
+  local z = order + Unpaid --! `+` needs numbers, found `Order` --! `+` needs numbers, found `Unpaid`
+end
+
+fn cases(order: Order, maybe: Maybe<number>, lone: Lone): string
+  match order { Paid => nil, Unpaid => nil } --! this `match` doesn't cover `Refunded`
+  match order { Paid => nil, Some => nil, _ => nil } --! this can't be a `Some`, only `Order`
+  match order { Order => nil, Paid => nil } --! `Paid` is already matched
+  match lone { Only => nil } --! this is always a `Only`, so there is nothing to match
+  if order == Unpaid then
+    match order { Paid => nil } --! this can't be a `Paid`, only `Unpaid`
+  end
+  if order ~= Unpaid then
+    match order { Paid => nil } --! this `match` doesn't cover `Refunded`
+  end
+  match maybe { Some { value } => print(value:upper()), None => nil } --! `number` has no field `upper`
+  return order --! expected `string`, found `Order`
+end
+
+-- Cases joined with `|` are told apart by one field.
+enum Odd with { tag = "type" } { First, Second }
+type Joined = Unpaid | First --! `kind` tells which case `Unpaid` is, and `type` which `First` is
+type Records = User | Unpaid --! `|` joins the cases of enums, and `User` is a record

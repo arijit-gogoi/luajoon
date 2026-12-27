@@ -18,9 +18,7 @@ record Order derives Json {
 }
 record Item derives Json { price: number with { min = 0.5 } }
 
-record Card derives Json { kind: "card", digits: string with { pattern = "^%d%d%d%d$" } }
-record Cash derives Json { kind: "cash" }
-type Payer derives Json = Card | Cash
+enum Payer derives Json { Card { digits: string with { pattern = "^%d%d%d%d$" } }, Cash }
 
 record Web derives Json { url: string with { format = "url" } }
 record Mail derives Json { to: string with { format = "email" } }
@@ -100,7 +98,7 @@ fn main()
   --> age: must be at least 0, but is -1
   --> code: must match the pattern "%u%d+"
   print(#Signup.problems(Signup { name = "Ann", age = 3 })) --> 0
-  print(#Payer.problems(Cash {})) --> 0
+  print(#Payer.problems(Cash)) --> 0
 
   local row: {[string]: unknown} = { name = "Annabel", ["invite-code"] = "B1" }
   match Signup.fromRow(row) { Ok => nil, SqliteError e => print(e.message) }

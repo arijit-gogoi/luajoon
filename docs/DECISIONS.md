@@ -88,7 +88,7 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   `User.greet(user, a)`, so records from JSON, SQL and Lua have their methods.
 - Signatures are written out, because another module can call every method.
 - A method can't have the name of a field. `User.greet` as a value takes the record first.
-- A union has the methods that all its records have with the same parameters. The
+- Cases joined with `|` have the methods that all of them have with the same parameters. The
   program looks at the field that tells them apart to find the right one.
 - `fn Box<T>:map<U>(f: fn(T): U): Box<U>` names the type parameters of the record first.
 - An `extern module` declares methods inside the record, as `fn has(value: T): boolean`.
@@ -98,14 +98,14 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
 ## Interfaces
 
 - `interface Named { read name: string, fn show(): string }` is met by every record, or
-  union, that has all of it. Nothing has to be declared, as in TypeScript and Go.
+  enum, that has all of it. Nothing has to be declared, as in TypeScript and Go.
 - A field without `read` can be assigned, so the record's must have exactly the same type
   and not be `read`.
 - Where a record becomes an interface with methods, it gets a metatable that finds them.
   This happens to the value itself, so it is still the same table, and `==` works.
 - That can't happen to what is inside another value, so a `User[]` isn't a `Named[]`, and
   a function that returns a `User` doesn't fit one that returns a `Named` with methods.
-- A union can't contain an interface, `match` can't take one apart, and it derives nothing.
+- `|` can't join interfaces, `match` can't take one apart, and it derives nothing.
 
 ## Operators of records
 
@@ -186,7 +186,7 @@ function call, kept until it succeeded.
 - An attempt cut short by stopping the server doesn't count. One that ended with the program being
   killed does, so that a job that brings the server down stops doing so.
 - A job that holds up its Lua for longer than the lease can be taken by another server.
-- **The type of a job is a record or a union that derives `Json`**, so one `match` handles all kinds
+- **The type of a job is a record or an enum that derives `Json`**, so one `match` handles all kinds
   and the compiler notices a forgotten one. Text that can't be read, such as from an
   older version, fails at once and is kept.
 - **Regular jobs** have their next time in the file. So one is added once, however many
@@ -742,7 +742,7 @@ record Signup derives Json {
 ## JSON Schema
 
 ```
-Signup.jsonSchema()   -- a string; also for a union, such as `Tree.jsonSchema()`
+Signup.jsonSchema()   -- a string; also for an enum, such as `Tree.jsonSchema()`
 ```
 
 - Everything that derives `Json` has it, without new syntax. It works in a `const`, too.
@@ -823,38 +823,53 @@ end
 - A check on a local counts in a nested function if nothing in the same function assigns
   to that local. An assignment to one of the same name elsewhere doesn't matter.
 
-## Unions and match
+## Enums and match
 
 ```
 type Status = "unread" | "done"
 
-record Page { kind: "page", title: string, status: Status }
-record Video { kind: "video", title: string, minutes: number }
-type Link = Page | Video
+enum Link {
+  Page { title: string, status: Status },
+  Video { title: string, minutes: number },
+  Missing,
+}
 
-fn label(link: Link): string
-  return match link {
+fn Link:label(): string
+  return match self {
     Page p => p.title,
-    Video v => v.title .. " (" .. v.minutes .. " min)",
+    Video { title, minutes } => `{title} ({minutes} min)`,
+    Missing => "nothing here",
   }
 end
 ```
 
+- **`enum` is the only way to say which cases there are.** At first, `type Link = Page | Video`
+  joined records that each had a field such as `kind: "page"`. Ari preferred Rust's way: all
+  cases sit in one place, and nobody writes the field. Records stay for things with one shape.
+- **A case is a type of its own**, unlike in Rust. A function can take just a `Page`, a method can
+  belong to one, and `|` picks a few. So a case also has its name to itself in the module:
+  `Page`, and not `Link.Page` beside it, since one way to write it is enough.
+- **Methods of the enum** belong to all its cases. The compiler knows from the type which
+  function to call, so nothing is looked up while the program runs. Only an interface looks them up,
+  through the links from cases to their enum that `rt.cases` makes. A case can't have its own method of the same name: with two, what
+  `link:label()` does would depend on the type that the compiler sees.
+- **A case is a table with `kind = "page"`**, in Lua as in JSON, so that nothing is converted.
+  Programs can't read that field. `match` and `==` say the same, and know which cases there are.
+- `with { tag = "type" }` on the enum and `as "payment.paid"` on a case are for JSON that someone
+  else has designed. Both words already mean this for fields. The cases of a union with `|` must
+  have the same tag, because `match` looks at one field.
+- **A case without fields** is a new table each time, and `==` compares its `kind`. One shared table
+  would not equal one that came from JSON. `==` with a new record that has fields can never be true,
+  so that is an error.
 - A text in quotes is a type. `Status` fits `string`, but a `string` doesn't fit
   `Status` until a `match` has looked at it. A text in the program stays a `string`
   unless a choice is expected there. Numbers and booleans can't be such types.
-- The records of a union need a field that is one text, and a different one in each.
-  It can have any name. Ari chose this over a separate `union` declaration, because
-  it fits JSON and Lua libraries that already use a `type` or `kind`.
-- The compiler fills in a field that can only be one text, so it is
-  `Page { title = "x", status = "done" }`.
-- Fields that all records have can be read without a `match`, and written if they
+- Fields that all cases have can be read without a `match`, and written if they
   have the same type in each.
-- A union is never guessed. `Page or Video` without an expected type is an error.
+- Different cases of one enum beside each other, as in `yes and Page { ... } or Missing`, are the
+  enum. Cases of different enums are never joined by a guess; an expected type does it.
   `Page[]` isn't a `Link[]`, because one could then add a `Video` to it. It is a `read Link[]`.
-- `if link.kind == "page"` narrows a local, like a check for nil. Comparing with a
-  text that isn't possible is an error, which catches misspelled ones.
-- `match` works on unions, choices, texts, numbers, booleans and errors, as in
+- `match` works on enums, choices, texts, numbers, booleans and errors, as in
   `_ err => match err { ... }`, and each may be nil. Every case must be covered.
   A case that can't happen, or happens twice, is an error.
 - A case with `do ... end` can use `return` and `break`. This works only where the
@@ -862,8 +877,9 @@ end
 - It becomes a chain of `if`, without a function around it where it is a statement,
   is returned, or is the only value of a variable. At its end, a value that no case
   takes stops the program: only a wrong declaration can cause one.
-- Choices can be in JSON and rows, and be the names of a map. A union has `fromJson`
-  with `type Link derives Json = Page | Video`, if its records derive it too.
+- Choices can be in JSON and rows, and be the names of a map. An enum
+  derives for all its cases. `derives Text` is only for records, since one text has no place
+  for the fields of a case; a choice of texts does what an enum without fields would.
 - `column TEXT CHECK (column IN ('a', 'b'))` in a schema gives a column its choice.
   Only that form counts, also next to `AND` or `OR column IS NULL`. A `?` that is
   stored there must fit, but one that is only compared with it can be any text.
@@ -1085,7 +1101,7 @@ return route req {
 `import { getPet, Pet, Pets, connectPets } from "pets"` uses `pets.openapi.json` if
 there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that gives.
 
-- `src/openapi.rs` writes ordinary LuaJoon: a record for each schema, a function for
+- `src/openapi.rs` writes ordinary LuaJoon: a record or an enum for each schema, a function for
   each operation, and a service with one function, `send`. So there is no new
   syntax, and tests provide a pretend `send`.
 - Every function fails with one error, such as `PetsError`: no answer, an answer
@@ -1093,8 +1109,9 @@ there is no `pets.joon`. `luajoon client pets.openapi.json` shows what that give
   body, and the records can read the body.
 - Required parameters come first, then the body, then a record with the optional
   ones. Names become `camelCase`, with a number if they are taken or a keyword.
-- One of several objects (`oneOf`) is a union, if a required field has one text in
-  each, or if there is a `discriminator`. Otherwise it is `unknown`, as is a text or
+- One of several objects (`oneOf`) is an enum, if a required field has one text in
+  each, or if there is a `discriminator`. A schema that two of them list is a case of the
+  first, and the second joins it with `|`. Otherwise it is `unknown`, as is a text or
   number. Bodies other than JSON are strings.
 - An `enum` stays a `string`. A server that adds a value to it later would otherwise
   break programs that never look at that field.
@@ -1179,8 +1196,8 @@ it returns become members, such as `Signup.fromForm`.
   for during compiling is an error, which catches misspelled ones. So a derive asks
   for all of its options up front.
 - `field.kind` is a choice, so a `match` on it notices a kind that is forgotten. For
-  a choice, `field.choices` has the texts, and for a union, `field.cases()` has the
-  fields of each record.
+  a choice, `field.choices` has the texts, and for an enum, `field.cases()` has the
+  fields of each case.
 
 ## Checked CSS
 

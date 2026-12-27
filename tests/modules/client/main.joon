@@ -2,7 +2,7 @@
 
 import { Answer, HttpError } from "luajoon.http"
 import {
-  addVisit, Born, connectPets, createPet, end2, Event, events, EventSold, getPetsPetId, listPets, NewPet, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats, Vet,
+  addVisit, Born, connectPets, createPet, end2, Event, events, EventSold, getPetsPetId, Guest, listPets, Moved, NewPet, Notice, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats, Vet,
 } from "pets"
 
 fn pretend(status: number, body: string): Pets
@@ -65,7 +65,7 @@ fn run() fails PetsError
     --> Tom was born, then sold to Ann
     --> sold to Bo
     addVisit(Vet {})? --> POST	/events	application/json	{"who":"v"}
-    addVisit({ who = "Guest", name = "Cy" })? --> POST	/events	application/json	{"who":"Guest","name":"Cy"}
+    addVisit(Guest { name = "Cy" })? --> POST	/events	application/json	{"who":"Guest","name":"Cy"}
   end
   provide pretend(404, '{"message":"no such pet"}'): Pets in
     match getPetsPetId(8) { Ok => nil, PetsError e => show(match ProblemInfo.fromJson(e.body) { Ok info => info.message, _ => "?" }, e) }
@@ -79,5 +79,7 @@ end
 
 fn main()
   match run() { Ok => nil, PetsError e => show("down", e) } --> down	end2	0	timeout
+  -- `Born` belongs to `Event`, so `Notice` joins the two.
+  print(Notice.toJson(Moved), Notice.toJson(Born { pet = "Tom" })) --> {"type":"moved"}	{"type":"born","pet":"Tom"}
   local _ = connectPets
 end

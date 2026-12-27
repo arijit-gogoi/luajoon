@@ -1,8 +1,7 @@
 -- Read-only fields and lists, methods, interfaces and operators.
 record User { read id: number, name: string, read tags: read string[], email: string? }
-record Video { kind: "video", read url: string, name: string }
-record Page { kind: "page", url: string, name: string }
-type Link = Video | Page
+enum Link { Video { read url: string, name: string }, Page { url: string, name: string } }
+type Same = Link
 error Empty {}
 
 fn User:greet(greeting: string): string return greeting .. self.name end
@@ -11,7 +10,7 @@ fn User:greet(greeting: string): string return "" end --! already has a method c
 fn User.greet(user: User): string return "" end --! already has a method called `greet`
 fn User:fails() fail Empty {} end --! can fail with `Empty`
 fn Nobody:greet() end --! there is no type `Nobody`
-fn Link:show() end --! isn't a record
+fn Same:show() end --! isn't a record or an enum
 fn User:self2(self: User) end --! has `self` already
 fn Video:play(): string return "v" end
 fn Page:play(): number return 1 end
@@ -23,7 +22,7 @@ interface Greets { fn greet(greeting: string): string }
 interface Loud { fn greet(): string }
 interface Shouts { fn shout() }
 fn Named:show() end --! is an interface
-type Mixed = Named | User --! a union can't contain an interface
+type Mixed = Named | User --! `|` can't join interfaces
 
 record Box<T> { value: T }
 fn Box:got() end --! name the type parameters of `Box` here
@@ -65,7 +64,7 @@ fn methods(user: User, link: Link, maybe: User?)
   user:greet(1) --! expected `string`, found `number`
   user:greets("a") --! `User` has no method `greets`
   user.greet("a") --! `greet` is a method of `User`
-  link:play() --! isn't the same in every `Video | Page`
+  link:play() --! isn't the same in every `Link`
   link:open() --! may be a `Page`, which has no method `open`
   maybe:greet("a") --! may be nil
   local n: number = user:greet("a") --! expected `number`, found `string`

@@ -1,19 +1,26 @@
--- Unions and choices in JSON, and in rows of a database.
+-- Enums and choices in JSON, and in rows of a database.
 
 import { JsonError } from "luajoon.json"
 import { SqliteError } from "luajoon.sqlite"
 
 type Status = "unread" | "done"
 
-record Page derives Json, Row { kind: "page", title: string, status: Status? }
-record Video derives Json { kind as "@type": "video", title: string, minutes: number }
-type Link derives Json = Page | Video
+enum Link derives Json, Row {
+  Page { title: string, status: Status? },
+  Video { title: string, minutes: number },
+}
 
 record Shelf derives Json { name: string, links: Link[], first: Link?, counts: {[Status]: number} }
 
-record Leaf derives Json { is: "leaf", value: number }
-record Branch derives Json { is: "branch", left: Tree, right: Tree }
-type Tree derives Json = Leaf | Branch
+enum Tree derives Json with { tag = "is" } {
+  Leaf { value: number },
+  Branch { left: Tree, right: Tree },
+}
+
+enum Event derives Json with { tag = "@type" } {
+  Paid as "payment.paid" { total: number },
+  Failed as "payment.failed",
+}
 
 fn link(text: string): string requires Fiber
   return match Link.fromJson(text) { Ok v => Link.toJson(v), JsonError e => e.message }
@@ -27,6 +34,10 @@ fn page(row: {[string]: unknown}): string requires Fiber
   return match Page.fromRow(row) { Ok v => Page.toJson(v), SqliteError e => e.message }
 end
 
+fn row(row: {[string]: unknown}): string requires Fiber
+  return match Link.fromRow(row) { Ok v => Link.toJson(v), SqliteError e => e.message }
+end
+
 fn sum(t: Tree): number
   return match t { Leaf l => l.value, Branch b => sum(b.left) + sum(b.right) }
 end
@@ -35,8 +46,8 @@ fn main()
   print(Link.toJson(Page { title = "a" })) --> {"kind":"page","title":"a"}
   print(Page.toJson({ title = "a", status = "done" })) --> {"kind":"page","title":"a","status":"done"}
   print(link('{"kind":"page","title":"a","status":"done","more":1}')) --> {"kind":"page","title":"a","status":"done"}
-  print(link('{"@type":"video","title":"b","minutes":3}')) --> {"@type":"video","title":"b","minutes":3}
-  print(link('{"@type":"video","title":"b"}')) --> `minutes` is missing
+  print(link('{"kind":"video","title":"b","minutes":3}')) --> {"kind":"video","title":"b","minutes":3}
+  print(link('{"kind":"video","title":"b"}')) --> `minutes` is missing
   print(link('{"kind":"page","title":"a","status":"dnoe"}')) --> `status` must be one of "done", "unread", but is "dnoe"
   print(link('{"kind":"page","title":"a","status":1}')) --> `status` must be one of "done", "unread", but is a number
   print(link('{"kind":"audio","title":"a"}')) --> `kind` must be one of "page", "video", but is "audio"
@@ -46,13 +57,22 @@ fn main()
   print(#(match Link.listFromJson('[{"kind":"page","title":"a"}]') { Ok v => v, JsonError => {} })) --> 1
   match Page.fromJson('{"kind":"video","title":"a"}') { Ok => nil, JsonError e => print(e.message) } --> `kind` must be "page", but is "video"
 
-  local text = '{"name":"x","links":[{"kind":"page","title":"a"}],"first":{"@type":"video","title":"b","minutes":1},"counts":{"done":2}}'
+  local text = '{"name":"x","links":[{"kind":"page","title":"a"}],"first":{"kind":"video","title":"b","minutes":1},"counts":{"done":2}}'
   print(shelf(text) == text) --> true
   print(shelf((text:gsub("page", "book")))) --> `links[1].kind` must be one of "page", "video", but is "book"
   print(shelf((text:gsub('"done"', '"dnoe"')))) --> `counts` can't have the name "dnoe", only one of "done", "unread"
 
   print(page({ kind = "page", title = "a", status = "done" })) --> {"kind":"page","title":"a","status":"done"}
   print(page({ kind = "page", title = "a", status = "old" })) --> `status` must be one of "done", "unread", but is "old"
+  print(page({ title = "a" })) --> {"kind":"page","title":"a"}
+  print(page({ kind = "video", title = "a" })) --> `kind` must be "page", but is "video"
+  print(row({ kind = "video", title = "a", minutes = 2 })) --> {"kind":"video","title":"a","minutes":2}
+  print(row({ kind = "vdeo", title = "a" })) --> `kind` must be one of "page", "video", but is "vdeo"
+  print(row({ title = "a" })) --> `kind` is missing
+
+  print(Event.toJson(Paid { total = 3 }), Event.toJson(Failed)) --> {"@type":"payment.paid","total":3}	{"@type":"payment.failed"}
+  match Event.fromJson('{"@type":"payment.failed"}') { Ok e => print(e == Failed), JsonError e => print(e.message) } --> true
+  print(#Event.problems(Failed)) --> 0
 
   local tree = match Tree.fromJson('{"is":"branch","left":{"is":"leaf","value":2},"right":{"is":"leaf","value":3}}') { Ok v => v, JsonError e => Leaf { value = 0 } }
   print(sum(tree)) --> 5

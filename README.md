@@ -34,23 +34,27 @@ fn main()
 end
 ```
 
-A value can be one of several records, and `match` has to cover each of them:
+An `enum` lists the cases of a type. They have fields and methods, and `match` has to
+cover each of them:
 
 ```
-record Page { kind: "page", title: string }
-record Video { kind: "video", title: string, minutes: number }
-type Link = Page | Video
+enum Link {
+  Page { title: string },
+  Video { title: string, minutes: number },
+  Missing,
+}
 
-fn label(link: Link): string
-  return match link {
-    Page p => p.title,
-    Video v => v.title .. " (" .. v.minutes .. " min)",
+fn Link:label(): string
+  return match self {
+    Page { title } => title,
+    Video { title, minutes } => `{title} ({minutes} min)`,
+    Missing => "nothing here",
   }
 end
 ```
 
-`Page { title = "Lua" }` is a plain table with `kind = "page"`, which the compiler
-fills in. Texts work too, as in `type Status = "unread" | "done"`.
+`Page { title = "Lua" }` is a plain table with `kind = "page"`, in Lua and in JSON.
+Texts work too, as in `type Status = "unread" | "done"`.
 
 Records can have methods and operators, and an interface takes every record that has what
 it names:

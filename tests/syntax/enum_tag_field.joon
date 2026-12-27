@@ -1,0 +1,1 @@
+enum Order { Paid { kind: string } } --! `kind` is the field that says which case this is

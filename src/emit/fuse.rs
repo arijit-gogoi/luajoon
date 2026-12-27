@@ -322,6 +322,9 @@ impl Emitter<'_> {
 
     /// Without moving to its line, if it is simple: a later one may come first.
     fn early(&mut self, e: &Expr) {
+        if let Some(unit) = self.unit(e) {
+            return self.put(&format!("{unit}; "));
+        }
         match &e.kind {
             ExprKind::Name(n) if !self.notes.services.contains_key(&e.id) => {
                 self.used(n);

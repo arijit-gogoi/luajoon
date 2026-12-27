@@ -1,0 +1,2 @@
+enum Order { Paid { total: number }, Unpaid }
+fn f(order: Order): number return match order { Paid(total) => total, _ => 2 } end --! a pattern names fields in braces

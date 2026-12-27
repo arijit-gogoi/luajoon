@@ -1,5 +1,8 @@
-//! Functions that belong to a record: methods, others such as `User.new`, and
+//! Functions that belong to a record or an enum: methods, others such as `User.new`, and
 //! operators. Also interfaces, which take every record with the right members.
+//!
+//! A method of an enum is one of each case, too. A value whose cases all belong to that enum
+//! is given to the enum's own function; a mix of enums has to look for the case first.
 //!
 //! Records stay plain tables. The compiler knows the type, so `user:greet()` becomes
 //! `User.greet(user)`. Only where a record is passed on as an interface with methods,
@@ -45,25 +48,30 @@ impl Checker<'_> {
 
     /// Whether `fn Box<T>:get` names as many type parameters as the record has.
     pub(super) fn names_generics(&mut self, owner: &Owner) -> bool {
-        match self.find_type_at(&owner.name) {
-            Some(TypeDef::Record(id)) => self.world.records[id as usize].generics.len() == owner.generics,
-            _ => true,
-        }
+        let of = match self.find_type_at(&owner.name) {
+            Some(TypeDef::Record(id)) => Holder::Record(id),
+            Some(TypeDef::Enum(id)) => Holder::Enum(id),
+            _ => return true,
+        };
+        self.world.holder(of).generics.len() == owner.generics
     }
 
-    /// Add a function such as `User:greet` or `User.new` to its record.
+    /// Add a function such as `User:greet` or `User.new` to its record or enum.
     pub(super) fn declare_member(&mut self, owner: &Owner, sig: &FnTy) {
         let (at, name) = (owner.name.span, &owner.name.s);
-        let id = match self.find_type_at(&owner.name) {
-            Some(TypeDef::Record(id)) => id,
+        let of = match self.find_type_at(&owner.name) {
+            Some(TypeDef::Record(id)) => Holder::Record(id),
+            Some(TypeDef::Enum(id)) => Holder::Enum(id),
             Some(TypeDef::Alias(_, Ty::Bad)) => return,
-            Some(_) => return self.error(at, format!("`{name}` isn't a record, so it can't have functions")),
+            Some(_) => {
+                return self.error(at, format!("`{name}` isn't a record or an enum, so it can't have functions"));
+            }
             None => {
                 let hint = self.hint_type(name);
                 return self.error_hint(at, format!("there is no type `{name}`"), hint);
             }
         };
-        let decl = self.world.records[id as usize].clone();
+        let decl = self.world.holder(of).clone();
         let member = &owner.member;
         if decl.interface {
             let d = Diag::new(at, format!("`{name}` is an interface, which only says what a record must have"));
@@ -94,30 +102,59 @@ impl Checker<'_> {
         if let Some(what) = taken {
             return self.error(member.span, format!("`{name}` already has {what} called `{}`", member.s));
         }
+        let cases = if let Holder::Enum(id) = of { self.world.enums[id as usize].cases.clone() } else { Vec::new() };
+        let has = |(id, _): &&(u32, Vec<Ty>)| {
+            let case = &self.world.records[*id as usize];
+            case.field(&member.s).is_some() || case.method(&member.s).is_some()
+        };
+        if let Some((id, _)) = cases.iter().find(has).filter(|_| owner.method) {
+            let case = &self.world.records[*id as usize];
+            let what = if case.field(&member.s).is_some() { "field" } else { "method" };
+            let d =
+                Diag::new(member.span, format!("the case `{}` already has a {what} called `{}`", case.name, member.s));
+            return self.report(d.note(format!("a method of `{name}` belongs to each of its cases")));
+        }
         if member.s.starts_with("__") && !self.check_operator(owner, sig) {
             return;
         }
-        let decl = &mut self.world.records[id as usize];
+        let decl = self.world.holder_mut(of);
         decl.places.insert(member.s.clone(), member.span);
         if !owner.method {
             decl.statics.push((member.s.clone(), Ty::Fn(std::rc::Rc::new(sig.clone()))));
-        } else if let Some(Ty::Rec(..)) = sig.params.first() {
+        } else if let Some(Ty::Rec(..) | Ty::Union(_)) = sig.params.first() {
             // Each method can call the parameters of its record what it likes.
             let own: Vec<Ty> = decl.generics.iter().map(|g| Ty::Var(g.id)).collect();
             let (of_record, rest) = sig.generics.split_at(owner.generics.min(sig.generics.len()));
             let f = FnTy { generics: rest.to_vec(), params: sig.params[1..].to_vec(), ..sig.clone() };
             let f = Subst::for_generics(of_record, &own).function(&f);
             decl.methods.push((member.s.clone(), f));
+            for (id, _) in &cases {
+                let case = &self.world.records[*id as usize];
+                let own = case.generics.iter().map(|g| Ty::Var(g.id)).collect();
+                let (_, f) = self.world.enum_method(&[(*id, own)], &member.s).expect("declared above");
+                self.world.records[*id as usize].methods.push((member.s.clone(), f));
+            }
+            let case = |(id, _): &(u32, Vec<Ty>)| self.world.records[*id as usize].name.clone();
+            let cases: Vec<String> = cases.iter().map(case).collect();
+            cases.iter().for_each(|case| self.make(case));
+            if !cases.is_empty() && !self.notes.enums.iter().any(|(n, _)| n == name) {
+                self.notes.enums.push((name.clone(), cases));
+            }
         }
+        self.make(name);
+    }
+
+    /// The program needs a table for the functions of this type.
+    fn make(&mut self, name: &str) {
         if !self.notes.made.iter().any(|(n, ..)| n == name) {
-            self.notes.made.push((name.clone(), "", String::new()));
+            self.notes.made.push((name.to_string(), "", String::new()));
         }
     }
 
     fn check_operator(&mut self, owner: &Owner, sig: &FnTy) -> bool {
         let name = &owner.member;
         let Some((op, _, count)) = OPERATORS.iter().find(|(_, n, _)| *n == name.s) else {
-            let d = Diag::new(name.span, format!("a record can't define `{}`", name.s));
+            let d = Diag::new(name.span, format!("a type can't define `{}`", name.s));
             self.report(d.note(match name.s.as_str() {
                 "__tostring" => "write a method such as `fn User:text(): string`, and call it".to_string(),
                 _ => {
@@ -178,26 +215,28 @@ impl Checker<'_> {
     /// Where the running program finds the functions of a value of type `t`.
     fn view_of(&mut self, t: &Ty) -> Option<View> {
         let all = t.members();
-        let place = |c: &Self, id: u32| {
-            let decl = &c.world.records[id as usize];
-            (decl.module.clone(), decl.name.clone())
-        };
         if let [(id, _)] = all.as_slice() {
-            let (module, name) = place(self, *id);
-            return Some(View { table: self.known_table(Table::Record(module, name)), tag: None });
+            return Some(self.table_of(Holder::Record(*id)));
         }
         let tag = self.world.tag_field(&all)?;
-        let mut cases = Vec::new();
-        for (id, _) in &all {
-            let text = self.world.fixed_text(*id, &tag)?.to_string();
-            cases.push((text, place(self, *id)));
-        }
+        let case = |(id, _): &(u32, Vec<Ty>)| {
+            let decl = &self.world.records[*id as usize];
+            (self.world.case_text(*id).to_string(), (decl.module.clone(), decl.name.clone()))
+        };
+        let cases = all.iter().map(case).collect();
         Some(View { table: self.known_table(Table::Union(cases)), tag: Some(tag) })
     }
 
-    /// Note a use of a function of a record. Returns false if it doesn't exist yet.
-    pub(super) fn use_member(&mut self, record: u32, name: &str, span: Span) -> bool {
-        let decl = &self.world.records[record as usize];
+    /// The table with the functions of one type.
+    fn table_of(&mut self, of: Holder) -> View {
+        let decl = self.world.holder(of);
+        let table = Table::Record(decl.module.clone(), decl.name.clone());
+        View { table: self.known_table(table), tag: None }
+    }
+
+    /// Note a use of a function of a type. Returns false if it doesn't exist yet.
+    pub(super) fn use_member(&mut self, of: Holder, name: &str, span: Span) -> bool {
+        let decl = self.world.holder(of);
         if decl.module != self.module {
             return true;
         }
@@ -213,6 +252,20 @@ impl Checker<'_> {
     pub(super) fn find_method(&mut self, e: &Expr, recv: &Ty, name: &Name) -> Option<Ty> {
         let all = recv.members();
         let (first, _) = all.first()?;
+        if let Some((of, f)) = self.world.enum_method(&all, &name.s) {
+            let of = Holder::Enum(of);
+            let f = Ty::Fn(std::rc::Rc::new(f));
+            if !self.use_member(of, &name.s, name.span) {
+                return Some(Ty::Bad);
+            }
+            let def = self.place_in(of, &name.s);
+            self.mark(name, super::What::Function(f.clone()), def);
+            if self.muted == 0 {
+                let view = self.table_of(of);
+                self.notes.sends.insert(e.id, view);
+            }
+            return Some(f);
+        }
         let mut found: Option<FnTy> = None;
         for (id, args) in &all {
             let decl = &self.world.records[*id as usize];
@@ -238,14 +291,14 @@ impl Checker<'_> {
         }
         let f = Ty::Fn(std::rc::Rc::new(found?));
         for (id, _) in &all {
-            if !self.use_member(*id, &name.s, name.span) {
+            if !self.use_member(self.world.home(*id, &name.s), &name.s, name.span) {
                 return Some(Ty::Bad);
             }
         }
         let own = all.len() == 1 && self.world.records[*first as usize].has_own_methods();
         // An editor goes by the last mark, which is the first record's.
         for (id, _) in all.iter().rev() {
-            let def = self.place_in(*id, &name.s);
+            let def = self.place_in(self.world.home(*id, &name.s), &name.s);
             self.mark(name, super::What::Function(f.clone()), def);
         }
         if self.muted == 0 && !own {
@@ -256,9 +309,9 @@ impl Checker<'_> {
         Some(f)
     }
 
-    /// The module and place that declare a field or method of a record.
-    fn place_in(&self, record: u32, name: &str) -> Option<(String, Span)> {
-        let decl = &self.world.records[record as usize];
+    /// The module and place that declare a field or method.
+    fn place_in(&self, of: Holder, name: &str) -> Option<(String, Span)> {
+        let decl = self.world.holder(of);
         decl.places.get(name).map(|at| (decl.module.clone(), *at))
     }
 
@@ -276,6 +329,9 @@ impl Checker<'_> {
         }
         let of = self.world.show(&Ty::Rec(*id, args.clone()));
         let msg = match all.len() {
+            _ if all.len() > 1 && all.iter().all(|(id, _)| lacks(self, *id)) => {
+                format!("`{}` has no method `{}`", self.world.show(recv), name.s)
+            }
             1 => format!("`{of}` has no method `{}`", name.s),
             _ => format!("this may be a `{of}`, which has no method `{}`", name.s),
         };
@@ -284,16 +340,32 @@ impl Checker<'_> {
     }
 
     /// The type of `User.greet`, which takes the record first.
-    pub(super) fn unbound(&self, record: u32, method: &FnTy) -> Ty {
-        let decl = &self.world.records[record as usize];
-        let own = decl.generics.iter().map(|g| Ty::Var(g.id)).collect();
+    pub(super) fn unbound(&self, of: Holder, method: &FnTy) -> Ty {
+        let decl = self.world.holder(of);
+        let own: Vec<Ty> = decl.generics.iter().map(|g| Ty::Var(g.id)).collect();
         let mut f = method.clone();
         f.generics = decl.generics.iter().chain(&method.generics).cloned().collect();
-        f.params.insert(0, Ty::Rec(record, own));
+        let it = match of {
+            Holder::Record(id) => Ty::Rec(id, own),
+            Holder::Enum(id) => self.world.enum_ty(id, &own),
+        };
+        f.params.insert(0, it);
         Ty::Fn(std::rc::Rc::new(f))
     }
 
     // Operators ---------------------------------------------------------------------------
+
+    /// What defines an operator or method for values of type `t`, if one type does.
+    pub(super) fn defines(&self, t: &Ty, name: &str) -> Option<(Holder, FnTy)> {
+        let all = t.non_nil().members();
+        if let Some((of, f)) = self.world.enum_method(&all, name) {
+            return Some((Holder::Enum(of), f));
+        }
+        let [(id, args)] = all.as_slice() else { return None };
+        let decl = &self.world.records[*id as usize];
+        let f = Subst::for_generics(&decl.generics, args).function(decl.method(name)?);
+        Some((Holder::Record(*id), f))
+    }
 
     /// The result of an operator that a record defines, or `None` if none does.
     pub(super) fn operator(&mut self, o: Operation) -> Option<Ty> {
@@ -305,20 +377,12 @@ impl Checker<'_> {
             (">" | ">=", Some(right)) => (right, Some(o.left)),
             (_, right) => (o.left, right),
         };
-        let of = |c: &Self, t: &Ty| match t.non_nil() {
-            Ty::Rec(id, args) => {
-                let decl = &c.world.records[id as usize];
-                let f = decl.method(name).map(|f| Subst::for_generics(&decl.generics, &args).function(f));
-                f.map(|f| (id, f))
-            }
-            _ => None,
-        };
-        let Some((id, f)) = of(self, own.1) else {
-            let (id, _) = other.and_then(|(_, t)| of(self, t)).filter(|_| !equality)?;
+        let Some((id, f)) = self.defines(own.1, name) else {
+            let (id, _) = other.and_then(|(_, t)| self.defines(t, name)).filter(|_| !equality)?;
             if *own.1 == Ty::Bad {
                 return Some(Ty::Bad);
             }
-            let of = &self.world.records[id as usize].name;
+            let of = &self.world.holder(id).name;
             let msg = format!("`{}` is defined for `{of}` with the `{of}` first", o.op);
             let d = Diag::new(o.span, msg).note(format!("here it comes after a `{}`", self.world.show(own.1)));
             self.report(d);
@@ -331,6 +395,7 @@ impl Checker<'_> {
             self.error(own.0.span, format!("this may be nil; check it before using `{}`", o.op));
             return Some(Ty::Bad);
         }
+        let f = self.instantiate(&f);
         if let (Some((e, got)), Some(want)) = (other, f.params.first()) {
             let got = if equality { got.non_nil() } else { got.clone() };
             self.fit(e, &got, want);
@@ -338,7 +403,7 @@ impl Checker<'_> {
         if !self.use_member(id, name, o.span) {
             return Some(Ty::Bad);
         }
-        let shown = format!("{}:{name}", self.world.records[id as usize].name);
+        let shown = format!("{}:{name}", self.world.holder(id).name);
         // What stands between the two sides, or before the only one.
         let at = match o.right {
             Some((right, _)) => Span { start: o.left.0.span.end, end: right.span.start, ..o.span },
@@ -349,9 +414,8 @@ impl Checker<'_> {
         self.mark(&Name { s: name.to_string(), span: at }, what, place);
         self.ran(o.id, &f.eff, Origin::new(o.span, Some(shown)));
         if self.muted == 0 {
-            if let Some(view) = self.view_of(&own.1.non_nil()) {
-                self.notes.operators.insert(o.id, (view.table, name));
-            }
+            let view = self.table_of(id);
+            self.notes.operators.insert(o.id, (view.table, name));
         }
         self.forget_fields(Lost::Changed(o.span));
         f.rets.first().cloned()
@@ -396,7 +460,7 @@ impl Checker<'_> {
         for (id, _) in got.members() {
             let names: Vec<String> = self.world.records[id as usize].methods.iter().map(|(n, _)| n.clone()).collect();
             for n in &names {
-                self.use_member(id, n, e.span);
+                self.use_member(self.world.home(id, n), n, e.span);
             }
         }
         if let Some(view) = self.view_of(&got) {
@@ -411,7 +475,7 @@ impl Checker<'_> {
         let names = decl.fields.iter().map(|(n, _)| n).chain(decl.methods.iter().map(|(n, _)| n));
         let names: Vec<String> = names.cloned().collect();
         for (id, _) in got.members() {
-            let places = names.iter().filter_map(|n| self.place_in(id, n));
+            let places = names.iter().filter_map(|n| self.place_in(self.world.home(id, n), n));
             let views: Vec<_> = places.map(|p| (e.span, p)).collect();
             self.facts.views.extend(views);
         }

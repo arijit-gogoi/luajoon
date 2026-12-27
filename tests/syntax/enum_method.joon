@@ -1,0 +1,1 @@
+enum Order { Paid, fn label(): string } --! a method goes below the enum it belongs to

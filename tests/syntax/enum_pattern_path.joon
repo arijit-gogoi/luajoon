@@ -1,0 +1,2 @@
+enum Order { Paid, Unpaid }
+fn f(order: Order): number return match order { Order.Paid => 1, _ => 2 } end --! a case of an enum goes by its own name

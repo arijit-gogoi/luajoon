@@ -1,8 +1,6 @@
 record User { id: number, name: string, email: string? }
 record Draft { name: string }
-record Page { kind: "page", title: string }
-record Video { kind: "video", title: string }
-type Link = Page | Video
+enum Link { Page { title: string }, Video { title: string } }
 record Box<T> { value: T, label: string }
 record Named derives Json { name: string with { max = 3 }, n: number with { min = 0 } }
 

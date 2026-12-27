@@ -1,9 +1,7 @@
 -- `{ ...user, age = 3 }` copies a record, with some of its fields changed.
 
 record User { read id: number, name: string, age: number?, tags: string[] }
-record Page { kind: "page", title: string, words: number }
-record Video { kind: "video", title: string }
-type Link = Page | Video
+enum Link { Page { title: string, words: number }, Video { title: string, minutes: number } }
 record Box<T> { value: T, label: string }
 record Holder { user: User }
 interface Named { read name: string, fn hi(): string }
@@ -53,11 +51,11 @@ fn main()
   print(show(cy), #log) --> 9 Cy 1 0	1
   local holder = Holder { user = ann }
   print(show(User { ...holder.user, name = "In" }), show(ann:older():older(5))) --> 1 In 30 2	1 Ann 36 2
-  for link in { retitled(Page { title = "x", words = 2 }), retitled(Video { title = "y" }) } do
-    print(match link { Page p => `{p.kind} {p.title} {p.words}`, Video v => `{v.kind} {v.title}` })
+  for link in { retitled(Page { title = "x", words = 2 }), retitled(Video { title = "y", minutes = 3 }) } do
+    print(match link { Page p => `page {p.title} {p.words}`, Video v => `video {v.title} {v.minutes}` })
   end
   --> page x! 2
-  --> video y?
+  --> video y? 3
   local box = Box { ...Box { value = 3, label = "n" }, label = "m" }
   print(box.value + 1, box.label) --> 4	m
   -- A record that was made an interface is copied without that.

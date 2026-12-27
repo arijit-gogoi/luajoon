@@ -11,16 +11,27 @@ record Option { text: string, reply: string, right: boolean }
 -- Every pair as a square: the tests made, and the planks thrown away once it is answered.
 record Squares { tests: Test[], out: number[], won: boolean }
 
--- Choose any two planks until they fit.
-record Pick { kind: "pick", won: fn(a: number, b: number, tries: number): string, nudge: string }
--- Answer a question.
-record Quiz { kind: "quiz", options: Option[], laid: number[], showRow: boolean, squares: Squares?, crossed: boolean }
--- Test the two ends and throw one away, `rounds` times or until there is an answer.
-record Walk { kind: "walk", gone: number[], rounds: number?, counts: boolean, last: string, canQuit: boolean }
--- Fill in the code, one gap after the other.
-record Code { kind: "code", gaps: Option[][] }
-record Recap { kind: "recap" }
-type Task = Pick | Quiz | Walk | Code | Recap
+enum Task {
+  -- Choose any two planks until they fit.
+  Pick { won: fn(a: number, b: number, tries: number): string, nudge: string },
+  -- Answer a question.
+  Quiz { options: Option[], laid: number[], showRow: boolean, squares: Squares?, crossed: boolean },
+  -- Test the two ends and throw one away, `rounds` times or until there is an answer.
+  Walk { gone: number[], rounds: number?, counts: boolean, last: string, canQuit: boolean },
+  -- Fill in the code, one gap after the other.
+  Code { gaps: Option[][] },
+  Recap,
+}
+
+-- Whether the learner taps the planks themselves.
+fn Task:usesPlanks(): boolean
+  return match self { Pick | Walk => true, _ => false }
+end
+
+-- Whether the river is above the text.
+fn Task:showsRiver(): boolean
+  return match self { Code => false, _ => true }
+end
 
 record Step { title: string, lead: Html, row: number[], gap: number, task: Task }
 

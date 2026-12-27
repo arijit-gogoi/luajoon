@@ -39,6 +39,9 @@ impl Checker<'_> {
         for name in &d.derives {
             if out.contains(&name.s) {
                 self.error(name.span, format!("`{}` is derived twice", name.s));
+            } else if name.s == "Text" && (d.case.is_some() || matches!(d.kind, TypeDeclKind::Enum(_))) {
+                let d = Diag::new(name.span, "an enum can't derive `Text`");
+                self.report(d.note("it is for a record that is one text in JSON; an enum can derive `Json`"));
             } else if KINDS.contains(&name.s.as_str()) || self.find_var(&name.s).is_some() {
                 out.push(name.s.clone());
             } else {
@@ -128,8 +131,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn derive(&mut self, d: &TypeDecl) {
-        if let TypeDeclKind::Alias(_) = &d.kind {
-            return self.derive_union(d);
+        match &d.kind {
+            TypeDeclKind::Alias(_) => return self.derive_union(d),
+            TypeDeclKind::Enum(_) => return self.derive_enum(d),
+            _ => {}
         }
         let (Some(TypeDef::Record(id)), TypeDeclKind::Record(written)) = (self.types.get(&d.name.s).cloned(), &d.kind)
         else {
@@ -137,7 +142,8 @@ impl Checker<'_> {
         };
         let decl = self.world.records[id as usize].clone();
         if !decl.generics.is_empty() {
-            self.error(d.derives[0].span, "a record with type parameters can't derive anything yet");
+            let what = if decl.case.is_some() { "an enum" } else { "a record" };
+            self.error(d.derives[0].span, format!("{what} with type parameters can't derive anything yet"));
             return;
         }
         if let (true, Some(other)) =
@@ -161,16 +167,15 @@ impl Checker<'_> {
             statics = self.json_members(&rec);
         }
         if decl.derives("Row") {
-            let error = self.library_error("luajoon.sqlite", "SqliteError");
-            let row = Ty::Map(Rc::new(Ty::Str), Rc::new(Ty::Unknown));
-            statics.push(("fromRow".to_string(), function(row, rec.clone(), error)));
+            statics.push(self.row_member(&rec));
         }
         if decl.derives("Json") || decl.derives("Row") {
             statics.extend(self.problems_member(&rec));
         }
         self.world.records[id as usize].statics = statics;
         if !decl.derives.is_empty() {
-            let fields: Vec<String> = decl.fields.iter().map(|(n, t)| self.describe_field(d, id, n, t)).collect();
+            let fields = decl.fields.iter().map(|(n, t)| self.describe_field(d, id, n, t));
+            let fields: Vec<String> = self.describe_tag(id).into_iter().chain(fields).collect();
             let args = format!("{{ {} }}, {}", fields.join(", "), lua_string(&decl.tag()));
             self.notes.made.push((decl.name, "derive", args));
         }
@@ -192,6 +197,40 @@ impl Checker<'_> {
         Some(("problems".to_string(), function(t.clone(), Ty::Rec(*id, Vec::new()).array(), None)))
     }
 
+    /// `enum Order derives Json { ... }`. Each case has derived it already.
+    fn derive_enum(&mut self, d: &TypeDecl) {
+        let Some(TypeDef::Enum(id)) = self.types.get(&d.name.s).cloned() else { return };
+        let decl = self.world.enums[id as usize].decl.clone();
+        if !decl.generics.is_empty() {
+            self.error(d.derives[0].span, "an enum with type parameters can't derive anything yet");
+            return;
+        }
+        let t = self.world.enum_ty(id, &[]);
+        if t == Ty::Bad || !decl.derives("Json") && !decl.derives("Row") {
+            return;
+        }
+        let mut statics = if decl.derives("Json") { self.json_members(&t) } else { Vec::new() };
+        if decl.derives("Row") {
+            statics.push(self.row_member(&t));
+        }
+        statics.extend(self.problems_member(&t));
+        self.world.enums[id as usize].decl.statics = statics;
+        let args = format!("{}, {}", self.describe_type(&t), lua_string(&decl.tag()));
+        self.notes.made.push((decl.name, "deriveUnion", args));
+    }
+
+    fn row_member(&self, t: &Ty) -> (String, Ty) {
+        let error = self.library_error("luajoon.sqlite", "SqliteError");
+        let row = Ty::Map(Rc::new(Ty::Str), Rc::new(Ty::Unknown));
+        ("fromRow".to_string(), function(row, t.clone(), error))
+    }
+
+    /// The field that says which case a record is.
+    pub(super) fn describe_tag(&self, record: u32) -> Option<String> {
+        let case = self.world.case(record)?;
+        Some(format!("{{ {}, {{ choice = {{ {} }} }}, tag = true }}", lua_string(&case.tag), lua_string(&case.text)))
+    }
+
     /// `type Link derives Json = Page | Video`.
     fn derive_union(&mut self, d: &TypeDecl) {
         let name = &d.name.s;
@@ -201,12 +240,12 @@ impl Checker<'_> {
         }
         if let Some(other) = d.derives.iter().find(|n| n.s != "Json") {
             if KINDS.contains(&other.s.as_str()) || self.find_var(&other.s).is_some() {
-                self.error(other.span, format!("only a record can derive `{}`", other.s));
+                self.error(other.span, format!("only a record or an enum can derive `{}`", other.s));
             }
             return;
         }
         if !matches!(t, Ty::Union(_)) || !generics.is_empty() {
-            self.error(d.derives[0].span, "only records and unions of them can derive `Json`");
+            self.error(d.derives[0].span, "only records, enums and unions of cases can derive `Json`");
             return;
         }
         if let Err(why) = self.convertible(&t, "Json") {
@@ -265,11 +304,23 @@ impl Checker<'_> {
                     return Err(format!("`{}` {what} can't be converted; {other}", decl.name));
                 }
                 let it = if KINDS.contains(&kind) { "it" } else { "something" };
-                Err(format!("`{0}` must derive {it} too: `record {0} derives Json {{ ... }}`", decl.name))
+                let (word, name) = self.written_as(Holder::Record(*id));
+                Err(format!("`{name}` must derive {it} too: `{word} {name} derives Json {{ ... }}`"))
             }
             Ty::Union(all) => all.iter().try_for_each(|(id, args)| self.convertible(&Ty::Rec(*id, args.clone()), kind)),
             _ if !KINDS.contains(&kind) => Err(format!("records that derive something hold data, not `{}`", shown())),
             _ => Err(format!("JSON has nothing like `{}`", shown())),
+        }
+    }
+
+    /// The word and name of the declaration that this comes from, which for a case is the enum.
+    pub(super) fn written_as(&self, of: Holder) -> (&'static str, &str) {
+        match of {
+            Holder::Record(id) => match self.world.case(id) {
+                Some(case) => self.written_as(Holder::Enum(case.of)),
+                None => ("record", &self.world.records[id as usize].name),
+            },
+            Holder::Enum(id) => ("enum", &self.world.enums[id as usize].decl.name),
         }
     }
 
@@ -308,10 +359,10 @@ impl Checker<'_> {
             Ty::Texts(all) => format!("{{ choice = {} }}", text_list(all)),
             Ty::Union(all) => {
                 let Some(tag) = self.world.tag_field(all) else { return "\"unknown\"".into() };
-                let text = |id| lua_string(self.world.fixed_text(id, &tag).unwrap_or_default());
+                let text = |id| lua_string(self.world.case_text(id));
                 let all: Vec<String> =
                     all.iter().map(|(id, _)| format!("{{ {}, {} }}", text(*id), self.made_record(*id))).collect();
-                format!("{{ union = {{ {} }}, tag = \"{tag}\" }}", all.join(", "))
+                format!("{{ union = {{ {} }}, tag = {} }}", all.join(", "), lua_string(&tag))
             }
             _ => "\"unknown\"".into(),
         }
@@ -369,8 +420,16 @@ impl Checker<'_> {
 
     /// The type of `Note.fromJson` and the like. `None` for anything that needs
     /// the usual message about types that aren't values.
-    pub(super) fn derived_member(&mut self, id: u32, base: &Expr, name: &Name) -> Option<Ty> {
-        let decl = self.world.records[id as usize].clone();
+    pub(super) fn derived_member(&mut self, id: Holder, base: &Expr, name: &Name) -> Option<Ty> {
+        let decl = self.world.holder(id).clone();
+        if let Holder::Enum(of) = id {
+            let case = |(id, _): &(u32, Vec<Ty>)| self.world.records[*id as usize].name == name.s;
+            if self.world.enums[of as usize].cases.iter().any(case) {
+                let d = Diag::new(name.span, format!("`{}` is a type of its own", name.s));
+                self.report(d.note(format!("write `{}`, without `{}.`", name.s, decl.name)));
+                return Some(Ty::Bad);
+            }
+        }
         if let Some((_, t)) = decl.statics.iter().find(|(n, _)| *n == name.s) {
             self.find_type_at(&Name { s: decl.name.clone(), span: base.span });
             match decl.places.get(&name.s) {
@@ -382,14 +441,18 @@ impl Checker<'_> {
         if let Some(f) = decl.method(&name.s).filter(|_| decl.is_value()) {
             self.find_type_at(&Name { s: decl.name.clone(), span: base.span });
             let t = self.unbound(id, f);
-            let place = decl.places.get(&name.s).map(|at| (decl.module.clone(), *at));
+            let home = if let Holder::Record(id) = id { self.world.home(id, &name.s) } else { id };
+            let of = self.world.holder(home);
+            let place = of.places.get(&name.s).map(|at| (of.module.clone(), *at));
             self.mark(name, super::What::Function(t.clone()), place);
-            return Some(if self.use_member(id, &name.s, name.span) { t } else { Ty::Bad });
+            return Some(if self.use_member(home, &name.s, name.span) { t } else { Ty::Bad });
         }
         self.complete_fields(&name.s, &decl.statics);
         if let Some((_, kind)) = MEMBERS.iter().find(|(n, _)| *n == name.s) {
             let d = Diag::new(name.span, format!("`{}` has no `{}`", decl.name, name.s));
-            self.report(d.note(format!("it gets one from `record {} derives {kind} {{ ... }}`", decl.name)));
+            let (word, of) = self.written_as(id);
+            let note = format!("it gets one from `{word} {of} derives {kind} {{ ... }}`");
+            self.report(d.note(note));
             return Some(Ty::Bad);
         }
         if decl.statics.is_empty() && decl.methods.is_empty() {

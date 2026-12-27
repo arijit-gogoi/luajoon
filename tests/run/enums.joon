@@ -1,0 +1,166 @@
+-- Enums: one place for the cases of a type, each a type of its own, and methods of the
+-- enum, which every case has.
+import { JsonError } from "luajoon.json"
+
+enum Order derives Json, Row {
+  Paid { total: number, note: string? },
+  Refunded { total: number, reason: string },
+  Unpaid,
+}
+
+fn Order:label(): string
+  return match self {
+    Paid { total } => `Paid {total}`,
+    Refunded { reason } => reason,
+    Unpaid => "Not paid",
+  }
+end
+
+-- A method calls others of the enum, and those that only one case has.
+fn Order:loud(): string
+  if self == Unpaid then return "UNPAID" end
+  return match self { Paid p => p:double() .. "!", _ => self:label():upper() }
+end
+
+-- A function that belongs to the enum, not to one value.
+fn Order.parse(text: string): Order
+  if text == "" then return Unpaid end
+  return Paid { total = #text }
+end
+
+-- This one belongs to a single case.
+fn Paid:double(): number
+  return self.total * 2
+end
+
+enum Maybe<T> {
+  Some { value: T },
+  None,
+}
+
+fn Maybe<T>:getOr(default: T): T
+  return match self { Some { value } => value, None => default }
+end
+
+fn Maybe<T>:map<U>(f: fn(T): U): Maybe<U>
+  return match self { Some { value } => Some { value = f(value) }, None => None }
+end
+
+enum Size {
+  Small,
+  Large { by: number },
+}
+
+fn Size:__add(other: Size): Size
+  return Large { by = self:number() + other:number() }
+end
+
+fn Size:__eq(other: Size): boolean
+  return self:number() == other:number()
+end
+
+fn Size:number(): number
+  return match self { Small => 1, Large { by } => by }
+end
+
+-- Names and values that another service has chosen.
+enum Event derives Json with { tag = "@type" } {
+  Sent as "mail.sent" { to: string, order: Order },
+  Lost as "mail.lost",
+}
+
+record Parcel derives Json { id: number, order: Order, events: Event[] }
+
+-- `|` joins cases, also of different enums.
+type Quiet = Unpaid | Small
+type Settled = Paid | Refunded
+
+fn quiet(it: Quiet): string
+  return match it { Unpaid => "unpaid", Small => "small" }
+end
+
+fn total(order: Settled): number
+  return order.total
+end
+
+fn pick(yes: boolean): Order
+  local chosen = yes and Paid { total = 1 } or Unpaid
+  return chosen
+end
+
+fn compare(order: Order?): string
+  if order == nil then return "nil" end
+  if order == Unpaid then return "unpaid" end
+  return `{order.total}`
+end
+
+interface Labelled { fn label(): string }
+
+fn show(it: Labelled): string
+  return it:label()
+end
+
+enum Tree {
+  Leaf { value: number },
+  Branch { left: Tree, right: Tree },
+}
+
+fn Tree:sum(): number
+  return match self {
+    Leaf { value } => value,
+    Branch { left, right } => left:sum() + right:sum(),
+  }
+end
+
+fn main()
+  local orders: Order[] = { Paid { total = 5 }, Refunded { reason = "broken", total = 2 }, Unpaid }
+  for order in orders do
+    print(order:label(), order:loud(), Order.toJson(order), compare(order))
+  end
+  --> Paid 5	10!	{"kind":"paid","total":5}	5
+  --> broken	BROKEN	{"kind":"refunded","total":2,"reason":"broken"}	2
+  --> Not paid	UNPAID	{"kind":"unpaid"}	unpaid
+  print(Order.parse(""):label(), Order.parse("abc"):label(), Order.label(Unpaid)) --> Not paid	Paid 3	Not paid
+  print((Paid { total = 4 }):double(), (Paid { total = 4 }):label()) --> 8	Paid 4
+  print(None:getOr(3), (Some { value = 2 }):map(fn(n) => n + 1):getOr(0)) --> 3	3
+  print(pick(true):label(), pick(false):label(), compare(nil)) --> Paid 1	Not paid	nil
+  print(show(Unpaid), show(pick(true)), quiet(Unpaid), quiet(Small)) --> Not paid	Paid 1	unpaid	small
+  print(total(Refunded { total = 9, reason = "late" })) --> 9
+
+  -- Different cases beside each other make the enum.
+  local mixed = { Paid { total = 1 }, Unpaid }
+  print(table.concat(mixed:map(Order.label), ", ")) --> Paid 1, Not paid
+
+  local paid = Paid { total = 1, note = "first" }
+  local more = Paid { ...paid, total = 2 }
+  print(more.total, more.note, more:label()) --> 2	first	Paid 2
+
+  local both = Small + Large { by = 4 }
+  print(both:number(), both == Large { by = 5 }, both == Small, Small ~= Large { by = 1 }) --> 5	true	false	false
+
+  local parcel = Parcel {
+    id = 1,
+    order = Unpaid,
+    events = { Sent { to = "ari", order = Paid { total = 1 } }, Lost },
+  }
+  local json = Parcel.toJson(parcel)
+  print(json) --> {"id":1,"order":{"kind":"unpaid"},"events":[{"@type":"mail.sent","to":"ari","order":{"kind":"paid","total":1}},{"@type":"mail.lost"}]}
+  local back = match Parcel.fromJson(json) { Ok p => p, JsonError e => parcel }
+  print(back.order == Unpaid, back.order:label(), back.events[2] == Lost) --> true	Not paid	true
+  print(match back.events[1] { Sent { to, order = Paid { total } } => `{to} {total}`, _ => "other" }) --> ari 1
+
+  for text in { '{"kind":"paid","total":7}', '{"kind":"pad"}', '{"total":7}', '{"kind":"paid"}' } do
+    match Order.fromJson(text) { Ok order => print(order:label()), JsonError e => print(e.message) }
+  end
+  --> Paid 7
+  --> `kind` must be one of "paid", "refunded", "unpaid", but is "pad"
+  --> `kind` is missing
+  --> `total` is missing
+  match Order.fromRow({ kind = "refunded", total = 3, reason = "late" }) {
+    Ok order => print(order:label()),
+    _ e => print("bad row"),
+  } --> late
+
+  local tree = Branch { left = Leaf { value = 1 }, right = Branch { left = Leaf { value = 2 }, right = Leaf { value = 3 } } }
+  print(tree:sum()) --> 6
+end

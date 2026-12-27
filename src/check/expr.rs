@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use super::decls::plural;
 use super::members::Operation;
-use super::narrow::{Lost, State};
+use super::narrow::{Lost, Path, State};
 use super::relate::Mismatch;
 use super::rules::NO_FN;
-use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, VarKind, What, AMBIENT, PLACEHOLDER};
+use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, UnitTest, VarKind, What, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::unquote;
@@ -237,11 +237,30 @@ impl Checker<'_> {
                 d.note(format!("a `match` on the text can turn it into a `{}`", self.world.show(&want.non_nil())))
             }
             (Ty::Unknown, _) => d.note(format!("if you are sure, write `as {w}`")),
+            _ if self.same_enum(got, want).is_some() && got.non_nil().members().len() > 1 => {
+                d.note("use `match` to see which case it is")
+            }
+            _ if self.same_enum(got, want).is_some() => {
+                let name = self.same_enum(got, want).unwrap_or_default();
+                d.note(format!("both are cases of `{name}`; write that as the type of what can be either"))
+            }
             _ => match self.hint_text(&got.non_nil(), &want.non_nil()) {
                 Some(help) => d.note(help),
                 None => d,
             },
         }
+    }
+
+    /// The enum that both are different cases of.
+    fn same_enum(&self, a: &Ty, b: &Ty) -> Option<String> {
+        let (a, b) = (a.non_nil().members(), b.non_nil().members());
+        if a.is_empty() || b.is_empty() {
+            return None;
+        }
+        let (of, _) = self.world.enum_of(&a)?;
+        let (other, _) = self.world.enum_of(&b)?;
+        let e = &self.world.enums[of as usize];
+        (of == other && b.len() < e.cases.len()).then(|| e.decl.name.clone())
     }
 
     /// How to turn a date or a record that derives `Text` into text, or the other way.
@@ -283,7 +302,7 @@ impl Checker<'_> {
             d = d.note(format!("this can be `{}` or `{}`", self.world.show(&a), self.world.show(&b)));
         }
         let d = d.note(if records {
-            "a value can be one type or `nil`; for one of two records, write a union where the value goes"
+            "a value can be one type or `nil`; to hold either, make both cases of one `enum`, or say where the value goes what it can be"
         } else {
             "a value can be one type or `nil`; turn one side into the type of the other, or write an `if`"
         });
@@ -320,6 +339,13 @@ impl Checker<'_> {
             }
             None => {
                 self.complete_name(name);
+                if let Some(id) = self.unit(e) {
+                    self.find_type_at(&Name { s: name.to_string(), span: e.span });
+                    if let Some(case) = self.world.case(id) {
+                        self.notes.units.insert(e.id, (case.tag.clone(), case.text.clone()));
+                    }
+                    return Ty::Rec(id, Vec::new());
+                }
                 let d = match self.find_type(name) {
                     Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
                     Some(TypeDef::Service(_)) => {
@@ -328,6 +354,15 @@ impl Checker<'_> {
                     }
                     Some(TypeDef::Record(_) | TypeDef::Error(_)) => {
                         Diag::new(e.span, format!("`{name}` is a type; to make one, write `{name} {{ ... }}`"))
+                    }
+                    Some(TypeDef::Enum(id)) => {
+                        let msg = format!("`{name}` is an enum, so a value of it is one of its cases");
+                        let hint = self.sample_case(id);
+                        if let Some(hint) = hint {
+                            Diag::new(e.span, msg).note(hint)
+                        } else {
+                            Diag::new(e.span, msg)
+                        }
                     }
                     Some(TypeDef::New(Ty::Bad)) => return Ty::Bad,
                     Some(TypeDef::New(_)) => Diag::new(e.span, format!("`{name}` is a type, not a function"))
@@ -352,6 +387,25 @@ impl Checker<'_> {
                 Ty::Bad
             }
         }
+    }
+
+    /// The case that `e` names, if that is a value by itself because it has no fields.
+    pub(super) fn unit(&mut self, e: &Expr) -> Option<u32> {
+        let ExprKind::Name(name) = &unwrap_parens(e).kind else { return None };
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let Some(TypeDef::Record(id)) = self.find_type(name) else { return None };
+        let decl = &self.world.records[id as usize];
+        (decl.case.is_some() && decl.fields.is_empty()).then_some(id)
+    }
+
+    /// How to write a value of an enum.
+    fn sample_case(&self, id: u32) -> Option<String> {
+        let (case, _) = self.world.enums[id as usize].cases.first()?;
+        let decl = &self.world.records[*case as usize];
+        let fields = if decl.fields.is_empty() { "" } else { " { ... }" };
+        Some(format!("write a case by its own name, as in `{}{fields}`", decl.name))
     }
 
     /// The type of a variable, checking that its definition has run by now.
@@ -408,7 +462,8 @@ impl Checker<'_> {
             None => {
                 let id = match self.find_type(n) {
                     Some(TypeDef::Service(id)) => id,
-                    Some(TypeDef::Record(id)) => return self.derived_member(id, base, name),
+                    Some(TypeDef::Record(id)) => return self.derived_member(Holder::Record(id), base, name),
+                    Some(TypeDef::Enum(id)) => return self.derived_member(Holder::Enum(id), base, name),
                     Some(TypeDef::Alias(..)) => return self.union_member(base, n, name),
                     Some(TypeDef::Styles(sheet)) => return Some(self.class(sheet, base, n, name)),
                     _ => return None,
@@ -452,7 +507,13 @@ impl Checker<'_> {
         self.see_field(name, &t);
         let no_field = |c: &mut Self| {
             let msg = format!("`{}` has no field `{}`", c.world.show(&t), name.s);
-            c.error_hint(name.span, msg, c.hint_field(&name.s, &t));
+            let tag = t.members().first().and_then(|(id, _)| c.world.case(*id)).is_some_and(|case| case.tag == name.s);
+            let hint = if tag {
+                Some("only JSON shows it; here, `match` tells the cases apart".to_string())
+            } else {
+                c.hint_field(&name.s, &t)
+            };
+            c.error_hint(name.span, msg, hint);
             Ty::Bad
         };
         match &t {
@@ -496,6 +557,9 @@ impl Checker<'_> {
                     return f;
                 }
                 let lacks = |id: &u32| self.world.records[*id as usize].field(&name.s).is_none();
+                if all.iter().all(|(id, _)| lacks(id)) {
+                    return no_field(self);
+                }
                 let without = all.iter().map(|(id, _)| id).find(|id| lacks(id));
                 let d = match without {
                     Some(id) => {
@@ -507,8 +571,7 @@ impl Checker<'_> {
                         format!("`{}` holds different things in `{}`", name.s, self.world.show(&t)),
                     ),
                 };
-                let some = all.iter().any(|(id, _)| !lacks(id));
-                self.report(if some { d.note("use `match`, or check the field that tells them apart") } else { d });
+                self.report(d.note("use `match` to see which it is"));
                 Ty::Bad
             }
             Ty::Map(k, v) if matches!(&**k, Ty::Texts(all) if all.contains(&name.s)) => (**v).clone().opt(),
@@ -657,25 +720,12 @@ impl Checker<'_> {
                 t.clone()
             }
             Some(t @ Ty::Union(all)) => {
-                let tag = self.world.tag_field(all);
-                let written = items.iter().find_map(|item| match item {
-                    Item::Named(n, Expr { kind: ExprKind::Str(raw), .. }) if Some(&n.s) == tag.as_ref() => {
-                        Some(unquote(raw).0)
-                    }
-                    _ => None,
-                });
-                let one = tag.as_ref().zip(written).and_then(|(tag, text)| {
-                    all.iter().find(|(id, _)| self.world.fixed_text(*id, tag) == Some(text.as_str())).cloned()
-                });
-                if let Some((id, args)) = one {
-                    return self.table(e, items, Some(&Ty::Rec(id, args)));
-                }
                 for item in items {
                     self.check(item.value(), None);
                 }
                 let name = &self.world.records[all[0].0 as usize].name;
                 let hint = format!("name it, as in `{name} {{ ... }}`");
-                let d = Diag::new(e.span, format!("this doesn't say which record of `{}` it is", self.world.show(t)));
+                let d = Diag::new(e.span, format!("this doesn't say which case of `{}` it is", self.world.show(t)));
                 self.report(d.note(hint));
                 Ty::Bad
             }
@@ -685,6 +735,7 @@ impl Checker<'_> {
                 let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
                 let (name, places) = (decl.name.clone(), places(decl, items));
                 self.table_fields(e, &name, &fields, items, places);
+                self.fill_tag(e, *id);
                 self.rules_for(*id, items);
                 t.clone()
             }
@@ -749,7 +800,7 @@ impl Checker<'_> {
                 .note("to add to a list, write `table.insert(list, value)`; `list:map(...)` and others make a new one"),
                 (_, Ty::Union(_)) => {
                     let msg =
-                        format!("this may be any record of `{}`, so it can't be copied as one", self.world.show(&to));
+                        format!("this may be any case of `{}`, so it can't be copied as one", self.world.show(&to));
                     Diag::new(base.span, msg).note("use `match` to see which it is, and copy that")
                 }
                 _ => {
@@ -782,9 +833,18 @@ impl Checker<'_> {
         let fields = decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect::<Vec<_>>();
         self.table_fields(e, &decl.name, &fields, items, places(&decl, items));
         if let Ty::Rec(id, _) = &to {
+            self.fill_tag(e, *id);
             self.rules_for(*id, items);
         }
         to
+    }
+
+    /// The table of a case says which one it is.
+    fn fill_tag(&mut self, e: &Expr, id: u32) {
+        if let Some(case) = self.world.case(id) {
+            let tag = (case.tag.clone(), case.text.clone());
+            self.notes.fills.entry(e.id).or_default().push(tag);
+        }
     }
 
     fn untyped_table(&mut self, e: &Expr, items: &[Item]) -> Ty {
@@ -931,12 +991,17 @@ impl Checker<'_> {
                 for item in items {
                     self.check(item.value(), None);
                 }
+                if let Some(TypeDef::Enum(id)) = other {
+                    let msg = format!("`{}` is an enum, so a value of it is one of its cases", name.s);
+                    self.error_hint(name.span, msg, self.sample_case(id));
+                    return Ty::Bad;
+                }
                 let missing = other.is_none() && self.lookup(&name.s).is_none();
                 let hint = if missing { self.hint_type(&name.s) } else { None };
                 let msg = match other {
                     Some(TypeDef::Alias(_, Ty::Bad)) => return Ty::Bad,
                     Some(TypeDef::Alias(_, Ty::Union(_))) => {
-                        format!("`{}` is a union; write the name of one of its records", name.s)
+                        format!("`{}` is a union; write the name of one of its cases", name.s)
                     }
                     Some(_) => format!("`{}` isn't a record or an error", name.s),
                     None if self.lookup(&name.s).is_some() => "a call needs parentheses, as in `f(x)`".to_string(),
@@ -996,7 +1061,9 @@ impl Checker<'_> {
                     "dates have `addDays` and `daysUntil`, and times `addSeconds` and `secondsUntil`"
                 });
             } else if !decl.interface && !decl.native {
-                d = d.note(format!("a record can define operators, as in `fn {0}:__add(other: {0}): {0}`", decl.name));
+                let (word, name) = self.written_as(Holder::Record(id));
+                let what = if word == "enum" { "an enum" } else { "a record" };
+                d = d.note(format!("{what} can define operators, as in `fn {name}:__add(other: {name}): {name}`"));
             }
         }
         self.report(d);
@@ -1011,6 +1078,20 @@ impl Checker<'_> {
             return t;
         }
         if matches!(op, "==" | "~=") {
+            let new = |e: &&Expr| matches!(unwrap_parens(e).kind, ExprKind::Construct(..));
+            if let Some(new) = [a, b].into_iter().find(new) {
+                let d = Diag::new(new.span, "a new record equals only itself, so the answer is always the same");
+                self.report(d.note("compare a field, or use `match`; `fn Name:__eq(...)` gives `==` another meaning"));
+                return Ty::Bool;
+            }
+            if let Some((other, id, on_left)) = self.unit_side(a, b) {
+                let t = if on_left { &y } else { &x };
+                let case = self.world.case(id).cloned().expect("a case");
+                let same_tag = |(id, _): &(u32, Vec<Ty>)| self.world.case(*id).is_some_and(|c| c.tag == case.tag);
+                let all = t.members();
+                let direct = !all.is_empty() && all.iter().all(same_tag) && self.path(other).is_some();
+                self.notes.is_unit.insert(e.id, UnitTest { on_left, direct, tag: case.tag, text: case.text });
+            }
             // Next to a choice of texts, a literal is one of them or a mistake.
             if let (Ty::Texts(_), ExprKind::Str(raw)) = (x.non_nil(), &unwrap_parens(b).kind) {
                 y = Ty::text(&unquote(raw).0);
@@ -1073,6 +1154,14 @@ impl Checker<'_> {
                     Ty::Bad
                 }
             }
+        }
+    }
+
+    /// For `order == Unpaid`, the other side, the case, and whether that is on the left.
+    fn unit_side<'e>(&mut self, a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, u32, bool)> {
+        match self.unit(b) {
+            Some(id) => Some((a, id, false)),
+            None => self.unit(a).map(|id| (b, id, true)),
         }
     }
 
@@ -1146,6 +1235,15 @@ impl Checker<'_> {
                 let (on_true, on_false) = if *op == "==" { (same, other) } else { (other, same) };
                 Logic { full: Some(Ty::Bool), truthy: Some(Ty::Bool), on_true, on_false }
             }
+            ExprKind::Binary(op @ ("==" | "~="), a, b) if self.unit_side(a, b).is_some() => {
+                self.binary(e, op, a, b);
+                let (same, other) = match self.unit_side(a, b) {
+                    Some((x, id, _)) => self.compared_case(x, id),
+                    None => (self.state.clone(), self.state.clone()),
+                };
+                let (on_true, on_false) = if *op == "==" { (same, other) } else { (other, same) };
+                Logic { full: Some(Ty::Bool), truthy: Some(Ty::Bool), on_true, on_false }
+            }
             ExprKind::Bool(value) => {
                 let (mut on_true, mut on_false) = (self.state.clone(), self.state.clone());
                 if *value { &mut on_false } else { &mut on_true }.reachable = false;
@@ -1173,35 +1271,32 @@ impl Checker<'_> {
 
     /// What is known when `x` is this text, and when it isn't.
     fn compared(&mut self, x: &Expr, text: &str) -> (State, State) {
-        let nothing = (self.state.clone(), self.state.clone());
-        let x = unwrap_parens(x);
-        let own = self.path(x).map(|path| (path, self.known_ty(x), None));
-        let found = match (&x.kind, own) {
-            // The field may tell which record of a union this is.
-            (ExprKind::Field(base, name), Some(own)) => match self.path(base).map(|path| (path, self.known_ty(base))) {
-                Some((path, t)) if matches!(t.non_nil(), Ty::Union(_)) => (path, t, Some(&name.s)),
-                _ => own,
-            },
-            (_, Some(own)) => own,
-            _ => return nothing,
-        };
-        let (path, ty, field) = found;
-        let (is, isnt) = match (ty.non_nil(), field) {
-            (Ty::Texts(all), None) if all.contains(text) => {
+        let (path, ty) = (self.path(unwrap_parens(x)), self.known_ty(x));
+        match (path, ty.non_nil()) {
+            (Some(path), Ty::Texts(all)) if all.contains(text) => {
                 let rest: std::collections::BTreeSet<String> = all.into_iter().filter(|t| t != text).collect();
-                (Ty::text(text), if rest.is_empty() { Ty::Never } else { Ty::Texts(rest) })
+                self.split(path, &ty, Ty::text(text), if rest.is_empty() { Ty::Never } else { Ty::Texts(rest) })
             }
-            (Ty::Union(all), Some(field)) => {
-                // Only a field that never changes says for good which record this is.
-                if !all.iter().all(|(id, _)| self.world.fixed_text(*id, field).is_some()) {
-                    return nothing;
-                }
-                let (is, isnt) = all.into_iter().partition(|(id, _)| self.world.fixed_text(*id, field) == Some(text));
-                (Ty::records(is), Ty::records(isnt))
+            _ => (self.state.clone(), self.state.clone()),
+        }
+    }
+
+    /// The same for a case without fields.
+    fn compared_case(&mut self, x: &Expr, id: u32) -> (State, State) {
+        let (path, ty) = (self.path(unwrap_parens(x)), self.known_ty(x));
+        let (is, isnt): (Vec<_>, Vec<_>) = ty.non_nil().members().into_iter().partition(|(other, _)| *other == id);
+        match path {
+            // Its own `==` may mean something else.
+            Some(path) if !is.is_empty() && self.defines(&ty, "__eq").is_none() => {
+                self.split(path, &ty, Ty::records(is), Ty::records(isnt))
             }
-            _ => return nothing,
-        };
-        let isnt = if ty.accepts_nil() { isnt.opt() } else { isnt };
+            _ => (self.state.clone(), self.state.clone()),
+        }
+    }
+
+    /// The states where what is at `path` is one part of its type, or the other.
+    fn split(&mut self, path: Path, whole: &Ty, is: Ty, isnt: Ty) -> (State, State) {
+        let isnt = if whole.accepts_nil() { isnt.opt() } else { isnt };
         let mut state = |t: Ty| {
             let mut state = self.with_narrowed(path.clone(), t.clone());
             state.reachable &= t != Ty::Never;

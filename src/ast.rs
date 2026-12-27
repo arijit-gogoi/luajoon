@@ -334,6 +334,30 @@ pub struct Type {
     pub kind: TypeKind,
 }
 
+impl Type {
+    /// Whether the type is written with this name.
+    pub fn mentions(&self, name: &str) -> bool {
+        let any = |all: &[Type]| all.iter().any(|t| t.mentions(name));
+        let sig = |s: &Sig| {
+            let names = s.errors.iter().chain(&s.services).flatten();
+            s.ret.as_ref().is_some_and(|t| t.mentions(name)) || names.into_iter().any(|n| n.s == name)
+        };
+        match &self.kind {
+            TypeKind::Nil | TypeKind::Text(_) => false,
+            TypeKind::Name(n, args) => n.s == name || any(args),
+            TypeKind::Array(t) | TypeKind::Optional(t) | TypeKind::Read(t) => t.mentions(name),
+            TypeKind::Map(k, v) => k.mentions(name) || v.mentions(name),
+            TypeKind::Union(all) | TypeKind::Tuple(all) => any(all),
+            TypeKind::Fn(f) => {
+                f.params.iter().any(|(_, t)| t.mentions(name))
+                    || f.variadic.as_ref().is_some_and(|t| t.mentions(name))
+                    || sig(&f.sig)
+            }
+            TypeKind::Layer(_, s) => sig(s),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum TypeKind {
     Nil,
@@ -423,7 +447,17 @@ pub struct TypeDecl {
     pub read: Vec<Name>,
     /// Methods of an interface, or of a record that Lua code provides.
     pub methods: Vec<(Name, FnType)>,
+    /// Set for a record that is a case of an enum.
+    pub case: Option<CaseOf>,
     pub kind: TypeDeclKind,
+}
+
+/// What tells a case of an enum from the others: the field `tag` holds `text`, when the program
+/// runs and in JSON.
+#[derive(Clone, Debug)]
+pub struct CaseOf {
+    pub tag: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -437,6 +471,9 @@ pub enum OptionValue {
 #[derive(Clone, Debug)]
 pub enum TypeDeclKind {
     Record(Vec<(Name, Type)>),
+    /// `enum Order { Paid { total: number }, Unpaid }`, by the names of its cases. Each is also
+    /// a declaration of its own, a record with [`TypeDecl::case`].
+    Enum(Vec<Name>),
     /// `interface Named { name: string }`
     Interface(Vec<(Name, Type)>),
     Error(Vec<(Name, Type)>),

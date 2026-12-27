@@ -1,14 +1,13 @@
-record Home { place: "home", city: string }
-record Shop { place: "shop", name: string }
-type Address = Home | Shop
-record Paid { state: "paid", total: number, express: boolean, to: Address?, kind: "a" | "b" }
-record Unpaid { state: "unpaid", total: number }
-type Order = Paid | Unpaid
+enum Address { Home { city: string }, Shop { name: string } }
+enum Order {
+  Paid { total: number, express: boolean, to: Address?, sort: "a" | "b" },
+  Unpaid { total: number },
+}
 error NotFound { id: number }
 
 fn covered(order: Order, n: number, b: boolean, paid: Paid)
   match order { Paid { express = true } => nil, Unpaid => nil } --! this `match` doesn't cover `Paid { express = false }`
-  match order { Paid { express = true, kind = "a" } => nil, Paid { express = false } => nil, Unpaid => nil } --! doesn't cover `Paid { express = true, kind = "b" }`
+  match order { Paid { express = true, sort = "a" } => nil, Paid { express = false } => nil, Unpaid => nil } --! doesn't cover `Paid { express = true, sort = "b" }`
   match order { Paid { express = true } => nil, Paid { express = false } => nil, Unpaid => nil }
   match order { Paid { total } if total > 3 => nil, Unpaid => nil } --! a case with an `if` doesn't count
   match order { Paid { to = nil } => nil, Paid { to = Home } => nil, Unpaid => nil } --! doesn't cover `Paid { to = Shop }`
@@ -17,7 +16,7 @@ fn covered(order: Order, n: number, b: boolean, paid: Paid)
   match n { 1 => nil, 2 => nil } --! needs a `_`, because a `number` can be any number
   match n { 1 => nil, _ if n > 3 => nil } --! a case with an `if` doesn't count
   match b { true => nil } --! doesn't cover `false`
-  match paid { Paid { kind = "a" } => nil } --! doesn't cover `Paid { kind = "b" }`
+  match paid { Paid { sort = "a" } => nil } --! doesn't cover `Paid { sort = "b" }`
 end
 
 fn useless(order: Order, n: number)
@@ -32,7 +31,7 @@ fn wrong(order: Order, n: number, s: string, paid: Paid)
   match order { Paid { total = "x" } => nil, _ => nil } --! this is `number`, not a text
   match order { Paid { total = true } => nil, _ => nil } --! this is `number`, not a boolean
   match order { Paid { total = nil } => nil, _ => nil } --! can't be nil
-  match order { Paid { kind = "c" } => nil, _ => nil } --! this can't be "c"
+  match order { Paid { sort = "c" } => nil, _ => nil } --! this can't be "c"
   match order { Paid { to = Unpaid } => nil, _ => nil } --! this can't be a `Unpaid`
   match order { Paid { total = sum } => print(sum), _ => nil } --! `{ total = _ sum }` gives it another name
   match order { Paid { total } total => print(total), _ => nil } --! this case names two things `total`
@@ -41,7 +40,7 @@ fn wrong(order: Order, n: number, s: string, paid: Paid)
   match n { big if n > 3 => nil, _ => nil } --! write `_` before the name
   match s { 1 => nil, _ => nil } --! this is a `string`, not a number
   match order { Paid { to = Home h } => print(h.name), _ => nil } --! `Home` has no field `name`
-  match paid { Paid { to } => print(to.place) } --! may be nil here
+  match paid { Paid { to } => print(to.city) } --! may be nil here
 end
 
 fn load(id: number): Paid? fails NotFound

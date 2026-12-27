@@ -99,7 +99,7 @@ come from `args()` in `luajoon.std`.
 | `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
 | `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
 | `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
-| `extends`, metatables | an `interface`, or a union of records |
+| `extends`, metatables | an `interface`, or an `enum` |
 | `{ ...user, age: 3 }` | `User { ...user, age = 3 }`, which makes a copy |
 | `switch`, `case x if x > 3` | `match n { 0 => ..., _ if n > 3 => ..., _ => ... }` |
 | `f(g(x), a)`, read from the inside | also `x \|> g \|> f(a)` |
@@ -120,11 +120,12 @@ record User { name: string, age: number?, tags: string[] }
 -- One of several texts.
 type Status = "open" | "done"
 
--- One of several records. They need a field that tells them apart, which the
--- compiler fills in.
-record Circle { kind: "circle", radius: number }
-record Square { kind: "square", side: number }
-type Shape = Circle | Square
+-- One of several cases. Each has its own fields, or none.
+enum Shape {
+  Circle { radius: number },
+  Square { side: number },
+  Dot,
+}
 
 -- A record can hold itself; a `type` can't.
 record Tree { value: number, left: Tree?, right: Tree? }
@@ -132,7 +133,8 @@ record Tree { value: number, left: Tree?, right: Tree? }
 fn area(shape: Shape): number
   return match shape {
     Circle c => 3 * c.radius * c.radius,
-    Square s => s.side * s.side,
+    Square { side } => side * side,
+    Dot => 0,
   }
 end
 
@@ -153,10 +155,11 @@ end
 fn main()
   local ann = User { name = "Ann", tags = {} }  -- `age` can be left out
   local bob: User = { name = "Bob", age = 41, tags = { "new" } }
-  local shapes: Shape[] = { Circle { radius = 2 }, Square { side = 3 } }
+  local shapes: Shape[] = { Circle { radius = 2 }, Square { side = 3 }, Dot }
   for shape in shapes do print(area(shape)) end
   --> 12
   --> 9
+  --> 0
   print(ann.age or 0, bob.age, first(bob.tags, "none"), next("open"))
   --> 0	41	new	done
   print(sum(Tree { value = 1, left = Tree { value = 2 } })) --> 3
@@ -169,6 +172,9 @@ end
 - `a or b` needs both sides to have one type, so it is `user.age or 0` and not
   `user.age or "none"`.
 - An empty table needs a type: `local names: string[] = {}`.
+- A case goes by its own name: `Circle { ... }` and `Dot`, not `Shape.Dot`. It is a type of its
+  own, so a function can take just a `Circle`. `shape == Dot` asks for a case without fields;
+  for the others, use `match`.
 - `match` must cover every case; `_ => ...` takes the rest. Where the `match` is a
   statement, a case can be `Circle c => do ... end`, with `return` inside.
 - A plain table such as `{ id = 1 }` needs a record that it can be. Name it, as in
@@ -252,6 +258,13 @@ fn User.new(name: string): User
   return User { id = 1, name = name, tags = {} }
 end
 
+-- An enum has methods too, and every case of it has them.
+enum Order { Paid { total: number }, Unpaid }
+
+fn Order:label(): string
+  return match self { Paid { total } => `Paid {total}`, Unpaid => "Not paid" }
+end
+
 -- Any record with these fields and methods is a `Greeter`, without saying so.
 interface Greeter { read name: string, fn greet(greeting: string?): string }
 
@@ -267,17 +280,18 @@ fn main()
   local ann = User.new("Ann")
   print(ann:greet()) --> Hello Ann
   welcome({ ann }) --> Ann	Hi Ann
+  print((Paid { total = 5 }):label(), Unpaid:label()) --> Paid 5	Not paid
   local sum = Vec { x = 1, y = 2 } + Vec { x = 3, y = 4 }
   sum += Vec { x = 1, y = 1 }
   print(sum.x, sum == Vec { x = 5, y = 7 }) --> 5	true
 end
 ```
 
-- Methods go at the top level of the module that declares the record. Their signatures are
+- Methods go at the top level of the module that declares the record or enum, not inside its braces. Their signatures are
   complete, as for exported functions: result, `fails` and `requires`. Whoever has the
   record can call them, without an import.
 - A record stays a plain table, so one that came from JSON or SQL has its methods too.
-- If every record of a union has a method, the union has it.
+- `fn Paid:refund()` belongs to one case only.
 - An interface field without `read` can be assigned, so the record's field must have
   exactly that type and not be `read`. A list of records isn't a list of an interface:
   give the list its type where you make it, as in `welcome({ ann })`.
@@ -587,9 +601,10 @@ it fails:
 import { Jobs, newJobs, runDue } from "luajoon.jobs"
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 
-record Welcome derives Json { kind: "welcome", to: string }
-record Reminder derives Json { kind: "reminder", to: string, days: number }
-type Mail derives Json = Welcome | Reminder
+enum Mail derives Json {
+  Welcome { to: string },
+  Reminder { to: string, days: number },
+}
 
 local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 

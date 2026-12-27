@@ -4,7 +4,8 @@
 -- "number", "boolean", "unknown", "secret", or a table with `optional`, `list`, `map` or
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
--- the records that have such a text in that field.
+-- the cases of an enum, which have such a text in that field. The description of each case
+-- starts with that field: `{ "kind", { choice = { "page" } }, tag = true }`.
 --
 -- "date" and "time" are what time.lua makes, from text. "seconds" and "milliseconds" are
 -- times that are numbers outside. `{ text = Money, name = "Money" }` is a record that has
@@ -137,25 +138,15 @@ local function obey(found, field, value, path)
   if broken then add(found, path, broken) end
 end
 
----What a field is called outside the program.
-local function outside(record, name)
-  for _, field in ipairs(described[record]) do
-    if field[1] == name then return field[3] or name end
-  end
-end
-
----Which record of a union this is. In JSON, each may call the field differently.
-local function pick(found, kind, value, path, inJson)
-  local texts, text, where = {}, nil, nil
+---Which case of a union this is.
+local function pick(found, kind, value, path)
+  local texts, text = {}, value[kind.tag]
   for i, case in ipairs(kind.union) do
-    local name = inJson and outside(case[2], kind.tag) or kind.tag
-    if value[name] == case[1] then return case[2] end
+    if text == case[1] then return case[2] end
     texts[i] = case[1]
-    if text == nil and value[name] ~= nil then text, where = value[name], name end
-    where = where or name
   end
-  if text == nil then return add(found, join(path, where), "is missing") end
-  mismatch(found, text, join(path, where), nil, texts)
+  if text == nil or text == json.NULL then return add(found, join(path, kind.tag), "is missing") end
+  mismatch(found, text, join(path, kind.tag), nil, texts)
 end
 
 ---A date or time from its form outside, or from one that has been read already.
@@ -219,7 +210,7 @@ local function read(found, kind, value, path)
     sortFrom(found, first)
     return out
   end
-  local record = kind.record or pick(found, kind, map, path, true)
+  local record = kind.record or pick(found, kind, map, path)
   if not record then return nil end
   for _, field in ipairs(described[record]) do
     local name = field[3] or field[1]
@@ -276,6 +267,8 @@ local function readRow(record, row)
     if optional then kind = optional end
     if kind == "boolean" and type(value) == "number" then value = value ~= 0 end
     if kind == "time" then value = readTime(kind, value, true) or value end
+    -- A query for one case may leave out what it is.
+    if value == nil and field.tag then value = kind.choice[1] end
     if value == nil and not optional and kind ~= "unknown" then
       add(found, name, "is null, or not in the row")
     end
@@ -407,6 +400,12 @@ end
 function derive.union(union, kind, tag)
   tags[kind] = tag
   addJson(union, kind)
+  function union.fromRow(row)
+    local found = {}
+    local record = kind.record or pick(found, kind, row, "")
+    if not record then return finish(found, "luajoon.sqlite/SqliteError") end
+    return readRow(record, row)
+  end
 end
 
 -- Functions of the program that records derive ----------------------------------
@@ -563,7 +562,7 @@ end
 
 local function fieldsOf(record, options, noteOption)
   local out = {}
-  for i, f in ipairs(described[record]) do
+  for _, f in ipairs(described[record]) do
     local own = options[f[1]] or {}
     local function describeKind(kind)
       local optional = type(kind) == "table" and kind.optional
@@ -602,7 +601,8 @@ local function fieldsOf(record, options, noteOption)
         end,
       }
     end
-    out[i] = describeKind(f[2])
+    -- Which case this is isn't for others to fill in.
+    if not f.tag then out[#out + 1] = describeKind(f[2]) end
   end
   return out
 end
@@ -621,9 +621,11 @@ local function shapeOf(record, tag, options)
       local found = {}
       for _, field in ipairs(described[record]) do
         local name, before = field[1], #found
-        check(found, field[2], values[name], name)
-        if #found == before then obey(found, field, values[name], name) end
-        out[name] = values[name]
+        local value = values[name]
+        if field.tag then value = field[2].choice[1] end
+        check(found, field[2], value, name)
+        if #found == before then obey(found, field, value, name) end
+        out[name] = value
       end
       local first = found[1]
       if first then

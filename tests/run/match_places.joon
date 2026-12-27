@@ -2,9 +2,7 @@
 
 import { Html, render } from "luajoon.html"
 import { sleep } from "luajoon.std"
-record Page { kind: "page", title: string }
-record Video { kind: "video", title: string, minutes: number }
-type Link = Page | Video
+enum Link { Page { title: string }, Video { title: string, minutes: number }, Broken }
 type Size = "s" | "l"
 
 fn weight(s: Size): number
@@ -17,6 +15,7 @@ fn slow(link: Link): string requires Fiber
   local a = match link {
     Page p => do_it(p.title),
     Video v => match v.minutes > 5 and "l" or "s" { "l" => "long", _ => "short" },
+    Broken => "-",
   }
   return a
 end
@@ -31,8 +30,8 @@ fn value(): string
   local value = "v"
   local link: Link = Video { title = "t", minutes = 1 }
   local get = fn() => link
-  local r = match get() { Page => tag, Video => tag .. value }
-  tag = match get() { Page => tag, Video => tag .. "2" }
+  local r = match get() { Page => tag, Video => tag .. value, Broken => "" }
+  tag = match get() { Page => tag, Video => tag .. "2", Broken => "" }
   return r .. tag
 end
 
@@ -61,24 +60,24 @@ fn assign(link: Link, box: {[string]: string})
 end
 
 fn html(link: Link): Html
-  return <p class={match link { Page => "p", _ => "v" }}>{match link { Page p => p.title, Video v => v.title }}</p>
+  return <p class={match link { Page => "p", _ => "v" }}>{match link { Page p => p.title, Video v => v.title, Broken => "" }}</p>
 end
 
 fn opt(m: Link?): string
-  if m and m.kind == "page" then return "P" .. m.title end
+  if m == Broken then return "B" end
   if m == nil then return "nil" end
-  return "V" .. m.minutes
+  return match m { Page => "P" .. m.title, Video => "V" .. m.minutes }
 end
 
 fn neg(l: Link): string
-  if l.kind ~= "page" then return "" .. l.minutes end
-  if not (l.kind == "page") then return "never" end
-  return l.title
+  if l ~= Broken then return l.title end
+  if not (Broken == l) then return "never" end
+  return match Broken { Broken if true => "broken", _ => "?" }
 end
 
 fn main()
-  print(both, start.kind, slow(Page { title = "z" }), slow({ kind = "video", title = "", minutes = 9 }))
-  --> 3	page	z!	long
+  print(both, start == Broken, slow(Page { title = "z" }), slow(Video { title = "", minutes = 9 }))
+  --> 3	false	z!	long
   print(value())
   --> outervouter2
   assign(Page { title = "q" }, {})
@@ -87,6 +86,6 @@ fn main()
   --> q2
   print(render(html(Page { title = "<b>" })))
   --> <p class="p">&lt;b&gt;</p>
-  print(opt(nil), opt(Page { title = "1" }), opt(Video { title = "1", minutes = 2 }), neg(Page { title = "n" }))
-  --> nil	P1	V2	n
+  print(opt(nil), opt(Page { title = "1" }), opt(Video { title = "1", minutes = 2 }), opt(Broken), neg(Page { title = "n" }), neg(Broken))
+  --> nil	P1	V2	B	n	broken
 end

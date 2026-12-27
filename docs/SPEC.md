@@ -710,7 +710,7 @@ end
 - An attribute whose value is nil is left out. One like `disabled` takes a boolean.
 - Addresses are checked: `href={url}` lets `https:` and the like through and blocks `javascript:`. Values can't go into `<script>`, `<style>`, or attributes that hold code, such as `onclick`.
 - Attributes of [Datastar](https://data-star.dev), such as `data-on:click`, are known by name. Their addresses are checked against the program's routes, and every `$signal` must be made somewhere.
-- Where a form is sent, by `action` or a button's `formaction`, is checked against the routes too, along with its method. Not checked are addresses that are all in braces, relative ones and those of other sites, and programs without a `route`.
+- Where a link leads (`<a href="/notes">`), and where a form is sent, by `action` or a button's `formaction`, is checked against the routes too, along with the form's method. Not checked are addresses that are all in braces, relative ones and those of other sites, and programs without a `route`.
 
 ### Routes
 

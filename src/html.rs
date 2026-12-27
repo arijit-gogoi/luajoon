@@ -5,7 +5,7 @@
 //! that is ready to be sent. A mistake that a browser would silently repair, such
 //! as a `<div>` inside a `<p>`, is an error.
 
-use crate::datastar::{form_ask, Attribute, Claims, VALUE};
+use crate::datastar::{ask, Attribute, By, Claims, VALUE};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 
@@ -551,7 +551,8 @@ fn error<T>(span: Span, msg: impl Into<String>) -> Result<T, Diag> {
     Err(Diag::new(span, msg))
 }
 
-/// Note where a form is sent, given a tag's attributes: `action`, or `formaction` of a button.
+/// Note where a form is sent, or a link leads, given a tag's attributes: `action`, `formaction`
+/// of a button, or `href`.
 /// Gives the method of a `<form>`, for the buttons inside.
 fn sends(m: &mut Markup, element: &str, attributes: &[(String, Written)]) -> Option<String> {
     let find = |name: &str| attributes.iter().find(|(n, _)| n == name).map(|(_, written)| written);
@@ -563,17 +564,19 @@ fn sends(m: &mut Markup, element: &str, attributes: &[(String, Written)]) -> Opt
         }),
         _ => None,
     };
-    let (address, method) = match element {
-        "form" => (find("action"), find("method").map_or(Some("GET".to_string()), known)),
+    let get = || Some("GET".to_string());
+    let (by, address, method) = match element {
+        "a" | "area" => (By::Link, find("href"), get()),
+        "form" => (By::Form, find("action"), find("method").map_or_else(get, known)),
         "button" | "input" => {
             let form = m.within(&["form"]).filter(|_| find("form").is_none());
             let method = find("formmethod").map_or_else(|| form.and_then(|f| f.method.clone()), known);
-            (find("formaction"), method)
+            (By::Form, find("formaction"), method)
         }
         _ => return None,
     };
     if let (Some(Written::Text(text, at)), true) = (address, method.as_deref() != Some("DIALOG")) {
-        if let Some(ask) = form_ask(method.as_deref(), &text.replace("&amp;", "&"), *at) {
+        if let Some(ask) = ask(by, method.as_deref(), &text.replace("&amp;", "&"), *at) {
             m.flush(*at);
             m.out.push(Token { tok: Tok::Datastar(Claims { asks: vec![ask], ..Claims::default() }), span: *at });
         }

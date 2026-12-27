@@ -1,0 +1,42 @@
+import { Html } from "luajoon.html"
+import { Request, Response, text } from "luajoon.openresty"
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => text(200, "start"),
+    GET "/notes/:id(number)" => text(200, `note {id}`),
+    GET "/files/*path" => text(200, path),
+    POST "/logout" => text(200, "bye"),
+    PUT "/names/:name" => text(200, name),
+  }
+end
+
+fn good(id: number, address: string): Html
+  return <div>
+    <link rel="stylesheet" href="/elsewhere.css">
+    <a href="/">Start</a>
+    <a href="/?q={address}&page={id}">Search</a>
+    <a href="/notes/{id}#top">Note</a>
+    <a href="/notes/7?a=1&amp;b=2">Note</a>
+    <a href="/files/{address}/b/c">File</a>
+    <a href={address}>There</a>
+    <a href={"/elsewhere"}>There</a>
+    <a href="{address}/x">There</a>
+    <a href="https://example.com/x">There</a>
+    <a href="//example.com/x">There</a>
+    <a href="mailto:ann@example.com">There</a>
+    <a href="#top">There</a>
+    <a href="elsewhere">There</a>
+    <a>Nowhere</a>
+  </div>
+end
+
+fn bad(id: number): Html
+  return <div>
+    <a href="/note/{id}">Note</a> --! no route takes `/note/{}`
+    <a href="/notes/all">Notes</a> --! no route takes `/notes/all`
+    <a href="/logout">Log out</a> --! there is `POST "/logout"`, which takes a
+    <a href="/names/{id}">Name</a> --! there is `PUT "/names/:name"`, but a link can only send GET
+    <map name="m"><area href="/fils/a" alt="a"></map> --! no route takes `/fils/a`
+  </div>
+end

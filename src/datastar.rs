@@ -4,7 +4,7 @@
 //! the server. The lexer reads them here: it makes places for values safe, and notes
 //! which signals and addresses each attribute names. Once the whole program is
 //! checked, [`Program`] compares those with its routes and signals. The addresses of
-//! plain forms, which src/html.rs finds, are compared here too.
+//! plain forms and links, which src/html.rs finds, are compared here too.
 //!
 //! What Datastar takes is in library/src/engine/engine.ts and
 //! library/src/plugins/attributes of its repository.
@@ -29,13 +29,20 @@ pub struct Claims {
     pub asks: Vec<Ask>,
 }
 
-/// `@post('/votes/{id}')`, or `<form method="post" action="/votes/{id}">`
+/// What in a page asks the server for something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Datastar,
+    Form,
+    Link,
+}
+
+/// `@post('/votes/{id}')`, `<form method="post" action="/votes/{id}">` or `<a href="/votes">`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     /// `None` if a form's method can't be known here.
     pub method: Option<String>,
-    /// Whether a form asks, and not Datastar.
-    pub form: bool,
+    pub by: By,
     /// The parts between slashes. `None` for one that has a value in it.
     pub path: Vec<Option<String>>,
     /// As written, with `{}` for values.
@@ -473,7 +480,7 @@ impl Claims {
                     let mut after = script[i + 1..].iter().skip(1).skip_while(|(js, _)| matches!(js, Js::Signal(_)));
                     let whole = matches!(after.next(), Some((Js::Sign(')' | ','), _)));
                     if let (Some((Js::Text(text), at)), true) = (script.get(i + 1), whole) {
-                        self.asks.extend(ask(Some(method), text, *at));
+                        self.asks.extend(ask(By::Datastar, Some(method), text, *at));
                     }
                 }
                 _ => {}
@@ -537,18 +544,13 @@ impl Claims {
 }
 
 /// `None` for an address of another server, or one that depends on the page's own.
-fn ask(method: Option<&str>, text: &str, span: Span) -> Option<Ask> {
+pub fn ask(by: By, method: Option<&str>, text: &str, span: Span) -> Option<Ask> {
     let plain = text.split(['?', '#']).next().unwrap_or_default();
     let rest = plain.strip_prefix('/').filter(|r| !r.starts_with('/'))?;
     let part = |p: &str| (!p.contains(VALUE)).then(|| decode(p));
     let shown = plain.replace(VALUE, "{}");
     let method = method.map(str::to_uppercase);
-    Some(Ask { method, form: false, path: rest.split('/').map(part).collect(), shown, span })
-}
-
-/// What a form asks for.
-pub fn form_ask(method: Option<&str>, text: &str, span: Span) -> Option<Ask> {
-    ask(method, text, span).map(|a| Ask { form: true, ..a })
+    Some(Ask { method, by, path: rest.split('/').map(part).collect(), shown, span })
 }
 
 /// `%20` is a space, as in route.lua.
@@ -703,19 +705,19 @@ impl Program {
         if fits.iter().any(|r| ask.with(&r.method)) {
             return None;
         }
-        // A form can only send these two, so one of them helps it most.
-        let simple = fits.iter().find(|r| ask.form && matches!(r.method.as_str(), "GET" | "POST"));
+        // Without a script, a page can only send these two, so one of them helps most.
+        let simple = fits.iter().find(|r| ask.by != By::Datastar && matches!(r.method.as_str(), "GET" | "POST"));
         if let Some(other) = simple.or(fits.first()) {
             let asked = ask.method.as_deref().unwrap_or("GET or POST");
             let d = Diag::new(ask.span, format!("no route takes {asked} for `{}`", ask.shown));
             let there = format!("there is `{} \"{}\"`", other.method, other.path);
             let action = other.method.to_lowercase();
-            return Some(d.note(if !ask.form {
-                format!("{there}, so write `@{action}(...)`")
-            } else if simple.is_some() {
-                format!("{there}, so write `method=\"{action}\"`")
-            } else {
-                format!("{there}, but a form can only send GET and POST")
+            return Some(d.note(match (ask.by, simple) {
+                (By::Datastar, _) => format!("{there}, so write `@{action}(...)`"),
+                (By::Form, Some(_)) => format!("{there}, so write `method=\"{action}\"`"),
+                (By::Form, None) => format!("{there}, but a form can only send GET and POST"),
+                (By::Link, Some(_)) => format!("{there}, which takes a `<form method=\"{action}\">`, not a link"),
+                (By::Link, None) => format!("{there}, but a link can only send GET"),
             }));
         }
         let d = Diag::new(ask.span, format!("no route takes `{}`", ask.shown));

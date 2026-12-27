@@ -304,7 +304,7 @@ fn predicts_what_the_compiler_says() {
 }
 
 #[test]
-fn finds_the_forms_of_a_route() {
+fn finds_the_forms_and_links_of_a_route() {
     let dir = app("forms");
     let page = "import { Html } from \"luajoon.html\"
 
@@ -320,5 +320,9 @@ end
         "{shown}"
     );
     let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
-    assert!(shown.contains("No form asks for it, and nothing with Datastar. Links aren't known here."), "{shown}");
+    assert!(shown.contains("No page asks for it. Addresses that come from a value aren't known here."), "{shown}");
+    let linked = page.replace("<button>Save", "<a href=\"/notes/{id}#top\">Open</a><button>Save");
+    std::fs::write(dir.join("page.joon"), linked).expect("write file");
+    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form"), "{shown}");
 }

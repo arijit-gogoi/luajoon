@@ -7,7 +7,7 @@
 
 use crate::ast::*;
 use crate::browser;
-use crate::datastar::Claims;
+use crate::datastar::{self, Claims};
 use crate::diag::{with_article, Diag, Span};
 use crate::html::Hole;
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
@@ -2061,15 +2061,21 @@ impl Parser<'_> {
         Ok(Part::Browser(Browser { attribute, code }))
     }
 
-    /// `$count += 1; $open = false`
-    fn act(&mut self) -> Res<Vec<(Name, Expr)>> {
+    /// `$count += 1; post("/votes")`
+    fn act(&mut self) -> Res<Vec<Step>> {
         let mut out = Vec::new();
         while !self.is_op("}") {
             let start = self.span();
             let wrong = || {
-                let d = Diag::new(start, "only changes of signals can run in the browser yet, such as `$count += 1`");
-                d.note("to ask the server, write the code in quotes, as in `\"@post('/votes/{id}')\"`")
+                let d = Diag::new(start, "only changes of signals and requests can run in the browser yet");
+                d.note("write `$count += 1` or `post(\"/votes\")`, with `;` between two")
             };
+            if datastar::METHODS.iter().any(|m| self.is_word(m)) && matches!(self.ahead(1), Tok::Op("(")) {
+                let StatKind::Expr(e) = self.expr_stat()? else { return Err(wrong()) };
+                out.push(request(e).ok_or_else(wrong)??);
+                self.eat_op(";");
+                continue;
+            }
             if !matches!(self.tok(), Tok::Signal(_)) {
                 return Err(wrong());
             }
@@ -2080,7 +2086,7 @@ impl Parser<'_> {
                 return Err(Diag::new(start, "change one signal at a time, with a `;` between"));
             };
             let ExprKind::Name(s) = target.kind else { return Err(wrong()) };
-            out.push((Name { s, span: target.span }, value));
+            out.push(Step::Set(Name { s, span: target.span }, value));
             self.eat_op(";");
         }
         Ok(out)
@@ -2382,4 +2388,25 @@ impl Parser<'_> {
         self.close(")", open, "call")?;
         Ok(out)
     }
+}
+
+/// `post("/votes", { retry = "never" })`. `None` if more follows the call.
+fn request(e: Expr) -> Option<Res<Step>> {
+    let ExprKind::Call(f, args) = e.kind else { return None };
+    let ExprKind::Name(s) = f.kind else { return None };
+    let wrong = |at| {
+        let d = Diag::new(at, format!("`{s}` takes an address, and options if you need them"));
+        Err(d.note(format!("write `{s}(\"/votes\")` or `{s}(\"/votes\", {{ retry = \"never\" }})`")))
+    };
+    let mut args = args.into_iter();
+    let (Some(address), table, None) = (args.next(), args.next(), args.next()) else { return Some(wrong(e.span)) };
+    let mut options = Vec::new();
+    if let Some(table) = table {
+        let ExprKind::Table(items) = table.kind else { return Some(wrong(table.span)) };
+        for item in items {
+            let Item::Named(name, e) = item else { return Some(wrong(table.span)) };
+            options.push((name, e));
+        }
+    }
+    Some(Ok(Step::Ask(Name { s, span: f.span }, address, options)))
 }

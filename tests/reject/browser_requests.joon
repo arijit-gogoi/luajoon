@@ -1,0 +1,25 @@
+-- Requests from the browser, which need a route like the ones in quotes.
+
+import { Html } from "luajoon.html"
+import { html, Request, Response } from "luajoon.server"
+
+signal $open = false
+signal $text = ""
+
+fn show(id: integer, other: string, maybe: string?): Html
+  return <div>
+    <b data-on:click={post("/votes/1"); $open = true; get(`/search/{$text}?also={$text}`)}/>
+    <b data-on:click={post("/votes/" .. id, { retry = "never", retryMaxCount = math.huge, contentType = "form" })}/>
+    <b data-on:click={post("/votes/x")}/> --! no route takes `/votes/x`
+    <b data-on:click={post("/vote/1")}/> --! no route takes `/vote/1`
+    <b data-on:click={delete(`/votes/{id}`)}/> --! no route takes DELETE for `/votes/{}`
+  </div>
+end
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => html(200, show(1, "", nil)),
+    GET "/search/:text" => html(200, show(1, "", nil)),
+    POST "/votes/:id(integer)" => html(200, show(1, "", nil)),
+  }
+end

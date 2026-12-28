@@ -470,7 +470,7 @@ fn reports_mistakes_in_html() {
         ("<p data-on:myEvent=\"1\"/>", "write `data-on:my-event`"),
         ("<p data-bind=\"$a\"/>", "write it without `$`"),
         ("<p data-bind=\"a b\"/>", "only the name of a signal"),
-        ("<p data-on:click={x}/>", "only changes of signals can run in the browser yet"),
+        ("<p data-on:click={x}/>", "only changes of signals and requests can run in the browser yet"),
         ("<p data-on:click=go/>", "put the value in quotes"),
         ("<p data-on:click=\"{x}\"/>", "a value can be inside a text"),
         ("<p data-on:click=\"$a = {x}\"/>", "a value can be inside a text"),

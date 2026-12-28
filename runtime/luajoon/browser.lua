@@ -18,8 +18,8 @@ end
 
 -- What functions call, where JavaScript differs from Lua. `ready` and `find` are for Datastar:
 -- datastar_js.lua says where it calls them. JSON, which is what `data-show={open}` becomes when
--- the server knows it all, needs no function. `V` and `ue` are its own names for what changes
--- several signals at once, and for all of them.
+-- the server knows it all, needs no function. These are its own names: `V` changes several signals
+-- at once, `ue` is all of them, `Xt` its actions such as `post`, and `te` makes an error of them.
 local HELPERS = [==[
 const $lj={
 starts:{%s},
@@ -32,8 +32,10 @@ ready(text){
 let e=$lj.entry(text),names=e?e.names:[text,...[...text.matchAll(/\$(\w+)/g)].map(m=>m[1])],missing={};
 for(let n of names)if(Object.hasOwn($lj.starts,n))missing[n]=$lj.starts[n];
 if(Object.keys(missing).length)V(missing,{ifMissing:true})},
-find(text){
-let e=$lj.entry(text);if(e)return()=>e.run(ue,e.given);
+find(text,cleanups){
+let e=$lj.entry(text);if(e)return(el,evt)=>e.run(ue,e.given,(name,address,options)=>{
+let error=te.bind(0,{plugin:{type:"action",name},element:{id:el.id,tag:el.tagName}});
+return Xt[name]({el,evt,error,cleanups},address,options)});
 try{JSON.parse(text)}catch{return null}
 return()=>JSON.parse(text)},
 is:x=>x!==false&&x!=null,
@@ -60,6 +62,7 @@ digits=digits.padEnd(power+1,"0");
 return sign+digits.slice(0,power+1)+(digits.length>power+1?"."+digits.slice(power+1):"")},
 text:x=>typeof x==="number"?$lj.number(x):x,
 show:x=>typeof x==="number"?Number.isSafeInteger(x)&&x!==0?String(x):$lj.number(x):$lj.is(x)?x:"",
+part:x=>encodeURIComponent($lj.show(x)),
 attribute:x=>typeof x==="number"?$lj.show(x):x??false,
 };
 ]==]
@@ -113,7 +116,14 @@ function browser.attribute(attribute, name, count, ...)
   local given = {}
   for i = 1, count do
     local value = (select(i, ...))
-    given[i] = value == nil and "null" or json.encode(value)
+    if value == nil then
+      given[i] = "null"
+    elseif value == math.huge or value == -math.huge then
+      -- JSON has no infinity, but this is what JavaScript reads as one.
+      given[i] = value > 0 and "1e999" or "-1e999"
+    else
+      given[i] = json.encode(value)
+    end
   end
   local text = "lj:" .. name .. (count > 0 and " [" .. table.concat(given, ",") .. "]" or "")
   return " " .. attribute .. '="' .. require("luajoon.html").text(text) .. '"'

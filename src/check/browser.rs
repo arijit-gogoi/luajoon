@@ -1,14 +1,31 @@
 //! LuaJoon for the browser in attributes, and the signals it uses. `src/browser.rs` turns it
 //! into JavaScript; this checks its types, which are the same as everywhere else.
 
-use super::datastar::kind_of;
+use super::datastar::{kind_of, written};
 use super::{Checker, ModuleInfo, Signal};
 use crate::ast::*;
 use crate::browser::{self, gives, Compiled, Gives};
-use crate::datastar::Declared;
+use crate::datastar::{ask, By, Declared};
 use crate::diag::{Diag, Span};
 use crate::html::Field;
 use crate::types::*;
+
+/// What Datastar lets a request choose, as far as LuaJoon can say it. The others take a
+/// regular expression, or lists of values.
+fn options() -> [(&'static str, Ty); 9] {
+    let one_of = |all: &[&str]| Ty::Texts(all.iter().map(|s| s.to_string()).collect());
+    [
+        ("contentType", one_of(&["json", "form"])),
+        ("selector", Ty::Str),
+        ("openWhenHidden", Ty::Bool),
+        ("requestCancellation", one_of(&["auto", "cleanup", "disabled"])),
+        ("retry", one_of(&["auto", "error", "always", "never"])),
+        ("retryInterval", Ty::Num),
+        ("retryScaler", Ty::Num),
+        ("retryMaxWait", Ty::Num),
+        ("retryMaxCount", Ty::Num),
+    ]
+}
 
 impl Checker<'_> {
     pub(super) fn declare_signals(&mut self, all: &[SignalDecl]) {
@@ -112,9 +129,14 @@ impl Checker<'_> {
             Code::Bind(name, field) => self.bind(name, *field),
             Code::Act(all) => {
                 let good = self.compiled(browser::act(all));
-                for (name, e) in all {
-                    let want = self.signal(name.span, &name.s);
-                    self.expect(e, &want);
+                for step in all {
+                    match step {
+                        Step::Set(name, e) => {
+                            let want = self.signal(name.span, &name.s);
+                            self.expect(e, &want);
+                        }
+                        Step::Ask(method, address, options) => self.request(method, address, options),
+                    }
                 }
                 self.check_sent(good.filter(|_| self.diags.len() == mistakes));
             }
@@ -135,6 +157,43 @@ impl Checker<'_> {
             },
         }
         self.in_browser = false;
+    }
+
+    /// `post("/votes/{id}", { retry = "never" })`
+    fn request(&mut self, method: &Name, address: &Expr, given: &[(Name, Expr)]) {
+        let mistakes = self.diags.len();
+        self.expect(address, &Ty::Str);
+        let mut text = String::new();
+        written(address, &mut text);
+        if self.diags.len() > mistakes {
+            // It is no address at all, or a value in it is wrong.
+        } else if text.contains('{') {
+            let d = Diag::new(address.span, "these braces would be sent as they are");
+            self.report(d.note(format!("a text with values is between backquotes: `{}(`/notes/{{id}}`)`", method.s)));
+        } else if !text.starts_with('/') || text.starts_with("//") {
+            let d = Diag::new(address.span, "the address of a request starts with a written `/`");
+            self.report(
+                d.note(format!("write it out here, with values inside, as in `{}(`/notes/{{id}}`)`", method.s)),
+            );
+        } else if self.muted == 0 {
+            self.notes.datastar.asks.extend(ask(By::Browser, Some(&method.s), &text, address.span));
+        }
+        let known = options();
+        for (i, (name, e)) in given.iter().enumerate() {
+            if given[..i].iter().any(|(n, _)| n.s == name.s) {
+                self.error(name.span, format!("`{}` is given twice", name.s));
+            }
+            if let Some((_, want)) = known.iter().find(|(n, _)| *n == name.s) {
+                self.expect(e, want);
+                continue;
+            }
+            let names: Vec<String> = known.iter().map(|(n, _)| n.to_string()).collect();
+            let d = Diag::new(name.span, format!("a request has no option `{}`", name.s));
+            self.report(match super::closest(&name.s, &names) {
+                Some(near) => d.note(format!("did you mean `{near}`?")),
+                None => d.note(format!("there are `{}`", names.join("`, `"))),
+            });
+        }
     }
 
     /// Keep the function for the emitter.

@@ -132,20 +132,38 @@ pub struct Browser {
 pub enum Code {
     /// `data-text={$count + 1}`
     Value(Expr),
-    /// `data-on:click={$count += 1; $open = false}`
-    Act(Vec<(Name, Expr)>),
+    /// `data-on:click={$count += 1; post("/votes")}`
+    Act(Vec<Step>),
     /// `data-bind={$name}`, and what kind of field that is on.
     Bind(Name, Field),
 }
 
+#[derive(Clone, Debug)]
+pub enum Step {
+    /// `$count += 1`
+    Set(Name, Expr),
+    /// `post("/votes", { retry = "never" })`: the method, the address and the options.
+    Ask(Name, Expr, Vec<(Name, Expr)>),
+}
+
 impl Browser {
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
-        let (one, more) = match &self.code {
-            Code::Value(e) => (Some(e), &[][..]),
-            Code::Act(all) => (None, all.as_slice()),
-            Code::Bind(..) => (None, &[][..]),
+        let all: Vec<&Expr> = match &self.code {
+            Code::Value(e) => vec![e],
+            Code::Act(steps) => steps.iter().flat_map(Step::exprs).collect(),
+            Code::Bind(..) => Vec::new(),
         };
-        one.into_iter().chain(more.iter().map(|(_, e)| e))
+        all.into_iter()
+    }
+}
+
+impl Step {
+    fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let (e, options) = match self {
+            Step::Set(_, e) => (e, &[][..]),
+            Step::Ask(_, address, options) => (address, options.as_slice()),
+        };
+        std::iter::once(e).chain(options.iter().map(|(_, e)| e))
     }
 }
 

@@ -2,8 +2,8 @@
 
 Everyone who has the page open sees each vote and suggestion at once, and how many others
 are looking. There is no JavaScript to write: the server sends HTML, and
-[Datastar](https://data-star.dev) puts it into the page. What happens while someone types,
-such as counting the characters left, is LuaJoon that runs in the browser.
+[Datastar](https://data-star.dev) puts it into the page. What happens in the browser, such as
+sending a vote or counting the characters left while someone types, is LuaJoon too.
 
 You need `luajoon` (`cargo install --path .` in the root of this repository). Then, in this
 directory:
@@ -29,7 +29,7 @@ On Windows, run `nu ../start.nu poll` instead of these two commands. The
 
 - `poll.joon` keeps the options and votes in memory that all requests share, and tells every
   open page of a change through a `Topic` of `luajoon.pubsub`.
-- `page.joon` is the page, with Datastar's attributes such as `data-on:click`. In quotes they
-  hold JavaScript, which here only asks the server; in braces they hold LuaJoon.
+- `page.joon` is the page, with Datastar's attributes such as `data-on:click`. In braces they
+  hold LuaJoon, which the compiler checks and turns into JavaScript.
 - `app.joon` has the routes. `follow` runs for as long as a page is open, and what it
   acquired is released when the visitor leaves.

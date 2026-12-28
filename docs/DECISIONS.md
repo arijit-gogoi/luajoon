@@ -548,7 +548,7 @@ as the fallback: every program must run on both.
   console if there were none.
 - One change needs no stream: `html(200, <p id="a">...</p>)` and `json(200, record)` work
   as answers to Datastar.
-- **There is no new syntax** for what asks the server. The attributes are Datastar's own, and the compiler knows
+- **The attributes are Datastar's own,** and the compiler knows
   them by name in every program: `data-text`, `data-show`, `data-class` and so on can't
   be used for something else.
 - **Values:** in the JavaScript of an attribute, braces are JavaScript's. Inside a text
@@ -595,7 +595,15 @@ as the fallback: every program must run on both.
   `#` in bytes, how numbers look as text, and the order of texts. `tests/browser.rs` runs the
   same expressions in LuaJIT and in node, and compares them. `^` is left out, because JavaScript
   gives other results in rare cases.
-- **Left for later:** functions, lists, records, requests with types, and errors that name the
+- **`post("/votes/3")` asks the server.** It is Datastar's `@post`, as a plain call: the names mean
+  this only in attributes that act, where no other call can be, so nothing has to be imported. A
+  program can have its own `post` or `delete` elsewhere.
+- **Addresses start with a written `/`,** so that the compiler can compare them with the routes, and
+  no value decides which server is asked. The browser encodes each value, whether it comes
+  from the server or a signal.
+- **The options are Datastar's too,** by the same names, as far as they are texts, numbers and
+  booleans. `payload`, `headers` and `filterSignals` are left out until something needs them.
+- **Left for later:** functions, lists, records, the event (`evt`), `if`, checking what an answer holds, and errors that name the
   line in the `.joon` file.
 
 ## Clients

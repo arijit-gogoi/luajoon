@@ -1,8 +1,9 @@
 -- A page for tests/browser.rs, whose Content-Security-Policy lets no text become code.
 
-import { script, scriptTag } from "luajoon.datastar"
+import { script, scriptTag, signals } from "luajoon.datastar"
 import { Html } from "luajoon.html"
-import { html, Request, Response, serve } from "luajoon.server"
+import { Form, FormError } from "luajoon.web"
+import { html, json, Request, Response, serve } from "luajoon.server"
 
 signal $count = 0
 signal $step = 2
@@ -11,8 +12,12 @@ signal $size: number = 1.5
 signal $open = false
 signal $color: "red" | "blue" = "red"
 signal $late = 5
+signal $said = ""
 -- No page uses it, so no page has it.
 signal $unused = 1
+
+record Said { said: string }
+record Title derives Form { title: string }
 
 fn page(user: string?): Html
   local limit = 5
@@ -30,15 +35,25 @@ fn page(user: string?): Html
       <input id="check" type="checkbox" data-bind={$open}>
       <p id="start" data-signals:late={7} data-text={$late}></p>
       <p id="size-text" data-text={$size * 2}></p>
+      <button id="ask" data-on:click={$name = "x"; post(`/said/{user or "a/b?é"}/{$count}?name={$name}`, { requestCancellation = "disabled" })}>Ask</button>
+      <form id="form" data-on:submit={post("/form", { contentType = "form", retryMaxCount = math.huge })}>
+        <input name="title" value="A title"><button id="send">Send</button>
+      </form>
+      <p id="gone" data-init={get("/started")} data-text={$said}></p>
+      <p id="deleted"><button id="delete" data-on:click={delete("/said")}>Delete</button></p>
       <div id="slot"></div>
     </body>
   </html>
 end
 
-fn answer(req: Request): Response
+fn answer(req: Request): Response fails FormError
   return route req {
     GET "/" => guarded(html(200, page(nil))),
     GET "/datastar.js" => script(),
+    GET "/started" => json(200, Said { said = "started" }),
+    POST "/said/:what/:count(integer)" => json(200, Said { said = `{what} {count} {req.query.name or "?"} {signals(req)}` }),
+    POST "/form" (new: Title) => json(200, Said { said = new.title }),
+    DELETE "/said" => html(200, <p id="deleted">Deleted</p>),
   }
 end
 
@@ -48,5 +63,5 @@ fn guarded(res: Response): Response
 end
 
 fn main()
-  serve(answer)
+  serve(fn(req) => match answer(req) { Ok res => res, FormError e => html(400, <p>{e.message}</p>) })
 end

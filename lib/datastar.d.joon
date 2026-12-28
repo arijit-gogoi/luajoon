@@ -27,7 +27,7 @@ extern module "luajoon.datastar"
     -- The same, but only for signals that the page doesn't have yet.
     defaults: fn(values: unknown) requires Fiber,
   }
-  -- Answers a request that Datastar made, such as `@get('/feed')`, and can go on
+  -- Answers a request that Datastar made, such as `get("/feed")`, and can go on
   -- changing the page until `body` ends or the visitor leaves. See `stream` in
   -- `luajoon.server`. For a single change, `html(200, elements)` and
   -- `json(200, signals)` do as well.

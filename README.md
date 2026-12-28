@@ -272,7 +272,7 @@ script in the browser that puts in what the server sends:
 ```
 import { live, scriptTag } from "luajoon.datastar"
 
-return <button data-on:click="@post('/votes/{option.id}')">Vote</button>
+return <button data-on:click={post(`/votes/{option.id}`)}>Vote</button>
 
 GET "/live" => live(fn(page)
   while true do
@@ -282,12 +282,12 @@ GET "/live" => live(fn(page)
 end),
 ```
 
-An `@post` that no route takes doesn't compile, and neither does a misspelled signal,
+A `post` that no route takes doesn't compile, and neither does a misspelled signal,
 which is what Datastar calls a variable of the page. [examples/poll](examples/poll) is
 a poll that everyone sees change.
 
-What needs no server is written in LuaJoon too. In braces, an attribute with a `$signal` runs
-in the browser, with the same types, and the compiler turns it into JavaScript:
+In braces, such an attribute holds LuaJoon that runs in the browser, with the same types. The
+compiler turns it into JavaScript. Not all of it has to ask the server:
 
 ```
 signal $count = 0

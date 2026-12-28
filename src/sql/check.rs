@@ -208,6 +208,7 @@ fn proven<'e>(e: &'e Expr, out: &mut Vec<(Option<&'e Id>, &'e Id)>) {
             }
             ExprKind::Between(x, ..) => vec![x],
             ExprKind::InList(x, all, _) if !all.is_empty() => vec![x],
+            ExprKind::Any("=", x, _) => vec![x],
             _ => continue,
         };
         for side in sides {
@@ -1148,7 +1149,14 @@ impl<'a> Checker<'a> {
                     (one, self.value(list, Some(Value { list: true, ..one.compared() }))?)
                 };
                 if !v.list && !matches!(v.kind, Kind::Any | Kind::Null | Kind::Other) {
-                    return problem(list.at, format!("`{op} ANY` needs a list, and this is {}", v.name()));
+                    return problem(
+                        list.at,
+                        format!(
+                            "{} needs a list, and this is {}",
+                            if *op == "ALL" { "`ALL`".into() } else { format!("`{op} ANY`") },
+                            v.name()
+                        ),
+                    );
                 }
                 self.comparable(one, Value { list: false, ..v }, x.at)?;
                 Value::new(Kind::Bool, one.null || v.null)

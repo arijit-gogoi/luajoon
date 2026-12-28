@@ -3,7 +3,7 @@
 
 import { encode } from "luajoon.json"
 import { open, Postgres, PostgresError } from "luajoon.postgres"
-import { all, args, forEach, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
+import { all, args, batched, forEach, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
 import { date, Date, Time, utc } from "luajoon.time"
 
 database Blog from postgres "migrations"
@@ -21,6 +21,13 @@ fn names(): string fails PostgresError requires Blog
   local row = Blog.first("SELECT string_agg(email, ' ' ORDER BY id) AS emails FROM users")?
   return row and row.emails or "nobody"
 end
+
+local emailOf = batched(fn(ids: number[]): {[number]: string} fails PostgresError requires Blog
+  local out: {[number]: string} = {}
+  for row in Blog.query("SELECT id, email FROM users WHERE id = ANY(?)", ids)? do out[row.id] = row.email end
+  print("asked", #ids)
+  return out
+end)
 
 -- Gives up after a while, so that a mistake can't stop the test forever.
 fn waitFor(ready: fn(): boolean) requires Fiber
@@ -131,7 +138,28 @@ fn run(url: string) fails PostgresError requires Fiber
   end
   -- Nothing is left to do.
   provide layer Blog => Blog.open(url, { migrate = false })? in print(names()?) end --> cy di x y
+  provide layer Blog => Blog.open(url)? in together()? end
   busy(url)?
+end
+
+-- Many ask for one each, and a transaction sees its own changes.
+fn together() fails PostgresError requires Blog & Fiber
+  local first = add("dora")?
+  local second = add("emil")?
+  local ids = { first, second, first }
+  print(table.concat(forEach(ids, fn(id) => emailOf(id)? or "-")?, " "))
+  --> asked	2
+  --> dora emil dora
+  match Blog.transaction(fn()
+    Blog.execute("UPDATE users SET email = 'eva' WHERE id = ?", second)?
+    print(table.concat(forEach(ids, fn(id) => emailOf(id)? or "-")?, " "))
+    fail Stop {}
+  end) { Ok => nil, Stop => nil, PostgresError e => fail e }
+  --> asked	2
+  --> dora eva dora
+  print(emailOf(second)?)
+  --> asked	1
+  --> emil
 end
 
 fn busy(url: string) fails PostgresError requires Fiber

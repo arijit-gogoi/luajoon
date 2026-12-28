@@ -198,3 +198,7 @@ SELECT token FROM users WHERE token = ? AND email ILIKE 'a%'
  = uuid | token uuid
 SELECT 'a' AS x, NULL AS y
  =  | x str, y null?
+SELECT age, count(*) AS n FROM users WHERE age = ANY(?) GROUP BY age
+ = num[] | age num, n num
+SELECT age FROM users WHERE age = ALL(?)
+ = num[] | age num?

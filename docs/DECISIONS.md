@@ -172,6 +172,30 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
 - **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
 
+## One question for many
+
+`batched(ask)` in `luajoon.std` gives a function that asks for one key, while `ask` gets all the keys at once.
+
+- **From Effect's `RequestResolver`**, but only the grouping. Effect has a type for each request, a
+  resolver and a cache. Here a function goes in and a function comes out, as with `start`, so errors and
+  services show in its type and nothing new has to be learned. It is no syntax, since unlike for `cached`
+  there is nothing that the compiler would check.
+- **A group starts when nobody new has come for a turn.** There is no time to wait, so asking alone costs almost nothing.
+  Two turns in a row are looked at, because some take a step more before they ask.
+- **Only the same request and the same services share a group.** Services are compared one by one, so a transaction,
+  which is one of the values that belong to a fiber, keeps its questions apart. The step of a trace is left out
+  of this, or tracing would change how many questions there are. The question itself runs in the step
+  of who asked first.
+- **Nothing is kept**, not even for the rest of the request, which Facebook's DataLoader does. After a change, a
+  kept answer would be wrong, and one would have to remember to clear it. For what may be old there is `newCache`.
+- **At most 1000 keys**, and what is more goes into another group, which runs at the same time.
+- **Whoever stops waiting leaves the others alone.** When the last one goes, the question is interrupted, and that
+  waits for its cleanup, as everywhere.
+- **Keys are texts, numbers or booleans.** Two equal dates are two tables, so the answer of one would never be found with the other.
+  That is a defect, since the types can't say it.
+- **SQLite takes a list** only in `IN (SELECT value FROM json_each(?))`, its usual way to do this. The
+  compiler knows just this form, and the runtime writes the list as JSON.
+
 ## Schedules
 
 `luajoon.schedule` has what Effect calls a Schedule. `retry` in `luajoon.std` stays for the

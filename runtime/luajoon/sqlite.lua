@@ -7,7 +7,8 @@ local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
 local log = require("luajoon.log")
 local native = require("luajoon.sqlite_native")
-local NULL = require("luajoon.json").NULL
+local json = require("luajoon.json")
+local NULL, encode = json.NULL, json.encode
 local turns = require("luajoon.turns")
 local worker = require("luajoon.worker")
 require("luajoon.scope") -- adds acquireRelease
@@ -88,6 +89,17 @@ local function request(db, level, wait, name, ...)
   end
 end
 
+---A list as JSON, for `json_each(?)`.
+local function listed(values)
+  local out = {}
+  for at, value in pairs(values) do
+    if type(at) ~= "number" then error("SQLite can't hold a table", 0) end
+    local meta = type(value) == "table" and getmetatable(value)
+    out[at] = meta and meta.__text and meta.__text(value) or value
+  end
+  return encode(out)
+end
+
 ---Copy the values for a statement, which must be able to go to another Lua state.
 local function plain(values)
   local out = {}
@@ -95,7 +107,11 @@ local function plain(values)
     local kind = type(value)
     if value ~= NULL then
       local meta = kind == "table" and getmetatable(value)
-      if meta and meta.__text then value, kind = meta.__text(value), "string" end
+      if meta and meta.__text then
+        value, kind = meta.__text(value), "string"
+      elseif kind == "table" and not meta then
+        value, kind = listed(value), "string"
+      end
       if kind ~= "string" and kind ~= "number" and kind ~= "boolean" then error("SQLite can't hold a " .. kind, 0) end
       out[at] = value
     end

@@ -1,0 +1,67 @@
+-- Many who ask for one thing each, answered by one question.
+
+import { encode } from "luajoon.json"
+import { batched, forEach, sleep } from "luajoon.std"
+
+record Writer { id: number, name: string }
+record Post { title: string, author: number }
+error Offline { asked: number }
+
+service Store
+  fn writers(ids: number[]): Writer[] fails Offline requires Fiber
+end
+
+local writer = batched(fn(ids: number[]): {[number]: Writer} fails Offline requires Store
+  local out: {[number]: Writer} = {}
+  for w in Store.writers(ids)? do out[w.id] = w end
+  return out
+end)
+
+-- The result has a type that can be written, for another module.
+export local shout: fn(word: string): string? requires Fiber = batched(fn(words: string[]): {[string]: string}
+  print("shouting", #words)
+  local out: {[string]: string} = {}
+  for word in words do out[word] = word:upper() end
+  return out
+end, 2)
+
+fn line(post: Post): string fails Offline requires Store
+  local w = writer(post.author)?
+  return `{post.title} by {w and w.name or "nobody"}`
+end
+
+fn show(posts: Post[]) requires Store & Fiber
+  match forEach(posts, line) {
+    Ok lines => print(table.concat(lines, ", ")),
+    Offline e => print("offline", e.asked),
+  }
+end
+
+fn main()
+  local names = { "Ann", "Bob" }
+  provide {
+    writers = fn(ids: number[]): Writer[] fails Offline requires Fiber
+      print("asked for", encode(ids))
+      sleep(1)
+      if ids[1] == 9 then fail Offline { asked = #ids } end
+      return ids:filter(fn(id) => names[id] ~= nil):map(fn(id) => Writer { id = id, name = names[id] or "" })
+    end,
+  }: Store in
+    show({ Post { title = "One", author = 2 }, Post { title = "Two", author = 1 }, Post { title = "Three", author = 2 }, Post { title = "Four", author = 3 } })
+    --> asked for	[2,1,3]
+    --> One by Bob, Two by Ann, Three by Bob, Four by nobody
+    show({ Post { title = "One", author = 9 }, Post { title = "Two", author = 1 } })
+    --> asked for	[9,1]
+    --> offline	2
+    -- One after the other, each asks alone.
+    for id = 1, 2 do print(match writer(id) { Ok w => w and w.name, Offline => "offline" }) end
+    --> asked for	[1]
+    --> Ann
+    --> asked for	[2]
+    --> Bob
+  end
+  print(table.concat(forEach({ "a", "b", "c" }, fn(word) => shout(word) or "?"), " "))
+  --> shouting	2
+  --> shouting	1
+  --> A B C
+end

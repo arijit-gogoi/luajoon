@@ -286,6 +286,15 @@ An `@post` that no route takes doesn't compile, and neither does a misspelled si
 which is what Datastar calls a variable of the page. [examples/poll](examples/poll) is
 a poll that everyone sees change.
 
+What needs no server is written in LuaJoon too. In braces, an attribute with a `$signal` runs
+in the browser, with the same types, and the compiler turns it into JavaScript:
+
+```
+signal $count = 0
+
+return <button data-on:click={$count += 1}>Add one</button>
+```
+
 ## Clients for other APIs
 
 Many services describe their API in an OpenAPI file. Put it next to your program as

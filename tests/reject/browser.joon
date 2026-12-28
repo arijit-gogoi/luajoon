@@ -1,0 +1,44 @@
+import { Html } from "luajoon.html"
+import { user } from "luajoon.server" --! has no `user`
+
+signal $count = 0
+signal $count = 1 --! already defined
+signal $size: number = 1
+signal $name: string = 1 --! expected `string`
+signal $open = false
+signal $kind: "a" | "b" = "a"
+signal $late = tostring(1) --! starts as a text, a number, `true` or `false`, written out
+signal $list: string[] = {} --! starts as a text
+
+fn twice(n: integer): integer return n * 2 end
+
+fn wrong()
+  print($count) --! is in the visitor's browser
+end
+
+fn show(count: integer, names: string[], maybe: string?): Html
+  return <div>
+    <b data-text={$cuont}/> --! did you mean `$count`?
+    <b data-text={$other}/> --! declare it above, as in `signal $other = 0`
+    <b data-text={$open}/> --! write `condition and "text"`
+    <b data-show={$count}/> --! compare it with something
+    <b data-text={twice($count)}/> --! a call that takes a signal can't run in the browser yet
+    <b data-text={$name:upper()}/> --! a call that takes a signal
+    <b data-text={$count ^ 2}/> --! `^` can't run in the browser yet
+    <b data-text={$name + 1}/> --! number
+    <b data-show={maybe ~= nil and $open and #maybe > 1}/> --! put it in a `local` above the HTML
+    <b data-attr:title={$open and names}/> --! text, a number or a boolean can go here
+    <b data-computed:double="$count * 2" data-signals:open={count}/> --! expected `boolean`
+    <b data-signals:size={$count}/> --! can't use signals in braces yet
+    <b data-on:click={$count += 0.5}/> --! `integer`
+    <b data-on:click={$open = "yes"}/> --! expected `boolean`
+    <b data-on:click={$kind = $name}/> --! expected
+    <input data-bind={$count}> --! a visitor can type a fraction
+    <input data-bind={$size}> --! needs `<input type="number">`
+    <input type="number" data-bind={$open}> --! needs `<input type="checkbox">`
+    <input data-bind={$kind}> --! a visitor can type any text
+    <input type="number" data-bind={$size}>
+    <p title={$name}>{count}</p> --! is in the visitor's browser
+    <p>{$count}</p> --! is in the visitor's browser
+  </div>
+end

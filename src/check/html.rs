@@ -35,14 +35,19 @@ impl Checker<'_> {
 
     pub(super) fn html(&mut self, parts: &[Part]) -> Ty {
         for part in parts {
-            if let Part::Hole(kind, e) = part {
-                self.hole(kind, e);
+            match part {
+                Part::Ready(_) => {}
+                Part::Hole(kind, e) => self.hole(kind, e),
+                Part::Browser(b) => self.browser(b),
             }
         }
         self.html_type()
     }
 
     fn hole(&mut self, kind: &Hole, e: &Expr) {
+        if let Some(want) = self.signal_wanted(kind) {
+            return self.expect(e, &want);
+        }
         // `done and <b>done</b>` gives false or HTML, and false shows nothing. So
         // only what is there matters, except in the middle of an attribute.
         let l = self.logic(e, None);
@@ -57,7 +62,10 @@ impl Checker<'_> {
             Hole::Text => self.can_show(&t),
             Hole::Switch(_) => matches!(t, Ty::Bool),
             Hole::Number => t.is_number(),
-            Hole::Json(_) => return self.data_hole(e, &t),
+            Hole::Json(name) => {
+                self.signal_set(name, &t, e.span);
+                return self.data_hole(e, &t);
+            }
             Hole::Signals(_) => return self.signals_hole(e, &t),
             _ => t.plain() == Ty::Str || t.is_number() || self.time_kind(&t) == Some("date"),
         };
@@ -83,7 +91,7 @@ impl Checker<'_> {
         self.report(d);
     }
 
-    fn can_show(&self, t: &Ty) -> bool {
+    pub(super) fn can_show(&self, t: &Ty) -> bool {
         match t {
             Ty::Str | Ty::Texts(_) | Ty::Num | Ty::Int | Ty::New(..) | Ty::EmptyTable => true,
             Ty::Read(t) => self.can_show(t),

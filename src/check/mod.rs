@@ -7,6 +7,7 @@
 
 mod admin;
 mod attempt;
+mod browser;
 mod cached;
 mod cast;
 mod consts;
@@ -48,6 +49,7 @@ pub use facts::{Facts, Found, GiveFact, Mark, QueryFact, RouteFact, What, PLACEH
 use self::attempt::{Failures, Handling};
 use self::narrow::{Lost, Path, State};
 use crate::ast::*;
+use crate::browser::is_signal;
 use crate::css::Sheet;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
@@ -81,6 +83,16 @@ pub struct ModuleInfo {
     pub private: HashSet<String>,
     /// Where each exported name is defined.
     pub places: HashMap<String, Span>,
+    /// Those declared with `signal`, by their names with `$`.
+    pub signals: HashMap<String, Signal>,
+}
+
+/// `signal $count: integer = 0`
+#[derive(Clone, Debug)]
+pub struct Signal {
+    pub ty: Ty,
+    /// What it starts as, in JavaScript.
+    pub start: String,
 }
 
 pub type Modules = HashMap<String, ModuleInfo>;
@@ -176,6 +188,9 @@ pub struct Notes {
     pub values: HashMap<usize, String>,
     pub has_main: bool,
     pub datastar: crate::datastar::Notes,
+    /// The functions for the browser by name, and what this module's signals and those in them start as.
+    pub browser: BTreeMap<String, String>,
+    pub starts: BTreeMap<String, String>,
 }
 
 /// How to compare a value with a case that has no fields.
@@ -382,6 +397,9 @@ pub struct Checker<'a> {
     resolving: Vec<String>,
     generics: Vec<Vec<Generic>>,
     vars: Vec<Var>,
+    signals: HashMap<String, Signal>,
+    /// Checking code for the browser, which can use signals.
+    in_browser: bool,
     scopes: Vec<HashMap<String, usize>>,
     /// Names assigned anywhere in the module.
     assigned: HashSet<String>,
@@ -514,6 +532,8 @@ impl<'a> Checker<'a> {
             resolving: Vec::new(),
             generics: Vec::new(),
             vars: Vec::new(),
+            signals: HashMap::new(),
+            in_browser: false,
             scopes: vec![HashMap::new()],
             assigned: HashSet::new(),
             assigned_in: Vec::new(),
@@ -604,6 +624,10 @@ impl<'a> Checker<'a> {
                 continue;
             };
             for n in &imp.names {
+                if is_signal(&n.s) {
+                    self.import_signal(n, &imp.from, info);
+                    continue;
+                }
                 let (value, ty) = (info.values.get(&n.s), info.types.get(&n.s));
                 if n.s == PLACEHOLDER {
                     self.complete_import(info);
@@ -660,6 +684,7 @@ impl<'a> Checker<'a> {
     }
 
     fn module_body(&mut self, ast: &Module, entry: bool) -> ModuleInfo {
+        self.declare_signals(&ast.signals);
         let stats = &ast.stats;
         for top in stats {
             let scan = Scan::stat(&top.stat);
@@ -702,6 +727,7 @@ impl<'a> Checker<'a> {
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };
         info.places = names_of(&ast.types).collect();
+        self.offer_signals(&ast.signals, &mut info);
         for top in stats {
             for name in top_names(&top.stat) {
                 if owned(&top.stat) {

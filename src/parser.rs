@@ -6,8 +6,10 @@
 //! the next declaration that starts a line.
 
 use crate::ast::*;
+use crate::browser;
 use crate::datastar::Claims;
 use crate::diag::{with_article, Diag, Span};
+use crate::html::Hole;
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
 use crate::scan::Scan;
 use crate::sql::Dialect;
@@ -110,7 +112,7 @@ pub fn parse(text: &str, declarations: bool) -> Res<Module> {
 
 fn show(tok: &Tok) -> String {
     match tok {
-        Tok::Name(s) | Tok::Num(s) => format!("`{s}`"),
+        Tok::Name(s) | Tok::Num(s) | Tok::Signal(s) => format!("`{s}`"),
         Tok::Kw(s) | Tok::Op(s) => format!("`{s}`"),
         Tok::Str(_) => "a string".into(),
         Tok::HtmlStart | Tok::Datastar(_) | Tok::Html(_) | Tok::HtmlHole(_) | Tok::HtmlEnd => "HTML".into(),
@@ -303,7 +305,11 @@ impl Parser<'_> {
         let starts = match self.tok() {
             Tok::Kw(k) => matches!(*k, "fn" | "export" | "local" | "function"),
             Tok::Name(w) => {
-                self.at_type_decl() || self.at_const() || self.at_cached() || matches!(w.as_str(), "import" | "extern")
+                self.at_type_decl()
+                    || self.at_const()
+                    || self.at_cached()
+                    || self.at_signal()
+                    || matches!(w.as_str(), "import" | "extern")
             }
             _ => false,
         };
@@ -469,6 +475,11 @@ impl Parser<'_> {
                 self.eat_op(";");
                 continue;
             }
+            if self.at_signal() {
+                m.signals.push(self.signal_decl(exported)?);
+                self.eat_op(";");
+                continue;
+            }
             let early = self.at_const();
             if exported && !self.is_kw("fn") && !self.is_kw("local") && !early && !self.at_cached() {
                 return self.unexpected("a declaration after `export`");
@@ -554,9 +565,12 @@ impl Parser<'_> {
     fn import(&mut self) -> Res<Import> {
         self.bump();
         self.op("{")?;
-        let mut names = vec![self.name("a name to import")?];
-        while self.eat_op(",") && !self.is_op("}") {
-            names.push(self.name("a name to import")?);
+        let mut names = Vec::new();
+        while names.is_empty() || self.eat_op(",") && !self.is_op("}") {
+            names.push(match self.tok() {
+                Tok::Signal(_) => self.signal()?,
+                _ => self.name("a name to import")?,
+            });
         }
         self.op("}")?;
         if !self.is_word("from") {
@@ -1282,6 +1296,10 @@ impl Parser<'_> {
                 let d = Diag::new(start, "`const` belongs at the top level of a module");
                 self.problems.push(d.note("its value is worked out while compiling; use `local` here"));
                 return self.local().map(Some);
+            }
+            "signal" if matches!(next.tok, Tok::Signal(_)) => {
+                let d = Diag::new(start, "a signal is declared at the top level of a module");
+                return Err(d.note("it belongs to the whole page, however often this function runs"));
             }
             "cached" if matches!(next.tok, Tok::Kw("fn" | "function")) => {
                 let d = Diag::new(start, "a `cached` function belongs at the top level of a module");
@@ -2013,12 +2031,85 @@ impl Parser<'_> {
                 Tok::Html(text) => parts.push(Part::Ready(text)),
                 Tok::Datastar(claims) => self.datastar.push(claims),
                 Tok::HtmlHole(kind) => {
-                    parts.push(Part::Hole(kind, self.expr()?));
+                    parts.push(self.hole(kind)?);
                     self.close("}", at, "place for a value")?;
                 }
                 _ => return Ok(self.expr_node(start.to(at), ExprKind::Html(parts))),
             }
         }
+    }
+
+    /// What is in the braces of a [`Hole`].
+    fn hole(&mut self, kind: Hole) -> Res<Part> {
+        let (attribute, code) = match kind {
+            Hole::Act(attribute) => (attribute, Code::Act(self.act()?)),
+            Hole::Bind(attribute, field) => {
+                let name = self.signal()?;
+                if !self.is_op("}") {
+                    return Err(Diag::new(self.span(), "`data-bind` takes the name of a signal, and nothing else"));
+                }
+                (attribute, Code::Bind(name, field))
+            }
+            _ => {
+                let e = self.expr()?;
+                match kind {
+                    Hole::Json(name) | Hole::Signals(name) if browser::mentions(&e) => (name, Code::Value(e)),
+                    kind => return Ok(Part::Hole(kind, e)),
+                }
+            }
+        };
+        Ok(Part::Browser(Browser { attribute, code }))
+    }
+
+    /// `$count += 1; $open = false`
+    fn act(&mut self) -> Res<Vec<(Name, Expr)>> {
+        let mut out = Vec::new();
+        while !self.is_op("}") {
+            let start = self.span();
+            let wrong = || {
+                let d = Diag::new(start, "only changes of signals can run in the browser yet, such as `$count += 1`");
+                d.note("to ask the server, write the code in quotes, as in `\"@post('/votes/{id}')\"`")
+            };
+            if !matches!(self.tok(), Tok::Signal(_)) {
+                return Err(wrong());
+            }
+            let StatKind::Assign(mut targets, mut values) = self.expr_stat()? else { return Err(wrong()) };
+            let (Some(target), Some(value), true, true) =
+                (targets.pop(), values.pop(), targets.is_empty(), values.is_empty())
+            else {
+                return Err(Diag::new(start, "change one signal at a time, with a `;` between"));
+            };
+            let ExprKind::Name(s) = target.kind else { return Err(wrong()) };
+            out.push((Name { s, span: target.span }, value));
+            self.eat_op(";");
+        }
+        Ok(out)
+    }
+
+    /// `$count`
+    fn signal(&mut self) -> Res<Name> {
+        match self.tok().clone() {
+            Tok::Signal(s) => Ok(Name { s, span: self.bump() }),
+            _ => self.unexpected("a signal, such as `$count`"),
+        }
+    }
+
+    /// `signal` starts a declaration only before a `$name`.
+    fn at_signal(&self) -> bool {
+        self.is_word("signal") && matches!(self.ahead(1), Tok::Signal(_))
+    }
+
+    /// `signal $count: integer = 0`
+    fn signal_decl(&mut self, exported: bool) -> Res<SignalDecl> {
+        self.bump();
+        let name = self.signal()?;
+        // Datastar takes `__` for the start of a setting.
+        if name.s.contains("__") {
+            return Err(Diag::new(name.span, "the name of a signal can't have `__` in it"));
+        }
+        let ty = if self.eat_op(":") { Some(self.ty()?) } else { None };
+        self.op("=")?;
+        Ok(SignalDecl { name, ty, start: self.expr()?, exported })
     }
 
     /// `` `Hello {name}` ``
@@ -2186,6 +2277,10 @@ impl Parser<'_> {
     fn suffixed(&mut self) -> Res<Expr> {
         let start = self.span();
         let mut e = match self.tok().clone() {
+            Tok::Signal(s) => {
+                self.bump();
+                self.expr_node(start, ExprKind::Name(s))
+            }
             Tok::Name(s) => {
                 self.bump();
                 if self.is_op("{") && self.span().line == start.line && !self.no_record {

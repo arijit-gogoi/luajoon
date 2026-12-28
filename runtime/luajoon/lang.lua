@@ -187,6 +187,10 @@ function rt.flipped(less, a, b) return less(b, a) end
 ---Add a CSS file to the program's; see styles.lua.
 function rt.styles(_, ...) require("luajoon.styles").add(...) end
 
+---Add what runs in the browser, and write an attribute that names some of it; see browser.lua.
+function rt.browser(...) require("luajoon.browser").add(...) end
+function rt.browserAttribute(...) return require("luajoon.browser").attribute(...) end
+
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 

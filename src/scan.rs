@@ -269,8 +269,10 @@ impl Scan {
             }
             ExprKind::Html(parts) => {
                 for part in parts {
-                    if let Part::Hole(_, e) = part {
-                        self.visit_expr(e);
+                    match part {
+                        Part::Ready(_) => {}
+                        Part::Hole(_, e) => self.visit_expr(e),
+                        Part::Browser(b) => b.exprs().for_each(|e| self.visit_expr(e)),
                     }
                 }
             }

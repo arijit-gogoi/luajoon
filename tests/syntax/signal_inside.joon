@@ -1,0 +1,3 @@
+fn f()
+  signal $open = false --! a signal is declared at the top level of a module
+end

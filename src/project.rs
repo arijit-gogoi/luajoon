@@ -53,6 +53,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/log.lua", include_str!("../runtime/luajoon/log.lua")),
     ("luajoon/metrics.lua", include_str!("../runtime/luajoon/metrics.lua")),
     ("luajoon/secret.lua", include_str!("../runtime/luajoon/secret.lua")),
+    ("luajoon/browser.lua", include_str!("../runtime/luajoon/browser.lua")),
     ("luajoon/cached.lua", include_str!("../runtime/luajoon/cached.lua")),
     ("luajoon/clock.lua", include_str!("../runtime/luajoon/clock.lua")),
     ("luajoon/collections.lua", include_str!("../runtime/luajoon/collections.lua")),
@@ -758,6 +759,11 @@ impl<'a> Loader<'a> {
         for u in &self.units {
             all.routes(u.notes.routes.values());
             all.signals(&u.ast.datastar, &u.notes.datastar);
+        }
+        let twice: Vec<_> =
+            self.units.iter().map(|u| (u.source.clone(), all.declare(&u.name, &u.notes.datastar))).collect();
+        for (source, diags) in twice {
+            self.report(&source, diags);
         }
         let check = |u: &Unit| (u.source.clone(), all.check(&u.ast.datastar, &u.notes.datastar));
         let found: Vec<_> = self.units.iter().map(check).collect();

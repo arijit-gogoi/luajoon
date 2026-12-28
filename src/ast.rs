@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::css::Sheet;
 use crate::datastar::Claims;
 use crate::diag::Span;
-use crate::html::Hole;
+use crate::html::{Field, Hole};
 use crate::sql::{Dialect, Schema};
 
 #[derive(Clone, Debug)]
@@ -117,6 +117,45 @@ pub enum Part {
     /// HTML that is ready to be sent.
     Ready(String),
     Hole(Hole, Expr),
+    /// `data-on:click={$count += 1}`, which runs in the browser.
+    Browser(Browser),
+}
+
+/// An attribute with LuaJoon for the browser. The names of signals start with `$` here.
+#[derive(Clone, Debug)]
+pub struct Browser {
+    pub attribute: String,
+    pub code: Code,
+}
+
+#[derive(Clone, Debug)]
+pub enum Code {
+    /// `data-text={$count + 1}`
+    Value(Expr),
+    /// `data-on:click={$count += 1; $open = false}`
+    Act(Vec<(Name, Expr)>),
+    /// `data-bind={$name}`, and what kind of field that is on.
+    Bind(Name, Field),
+}
+
+impl Browser {
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let (one, more) = match &self.code {
+            Code::Value(e) => (Some(e), &[][..]),
+            Code::Act(all) => (None, all.as_slice()),
+            Code::Bind(..) => (None, &[][..]),
+        };
+        one.into_iter().chain(more.iter().map(|(_, e)| e))
+    }
+}
+
+/// `signal $count: integer = 0`: a variable of the page, in the browser.
+#[derive(Clone, Debug)]
+pub struct SignalDecl {
+    pub name: Name,
+    pub ty: Option<Type>,
+    pub start: Expr,
+    pub exported: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -568,6 +607,7 @@ pub struct Module {
     pub types: Vec<TypeDecl>,
     pub stats: Vec<TopStat>,
     pub externs: Vec<Extern>,
+    pub signals: Vec<SignalDecl>,
     /// What the attributes for Datastar say, and where forms and links lead.
     pub datastar: Vec<Claims>,
     pub end: Span,

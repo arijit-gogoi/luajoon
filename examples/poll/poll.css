@@ -112,6 +112,17 @@ body {
   cursor: pointer;
 }
 
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.left {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 0.95rem;
+}
+
 .problem {
   min-height: 1.5em;
   margin: 0.5rem 0 0;

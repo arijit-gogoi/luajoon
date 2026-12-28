@@ -3,6 +3,7 @@
 
 mod ast;
 pub mod bench;
+mod browser;
 mod check;
 mod css;
 mod datastar;

@@ -8,6 +8,8 @@ import { Dictionary, SharedFull } from "luajoon.shared"
 record Option { id: integer, name: string, votes: integer }
 
 export local mostOptions = 12
+-- How many bytes a suggestion can have.
+export local longest = 60
 
 -- Tells every open page that something has changed. They look for themselves what it is.
 local changes: Topic<string> = newTopic("poll", fn(version) => version, fn(version) => version)

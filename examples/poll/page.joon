@@ -3,9 +3,14 @@
 import { scriptTag } from "luajoon.datastar"
 import { each, Html } from "luajoon.html"
 import { stylesheetUrl } from "luajoon.server"
-import { Option } from "poll"
+import { longest, Option } from "poll"
 
 styles Poll from "poll.css"
+
+-- What the visitor is typing, and what the server says is wrong with it. Both are in the
+-- browser, and go to the server with each request.
+signal $suggestion = ""
+signal $problem = ""
 
 export fn layout(results: Html): Html
   return <html lang="en">
@@ -20,11 +25,12 @@ export fn layout(results: Html): Html
       <main class={Poll.poll}>
         <h1 class={Poll.question}>What should we build next?</h1>
         {results}
-        <form class={Poll.suggest} data-signals:problem="''" data-on:submit="@post('/options')">
-          <input class={Poll.input} data-bind:suggestion maxlength="60" placeholder="Something else" aria-label="Something else">
-          <button class={Poll.button}>Suggest</button>
+        <form class={Poll.suggest} data-on:submit="@post('/options')">
+          <input class={Poll.input} data-bind={$suggestion} data-on:input={$problem = ""} maxlength="60" placeholder="Something else" aria-label="Something else">
+          <button class={Poll.button} data-attr:disabled={$suggestion == "" or #$suggestion > longest}>Suggest</button>
         </form>
-        <p class={Poll.problem} role="status" data-text="$problem"></p>
+        <p class={Poll.problem} role="status" data-text={$problem}></p>
+        <p class={Poll.left} data-show={#$suggestion > longest - 20} data-text={`{longest - #$suggestion} left`}></p>
       </main>
     </body>
   </html>

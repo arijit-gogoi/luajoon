@@ -39,7 +39,7 @@ mod styles;
 
 pub(crate) use self::hints::{closest, COROUTINES};
 pub use self::probe::{Effect, Probe};
-pub use self::route::is_integer;
+pub use self::route::{besides, is_integer};
 pub use self::rules::is_rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;

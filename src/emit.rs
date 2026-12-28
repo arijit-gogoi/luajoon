@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::ast::*;
 use crate::browser::{self, gives};
-use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Shape, Table, Test, UnitTest, View};
+use crate::check::{besides, CastTo, Const, Inside, MatchNote, Notes, Shape, Table, Test, UnitTest, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 use crate::lexer::KEYWORDS;
@@ -58,6 +58,8 @@ struct Emitter<'a> {
     fused: Vec<String>,
     /// The lines of a `route` that other websites may send to, and which ones.
     sites: Vec<(String, String, Expr)>,
+    /// The lines that browsers may load early, and those that links have to leave out.
+    early: Vec<(String, Vec<String>)>,
 }
 
 /// What to do with the value of a `match` that is written as statements.
@@ -158,6 +160,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         words: words(text).map(str::to_string).collect(),
         fused: Vec::new(),
         sites: Vec::new(),
+        early: Vec::new(),
     };
     e.name_tables(ast, text);
     e.module(ast, want);
@@ -419,7 +422,8 @@ impl Emitter<'_> {
                 self.put(&format!("{name}, {args})"));
             }
         }
-        if !self.notes.starts.is_empty() && matches!(want, Want::Module | Want::Entry) {
+        let runs = !self.notes.browser.is_empty() || !self.notes.starts.is_empty();
+        if runs && matches!(want, Want::Module | Want::Entry) {
             let table = |all: &BTreeMap<String, String>| {
                 let all: Vec<String> = all.iter().map(|(n, js)| format!("[\"{n}\"] = {}", lua_string(js))).collect();
                 format!("{{ {} }}", all.join(", "))
@@ -501,6 +505,13 @@ impl Emitter<'_> {
             self.put(&format!("{}, \"{method}\", {}, ", lua_string(&key), lua_string(&path)));
             self.expr(&sites);
             self.put(")");
+        }
+        for (i, (path, besides)) in std::mem::take(&mut self.early).into_iter().enumerate() {
+            self.put("; ");
+            self.runtime("prefetch");
+            let key = format!("{}#{i}", self.module);
+            let besides: Vec<String> = besides.iter().map(|p| lua_string(p)).collect();
+            self.put(&format!("{}, {}, {{ {} }})", lua_string(&key), lua_string(&path), besides.join(", ")));
         }
         if let (Want::Entry, true) = (want, self.notes.has_main || self.notes.has_tests) {
             self.put("\n");
@@ -1127,7 +1138,22 @@ impl Emitter<'_> {
                         self.sites.push((route.method.clone(), route.path.clone(), sites.clone()));
                     }
                 }
-                self.put(if before == ", " { " })" } else { ")" });
+                self.put(if before == ", " { " }" } else { "" });
+                let early: Vec<usize> = (0..arms.len()).filter(|i| arms[*i].prefetch.is_some()).collect();
+                if !early.is_empty() {
+                    self.put(match (forms, before == ", ") {
+                        (_, true) => ", { ",
+                        (true, false) => ", nil, { ",
+                        (false, false) => ", nil, nil, { ",
+                    });
+                    let list: Vec<String> = early.iter().map(|i| format!("[{}] = true", i + 1)).collect();
+                    self.put(&format!("{} }}", list.join(", ")));
+                }
+                for i in early {
+                    let path = arms[i].route.as_ref().map_or(String::new(), |r| r.path.clone());
+                    self.early.push((path, besides(arms, i).into_iter().map(String::from).collect()));
+                }
+                self.put(")");
             }
             ExprKind::Layers(all) => {
                 self.runtime("layers");

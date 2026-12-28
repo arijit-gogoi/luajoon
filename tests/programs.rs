@@ -754,6 +754,36 @@ fn reports_what_a_derive_rejects() {
 }
 
 #[test]
+fn looks_at_prefetch() {
+    let run = |more: &str, page: &str| {
+        let main = format!(
+            "import {{ index }} from \"search\"\nimport {{ html, Request, Response }} from \"luajoon.server\"\n\
+             import {{ prefetchLinks }} from \"luajoon.web\"\nfn a(req: Request): Response\n  return route req {{\n    \
+             GET \"/\" prefetch => html(200, <p>{page}</p>),\n  }}\nend\n"
+        );
+        let main = if page.contains("prefetchLinks") {
+            main
+        } else {
+            main.replace("import { prefetchLinks } from \"luajoon.web\"\n", "")
+        };
+        let library = format!("extern module \"search\"\n  {more}fn index(): string\nend\n");
+        let read = move |p: &Path| match p.to_str() {
+            Some("app/main.joon") => Some(main.clone()),
+            Some("app/search.d.joon") => Some(library.clone()),
+            _ => None,
+        };
+        compile_warning(Path::new("app/main.joon"), &read).map(|(_, warnings)| warnings)
+    };
+    assert_eq!(run("pure ", "{index()}{prefetchLinks()}"), Ok(vec![]));
+    let warnings = run("pure ", "{index()}").expect("compiles");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("no page tells browsers about `prefetch`"), "{}", warnings[0]);
+    // What Lua or Rust does could be anything.
+    let errors = run("", "{index()}{prefetchLinks()}").expect_err("not pure");
+    assert!(errors[0].contains("the compiler can't see whether that changes something"), "{}", errors[0]);
+}
+
+#[test]
 fn warns_of_questions_in_loops() {
     let entry = root().join("tests/loops/main.joon");
     let (_, warnings) = compile_warning(&entry, &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));

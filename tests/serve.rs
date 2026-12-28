@@ -705,6 +705,28 @@ fn refuses_other_websites() {
     sites::logged(&app.log());
 }
 
+#[path = "prefetch/mod.rs"]
+mod prefetch;
+
+const PREFETCH: &str = "tests/openresty/prefetch.joon";
+
+#[test]
+fn guards_what_is_loaded_early() {
+    let app = App::start_with(PREFETCH, |c| c.args(["--proxy", "127.0.0.1", "--requests", "40", "--metrics", "0"]));
+    prefetch::guards(app.port);
+    let ask = |visitor: &str, early: bool| {
+        let purpose = if early { "Sec-Purpose: prefetch\r\n" } else { "" };
+        let from = format!("X-Forwarded-For: {visitor}\r\n{purpose}Connection: close\r\n\r\n");
+        app.raw(&format!("GET /posts/tea HTTP/1.1\r\nHost: x\r\n{from}"))
+    };
+    let good = |visitor: &str, early: bool| ask(visitor, early).starts_with("HTTP/1.1 200");
+    // A tenth of the limit is for pages that nobody has asked for yet.
+    assert_eq!((0..20).filter(|_| good("1.2.3.4", true)).count(), 4);
+    // So a click still works, and those that were refused don't count.
+    assert_eq!((0..50).filter(|_| good("1.2.3.4", false)).count(), 36);
+    assert!(good("5.6.7.8", true));
+}
+
 /// A request that another server passes on for a visitor.
 fn passed_on(path: &str, visitor: &str) -> String {
     format!("GET {path} HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {visitor}\r\nConnection: close\r\n\r\n")

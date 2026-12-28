@@ -1,0 +1,62 @@
+-- `prefetch` on lines that a browser mustn't load before someone clicks.
+
+import { live } from "luajoon.datastar"
+import { fetch, HttpError } from "luajoon.http"
+import { newLimit, TooMany } from "luajoon.limits"
+import { newCounter } from "luajoon.metrics"
+import { Redis, RedisError } from "luajoon.redis"
+import { Request, Response, text } from "luajoon.server"
+import { Sqlite, SqliteError } from "luajoon.sqlite"
+import { clearCookie, cookie, prefetchLinks } from "luajoon.web"
+
+database Notes from "database.sql"
+
+cookie theme: string = "dark"
+
+local views = newCounter("views", "Pages that were opened.")
+local limit = newLimit("pages", 10, 60)
+
+service Greeter
+  fn greet(name: string): string fails RedisError needs Redis & Fiber
+end
+
+fn count() views:add(1) end
+
+fn deep(): Response
+  count()
+  return text(200, "deep")
+end
+
+fn greet(): Response fails RedisError needs Greeter & Redis & Fiber
+  return text(200, Greeter.greet("Ann")?)
+end
+
+fn answer(req: Request): Response fails HttpError | RedisError | SqliteError | TooMany
+  needs Greeter & Notes & Redis & Sqlite & Fiber
+  return route req {
+    GET "/count" prefetch => deep(), --! this one changes something with `Counter.add`
+    GET "/theme" prefetch => theme:set(text(200, ""), "light"), --! this one changes something with `Cookie.set`
+    GET "/logout" prefetch => clearCookie(text(200, ""), "session"), --! this one changes something with `clearCookie`
+    GET "/limit" prefetch => text(200, `{limit.take("a")?}`), --! this one changes something with `Limit.take`
+    GET "/sent" prefetch => text(200, fetch("http://a.example", { method = "POST" })?.body), --! this one asks another server, which may change something there
+    GET "/asked" prefetch => text(200, fetch("http://a.example", { method = "GET", limit = 5 })?.body),
+    GET "/fetched" prefetch => text(200, fetch("http://a.example")?.body),
+    GET "/sql" prefetch => text(200, `{Sqlite.execute("DELETE FROM a")?}`), --! this one changes a database
+    GET "/checked" prefetch => text(200, `{Notes.execute("UPDATE notes SET done = 1")?}`), --! this one changes a database
+    GET "/rows" prefetch => text(200, `{#Notes.query("SELECT title FROM notes")?}`),
+    GET "/hides" prefetch => text(200, `{#Sqlite.query("WITH a AS (SELECT 1) INSERT INTO b SELECT * FROM a")?}`), --! this one runs SQL that may change a database
+    GET "/reads" prefetch => text(200, `{#Sqlite.query("SELECT 1")?}`),
+    GET "/service" prefetch => greet()?, --! this one changes something with `Redis.increment`
+    GET "/redis" prefetch => text(200, Redis.get("a")? or ""),
+    GET "/stream" prefetch => live(fn(page) => page.remove("#a")), --! this one answers with a stream, by `live`
+    GET "/plain" => deep(),
+  }
+end
+
+fn try() needs Notes & Redis & Sqlite & Fiber
+  provide { greet = fn(name) => `{name} {Redis.increment(name)?}` }: Greeter in
+    local req = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
+    match answer(req) { Ok _ => {}, HttpError => {}, RedisError => {}, SqliteError => {}, TooMany => {} }
+  end
+  print(prefetchLinks())
+end

@@ -23,6 +23,9 @@ const NO_ROUTE: &str = "none";
 /// Stands for the status of a request whose visitor left before the answer.
 const LEFT: u16 = 0;
 const METHODS: [&str; 9] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY", "other"];
+/// Stands beside the methods for a `GET` of a page that a browser loaded before anyone had clicked. It may never be
+/// seen, so it doesn't count among those that were asked for.
+const EARLY: &str = "prefetch";
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
@@ -113,6 +116,11 @@ struct Own {
     series: BTreeMap<String, Value>,
 }
 
+/// The name of a method by its position, also of what isn't one.
+fn method(at: usize) -> &'static str {
+    METHODS.get(at).copied().unwrap_or(EARLY)
+}
+
 /// The requests with one method and route.
 #[derive(Clone, Default)]
 struct Requests {
@@ -166,10 +174,13 @@ pub struct Counted {
 }
 
 impl Counted {
-    pub fn new(metrics: Arc<Metrics>, method: &str) -> Counted {
+    pub fn new(metrics: Arc<Metrics>, method: &str, early: bool) -> Counted {
         metrics.open.fetch_add(1, Ordering::Relaxed);
         // Visitors can make up methods.
-        let method = METHODS.iter().position(|m| *m == method).unwrap_or(METHODS.len() - 1);
+        let method = match early {
+            true => METHODS.len(),
+            false => METHODS.iter().position(|m| *m == method).unwrap_or(METHODS.len() - 1),
+        };
         Counted { metrics, method, route: Route::default(), given: None, answered: false }
     }
 
@@ -326,9 +337,9 @@ impl Metrics {
         // A copy, so that no request waits while this is written.
         let requests = lock(&self.requests).clone();
         let routes = lock(&self.routes);
-        let row = |((route, method), requests): ((usize, usize), Requests)| {
+        let row = |((route, at), requests): ((usize, usize), Requests)| {
             let route = route.checked_sub(1).and_then(|at| routes.names.get(at)).map_or(NO_ROUTE, String::as_str);
-            Row { method: METHODS[method], route: route.to_string(), requests }
+            Row { method: method(at), route: route.to_string(), requests }
         };
         let mut rows: Vec<Row> = requests.into_iter().map(row).collect();
         rows.sort_by_key(|row| std::cmp::Reverse(row.all()));
@@ -392,7 +403,7 @@ impl Metrics {
              <dl><div><dt>Requests</dt><dd>{}</dd></div><div><dt>Errors</dt><dd>{}</dd></div>\
              <div><dt>Open now</dt><dd>{}</dd></div></dl><h2>Requests</h2>",
             period(running),
-            sum(Row::all),
+            sum(|row| if row.method == EARLY { 0 } else { row.all() }),
             sum(Row::errors),
             self.open.load(Ordering::Relaxed),
         );
@@ -419,7 +430,13 @@ impl Metrics {
             out += "</tr>";
         }
         if !rows.is_empty() {
-            out += "</table></div><p>Errors are answers with a status from 500, and those that broke off. Refused are \
+            if rows.iter().any(|row| row.method == EARLY) {
+                out += "</table></div><p>With <code>prefetch</code> are pages that a browser loaded before anyone had \
+                        clicked. The number at the top leaves them out. If the visitor then opens one, no other request comes.</p><p>";
+            } else {
+                out += "</table></div><p>";
+            }
+            out += "Errors are answers with a status from 500, and those that broke off. Refused are \
                     those from 400 to 499, such as for a page that doesn't exist. Who left didn't wait for the \
                     answer. The times are until the answer began, rounded up.</p>";
         }
@@ -561,20 +578,23 @@ mod tests {
     fn counts_requests() {
         let metrics = Arc::new(Metrics::default());
         let route = metrics.route("/notes/:id");
-        let mut one = Counted::new(metrics.clone(), "GET");
+        let mut one = Counted::new(metrics.clone(), "GET", false);
         one.route.store(route, Ordering::Relaxed);
         one.give();
         one.answer(200);
         one.broke();
-        let left = Counted::new(metrics.clone(), "MADE-UP");
+        let left = Counted::new(metrics.clone(), "MADE-UP", false);
+        Counted::new(metrics.clone(), "GET", true).answer(200);
         assert!(metrics.text().contains("\nluajoon_requests_open 2\n"));
         drop((one, left));
         let text = metrics.text();
+        assert!(metrics.page("text").contains("<dt>Requests</dt><dd>2</dd>"));
         for wanted in [
             "luajoon_requests_total{method=\"GET\",route=\"/notes/:id\",status=\"200\"} 1\n",
             "luajoon_requests_total{method=\"other\",route=\"none\",status=\"left\"} 1\n",
             "luajoon_request_seconds_count{method=\"GET\",route=\"/notes/:id\"} 1\n",
             "luajoon_answers_broken_total{method=\"GET\",route=\"/notes/:id\"} 1\n",
+            "luajoon_requests_total{method=\"prefetch\",route=\"none\",status=\"200\"} 1\n",
             "luajoon_requests_open 0\n",
         ] {
             assert!(text.contains(wanted), "no {wanted} in {text}");

@@ -3,13 +3,14 @@
 //!
 //! The question can be far from the loop, in a function of another module. So this first finds
 //! out which functions ask a database, and then looks at what loops call. It needs the whole
-//! program, and what it finds are warnings. docs/DECISIONS.md says which loops it leaves alone.
+//! program, and what it finds are warnings. `prefetch.rs` uses the same walk to find what changes something. docs/DECISIONS.md says which loops it leaves alone.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::check::{Facts, Mark, TypeDef, What};
 use crate::diag::{Diag, Source, Span};
+use crate::prefetch::{Act, Early};
 use crate::scan::Scan;
 use crate::sql::Dialect;
 use crate::types::{Ty, World};
@@ -33,7 +34,7 @@ pub struct Part<'a> {
 }
 
 /// The module and place that define something.
-type Key = (String, u32);
+pub type Key = (String, u32);
 
 /// How a function asks.
 #[derive(Clone, Debug)]
@@ -45,13 +46,19 @@ enum Asks {
 }
 
 #[derive(Default)]
-struct Found {
+pub struct Found {
     asks: BTreeMap<Key, Asks>,
     /// Functions that change something in a database.
     changes: BTreeSet<Key>,
     /// Which functions use each one.
     users: BTreeMap<Key, Vec<Key>>,
     calls: Vec<InLoop>,
+    /// What each function uses, and where. The same as `users`, the other way round.
+    pub steps: BTreeMap<Key, Vec<(Key, String)>>,
+    /// Functions that change something by themselves, or may.
+    pub acts: BTreeMap<Key, Act>,
+    /// The lines of a `route` with `prefetch`.
+    pub early: Vec<Early>,
 }
 
 /// Something in a loop that asks, if what it calls does.
@@ -67,12 +74,17 @@ struct InLoop {
     word: String,
 }
 
-/// Every question that a loop asks one by one, with the part that it is in.
-pub fn questions(parts: &[Part], world: &World) -> Vec<(usize, Diag)> {
+/// Look through the whole program.
+pub fn look(parts: &[Part], world: &World) -> Found {
     let mut found = Found::default();
     for (i, part) in parts.iter().enumerate() {
         Walk::new(i, part, world, &mut found).module();
     }
+    found
+}
+
+/// Every question that a loop asks one by one, with the part that it is in.
+pub fn questions(mut found: Found) -> Vec<(usize, Diag)> {
     let mut open: Vec<Key> = found.asks.keys().cloned().collect();
     while let Some(key) = open.pop() {
         let how = found.asks[&key].clone();
@@ -201,9 +213,59 @@ impl<'a> Walk<'a> {
         self.loops = loops;
     }
 
-    fn uses(&mut self, key: Key) {
+    fn place(&self, at: Span) -> String {
+        format!("{}:{}", self.p.source.path, at.line)
+    }
+
+    fn uses(&mut self, key: Key, at: Span) {
         if let Some(user) = self.within.clone() {
+            let place = self.place(at);
+            self.found.steps.entry(user.clone()).or_default().push((key.clone(), place));
             self.found.users.entry(key).or_default().push(user);
+        }
+    }
+
+    /// Note that the function being looked at changes something, or may.
+    fn acts(&mut self, at: Span, what: impl Into<String>) {
+        if let Some(key) = self.within.clone() {
+            let act = Act { what: what.into(), place: self.place(at) };
+            self.found.acts.entry(key).or_insert(act);
+        }
+    }
+
+    /// Note what a call may change that its name alone doesn't say.
+    fn may_act(&mut self, e: &Expr, f: &Expr, args: &[Expr]) {
+        let ExprKind::Field(base, name) = &f.bare().kind else {
+            let sends = self.named(f).is_some_and(|key| key.0 == "luajoon.http") && self.shown(f) != "escape";
+            if sends && !args.get(1).is_none_or(only_asks) {
+                self.acts(e.span, "asks another server, which may change something there");
+            }
+            return;
+        };
+        let mark = self.marks.get(&base.bare().span.start);
+        let database = matches!(mark.map(|m| &m.what), Some(What::Type(TypeDef::Service(id)))
+            if self.world.services[*id as usize].schema.is_some());
+        if name.s == "admin" && database {
+            return self.acts(e.span, "has the admin pages, which change the database");
+        }
+        let Some((_, changes)) = self.sql(e, f, args) else { return };
+        if changes {
+            return self.acts(e.span, "changes a database");
+        }
+        // Checked SQL is known. The rest can still hide a change.
+        if self.queries.contains_key(&(e.span.start, e.span.end)) {
+            return;
+        }
+        let hides = match args.first().map(|a| &a.bare().kind) {
+            Some(ExprKind::Str(sql)) => {
+                let sql = sql.to_lowercase();
+                let mut words = sql.split(|c: char| !c.is_alphanumeric() && c != '_');
+                words.any(|w| ["insert", "update", "delete", "merge", "into"].contains(&w))
+            }
+            _ => true,
+        };
+        if hides {
+            self.acts(e.span, "runs SQL that may change a database");
         }
     }
 
@@ -295,6 +357,7 @@ impl<'a> Walk<'a> {
     }
 
     fn call(&mut self, e: &Expr, f: &Expr, args: &[Expr]) {
+        self.may_act(e, f, args);
         if let Some((dialect, changes)) = self.sql(e, f, args) {
             if changes {
                 self.found.changes.extend(self.within.clone());
@@ -302,7 +365,7 @@ impl<'a> Walk<'a> {
                 self.asks(e, dialect);
             }
         } else if let Some(key) = self.named(f) {
-            self.uses(key.clone());
+            self.uses(key.clone(), e.span);
             if !self.loops.is_empty() {
                 let mentions = Scan::expr(e).names;
                 self.in_loop(e.span, Some((self.shown(f), key)), Dialect::Sqlite, &mentions);
@@ -325,7 +388,7 @@ impl<'a> Walk<'a> {
         // A cache asks only for what it doesn't have yet.
         let kept = name.s == "load" && key.as_ref().is_some_and(|(m, _)| m == "luajoon.collections");
         if let Some(key) = key {
-            self.uses(key.clone());
+            self.uses(key.clone(), e.span);
             if !self.loops.is_empty() {
                 let mentions = Scan::expr(e).names;
                 self.in_loop(e.span, Some((name.s.clone(), key)), Dialect::Sqlite, &mentions);
@@ -346,7 +409,7 @@ impl<'a> Walk<'a> {
                 self.body(def);
                 self.loops.pop();
             } else if let Some(key) = self.named(a) {
-                self.uses(key.clone());
+                self.uses(key.clone(), a.span);
                 if !meant {
                     let callee = Some((self.shown(a), key));
                     let (part, dialect) = (self.part, Dialect::Sqlite);
@@ -370,7 +433,7 @@ impl<'a> Walk<'a> {
                 _ => {
                     // It will probably be called.
                     if let Some(key) = self.named(a) {
-                        self.uses(key);
+                        self.uses(key, a.span);
                     }
                     self.expr(a);
                 }
@@ -488,7 +551,7 @@ impl<'a> Walk<'a> {
         let Some(member) = self.gives.get(&value.span.start).cloned() else { return self.expr(value) };
         self.apart(Some(member), |w| match (&value.bare().kind, w.named(value)) {
             (ExprKind::Fn(def), _) => w.body(def),
-            (_, Some(key)) => w.uses(key),
+            (_, Some(key)) => w.uses(key, value.span),
             _ => w.expr(value),
         });
     }
@@ -532,7 +595,19 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Route(req, arms) => {
                 self.expr(req);
-                arms.iter().for_each(|a| self.expr(&a.body));
+                for a in arms {
+                    let Some(route) = &a.route else {
+                        self.expr(&a.body);
+                        continue;
+                    };
+                    // Each line is like a function, so that `prefetch` counts only for its own.
+                    let key = (self.p.name.to_string(), route.path_span.start);
+                    self.uses(key.clone(), route.path_span);
+                    if let Some(word) = a.prefetch {
+                        self.found.early.push(Early { part: self.part, word, key: key.clone() });
+                    }
+                    self.apart(Some(key), |w| w.expr(&a.body));
+                }
             }
             ExprKind::Html(parts) => {
                 for part in parts {
@@ -557,6 +632,18 @@ impl<'a> Walk<'a> {
             ExprKind::Layers(all) => all.iter().for_each(|e| self.expr(e)),
         }
     }
+}
+
+/// Whether these options of `fetch` are written out, and only ask for something.
+fn only_asks(options: &Expr) -> bool {
+    let (ExprKind::Table(items) | ExprKind::Construct(_, items)) = &options.bare().kind else { return false };
+    items.iter().all(|item| match item {
+        Item::Named(name, value) if name.s == "method" => {
+            matches!(&value.bare().kind, ExprKind::Str(m) if ["GET", "HEAD", "QUERY"].iter().any(|safe| m[1..].starts_with(safe)))
+        }
+        Item::Named(..) => true,
+        _ => false,
+    })
 }
 
 /// Whether this is a list that is written out, so that it never gets long.

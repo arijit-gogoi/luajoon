@@ -1,0 +1,6 @@
+import { Request, Response, text } from "luajoon.server"
+fn a(req: Request): Response
+  return route req {
+    _ prefetch => text(200, "a"), --! `_` can't have `prefetch`
+  }
+end

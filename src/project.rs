@@ -18,6 +18,7 @@ use crate::loops;
 use crate::native::{self, Glue};
 use crate::openapi::generate;
 use crate::parser::{parse, parse_all};
+use crate::prefetch;
 use crate::sandbox::{Problem, Sandbox};
 use crate::scan::Scan;
 use crate::sql::{migrations, read_migrations, read_schema, Dialect, Schema};
@@ -385,6 +386,7 @@ fn load<'a>(entry: &Path, read: Reader<'a>) -> Result<Loader<'a>, Vec<Message>> 
     }
     l.check_pages();
     l.check_cookies();
+    l.check_prefetched();
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
@@ -412,6 +414,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
         out.push(Output { path: DESCRIPTION.into(), lua, runs: false, tests: false, rust: None });
     }
     warnings.extend(l.asked_in_loops());
+    warnings.extend(l.never_prefetched());
     prune(&mut l.units);
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
     for u in &mut l.units {
@@ -808,8 +811,42 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// Lines with `prefetch` that change something.
+    fn check_prefetched(&mut self) {
+        // Mostly there are none, and then there is no need to look.
+        if !self.units.iter().any(|u| u.facts.routes.iter().any(|r| r.prefetch.is_some())) {
+            return;
+        }
+        for (at, d) in prefetch::refused(&self.looked(), &self.world) {
+            let source = self.units[at].source.clone();
+            self.report(&source, vec![d]);
+        }
+    }
+
+    /// A program that says what browsers may load early, but not on which pages.
+    fn never_prefetched(&self) -> Option<Message> {
+        let says = |u: &Unit| {
+            u.ast.imports.iter().any(|i| i.from == "luajoon.web" && i.names.iter().any(|n| n.s == "prefetchLinks"))
+        };
+        if self.units.iter().any(says) {
+            return None;
+        }
+        let mut words =
+            self.units.iter().flat_map(|u| u.facts.routes.iter().filter_map(move |r| Some((u, r.prefetch?))));
+        let (u, word) = words.next()?;
+        let d = Diag::new(word, "no page tells browsers about `prefetch`, so it does nothing");
+        let how = "write `{prefetchLinks()}` in the `<head>` of the pages with the links, with `import { prefetchLinks } from \"luajoon.web\"`";
+        Some(Message::at("warning", &u.source, &d.note(how)))
+    }
+
     /// Questions to a database that a loop asks one by one.
     fn asked_in_loops(&self) -> Vec<Message> {
+        let found = loops::questions(self.looked());
+        found.iter().map(|(at, d)| Message::at("warning", &self.units[*at].source, d)).collect()
+    }
+
+    /// What uses what in the whole program.
+    fn looked(&self) -> loops::Found {
         let units = self.units.iter();
         let parts: Vec<loops::Part> = units
             .map(|u| loops::Part {
@@ -820,8 +857,7 @@ impl<'a> Loader<'a> {
                 lists: &u.notes.lists,
             })
             .collect();
-        let found = loops::questions(&parts, &self.world);
-        found.iter().map(|(at, d)| Message::at("warning", &self.units[*at].source, d)).collect()
+        loops::look(&parts, &self.world)
     }
 
     /// Classes that no code names.

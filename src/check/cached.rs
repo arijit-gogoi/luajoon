@@ -42,6 +42,17 @@ enum Kind {
     Database,
 }
 
+impl Nature {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether this is Lua or Rust that nobody has called `pure`.
+    pub fn is_unmarked(&self) -> bool {
+        matches!(self.kind, Kind::Unmarked)
+    }
+}
+
 impl Checker<'_> {
     /// Note what an `extern module` says about one of its members.
     pub(super) fn note_declared(&mut self, name: &Name, pure: bool) {

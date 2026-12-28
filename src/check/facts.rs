@@ -46,6 +46,8 @@ pub enum Found {
 pub struct RouteFact {
     /// Where it names the record of its form.
     pub form: Option<Span>,
+    /// The word `prefetch`.
+    pub prefetch: Option<Span>,
     pub method: Option<String>,
     pub path: String,
     pub at: Span,

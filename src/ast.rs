@@ -301,6 +301,8 @@ pub struct RouteArm {
     pub form: Option<RouteForm>,
     /// What follows `from`: the other websites that may send this too.
     pub from: Option<Expr>,
+    /// The word `prefetch`, if browsers may load the page before someone clicks on a link to it.
+    pub prefetch: Option<Span>,
     pub body: Expr,
 }
 

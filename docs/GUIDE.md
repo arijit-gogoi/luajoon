@@ -1644,6 +1644,46 @@ end
 - Every subdomain gets the shared cookies, so never point one at a server of someone else.
 - Online, all subdomains need to reach the server: a DNS entry for `*.writers.example`, and a certificate for it.
 
+### Loading pages before the click
+
+```joon
+import { Html } from "luajoon.html"
+import { html, Request, Response, text } from "luajoon.server"
+import { prefetchLinks } from "luajoon.web"
+
+fn page(title: string): Html
+  return <html>
+    <head><title>{title}</title>{prefetchLinks()}</head>
+    <body><a href="/posts/tea">Tea</a> <a href="/posts/new">Write</a></body>
+  </html>
+end
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => html(200, page("Home")),
+    GET "/posts/:slug" prefetch => html(200, page(slug)),
+    GET "/posts/new" => text(200, "a form"),
+  }
+end
+
+fn main()
+  local early = { ["sec-purpose"] = "prefetch" }
+  local req = Request { method = "GET", path = "/posts/tea", query = {}, headers = early, body = "" }
+  assert(answer(req).status == 200)
+  -- This line doesn't have the word.
+  assert(answer(Request { ...req, path = "/posts/new" }).status == 403)
+end
+```
+
+- `prefetch` lets the browser load a page as soon as the pointer rests on a link to it. `{prefetchLinks()}` goes in the `<head>` of every page with such
+  links, so put it in the layout. With a Content-Security-Policy, pass the nonce: `prefetchLinks(nonce)`.
+- Use it for pages that people read one after the other. **It must not be on a line that changes something**, and the compiler refuses that, also for a cookie,
+  a counter or `limit.take`.
+- To count who opened a page, let the open page say so: `<body data-init={post("/posts/{slug}/seen")}>`, which needs `luajoon.datastar`. It doesn't run
+  before the click. The server can't tell, since no request comes when someone clicks on a page that is there already.
+- A visitor can see a page that is up to 30 seconds old, but none from before they changed something, logged in or logged out in that browser.
+- Links to another subdomain aren't loaded early.
+
 ### In the browser
 
 A `signal` is a variable of the page. In braces, Datastar's attributes hold LuaJoon that uses

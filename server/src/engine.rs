@@ -905,7 +905,10 @@ impl Engine {
         let recent = self.cleared.get().is_some_and(|at| at.elapsed() < Duration::from_secs(1));
         if !recent && self.lua.used_memory() > self.memory / 4 * 3 {
             let _ = self.lua.gc_collect();
-            self.cleared.set(Some(Instant::now()));
+            // Only if that didn't help is it too early to try again. Otherwise one request that needs
+            // too much, again and again, would leave no room for the others.
+            let full = self.lua.used_memory() > self.memory / 4 * 3;
+            self.cleared.set(full.then(Instant::now));
         }
     }
 

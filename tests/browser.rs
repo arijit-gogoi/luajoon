@@ -1,7 +1,7 @@
 //! LuaJoon in the browser. `does_the_same_as_lua` runs the JavaScript that the compiler makes
 //! with node, next to the same code in Lua. `works_in_a_browser` opens a page of
-//! `luajoon serve` in Chromium, with Playwright for node; it is skipped without that, unless
-//! `CI_BROWSER=1`.
+//! `luajoon serve` in Chromium, with Playwright for node, and `loads_pages_early` one with links; they are
+//! skipped without that, unless `CI_BROWSER=1`.
 
 use std::fmt::Write;
 use std::fs;
@@ -144,8 +144,8 @@ impl Drop for Server {
     }
 }
 
-#[test]
-fn works_in_a_browser() {
+/// Run a script in browsers against a program under `luajoon serve`. Skipped without Playwright.
+fn visit(program: &str, script: &str) {
     let modules = Command::new("npm").args(["root", "-g"]).output().ok().map(|o| o.stdout).unwrap_or_default();
     let playwright = Path::new(String::from_utf8_lossy(&modules).trim()).join("playwright");
     if !playwright.exists() {
@@ -153,12 +153,25 @@ fn works_in_a_browser() {
         eprintln!("skipped, since node has no Playwright");
         return;
     }
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut serve = Command::new(env!("CARGO_BIN_EXE_luajoon"));
-    serve.args(["serve", "main.joon", "--listen", "0"]).current_dir(root()).stderr(Stdio::piped());
+    serve.args(["serve", program, "--listen", "0"]).current_dir(&tests).stderr(Stdio::piped());
     let mut server = Server(serve.spawn().expect("luajoon serve"));
     let mut line = String::new();
     BufReader::new(server.0.stderr.take().expect("its output")).read_line(&mut line).expect("a line");
     let address = line.split_whitespace().find(|w| w.starts_with("http://")).unwrap_or_else(|| panic!("{line}"));
-    let run = Command::new("node").arg(root().join("page.js")).arg(playwright).arg(address).output().expect("node");
+    let run = Command::new("node").arg(tests.join(script)).arg(playwright).arg(address).output().expect("node");
     assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    eprint!("{}", String::from_utf8_lossy(&run.stdout));
+}
+
+#[test]
+fn works_in_a_browser() {
+    visit("browser/main.joon", "browser/page.js");
+}
+
+/// In Chromium, and in Firefox and WebKit if Playwright has them.
+#[test]
+fn loads_pages_early() {
+    visit("openresty/prefetch.joon", "prefetch/page.js");
 }

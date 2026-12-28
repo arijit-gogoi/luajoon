@@ -1989,8 +1989,9 @@ impl Parser<'_> {
                 _ => None,
             };
             let from = self.sites(route.as_ref())?;
+            let prefetch = self.prefetch(route.as_ref())?;
             self.op("=>")?;
-            arms.push(RouteArm { route, form, from, body: self.expr()? });
+            arms.push(RouteArm { route, form, from, prefetch, body: self.expr()? });
             if !self.eat_op(",") {
                 break;
             }
@@ -2019,6 +2020,23 @@ impl Parser<'_> {
             return Err(Diag::new(all, msg));
         }
         Ok(Some(sites))
+    }
+
+    /// `prefetch` before the `=>`.
+    fn prefetch(&mut self, route: Option<&Route>) -> Res<Option<Span>> {
+        if !matches!(self.tok(), Tok::Name(n) if n == "prefetch") {
+            return Ok(None);
+        }
+        let word = self.bump();
+        let Some(route) = route else {
+            let d = Diag::new(word, "`_` can't have `prefetch`");
+            return Err(d.note("write a line with the path of the pages that browsers may load early"));
+        };
+        if route.method != "GET" {
+            let d = Diag::new(word, format!("browsers never load `{}` early, so leave out `prefetch`", route.method));
+            return Err(d.note("they do that only for links, which ask with `GET`"));
+        }
+        Ok(Some(word))
     }
 
     /// `(new: NewPost)` after a path, for a form that is read before the line runs.

@@ -1,0 +1,74 @@
+-- Pages that browsers load before a click, and those that they may not. `tests/prefetch` asks for them.
+
+import { live, script, scriptTag } from "luajoon.datastar"
+import { Html } from "luajoon.html"
+import { newLimit, TooMany } from "luajoon.limits"
+import { html, Request, Response, serve, text } from "luajoon.server"
+import { cookie, newSite, prefetchLinks, redirect } from "luajoon.web"
+
+local site = newSite("http://writers.localhost")
+
+cookie user: string? with { domain = site }
+
+local opened = newLimit("opened", 1000, 3600)
+
+fn page(req: Request, title: string): Html
+  return <html>
+    <head>
+      <title>{title}</title>
+      {scriptTag("/datastar.js")}
+      {prefetchLinks(req.query.nonce)}
+    </head>
+    <body data-init={post("/opened")}>
+      <h1>{title}</h1>
+      <p id="user">{user:get(req) or "nobody"}</p>
+      <nav>
+        <a id="tea" href="/posts/tea">Tea</a>
+        <a id="more" href="/posts/tea?page=2">More</a>
+        <a id="new" href="/posts/new">New</a>
+        <a id="seven" href="/numbers/7">Seven</a>
+        <a id="price" href="/prices/1.5">Price</a>
+        <a id="file" href="/files/a/b.txt">File</a>
+        <a id="odd" href="/a+b(c)">Odd</a>
+        <a id="away" href="/away">Away</a>
+        <a id="plain" href="/plain">Plain</a>
+      </nav>
+      <button id="login" data-on:click={post("/login")}>Log in</button>
+      <button id="save" data-on:click={post("/save")}>Save</button>
+    </body>
+  </html>
+end
+
+fn withPolicy(req: Request, response: Response): Response
+  local nonce = req.query.policy
+  if nonce then response.headers["Content-Security-Policy"] = `script-src 'self' 'nonce-{nonce}'` end
+  return response
+end
+
+fn answer(req: Request): Response fails TooMany
+  return route req {
+    GET "/" => withPolicy(req, html(200, page(req, "Home"))),
+    GET "/datastar.js" => script(),
+    GET "/posts/:slug" prefetch => html(200, page(req, slug)),
+    GET "/posts/new" => text(200, "a form"),
+    GET "/numbers/:n(integer)" prefetch => text(200, `number {n}`),
+    GET "/prices/:n(number)" prefetch => text(200, `price {n}`),
+    GET "/files/*path" prefetch => text(200, path),
+    GET "/a+b(c)" prefetch => text(200, "odd"),
+    GET "/away" prefetch => redirect("/plain"),
+    GET "/plain" => text(200, "plain"),
+    -- The compiler refuses the functions that set cookies, but it can't see this.
+    GET "/hidden" prefetch => Response { status = 200, headers = { ["set-cookie"] = "a=1" }, body = "hidden" },
+    GET "/clears" => Response { status = 200, headers = { ["clear-site-data"] = "\"cache\"", ["Set-Cookie"] = "a=1" }, body = "" },
+    GET "/stream" => live(fn(open) => open.remove("#a")),
+    POST "/opened" => text(200, `{opened.take("all")?}`),
+    GET "/opened" => text(200, `{1000 - opened.left("all")}`),
+    POST "/save" => text(200, "saved"),
+    POST "/login" => user:set(text(200, "hello"), "ann"),
+    GET "/logout-by-link" => user:clear(text(200, "bye")),
+  }
+end
+
+fn main()
+  serve(answer) expect "fewer pages are opened"
+end

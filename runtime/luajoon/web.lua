@@ -246,4 +246,60 @@ function web.sameSite(request)
   return origin:lower():match("^https?://(.+)$") == (request.headers.host or ""):lower()
 end
 
+---Whether a browser asks for a page that nobody has asked for yet. A page can also load its own
+---files early, such as scripts, but those aren't a "document".
+function web.isPrefetch(request)
+  local purpose = request.headers["sec-purpose"]
+  if not purpose or not purpose:lower():find("prefetch", 1, true) then return false end
+  local kind = request.headers["sec-fetch-dest"]
+  return kind == nil or kind == "document"
+end
+
+-- Browsers keep a page that they loaded early for five minutes. Taking the rules away makes them
+-- forget it, so this does that every 30 seconds, and when the visitor comes back to the page, since
+-- they may have logged out in another tab. Without a mouse, only touching a link loads it:
+-- browsers would otherwise load what is merely in sight. WebKit loads a page only once a link is
+-- pressed, but then keeps it even without the rules. So if that didn't lead there, `serve` has to tell it; see `FORGET`.
+local PREFETCH = [[
+(() => {
+  if (!HTMLScriptElement.supports?.("speculationrules")) return;
+  const nonce = document.currentScript.nonce, mouse = matchMedia("(hover: hover) and (pointer: fine)");
+  const keeps = !navigator.userAgentData;
+  let rules, timer, pressed = false;
+  const add = () => {
+    rules = document.createElement("script");
+    rules.type = "speculationrules";
+    rules.nonce = nonce;
+    rules.textContent = JSON.stringify({ prefetch: [{ where: LINKS, eagerness: mouse.matches ? "moderate" : "conservative" }] });
+    document.head.append(rules);
+  };
+  const renew = () => {
+    rules.remove();
+    clearTimeout(timer);
+    timer = setTimeout(add, 100);
+    if (!pressed) return;
+    pressed = false;
+    fetch(location.href, { headers: { "FORGET": "yes" }, keepalive: true }).catch(() => pressed = true);
+  };
+  if (keeps) addEventListener("pointerdown", (e) => pressed ||= !!e.target.closest?.("a[href]"), true);
+  add();
+  setInterval(() => document.hidden || renew(), 30000);
+  addEventListener("focus", renew);
+  addEventListener("pageshow", (e) => e.persisted && renew());
+  document.addEventListener("visibilitychange", () => document.hidden || renew());
+})();
+]]
+
+---The header with which that script asks `serve` to make the browser forget what it has loaded early.
+web.FORGET = "luajoon-forget"
+
+function web.prefetchLinks(nonce)
+  local html, route = require("luajoon.html"), require("luajoon.route")
+  if not route.prefetches() then return html.make("") end
+  -- `<` could end the script.
+  local links = require("luajoon.json").encode(route.links()):gsub("<", "\\u003c")
+  local script = PREFETCH:gsub("FORGET", web.FORGET):gsub("LINKS", function() return links end)
+  return html.make({ "<script", html.attribute("nonce", nonce), ">", script, "</script>" })
+end
+
 return web

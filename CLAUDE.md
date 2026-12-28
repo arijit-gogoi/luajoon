@@ -57,6 +57,7 @@ details; add to it when you make another choice.
 | Cookies with a type (`cookie theme: Theme = Dark with { days = 365 }`, then `theme:get(req)` and `theme:set(page, Light)`) | Done |
 | Safe without asking: `Secure` cookies over https, and changes from other websites refused, except from those that a route names (`from "https://pay.example.com"`) | Done |
 | Subdomains (`local site = newSite(...)`, `site:subdomain(req)`), with a cookie that they share (`with { domain = site }`) and forms between them (`from site`) | Done |
+| Pages that load before the click (`GET "/posts/:slug" prefetch => ...` and `{prefetchLinks()}`), refused for lines that change something | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
@@ -88,6 +89,7 @@ src/check/lists.rs                methods of lists and iterators, which lib/list
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/check/cached.rs               what a `cached` function may use; runtime/luajoon/cached.lua keeps the answers
 src/loops.rs                      warns of questions to a database that a loop asks one by one
+src/prefetch.rs                   refuses `prefetch` on a line that changes something; add what changes something in `lib/` to its list
 src/check/cookies.rs              what a `cookie` can hold; `web.typed` in runtime/luajoon/web.lua reads and writes it
 src/check/samples.rs              what `forAll` has to make up; runtime/luajoon/samples.lua does, and makes it smaller
 src/emit.rs                       syntax tree to Lua, keeping line numbers

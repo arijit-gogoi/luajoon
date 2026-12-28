@@ -1732,6 +1732,20 @@ it returns become members, such as `Signup.fromForm`.
 - A cookie that was set before it got a `domain` stays in the browser beside the new one, and `get` may find the old one. Give the cookie another name then.
 - `subdomain` gives nil for a foreign name and doesn't refuse it, because servers in front ask by number whether the app is up.
 - `site:url` can't be checked against the routes of the right subdomain: which `route` answers which name is ordinary code.
+- **`prefetch` is a word on the line of the `route`**, not a list of addresses in the page. The address is then written once, and whoever reads the line sees
+  that it runs before anyone has clicked. `serve` holds other lines back, also when another website or the browser itself wants to load them early.
+- **What changes something is an error and no warning**, without a way around it: a page that isn't loaded early is only slower.
+  That also refuses a page that fills a cache in Redis; `cached fn` and `newCache` are fine. The compiler can't see
+  a change that a function in a variable or behind an interface makes, one inside a SQL function, or a variable of a module that is set.
+- **Counting is left to the open page.** A browser that shows a page that it has loaded early doesn't ask the server again, so the server can't know,
+  and a page that is loaded as the mouse button goes down also says `prefetch`.
+- **Browsers keep such pages for five minutes**, and Chromium and WebKit show them even after a cookie has changed (tried in 159 and 26.6). So:
+  `Clear-Site-Data` after each change, which holds for all tabs, but only for the one subdomain that sent it. For the others, a script takes the rules away and
+  puts them back when the visitor returns to the tab, and every 30 seconds, since that makes Chromium forget. That is why
+  `prefetchLinks` is a script and not only the rules. WebKit doesn't forget then, so the script asks `serve` for a `Clear-Site-Data` if a link was pressed
+  without going there. That request has the header `LuaJoon-Forget`, and the program doesn't get it.
+- Without a mouse, only pressing a link loads it (`conservative`). With `moderate`, Chrome on phones loads links that are merely in sight.
+- Prerendering, which also runs the page's scripts early, is refused. It would connect streams and count visits before a click.
 - **Cookies get `Secure`** in `serve`, since `setCookie` doesn't have the request. That covers every
   `Set-Cookie`, also one that the program writes itself.
 - **`cookie theme: Theme = Dark`** is a declaration, like `signal $count = 0`, so that the name is written once. It makes

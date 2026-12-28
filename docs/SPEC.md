@@ -1070,6 +1070,46 @@ end
 - **`from site`** before the `=>` of a line lets the site and all its subdomains send to it, by the same rule. A list can have both, as in `from { site, "https://pay.example.com" }`. Without `from`, a subdomain counts as another website.
 - A page whose `Referrer-Policy` is `same-origin` or `no-referrer` hides its name from another subdomain, so its forms are refused there. `strict-origin-when-cross-origin`, which browsers use without that header, works.
 
+### Prefetching
+
+```joon
+import { Html } from "luajoon.html"
+import { html, Request, Response, text } from "luajoon.server"
+import { prefetchLinks } from "luajoon.web"
+
+fn page(title: string): Html
+  return <html>
+    <head><title>{title}</title>{prefetchLinks()}</head>
+    <body><a href="/posts/tea">Tea</a> <a href="/posts/new">Write</a></body>
+  </html>
+end
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => html(200, page("Home")),
+    GET "/posts/:slug" prefetch => html(200, page(slug)),
+    GET "/posts/new" => text(200, "a form"),
+  }
+end
+
+fn main()
+  local early = { ["sec-purpose"] = "prefetch" }
+  local req = Request { method = "GET", path = "/posts/tea", query = {}, headers = early, body = "" }
+  assert(answer(req).status == 200)
+  -- This line doesn't have the word.
+  assert(answer(Request { ...req, path = "/posts/new" }).status == 403)
+end
+```
+
+With **`prefetch`** before the `=>`, browsers may load a page when the pointer rests on a link to it, or as someone presses it, so that the click feels instant. It is only for `GET`, and not for `_`.
+
+- **`prefetchLinks(nonce?)`** of `luajoon.web` belongs in the `<head>` of the pages that have the links. It lists all lines of the program with `prefetch`. Without it nothing is prefetched, and if no page has it, the compiler warns. With a Content-Security-Policy it takes the page's nonce.
+- **A line that changes something can't have `prefetch`.** The compiler follows what the line calls, also through services and other modules, to changes of a database, cookies, jobs, mail, files, Redis, shared dictionaries, `take` of a limit, `add` of a counter, `fetch` with another method, and to Lua or Rust functions without `pure`. Streams are refused too.
+- `serve` and `route` answer 403 when a browser asks early (`Sec-Purpose: prefetch`) for a line without `prefetch`, or for a program without a `route`, before any code of the line runs. A response with a cookie is refused in the same way. The browser then loads the page as usual after a click.
+- **Old pages:** once a program has a line with `prefetch`, every answer to `POST`, `PUT`, `PATCH` or `DELETE`, and every one that sets a cookie, makes the browser forget what it has loaded early (`Clear-Site-Data: "prefetchCache"`). It also forgets that when the visitor comes back to the tab, and every 30 seconds.
+- **`isPrefetch(req)`** says whether a browser asks early.
+- `luajoon serve` gives pages that are loaded early at most a tenth of `--requests`, and counts them apart in the metrics, as the method `prefetch`.
+
 ### CSS
 
 `styles Card from "card.css"` reads a CSS file next to the module. `Card.mainTitle` is the class `.main-title`, as a string. A class that isn't there is an error, and one that nothing uses is a warning. The classes get the file's name in front, so that files can't clash.

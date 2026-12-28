@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::ast::{Module, Name, StatKind, TypeDeclKind};
+use crate::ast::{Import, Module, Name, StatKind, TypeDeclKind};
 use crate::check::{check_externs, check_module, is_rule, Effect, Facts, Modules, Notes, Probe, COROUTINES};
 use crate::css::{prefix, read_css, Sheet};
 use crate::datastar::{Ask, Program};
@@ -13,6 +13,7 @@ use crate::describe::{self, Description, Part};
 use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, lua_string, runtime_name, Want};
 use crate::json::{object, Json};
+use crate::layout::Layout;
 use crate::lexer::{lex, Tok};
 use crate::loops;
 use crate::native::{self, Glue};
@@ -130,6 +131,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
 /// A compiled module and the path it belongs at, such as `db/users.lua`.
 pub struct Output {
     pub path: String,
+    /// The source file, which messages about bugs name.
+    pub file: String,
     pub lua: String,
     /// Whether running it does something, because it is the program's first file
     /// and has a `main`.
@@ -156,7 +159,7 @@ impl Message {
     }
 
     /// An error that isn't about a place in a file.
-    fn plain(msg: String) -> Message {
+    pub fn plain(msg: String) -> Message {
         let notes = Json::Arr(Vec::new());
         let json = object! { "severity" => "error", "message" => msg.as_str(), "notes" => notes };
         Message { text: format!("error: {msg}\n"), json }
@@ -186,6 +189,13 @@ fn beside(source: &str, path: &str) -> PathBuf {
     join(Path::new(source).parent().unwrap_or(Path::new("")), path)
 }
 
+/// The endings of files that can be a module.
+const MODULES: &[&str] = &[".joon", ".d.joon", ".openapi.json", ".openapi.yaml", ".openapi.yml"];
+
+fn file_of(dir: &Path, name: &str, ext: &str) -> PathBuf {
+    PathBuf::from(format!("{}{ext}", join(dir, &name.replace('.', "/")).display()))
+}
+
 /// A place in a file that isn't LuaJoon.
 fn span_in(text: &str, at: Range<usize>) -> Span {
     let line = text[..at.start].matches('\n').count() as u32 + 1;
@@ -210,7 +220,7 @@ pub type Reader<'a> = &'a (dyn Fn(&Path) -> Option<String> + Sync);
 pub const STACK: usize = 256 * 1024 * 1024;
 
 struct Loader<'a> {
-    root: PathBuf,
+    layout: Layout,
     read: Reader<'a>,
     world: World,
     modules: Modules,
@@ -229,6 +239,8 @@ struct Loader<'a> {
     /// Functions in them that can't be called, with the file they are in and the reason
     /// until it was reported.
     left_out: HashMap<(String, String), (Rc<Source>, Option<Diag>)>,
+    /// The files of the project's `tests/`. Only they can import others there.
+    in_tests: HashSet<String>,
 }
 
 /// What an editor needs to know about one module.
@@ -242,15 +254,17 @@ pub(crate) struct Analysis {
 }
 
 /// Check one module of a program for an editor. Needs a large stack.
-pub(crate) fn analyze(root: &Path, name: &str, source: Source, read: Reader) -> Analysis {
-    let mut l = Loader::new(root.to_path_buf(), read);
+pub(crate) fn analyze(layout: Layout, source: Source, read: Reader) -> Analysis {
+    let name = &layout.module.clone();
+    let mut l = Loader::new(layout, read);
     let source = Rc::new(source);
+    l.starts_at(&source);
     if source.path.ends_with(".d.joon") {
         l.externs(source);
         return Analysis { problems: l.problems, module: None, sources: l.sources, world: l.world };
     }
     l.source_module(name, source.clone(), true);
-    let unit = l.units.pop().filter(|u| u.name == name);
+    let unit = l.units.pop().filter(|u| u.name == *name);
     match &unit {
         Some(u) if l.problems.is_empty() => {
             if let Err(diags) = emit(&u.name, &u.ast, &u.notes, &source.text, Want::Entry) {
@@ -290,9 +304,11 @@ pub(crate) struct Surveyed {
     pub generated: bool,
 }
 
-/// Check the program that starts with the module `name`. Needs a large stack.
-pub(crate) fn survey(root: &Path, name: &str, source: Source, read: Reader, probe: Option<Probe>) -> Survey {
-    let mut l = Loader::new(root.to_path_buf(), read);
+/// Check the program that starts with a file. Needs a large stack.
+pub(crate) fn survey(layout: Layout, source: Source, read: Reader, probe: Option<Probe>) -> Survey {
+    let name = &layout.module.clone();
+    let mut l = Loader::new(layout, read);
+    l.starts_at(&source);
     l.world.probe = probe.map(|p| {
         // Nothing in a program can have this name.
         let made_up = Decl { name: "?".into(), ..Decl::default() };
@@ -335,7 +351,7 @@ const DESCRIPTION: &str = "luajoon/description.lua";
 pub fn openapi(entry: &Path, read: Reader) -> Result<(String, Vec<Message>), Vec<Message>> {
     on_stack(|| {
         let l = load(entry, read)?;
-        let (d, title) = l.described(entry)?;
+        let (d, title) = l.described()?;
         let mut messages = l.doubts(&d);
         if d.pages > 0 {
             let lines = if d.pages == 1 { "a line".to_string() } else { format!("{} lines", d.pages) };
@@ -375,14 +391,18 @@ fn on_stack<T: Send>(body: impl FnOnce() -> Result<T, Vec<Message>> + Send) -> R
 /// Load and check a program.
 fn load<'a>(entry: &Path, read: Reader<'a>) -> Result<Loader<'a>, Vec<Message>> {
     let name = entry.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".joon"));
-    let Some(name) = name.filter(|n| !n.contains('.')) else {
+    if !name.is_some_and(|n| !n.contains('.')) {
         return Err(vec![Message::plain(format!("`{}` isn't a .joon source file", entry.display()))]);
-    };
-    let mut l = Loader::new(entry.parent().map(Path::to_path_buf).unwrap_or_default(), read);
+    }
+    let layout = Layout::of(entry);
+    let name = &layout.module.clone();
+    let mut l = Loader::new(layout, read);
     let Some(text) = (l.read)(entry) else {
         return Err(vec![Message::plain(format!("can't read `{}`", entry.display()))]);
     };
-    l.source_module(name, Rc::new(Source { path: entry.display().to_string(), text }), true);
+    let source = Source { path: entry.display().to_string(), text };
+    l.starts_at(&source);
+    l.source_module(name, Rc::new(source), true);
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
@@ -403,7 +423,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
     let answers_it =
         |u: &Unit| u.ast.imports.iter().any(|i| i.from == "luajoon.server" && i.names.iter().any(|n| n.s == "openapi"));
     if l.units.iter().any(answers_it) {
-        let (d, title) = l.described(entry)?;
+        let (d, title) = l.described()?;
         warnings = l.doubts(&d);
         let rest: Vec<String> = d.rest.iter().map(|(k, v)| format!("{}:{v}", Json::from(k.as_str()))).collect();
         let lua = format!(
@@ -413,12 +433,19 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
             lua_string(FIRST_VERSION),
             lua_string(&rest.join(","))
         );
-        out.push(Output { path: DESCRIPTION.into(), lua, runs: false, tests: false, rust: None });
+        out.push(Output {
+            path: DESCRIPTION.into(),
+            file: DESCRIPTION.into(),
+            lua,
+            runs: false,
+            tests: false,
+            rust: None,
+        });
     }
     warnings.extend(l.asked_in_loops());
     warnings.extend(l.never_prefetched());
     prune(&mut l.units);
-    let mut sandbox = Sandbox::new(l.root.clone(), l.read);
+    let mut sandbox = Sandbox::new(l.layout.clone(), l.read);
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
         let runs = u.name == name && (u.notes.has_main || u.notes.has_tests);
@@ -427,6 +454,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
                 sandbox.add(&u.name, &lua);
                 out.push(Output {
                     path: format!("{}.lua", u.name.replace('.', "/")),
+                    file: u.source.path.clone(),
                     lua,
                     runs,
                     tests: runs && u.notes.has_tests,
@@ -550,7 +578,7 @@ pub fn describe(path: &Path, read: Reader) -> Result<String, String> {
 
 /// The LuaJoon that importing a Rust file gives, such as `native.pdf`.
 pub fn describe_rust(root: &Path, name: &str, read: Reader) -> Result<String, Vec<Message>> {
-    let mut l = Loader::new(root.to_path_buf(), read);
+    let mut l = Loader::new(Layout::at(root, Path::new("")), read);
     if let Err(Some(d)) = l.rust(name, Span::default()) {
         let notes = d.notes.iter().map(|(_, n)| format!("; {n}")).collect::<String>();
         return Err(vec![Message::plain(d.msg + &notes)]);
@@ -576,9 +604,9 @@ pub(crate) fn sql_problem(text: &str, p: crate::sql::Problem) -> Diag {
 
 impl<'a> Loader<'a> {
     /// Starts with the modules that every program can use.
-    fn new(root: PathBuf, read: Reader<'a>) -> Loader<'a> {
+    fn new(layout: Layout, read: Reader<'a>) -> Loader<'a> {
         let mut l = Loader {
-            root,
+            layout,
             read,
             world: World::default(),
             modules: Modules::new(),
@@ -590,6 +618,7 @@ impl<'a> Loader<'a> {
             sheets: Vec::new(),
             rust: Vec::new(),
             left_out: HashMap::new(),
+            in_tests: HashSet::new(),
         };
         for (file, text) in [
             ("lua.d.joon", LUA_LIB),
@@ -618,15 +647,21 @@ impl<'a> Loader<'a> {
         l
     }
 
+    /// Note the program's first file.
+    fn starts_at(&mut self, source: &Source) {
+        if self.layout.tests.is_some() {
+            self.in_tests.insert(source.path.clone());
+        }
+    }
+
     /// Describe the program's API. Also gives what to call it.
-    fn described(&self, entry: &Path) -> Result<(Description, String), Vec<Message>> {
+    fn described(&self) -> Result<(Description, String), Vec<Message>> {
         let units = self.units.iter();
         let parts: Vec<Part> =
             units.map(|u| Part { name: &u.name, source: &u.source, ast: &u.ast, facts: &u.facts }).collect();
-        let found = describe::describe(&parts, &self.world, &mut Sandbox::new(self.root.clone(), self.read));
+        let found = describe::describe(&parts, &self.world, &mut Sandbox::new(self.layout.clone(), self.read));
         let d = found.map_err(|e| vec![Message::plain(format!("can't describe the program: {e}"))])?;
-        let dir = entry.canonicalize().ok().and_then(|p| Some(p.parent()?.file_name()?.to_string_lossy().to_string()));
-        Ok((d, dir.unwrap_or("API".into())))
+        Ok((d, self.layout.name().unwrap_or("API".into())))
     }
 
     /// What a description can't say, as warnings.
@@ -678,8 +713,10 @@ impl<'a> Loader<'a> {
     fn schemas(&mut self, source: &Rc<Source>, ast: &mut Module) {
         for d in &mut ast.types {
             let TypeDeclKind::Database(db) = &mut d.kind else { continue };
-            let path = beside(&source.path, &db.path);
+            let path = self.for_database(&source.path, &db.path);
             if path.is_dir() {
+                // There is no text to read, but `luajoon dev` then watches it, even while it is empty.
+                let _ = (self.read)(&path);
                 db.schema = self.migrations(source, db.path_span, &path, db.dialect);
                 continue;
             }
@@ -687,16 +724,13 @@ impl<'a> Loader<'a> {
                 let msg = format!("`{}` isn't a directory with migrations", path.display());
                 let d = Diag::new(db.path_span, msg)
                     .note("make a file such as `migrations/1_users.sql`, or run `luajoon migrate add users`")
-                    .note("the path starts at this file's directory");
+                    .note(self.path_starts());
                 self.report(source, vec![d]);
                 continue;
             }
             let Some(text) = (self.read)(&path) else {
                 let msg = format!("can't read `{}`", path.display());
-                self.report(
-                    source,
-                    vec![Diag::new(db.path_span, msg).note("the path starts at this file's directory")],
-                );
+                self.report(source, vec![Diag::new(db.path_span, msg).note(self.path_starts())]);
                 continue;
             };
             let file = path.display().to_string();
@@ -704,6 +738,25 @@ impl<'a> Loader<'a> {
                 Ok(schema) => db.schema = Some(Rc::new(Schema { files: vec![file], ..schema })),
                 Err(p) => self.wrong_sql(file, text, p),
             }
+        }
+    }
+
+    /// The schema or the directory of migrations that a module names: next to it, or else in the
+    /// project's directory, where `luajoon migrate` makes them.
+    fn for_database(&self, source: &str, path: &str) -> PathBuf {
+        let near = beside(source, path);
+        let far = join(&self.layout.project, path);
+        if self.layout.is_project() && !near.exists() {
+            far
+        } else {
+            near
+        }
+    }
+
+    fn path_starts(&self) -> &'static str {
+        match self.layout.is_project() {
+            true => "the path starts at this file's directory, or at the one with `src/`",
+            false => "the path starts at this file's directory",
         }
     }
 
@@ -903,6 +956,11 @@ impl<'a> Loader<'a> {
     fn imports(&mut self, source: &Rc<Source>, ast: &Module) -> bool {
         let mut ok = true;
         for imp in &ast.imports {
+            if let Some(d) = self.twice(source, imp) {
+                self.report(source, vec![d]);
+                ok = false;
+                continue;
+            }
             if self.modules.contains_key(&imp.from) {
                 ok &= self.callable(&imp.from, &imp.names);
                 continue;
@@ -911,7 +969,7 @@ impl<'a> Loader<'a> {
                 ok = false;
                 continue;
             }
-            if let Err(msg) = self.load(&imp.from, imp.from_span) {
+            if let Err(msg) = self.load(&imp.from, imp.from_span, self.in_tests.contains(&source.path)) {
                 self.failed.insert(imp.from.clone(), ());
                 self.problems.extend(msg.map(|d| (source.clone(), d)));
                 ok = false;
@@ -936,11 +994,12 @@ impl<'a> Loader<'a> {
 
     /// Load a Rust file of the crate `native` as a module.
     fn rust(&mut self, name: &str, span: Span) -> Result<(), Option<Diag>> {
-        let dir = join(&self.root, native::CRATE);
+        let dir = join(&self.layout.project, native::CRATE);
         let manifest = dir.join("Cargo.toml");
         if (self.read)(&manifest).is_none() {
             let d = Diag::new(span, format!("`{name}` would be Rust code, but there is no `{}`", manifest.display()));
-            return Err(Some(d.note("`cargo init --lib native`, next to the program's first file, makes one")));
+            let place = if self.layout.is_project() { "`src/`" } else { "the program's first file" };
+            return Err(Some(d.note(format!("`cargo init --lib native`, next to {place}, makes one"))));
         }
         let mut path = join(&dir, "src/lib.rs");
         let missing = |p: &Path| Diag::new(span, format!("can't read `{}`", p.display()));
@@ -981,12 +1040,12 @@ impl<'a> Loader<'a> {
             return Err(None);
         }
         let path = format!("{}.lua", name.replace('.', "/"));
-        self.rust.push(Output { path, lua: found.lua, runs: false, tests: false, rust: Some(found.glue) });
+        self.rust.push(Output { path, file: shown, lua: found.lua, runs: false, tests: false, rust: Some(found.glue) });
         Ok(())
     }
 
     /// Load a module by name. `Err(None)` means its own errors were reported.
-    fn load(&mut self, name: &str, span: Span) -> Result<(), Option<Diag>> {
+    fn load(&mut self, name: &str, span: Span, from_tests: bool) -> Result<(), Option<Diag>> {
         if let Some(at) = self.loading.iter().position(|m| m == name) {
             let mut path: Vec<&str> = self.loading[at..].iter().map(String::as_str).collect();
             path.push(name);
@@ -1003,9 +1062,15 @@ impl<'a> Loader<'a> {
             let d = Diag::new(span, format!("the runtime has no module `{name}` for LuaJoon programs"));
             return Err(Some(d.note("`luajoon doc` lists the modules there are")));
         }
-        let base = join(&self.root, &name.replace('.', "/"));
-        let file = |ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
+        let src = self.layout.modules.clone();
+        let tests = self.layout.tests.clone().filter(|dir| from_tests && self.has(dir, name));
+        let in_tests = tests.is_some();
+        let base = tests.unwrap_or(src);
+        let file = |ext: &str| file_of(&base, name, ext);
         let (joon, decl) = (file(".joon"), file(".d.joon"));
+        if in_tests {
+            self.in_tests.extend([&joon, &decl].map(|path| path.display().to_string()));
+        }
         if let Some(text) = (self.read)(&joon) {
             self.source_module(name, Rc::new(Source { path: joon.display().to_string(), text }), false);
             return if self.modules.contains_key(name) { Ok(()) } else { Err(None) };
@@ -1044,6 +1109,28 @@ impl<'a> Loader<'a> {
         if name == "coroutine" {
             return Err(Some(d.note(COROUTINES)));
         }
-        Err(Some(d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()))))
+        let mut d = d.note(format!("looked for `{}` and `{}`", joon.display(), decl.display()));
+        if let Some(tests) = self.layout.tests.as_ref().filter(|_| from_tests) {
+            d = d.note(format!("and in `{}`", tests.display()));
+        } else if self.layout.lacks_main() {
+            d = d.note("tests find what is in `src/` once there is a `src/main.joon`");
+        }
+        Err(Some(d))
+    }
+
+    /// Whether a directory has a module.
+    fn has(&self, dir: &Path, name: &str) -> bool {
+        MODULES.iter().any(|ext| (self.read)(&file_of(dir, name, ext)).is_some())
+    }
+
+    /// A test can't tell which of two modules it gets.
+    fn twice(&self, source: &Source, imp: &Import) -> Option<Diag> {
+        let tests = self.layout.tests.as_ref().filter(|_| self.in_tests.contains(&source.path))?;
+        let src = &self.layout.modules;
+        if !(self.has(tests, &imp.from) && self.has(src, &imp.from)) {
+            return None;
+        }
+        let msg = format!("both `{}` and `{}` have a module `{}`", src.display(), tests.display(), imp.from);
+        Some(Diag::new(imp.from_span, msg).note("give the one for the tests another name"))
     }
 }

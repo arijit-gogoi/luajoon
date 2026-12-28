@@ -53,7 +53,7 @@ impl App {
             std::fs::write(path, text).expect("write");
         }
         let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
-        command.current_dir(&dir).args(["dev", "main.joon", "--listen", "0", "--threads", "2"]);
+        command.current_dir(&dir).args(["dev", "--listen", "0", "--threads", "2"]);
         let mut server = command.stderr(Stdio::piped()).spawn().expect("start the server");
         let mut lines = BufReader::new(server.stderr.take().expect("stderr")).lines().map_while(Result::ok);
         let first = lines.next().unwrap_or_default();
@@ -191,6 +191,27 @@ end
     app.write("size.lua", "return { size = function() return 222 end }\n");
     app.news(&state);
     assert!(app.page("/").ends_with("222"));
+}
+
+/// In a project, migrations are beside `src/`.
+#[test]
+fn notices_files_beside_src() {
+    let main = r#"import { serve, text } from "luajoon.server"
+database Shop from "migrations"
+
+fn main()
+  serve(fn(req) => text(200, "fine"))
+end
+"#;
+    let app = App::start("beside", &[("src/main.joon", main)]);
+    let (state, _, problem) = app.news("");
+    assert!(problem.contains("can't read `migrations`"), "{problem}");
+    std::fs::create_dir(app.dir.join("migrations")).expect("a directory");
+    let (state, _, problem) = app.news(&state);
+    assert!(problem.contains("there are no migrations in `migrations`"), "{problem}");
+    app.write("migrations/1_items.sql", "CREATE TABLE items (name TEXT NOT NULL);");
+    let (_, _, problem) = app.news(&state);
+    assert!(problem.is_empty() && app.page("/").contains("fine"), "{problem}");
 }
 
 #[test]

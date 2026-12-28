@@ -10,13 +10,14 @@ service doesn't compile. It becomes plain Lua for LuaJIT and Lua 5.4.
 ## Working with the compiler
 
 ```sh
-luajoon check app.joon          # every error at once; silent when there are none
-luajoon check --json app.joon   # the same as JSON
-luajoon check --strict app.joon # warnings are errors too
-luajoon run app.joon one two    # compile and run, with arguments
-luajoon run --trace app.joon    # also show every step, its time and how it failed
-luajoon build --program app.joon # make `app`, one file that runs without LuaJoon or Lua
-luajoon dev app.joon            # serve a web app, and refresh the browser on every save
+luajoon new my-app              # a project with a first page and a test
+luajoon check                   # every error at once; silent when there are none
+luajoon check --json            # the same as JSON
+luajoon check --strict          # warnings are errors too
+luajoon run -- one two          # compile and run, with arguments
+luajoon run --trace             # also show every step, its time and how it failed
+luajoon build --program         # make one file that runs without LuaJoon or Lua
+luajoon dev                     # serve a web app, and refresh the browser on every save
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
 luajoon test --seed 48213       # the same made-up data again, which a failed test asks for
@@ -26,6 +27,8 @@ luajoon doc luajoon.std         # one module, with types and comments
 luajoon doc fetch               # one name, and the import it needs
 ```
 
+- These find `src/main.joon`, or else `main.joon`. For another program, name its first file:
+  `luajoon check app.joon`, `luajoon run app.joon one two`.
 - Check after each step. A check takes a few milliseconds and also covers every
   imported module.
 - Read the notes under an error. They name what was probably meant, the import that is
@@ -36,10 +39,32 @@ luajoon doc fetch               # one name, and the import it needs
 - `luajoon doc` says how stable each thing is. Everything is `unstable` for now, so a new
   version may change it; check your program again after an update.
 - `build --program` works for command-line programs and for web apps, which take the options of `serve`,
-  such as `./app --listen 80`. The file runs on Linux like the one it was made on. Lua libraries in C, such as `luv`,
+  such as `./my-app --listen 80`. The file runs on Linux like the one it was made on. Lua libraries in C, such as `luv`,
   don't work in it.
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
+
+## A project
+
+```
+my-app/
+  src/
+    main.joon          -- the program starts here
+    db/users.joon      -- import { ... } from "db.users"
+    page.css           -- styles Page from "page.css", next to the module that names it
+  tests/
+    users_test.joon    -- imports from src/ too: import { ... } from "db.users"
+    helpers.joon       -- only tests can import this
+  migrations/          -- database Blog from "migrations", in any module
+  native/              -- functions in Rust, if there are some
+```
+
+- A directory with `src/main.joon` is a project. There is no project file.
+- Every import in `src/` and `tests/` starts at `src/`, also from a deeper directory. Tests
+  also find what is in `tests/`, but it can't have the name of a module in `src/`.
+- Run the commands in the project's directory. Files that a program opens while it runs, and
+  those that `const` reads, are found from there.
+- A small program needs none of this: files next to each other are enough.
 
 ## A whole program
 
@@ -500,7 +525,8 @@ fn main()
 end
 ```
 
-- `import` finds `notes.joon` next to the program's first file, and `db.users` in
+- `import` finds `notes.joon` next to the program's first file, or in the `src/` of a
+  [project](#a-project), and `db.users` in
   `db/users.joon`. Imports come first in a file. Functions and variables need `export`;
   types, errors and services don't.
 - Modules can't import each other in a circle. Move what they share to a third one.
@@ -1043,7 +1069,7 @@ end
 ## Calling Rust
 
 What must be fast, or what a Rust library does already, can be a Rust function. Put a crate
-called `native` next to the program (`cargo init --lib native`). Every `pub fn` in it can be
+called `native` next to the program, or next to `src/` (`cargo init --lib native`). Every `pub fn` in it can be
 imported, and gets its LuaJoon type from the Rust:
 
 ```rust
@@ -1085,7 +1111,7 @@ end
   not one item at a time.
 - A panic is a bug like `error("...")`: it ends the request, and not the server.
 - It needs LuaJIT, so use `luajoon bench --lua luajit`. `const` can't call Rust.
-- `luajoon build --program main.joon` puts the Rust into the program too, and then needs Cargo and
+- `luajoon build --program` puts the Rust into the program too, and then needs Cargo and
   a few minutes the first time. `examples/markdown` uses a library from crates.io.
 
 ## Settings and secrets
@@ -1173,7 +1199,7 @@ fn main()
 end
 ```
 
-- Start with `luajoon serve --metrics 9090 main.joon` and open http://127.0.0.1:9090. Prometheus
+- Start with `luajoon serve --metrics 9090` and open http://127.0.0.1:9090. Prometheus
   reads http://127.0.0.1:9090/metrics. `luajoon dev` shows the same at `/_luajoon/metrics`.
 - Visitors can't see it: it isn't on the site's own address, and it answers only the server's
   own network. Never put another server such as Caddy in front of that port.
@@ -1277,7 +1303,7 @@ FAILED  shop_test.joon
 A project's checks, in CI or before a commit, are both of these:
 
 ```sh
-luajoon check --strict main.joon   # also fails for warnings, such as CSS that nothing uses, or a query in a loop
+luajoon check --strict   # also fails for warnings, such as CSS that nothing uses, or a query in a loop
 luajoon test
 ```
 
@@ -1451,8 +1477,8 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 
 ## Web apps
 
-`luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
-each request. `luajoon dev main.joon` does the same while you work on it: after each save the
+`luajoon serve` runs a web app, on http://127.0.0.1:8080. `main` runs once for
+each request. `luajoon dev` does the same while you work on it: after each save the
 app starts again and open pages reload, or show why it doesn't compile. The same program also runs in OpenResty, an nginx with Lua.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
@@ -1525,7 +1551,7 @@ end
   `docs/DECISIONS.md` has every rule.
 - Values in HTML are escaped. Never build HTML or SQL by joining strings.
 
-For an API, `json(200, value)` answers with a record. `luajoon openapi main.joon` describes
+For an API, `json(200, value)` answers with a record. `luajoon openapi` describes
 the whole API as OpenAPI, and `GET "/openapi.json" => openapi()` lets the app do so itself.
 You write nothing extra: it follows each line of a `route` through your functions, to the
 records that it reads and gives, every status, and the answer to every error.
@@ -1955,4 +1981,4 @@ Put this in that project's CLAUDE.md or AGENTS.md:
 
 > The code is in LuaJoon. Run `luajoon guide` before writing any. Run `luajoon impact
 > <name>` before changing anything that other code uses, `luajoon check` after each change,
-> and `luajoon check --strict main.joon` and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.
+> and `luajoon check --strict` and `luajoon test` before finishing. Use `luajoon doc <name>` instead of guessing.

@@ -15,6 +15,7 @@ use crate::ast::{Module, StatKind, TypeDeclKind};
 use crate::check::{Found, Mark, TypeDef, What, PLACEHOLDER};
 use crate::diag::{Diag, Source, Span};
 use crate::json::{object, Json};
+use crate::layout::Layout;
 use crate::parser::parse;
 use crate::project::{analyze, Analysis, STACK};
 use crate::types::{Decl, FnTy, Generic, Ty, World};
@@ -214,12 +215,10 @@ impl Server {
             Some(text) => Some(text.to_string()),
             None => std::fs::read_to_string(p).ok(),
         };
-        let root = self.root(path, text);
-        let inside = path.strip_prefix(&root).unwrap_or(path).with_extension("");
-        let name: Vec<String> = inside.iter().map(|p| p.to_string_lossy().to_string()).collect();
+        let layout = Layout::in_project(path).unwrap_or_else(|| Layout::at(&self.root(path, text), path));
         let source = Source { path: path.display().to_string(), text: text.to_string() };
         // A bug in the checker must not take the editor's server down.
-        catch_unwind(AssertUnwindSafe(|| analyze(&root, &name.join("."), source, &read))).ok()
+        catch_unwind(AssertUnwindSafe(|| analyze(layout.clone(), source, &read))).ok()
     }
 
     /// The directory that a file's imports are relative to: the nearest one

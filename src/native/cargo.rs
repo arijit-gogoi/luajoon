@@ -1,24 +1,17 @@
 //! Compiles Rust functions with Cargo: into a library that Lua loads, or into one program
 //! with the server and the LuaJoon code.
 //!
-//! What Cargo needs is written to `target/luajoon/` next to the program, only where it
+//! What Cargo needs is written to `target/luajoon/` next to that crate, only where it
 //! changed, so that Cargo knows what it can keep.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{glue, number, Glue};
+use crate::layout::here;
 
-/// Where the crate with the functions is, next to the program.
+/// Where the crate with the functions is, in the project's directory.
 pub const CRATE: &str = "native";
-
-fn here(dir: &Path) -> &Path {
-    if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    }
-}
 
 /// Write a file unless it is like that already. Says whether it wasn't.
 fn write(path: &Path, text: &str) -> Result<bool, String> {

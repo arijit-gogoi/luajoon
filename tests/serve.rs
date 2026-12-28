@@ -1054,7 +1054,8 @@ fn says_what_is_wrong_with_the_command() {
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
     let poll = "examples/poll/main.joon";
-    assert!(run(&[]).starts_with("Usage:"));
+    assert!(run(&[]).contains("there is no `src/main.joon` or `main.joon` here"));
+    assert!(run(&[poll, "other.joon"]).starts_with("Usage:"));
     assert!(run(&["none.joon"]).contains("none.joon"));
     assert!(run(&["examples/poll/poll.joon"]).contains("has no `fn main()` or test to run"));
     assert!(run(&[poll, "--listen", "x y"]).contains("`x y` isn't an address to listen on"));

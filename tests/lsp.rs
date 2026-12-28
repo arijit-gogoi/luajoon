@@ -182,6 +182,24 @@ fn shows_errors_of_imported_files() {
     assert!(errors.contains("\"diagnostics\":[]"), "{errors}");
 }
 
+/// In a project, a module deep in `src/` and a test find the others from there.
+#[test]
+fn knows_projects() {
+    let write = |e: &Editor, file: &str, text: &str| {
+        let path = e.dir.join(file);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create directory");
+        std::fs::write(path, text).expect("write file");
+    };
+    for file in ["src/db/users.joon", "tests/users_test.joon"] {
+        let mut e = Editor::new(if file.starts_with("src") { "project-src" } else { "project-tests" });
+        write(&e, "src/main.joon", "fn main() end\n");
+        write(&e, "src/size.joon", "export fn size(): number return 1 end\n");
+        write(&e, file, "");
+        let errors = e.write(file, "import { size } from \"size\"\nlocal x: string = size()\n");
+        assert!(errors.contains("expected `string`, found `number`"), "{errors}");
+    }
+}
+
 #[test]
 fn describes_what_is_under_the_cursor() {
     let mut e = Editor::new("hover");

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use luajoon_server::Dev;
 
+use crate::layout::{here, Layout};
 use crate::native::cargo::CRATE;
 use crate::run::{compiled_with, find, read};
 use crate::serve::{program, Request};
@@ -39,16 +40,18 @@ fn is_source(name: &str) -> bool {
 
 /// The files that count now: what the compiler has read or looked for, the sources and
 /// directories beside those, and the Rust functions.
-fn look<'a>(root: &Path, used: impl Iterator<Item = &'a PathBuf>) -> Files {
+fn look<'a>(layout: &Layout, used: impl Iterator<Item = &'a PathBuf>) -> Files {
     let mut files = Files::new();
-    let mut directories = BTreeSet::from([root]);
+    let mut directories = BTreeSet::from([layout.modules.as_path(), &layout.project]);
     for path in used {
         directories.extend(path.parent());
+        if path.is_dir() {
+            directories.insert(path);
+        }
         files.insert(path.clone(), stamp(path));
     }
     for dir in directories {
-        let near = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-        for entry in std::fs::read_dir(near).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(here(dir)).into_iter().flatten().flatten() {
             let (path, name) = (dir.join(entry.file_name()), entry.file_name());
             if is_source(&name.to_string_lossy()) || entry.file_type().is_ok_and(|t| t.is_dir()) {
                 files.entry(path).or_insert_with_key(|path| stamp(path));
@@ -56,7 +59,7 @@ fn look<'a>(root: &Path, used: impl Iterator<Item = &'a PathBuf>) -> Files {
         }
     }
     let mut rust = Vec::new();
-    find(&root.join(CRATE), |name| name.ends_with(".rs") || name.ends_with(".toml"), &mut rust);
+    find(&layout.project.join(CRATE), |name| name.ends_with(".rs") || name.ends_with(".toml"), &mut rust);
     files.extend(rust.into_iter().map(|path| (path.clone(), stamp(&path))));
     files
 }
@@ -101,11 +104,11 @@ impl Library {
 }
 
 /// Wait until files differ from what they were, and nobody writes to them any more.
-fn wait(root: &Path, before: &Files) {
+fn wait(layout: &Layout, before: &Files) {
     let mut last = None;
     loop {
         let begin = Instant::now();
-        let now = look(root, before.keys());
+        let now = look(layout, before.keys());
         if now != *before && last.as_ref() == Some(&now) {
             return;
         }
@@ -118,7 +121,7 @@ fn wait(root: &Path, before: &Files) {
 }
 
 fn work(entry: &Path, dev: &Dev, library: &Mutex<Library>) {
-    let root = entry.parent().unwrap_or(Path::new(""));
+    let layout = Layout::of(entry);
     let mut running = None;
     let mut first = true;
     loop {
@@ -133,7 +136,7 @@ fn work(entry: &Path, dev: &Dev, library: &Mutex<Library>) {
         let compiled =
             compiled_with(entry, &watched, |made| library.lock().unwrap_or_else(|e| e.into_inner()).place(&made));
         let used = used.into_inner().unwrap_or_else(|e| e.into_inner());
-        let mut files = look(root, used.keys());
+        let mut files = look(&layout, used.keys());
         let lua = files.iter().filter(|(path, _)| path.extension().is_some_and(|e| e == "lua"));
         let lua: Files = lua.map(|(path, stamp)| (path.clone(), *stamp)).collect();
         let done = compiled.and_then(|modules| {
@@ -157,12 +160,12 @@ fn work(entry: &Path, dev: &Dev, library: &Mutex<Library>) {
         }
         first = false;
         files.extend(used);
-        wait(root, &files);
+        wait(&layout, &files);
     }
 }
 
 pub fn develop(request: Request) -> ExitCode {
-    let entry = request.file.to_path_buf();
+    let entry = request.file;
     let library = std::sync::Arc::new(Mutex::new(Library::default()));
     let kept = library.clone();
     let shown = entry.display().to_string();

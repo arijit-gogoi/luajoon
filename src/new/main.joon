@@ -1,0 +1,8 @@
+-- `luajoon dev` shows the app at http://127.0.0.1:8080. `main` runs for every request.
+
+import { answer } from "app"
+import { serve } from "luajoon.server"
+
+fn main()
+  serve(answer)
+end

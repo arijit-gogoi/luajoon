@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use luajoon_server::Module;
 
+use crate::layout::Layout;
 use crate::project::RUNTIME;
 use crate::run::named;
 
@@ -144,9 +145,12 @@ pub fn start() -> Option<ExitCode> {
     Some(luajoon_server::run(web, modules, None))
 }
 
-/// The path of a program made from the file `entry`.
-pub(crate) fn path(entry: &Path, dir: &Path) -> PathBuf {
-    dir.join(format!("{}{}", entry.file_stem().unwrap_or_default().to_string_lossy(), std::env::consts::EXE_SUFFIX))
+/// The path of a program made from the file `entry`. The first file of a project gives it the
+/// project's name.
+pub(crate) fn path(entry: &Path, layout: &Layout, dir: &Path) -> PathBuf {
+    let own = layout.name().filter(|_| layout.is_project() && layout.module == "main");
+    let name = own.unwrap_or_else(|| entry.file_stem().unwrap_or_default().to_string_lossy().to_string());
+    dir.join(name + std::env::consts::EXE_SUFFIX)
 }
 
 #[cfg(test)]

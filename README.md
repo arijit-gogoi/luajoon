@@ -74,6 +74,7 @@ end
 ```sh
 cargo install --path .
 luajoon guide                            # how to write LuaJoon
+luajoon new my-app                       # make a project with a first page and a test
 luajoon check examples/users/main.joon   # report errors
 luajoon run examples/users/main.joon     # compile and run
 luajoon run --trace examples/users/main.joon   # the same, and show each step with its time
@@ -83,6 +84,16 @@ luajoon bench                            # run every bench.joon and ..._bench.jo
 luajoon doc luajoon.std                  # what a module offers
 luajoon build examples/users/main.joon   # write Lua and the runtime to build/
 cd build && luajit main.lua
+```
+
+In a project, the commands need no file: they find `src/main.joon`. Imports start at `src/`, also those
+of the tests in `tests/`. Rust functions (`native/`) and `migrations/` are beside `src/`:
+
+```sh
+cd my-app
+luajoon dev                              # serve it, and refresh the browser on every save
+luajoon test
+luajoon build --program                  # make one file, `my-app`, with everything in it
 ```
 
 `build --program` makes one file of a command-line program or a web app. It runs on other computers of the
@@ -360,7 +371,7 @@ const squares = table_of_squares(1000)
 ```
 
 If `config.json` is missing or wrong, the program doesn't compile. The code runs in a
-sandbox: it can read files next to your program, and nothing else.
+sandbox: it can read files in the directory of your program or project, and nothing else.
 
 ## Functions that keep their answers
 

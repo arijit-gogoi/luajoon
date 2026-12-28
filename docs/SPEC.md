@@ -211,13 +211,23 @@ stability = "stable" | "unstable" | "deprecated"
 
 ## Modules and programs
 
-- `import { x } from "db.users"` reads `db/users.joon`, or else `db/users.d.joon`, relative to the program's first file. Modules can't import each other in a cycle.
+- `import { x } from "db.users"` reads `db/users.joon`, or else `db/users.d.joon`, relative to the program's first file or, in a [project](#projects), to `src/`. Modules can't import each other in a cycle.
 - Functions and variables need `export` to be imported. Types, errors and services don't.
 - `"native.pdf"` stands for the Rust file `native/src/pdf.rs`, and `"pets"` also for an API's description in `pets.openapi.json`. See [Other sources of modules](#other-sources-of-modules).
 - A program starts at `fn main()`, which takes and returns nothing. In a web app it runs once for each request. A file with [tests](#tests) has those instead.
 - Code outside functions can't fail, use a service or wait.
 - Functions can call functions defined further down in the same module. Variables, and code outside functions, see only what is above them. Inside a function, everything is seen only from its definition on.
 - `string`, `table`, `math`, `os`, `io` and Lua's basic functions need no import. Only what is the same on both targets is there.
+
+### Projects
+
+A directory with `src/main.joon` is a project. There is no project file.
+
+- Commands without a file take `src/main.joon`, or else `main.joon`, in the current directory. `luajoon run -- a b` passes arguments to it.
+- Modules in `src/` have their names from there, also for imports in a deeper directory and for tests beside the code.
+- Files in `tests/` can import what is in `src/` and in `tests/`. A name that both have is an error. A module in `src/` can't import one in `tests/`.
+- The crate `native/` is beside `src/`. A `database` looks for its schema or migrations next to the module, and then beside `src/`. `const` reads files from the project's directory.
+- `luajoon new my-app` makes a project. `luajoon build --program` gives the program of `src/main.joon` the name of the project's directory.
 
 ## Types
 
@@ -788,7 +798,7 @@ end
 
 - It can use imports, the module's functions, and constants above it, but no services. If it fails, that is a compile error.
 - The value must be data or HTML, not a function.
-- The code runs in a sandbox: it can read text files in the program's directory, but can't write, use the network or run for long.
+- The code runs in a sandbox: it can read text files in the program's directory, or the project's, but can't write, use the network or run for long.
 
 ## Tests
 
@@ -1222,7 +1232,7 @@ end
 
 ### Rust
 
-`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `needs Fiber`, and one marked `/// luajoon: pure` can be used by a [cached function](#cached-functions). This needs LuaJIT.
+`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program, or to `src/` in a [project](#projects). The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `needs Fiber`, and one marked `/// luajoon: pure` can be used by a [cached function](#cached-functions). This needs LuaJIT.
 
 ### OpenAPI
 
@@ -1312,6 +1322,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 
 | Command | What it does |
 |---|---|
+| `new` | Make a [project](#projects) with a first page and a test |
 | `check`, `build` | Report every error, and write Lua. `--strict` makes warnings errors, and `--json` prints for programs. |
 | `build --program` | Make one file of a command-line program or a web app, which runs without LuaJoon |
 | `run`, `serve` | Run a program, or a web app |

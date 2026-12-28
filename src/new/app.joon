@@ -1,0 +1,11 @@
+-- What the app answers. It knows nothing of the server, so tests call it directly.
+
+import { html, Request, Response, stylesheet } from "luajoon.server"
+import { home } from "pages"
+
+export fn answer(req: Request): Response
+  return route req {
+    GET "/" => html(200, home()),
+    GET "/app.css" => stylesheet(),
+  }
+end

@@ -1,6 +1,6 @@
 //! Rust functions that LuaJoon code can call.
 //!
-//! `import { render } from "native.pdf"` finds the crate `native/` next to the program and
+//! `import { render } from "native.pdf"` finds the crate `native/` next to the program, or to `src/`, and
 //! reads `native/src/pdf.rs`. Each `pub fn` there becomes a function with a LuaJoon type.
 //!
 //! - `mod.rs` reads the Rust and says what LuaJoon sees.

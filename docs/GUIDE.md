@@ -40,15 +40,17 @@ luajoon doc fetch               # one name, and the import it needs
 ## A whole program
 
 ```joon
+-- file: count.joon
 import { FsError, readFile } from "luajoon.fs"
+import { args } from "luajoon.std"
 
 record Count { word: string, times: integer }
 
-fn words(text: string): string[]
+export fn words(text: string): string[]
   return text:gmatch("%a+"):map(fn(word) => word:lower()):toList()
 end
 
-fn count(all: string[]): Count[]
+export fn count(all: string[]): Count[]
   local times: {[string]: integer} = {}
   for word in all do
     times[word] = (times[word] or 0) + 1
@@ -62,19 +64,32 @@ fn count(all: string[]): Count[]
 end
 
 fn main()
-  local text = match readFile("/no/such/file") { Ok text => text, FsError => "The cat and the dog" }
-  for c in count(words(text)) do
-    print(c.word .. " " .. c.times)
-  end
-  --> the 2
-  --> and 1
-  --> cat 1
-  --> dog 1
+  local path = args()[1] or error("which file?")
+  match readFile(path) {
+    Ok text => do
+      for c in count(words(text)) do print(`{c.word} {c.times}`) end
+    end,
+    FsError e => print(e.message),
+  }
 end
 ```
 
 A program starts at `fn main()`, which takes and returns nothing. Command-line arguments
-come from `args()` in `luajoon.std`.
+come from `args()` in `luajoon.std`. Its [tests](#tests) are in a file next to it, which
+`luajoon test` runs:
+
+```joon
+-- file: count_test.joon
+import { count, words } from "count"
+
+test "the most frequent word comes first"
+  local all = count(words("The cat and the dog"))
+  assert(#all == 4)
+  assert(all[1] ~= nil and all[1].word == "the" and all[1].times == 2)
+end
+```
+
+In the examples below, `assert` also shows what something gives.
 
 ## What differs from Lua and other languages
 
@@ -118,6 +133,8 @@ in every loop.
 
 ```joon
 -- A record is a table with these fields. `?` marks what can be nil.
+
+
 record User { name: string, age: number?, tags: string[] }
 
 -- One of several texts.
@@ -159,13 +176,9 @@ fn main()
   local ann = User { name = "Ann", tags = {} }  -- `age` can be left out
   local bob: User = { name = "Bob", age = 41, tags = { "new" } }
   local shapes: Shape[] = { Circle { radius = 2 }, Square { side = 3 }, Dot }
-  for shape in shapes do print(area(shape)) end
-  --> 12
-  --> 9
-  --> 0
-  print(ann.age or 0, bob.age, first(bob.tags, "none"), next("open"))
-  --> 0	41	new	done
-  print(sum(Tree { value = 1, left = Tree { value = 2 } })) --> 3
+  assert(shapes:fold(0, fn(sum, shape) => sum + area(shape)) == 21)
+  assert((ann.age or 0) == 0 and bob.age == 41 and first(bob.tags, "none") == "new" and next("open") == "done")
+  assert(sum(Tree { value = 1, left = Tree { value = 2 } }) == 3)
 end
 ```
 
@@ -207,8 +220,9 @@ end
 
 fn main()
   local ann = User { id = UserId("u1"), name = "Ann", admin = false }
-  print(about(ann)) --> no mail
-  User { ...ann, email = "a@b.c" } |> rename("Annabelle") |> about |> print --> Annab... at a@b.c
+  assert(about(ann) == "no mail")
+  local text = User { ...ann, email = "a@b.c" } |> rename("Annabelle") |> about
+  assert(text == "Annab... at a@b.c")
 end
 ```
 
@@ -244,11 +258,11 @@ fn divide(a: number, b: number): (number, number)
 end
 
 fn main()
-  print(join("a"), join("a", "-", "b", "c")) --> a	a-b-c
+  assert(join("a") == "a" and join("a", "-", "b", "c") == "a-b-c")
   local list = { "x", "y" }
-  print(join("a", nil, ...list)) --> a x y
+  assert(join("a", nil, ...list) == "a x y")
   local whole, rest = divide(7, 2)
-  print(`7 is 2 * {whole} + {rest}`) --> 7 is 2 * 3 + 1
+  assert(`7 is 2 * {whole} + {rest}` == "7 is 2 * 3 + 1")
 end
 ```
 
@@ -259,6 +273,8 @@ end
 
 ```joon
 -- `read` fields are set when the record is made, and never again.
+
+
 record User { read id: integer, name: string, read tags: read string[] }
 
 -- `self` is the record. Without `self`, write a dot.
@@ -280,8 +296,8 @@ end
 -- Any record with these fields and methods is a `Greeter`, without saying so.
 interface Greeter { read name: string, fn greet(greeting: string?): string }
 
-fn welcome(all: Greeter[])
-  for one in all do print(one.name, one:greet("Hi")) end
+fn welcome(all: Greeter[]): string
+  return table.concat(all:map(fn(one) => one:greet("Hi")), ", ")
 end
 
 record Vec { x: number, y: number }
@@ -290,12 +306,12 @@ fn Vec:__eq(other: Vec): boolean return self.x == other.x and self.y == other.y 
 
 fn main()
   local ann = User.new("Ann")
-  print(ann:greet()) --> Hello Ann
-  welcome({ ann }) --> Ann	Hi Ann
-  print((Paid { total = 5 }):label(), Unpaid:label()) --> Paid 5	Not paid
+  assert(ann:greet() == "Hello Ann")
+  assert(welcome({ ann, User.new("Bob") }) == "Hi Ann, Hi Bob")
+  assert((Paid { total = 5 }):label() == "Paid 5" and Unpaid:label() == "Not paid")
   local sum = Vec { x = 1, y = 2 } + Vec { x = 3, y = 4 }
   sum += Vec { x = 1, y = 1 }
-  print(sum.x, sum == Vec { x = 5, y = 7 }) --> 5	true
+  assert(sum.x == 5 and sum == Vec { x = 5, y = 7 })
 end
 ```
 
@@ -335,15 +351,14 @@ fn titles(ids: integer[]): string[] fails NotFound
 end
 
 fn main()
-  for title in titles({ 1, 2, 3 }) expect "all are there" do print(title) end
-  --> Post 2
-  --> Post 1
+  local best = titles({ 1, 2, 3 }) expect "all are there"
+  assert(table.concat(best, ", ") == "Post 2, Post 1")
   local total = ({ 1, 2, 3 }):fold(0, fn(sum, n) => sum + n)
   local even = ({ 1, 2, 3 }):find(fn(n) => n % 2 == 0)
-  print(total, even or 0) --> 6	2
+  assert(total == 6 and (even or 0) == 2)
   -- One word at a time, and no more than needed.
   local first = ("the cat and the dog"):gmatch("%a+"):filter(fn(w) => w ~= "the"):take(2):toList()
-  print(table.concat(first, " ")) --> cat and
+  assert(table.concat(first, " ") == "cat and")
 end
 ```
 
@@ -376,8 +391,8 @@ fn show(user: User, names: string[]): string
 end
 
 fn main()
-  print(show(User { name = "a", email = "A@B.C" }, { "x" })) --> x a@b.c
-  print(show(User { name = "a" }, { "x" })) --> x alone
+  assert(show(User { name = "a", email = "A@B.C" }, { "x" }) == "x a@b.c")
+  assert(show(User { name = "a" }, { "x" }) == "x alone")
 end
 ```
 
@@ -412,11 +427,11 @@ fn show(id: string): string requires Fiber
 end
 
 fn main()
-  print(show("a"), show(""), show("z")) --> Hello Ann	no id	no z
+  assert(show("a") == "Hello Ann" and show("") == "no id" and show("z") == "no z")
   -- `_` takes every error that is left.
-  print(match greet("z") { Ok text => text, _ => "nobody" }) --> nobody
+  assert((match greet("z") { Ok text => text, _ => "nobody" }) == "nobody")
   -- `expect` stops the program if the call fails, with this text and the error.
-  print(greet("a") expect "Ann is always there") --> Hello Ann
+  assert((greet("a") expect "Ann is always there") == "Hello Ann")
 end
 ```
 
@@ -475,8 +490,8 @@ import { inMemory, NotFound, Notes, read } from "notes"
 fn main()
   provide inMemory(): Notes in
     Notes.add("milk")
-    print(match read(1) { Ok text => text, NotFound => "nothing" }) --> milk
-    print(match read(2) { Ok text => text, NotFound => "nothing" }) --> nothing
+    assert((match read(1) { Ok text => text, NotFound => "nothing" }) == "milk")
+    assert((match read(2) { Ok text => text, NotFound => "nothing" }) == "nothing")
   end
 end
 ```
@@ -507,17 +522,13 @@ fn report(total: number) requires Console
   Console.write(`Total: {total}`)
 end
 
-fn main()
-  provide { write = fn(text) print(text) end }: Console in
-    report(3) --> Total: 3
-  end
-
-  -- In a test, keep what was written.
+-- The program does `provide { write = print }: Console in report(3) end`.
+test "the report has the total"
   local written: string[] = {}
   provide { write = fn(text) table.insert(written, text) end }: Console in
     report(4)
   end
-  print(#written, written[1]) --> 1	Total: 4
+  assert(#written == 1 and written[1] == "Total: 4")
 end
 ```
 
@@ -533,11 +544,11 @@ end
 
 fn main()
   local doubled = forEach({ 3, 2, 1 }, slow)  -- all at once; a third argument limits it
-  print(table.concat({ tostring(doubled[1]), tostring(doubled[3]) }, " ")) --> 6 2
+  assert(table.concat({ tostring(doubled[1]), tostring(doubled[3]) }, " ") == "6 2")
   local both = all({ fn() => slow(1), fn() => slow(2) })
-  print(#both) --> 2
-  print(match timeout(5, fn() => slow(5000)) { Ok n => n, Timeout => -1 }) --> -1
-  print(retry(3, fn() => slow(1))) --> 2
+  assert(#both == 2)
+  assert((match timeout(5, fn() => slow(5000)) { Ok n => n, Timeout => -1 }) == -1)
+  assert(retry(3, fn() => slow(1)) == 2)
 end
 ```
 
@@ -572,7 +583,7 @@ fn main()
     local now = slow(1)     -- `later` runs in the meantime
     return now + later()    -- waits for it
   end)
-  print(sum) --> 6
+  assert(sum == 6)
 end
 ```
 
@@ -590,9 +601,11 @@ record Post { title: string, author: integer }
 
 const names: read string[] = { "Ann", "Bob" }
 
+local asked = 0
+
 -- Takes all the keys, and gives the answers by key. This would be a query.
 fn writers(ids: integer[]): {[integer]: string}
-  print("asked for", #ids)
+  asked += 1
   local out: {[integer]: string} = {}
   for id in ids do
     local name = names[id]
@@ -609,11 +622,8 @@ end
 
 fn main()
   local posts = { Post { title = "One", author = 2 }, Post { title = "Two", author = 1 }, Post { title = "Three", author = 2 } }
-  for text in forEach(posts, line) do print(text) end
-  --> asked for	2
-  --> One by Bob
-  --> Two by Ann
-  --> Three by Bob
+  assert(table.concat(forEach(posts, line), ", ") == "One by Bob, Two by Ann, Three by Bob")
+  assert(asked == 1)
 end
 ```
 
@@ -648,16 +658,16 @@ fn main()
   end
   -- Waits 1 ms, 2 ms, 4 ms and so on, but no longer than 1000, and for at most a minute.
   local patient = growing(1):capped(1000):within(60000)
-  print(match retryWith(patient, ask) { Ok answer => answer, Busy => "none" }) --> answer 3
+  assert((match retryWith(patient, ask) { Ok answer => answer, Busy => "none" }) == "answer 3")
 
-  runOn(every(5):times(2), fn() print("tick") end)
-  --> tick
-  --> tick
+  local ticks = 0
+  runOn(every(5):times(2), fn() ticks += 1 end)
+  assert(ticks == 2)
 
   local india = zone("Asia/Kolkata")
   local start = parseTime("2026-12-24T12:00:00Z") or error("no time")
-  print(daily(india, 2):next(start)) --> 2026-12-24T20:30:00.000Z
-  print(cron("30 9 * * 1-5", india):next(start)) --> 2026-12-25T04:00:00.000Z
+  assert(tostring(daily(india, 2):next(start)) == "2026-12-24T20:30:00.000Z")
+  assert(tostring(cron("30 9 * * 1-5", india):next(start)) == "2026-12-25T04:00:00.000Z")
 end
 ```
 
@@ -676,25 +686,25 @@ enum Mail derives Json {
 
 local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 
+local sent: string[] = {}
+
 fn send(mail: Mail)
-  match mail {
-    Welcome w => print("welcome, " .. w.to),
-    Reminder r => print(`{r.to}: {r.days} days left`),
-  }
+  table.insert(sent, match mail {
+    Welcome { to } => `welcome, {to}`,
+    Reminder { to, days } => `{to}: {days} days left`,
+  })
 end
 
-fn test() fails SqliteError requires Sqlite & Fiber
+fn demo() fails SqliteError requires Sqlite & Fiber
   mails:add(Welcome { to = "Ann" })?
   mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?
   mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?  -- the first still waits
-  print(runDue(mails, send)?)  -- for tests; a real program has `work`, as below
-  --> welcome, Ann
-  --> Bo: 3 days left
-  --> 2
+  assert(runDue(mails, send)? == 2)   -- for tests; a real program has `work`, as below
+  assert(table.concat(sent, "; ") == "welcome, Ann; Bo: 3 days left")
 end
 
 fn run() fails SqliteError requires Fiber
-  provide layer Sqlite => open(":memory:")? in test()? end
+  provide layer Sqlite => open(":memory:")? in demo()? end
 end
 
 fn main()
@@ -731,31 +741,31 @@ record Job { name: string, due: number }
 
 fn main()
   local seen: Set<string> = newSet()                  -- each item once
-  print(seen:add("a"), seen:add("a"), seen:has("b")) --> true	false	false
-  print(newSet({ 1, 2 }):union(newSet({ 2, 3 })):size()) --> 3
+  assert(seen:add("a") and not seen:add("a") and not seen:has("b"))
+  assert(newSet({ 1, 2 }):union(newSet({ 2, 3 })):size() == 3)
 
   local ages: OrderedMap<string, number> = newOrderedMap()  -- keeps the order of its keys
   ages:set("Zoe", 40)
   ages:set("Ann", 30)
-  for name, age in ages:each() do print(name, age) end
-  --> Zoe	40
-  --> Ann	30
+  local names = ""
+  for name, age in ages:each() do names ..= `{name} {age} ` end
+  assert(names == "Zoe 40 Ann 30 ")
 
   local waiting = newQueue({ "x", "y" })              -- first in, first out
   waiting:push("z")
-  print(waiting:pop(), waiting:size()) --> x	2
+  assert(waiting:pop() == "x" and waiting:size() == 2)
 
   local jobs = newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)  -- the soonest first
   jobs:push({ name = "later", due = 9 })
   jobs:push({ name = "now", due = 1 })
   local job = jobs:pop()
-  print(job and job.name) --> now
+  assert((job and job.name) == "now")
 
   local pages: Cache<string, string> = newCache(2)    -- drops what was used longest ago
   pages:set("/a", "A")
   pages:set("/b", "B")
   pages:set("/c", "C")
-  print(pages:get("/a"), pages:get("/c")) --> nil	C
+  assert(pages:get("/a") == nil and pages:get("/c") == "C")
 
   local rates: Cache<string, number> = newCache(100, 600)  -- forgets each after 10 minutes
   rates:set("EUR", 1.1)
@@ -801,10 +811,10 @@ end
 
 fn main()
   local post = Post { title = "the end of the road", tags = {} }
-  print(heading(post, 100)) --> THE END of the ROAD
-  print(heading(post, 100)) --> THE END of the ROAD
+  assert(heading(post, 100) == "THE END of the ROAD")
+  assert(heading(post, 100) == "THE END of the ROAD")
   post.title = "a new road"
-  print(heading(post, 100)) --> A NEW ROAD
+  assert(heading(post, 100) == "A NEW ROAD")
 end
 ```
 
@@ -846,21 +856,17 @@ fn pay(amount: number): string requires Fiber
 end
 
 fn main()
-  for _ = 1, 6 do
-    match logIn("ann@example.com", "guess") {
-      Ok => print("welcome"),
-      WrongPassword => print("wrong"),
-      TooMany e => print(`wait {e.seconds} seconds`),
+  fn guess(): string requires Fiber
+    return match logIn("ann@example.com", "guess") {
+      Ok => "welcome",
+      WrongPassword => "wrong",
+      TooMany e => `wait {e.seconds} seconds`,
     }
   end
-  --> wrong
-  --> wrong
-  --> wrong
-  --> wrong
-  --> wrong
-  --> wait 60 seconds
-  print(pay(5)) --> paid 5
-  print(match payments.tryRun(fn() => pay(5)) { Ok text => text, Busy => "busy" }) --> paid 5
+  for _ = 1, 5 do assert(guess() == "wrong") end
+  assert(guess() == "wait 60 seconds")
+  assert(pay(5) == "paid 5")
+  assert((match payments.tryRun(fn() => pay(5)) { Ok text => text, Busy => "busy" }) == "paid 5")
 end
 ```
 
@@ -893,9 +899,8 @@ fn main()
     comments:publish("7", Comment { id = 1, text = "Nice!" })
     comments:publish("8", Comment { id = 2, text = "On another post" })
     comments:publish("7", Comment { id = 3, text = "I agree" })
-    for comment in new:take(2) do print(comment.text) end
-    --> Nice!
-    --> I agree
+    local texts = new:take(2):map(fn(comment) => comment.text):toList()
+    assert(table.concat(texts, ", ") == "Nice!, I agree")
   end)
 end
 ```
@@ -935,10 +940,9 @@ record Order derives Json { id: integer, items: Item[], customer as "customer_na
 fn main()
   local text = '{"id":1,"customer_name":"Ann","items":[{"name":"tea","price":3}]}'
   local order = match Order.fromJson(text) { Ok order => order, _ => nil }
-  if order then print(order.customer, #order.items) end --> Ann	1
-  print(Item.toJson(Item { name = "tea", price = 3 })) --> {"name":"tea","price":3}
-  match Item.fromJson('{"name":"tea","price":"x"}') { Ok => nil, JsonError e => print(e.message) }
-  --> `price` must be a number, but is a string
+  assert(order ~= nil and order.customer == "Ann" and #order.items == 1)
+  assert(Item.toJson(Item { name = "tea", price = 3 }) == '{"name":"tea","price":3}')
+  assert((match Item.fromJson('{"name":"tea","price":"x"}') { Ok => nil, JsonError e => e.message }) == "`price` must be a number, but is a string")
 end
 ```
 
@@ -970,12 +974,11 @@ fn main()
   local invoice = Invoice.fromJson(text) expect "an invoice"
   local india = zone("Asia/Kolkata")
   local due = invoice.issued:addDays(30)
-  print(due, due < date(2027, 2, 1), invoice.total.cents) --> 2027-01-23	true	1250
-  if invoice.paidAt then print(invoice.paidAt:format("%e %B %Y, %H:%M", india)) end --> 25 December 2026, 03:01
+  assert(tostring(due) == "2027-01-23" and due < date(2027, 2, 1) and invoice.total.cents == 1250)
+  assert(invoice.paidAt ~= nil and invoice.paidAt:format("%e %B %Y, %H:%M", india) == "25 December 2026, 03:01")
   if today(india) > due then print("late") end
-  print(Invoice.toJson(invoice)) --> {"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52.000Z","total":"12.50"}
-  match Invoice.fromJson('{"issued":"24.12.26","total":"a"}') { Ok => nil, JsonError e => print(e.message) }
-  --> `issued` must be a date such as "2026-12-24", but is "24.12.26"; `total` must be a valid Money
+  assert(Invoice.toJson(invoice) == '{"issued":"2026-12-24","paidAt":"2026-12-24T21:31:52.000Z","total":"12.50"}')
+  assert((match Invoice.fromJson('{"issued":"24.12.26","total":"a"}') { Ok => nil, JsonError e => e.message }) == '`issued` must be a date such as "2026-12-24", but is "24.12.26"; `total` must be a valid Money')
 end
 ```
 
@@ -1021,8 +1024,8 @@ import { each } from "words"
 
 fn main()
   local next = each("one two")
-  print(next() or "", next() or "") --> one	two
-  print(next() == nil) --> true
+  assert((next() or "") == "one" and (next() or "") == "two")
+  assert(next() == nil)
 end
 ```
 
@@ -1059,7 +1062,7 @@ import { count } from "native.words"
 
 fn main()
   local words = count("the cat and the dog") expect "a short text"
-  print(words.the) --> 2
+  assert(words.the == 2)
 end
 ```
 
@@ -1095,10 +1098,9 @@ record Settings derives Config {
 fn main()
   -- In a real program, `Settings.fromEnv()`.
   local settings = Settings.fromMap({ API_KEY = "abc123" }) expect "the settings"
-  print(settings.port, settings.apiKey) --> 8080	<secret>
-  print(#reveal(settings.apiKey)) --> 6
-  match Settings.fromMap({ PORT = "x" }) { Ok => nil, ConfigError e => print(e.message) }
-  --> `PORT` must be a whole number, but is "x"; `API_KEY` is missing
+  assert(settings.port == 8080 and tostring(settings.apiKey) == "<secret>")
+  assert(#reveal(settings.apiKey) == 6)
+  assert((match Settings.fromMap({ PORT = "x" }) { Ok => nil, ConfigError e => e.message }) == '`PORT` must be a whole number, but is "x"; `API_KEY` is missing')
 end
 ```
 
@@ -1122,14 +1124,14 @@ end
 
 fn main()
   -- `capture` gives the steps as text, for tests.
-  print(capture(fn()
+  assert(capture(fn()
     logInfo("start", { user = "Ann" })
     match load(1) { Ok => nil, NotFound => nil }
     match load(2) { Ok => nil, NotFound => nil }
-  end))
-  --> info: start  user=Ann
-  --> load  id=1 size=4
-  --> load  id=2  FAILED NotFound id=2
+  end) == [[
+info: start  user=Ann
+load  id=1 size=4
+load  id=2  FAILED NotFound id=2]])
 end
 ```
 
@@ -1158,12 +1160,12 @@ local resizing = newTiming("resizing", "Making pictures smaller.")
 fn main()
   signups:add(1, { plan = "free" })
   signups:add(1, { plan = "free" })
-  print(signups:value({ plan = "free" })) --> 2
-  print(resizing:measure(fn()
+  assert(signups:value({ plan = "free" }) == 2)
+  assert(resizing:measure(fn()
     sleep(5)
     return "small"
-  end)) --> small
-  print(resizing:count()) --> 1
+  end) == "small")
+  assert(resizing:count() == 1)
 end
 ```
 
@@ -1195,18 +1197,22 @@ fn isCode(code: string): boolean
 end
 
 fn main()
-  match Signup.fromJson('{"name":"","age":200,"code":"a"}') { Ok => nil, JsonError e => print(e.message) }
-  --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200; `code` doesn't pass `isCode`
-  match Signup.fromJson('{"name":"Ann","age":"x"}') { Ok => nil, JsonError e => show(e) }
-  --> age: must be a whole number, but is a string
-  --> code: is missing
+  assert(wrong('{"name":"","age":200,"code":"a"}') == [[
+name: must have at least 1 character, but has none
+age: must be at most 150, but is 200
+code: doesn't pass `isCode`]])
+  assert(wrong('{"name":"Ann","age":"x"}') == "age: must be a whole number, but is a string\ncode: is missing")
   local zero = 0
   local made = Signup { name = "Ann", age = zero - 1, code = "x" }
-  print(#Signup.problems(made)) --> 1
+  assert(#Signup.problems(made) == 1)
 end
 
-fn show(e: JsonError)
-  for p in e.problems do print(p.path .. ": " .. p.message) end
+-- `e.message` has all of it as one text.
+fn wrong(json: string)
+  return match Signup.fromJson(json) {
+    Ok => "",
+    JsonError e => table.concat(e.problems:map(fn(p) => `{p.path}: {p.message}`), "\n"),
+  }
 end
 ```
 
@@ -1222,10 +1228,47 @@ end
 
 ## Tests
 
-A test is a program called `test.joon` or `something_test.joon`. Write what a line should
-print in a comment after `-->`, as in the examples above. `luajoon test` compares every
-printed line in order, and also fails if the program stops with an error. Without such
-comments, only the latter counts, so `assert(x == 1)` works too.
+Tests are in files called `test.joon` or `something_test.joon`. Each has a name, and one that
+fails doesn't stop the others:
+
+```joon
+import { printed } from "luajoon.testing"
+
+fn total(prices: number[]): number
+  return prices:fold(0, fn(sum, price) => sum + price)
+end
+
+fn show(prices: number[])
+  for price in prices do print("tea", price) end
+end
+
+test "the total of nothing is 0"
+  assert(total({}) == 0)
+end
+
+test "a list shows each price"
+  assert(total({ 2, 3 }) == 5, "the total")   -- a text says more, but is rarely needed
+  assert(printed(fn() show({ 2, 3 }) end) == "tea\t2\ntea\t3\n")
+end
+```
+
+A failed `assert` shows the code and its values:
+
+```
+FAILED  shop_test.joon
+  FAILED  the total of nothing is 0
+    shop_test.joon:12: this isn't true: total({}) == 0
+      left: 1
+      right: 0
+  ok      a list shows each price
+1 passed, 1 failed
+```
+
+- `assert(a == b and c < d)` shows the part that isn't true. After `assert(user ~= nil)`, `user` can't be nil.
+- `==` asks whether two tables are the same one. Compare their fields, or `Note.toJson(a)`.
+- `printed(f)` gives what `f` prints. Better, let a function return its text, and compare that.
+- A test is like `main`: it handles every error, for example with `expect`, and provides every
+  service. A file has tests or a `main`, not both. With a `main`, that is its only test.
 
 A project's checks, in CI or before a commit, are both of these:
 
@@ -1260,14 +1303,14 @@ fn main()
     if tries < 4 then fail Down {} end
   end
   withTestClock(fn()
-    match deliver(send) { Ok => print(now():format("%H:%M", utc)), Down => print("gave up") } --> 13:10
+    assert((match deliver(send) { Ok => now():format("%H:%M", utc), Down => "gave up" }) == "13:10")
 
     -- To look at what happens on the way, start it and move the clock.
     tries = 0
     scoped(fn()
       start(fn() deliver(send)? end)
       advance(30 * 60000)
-      print(tries) --> 3
+      assert(tries == 3)
     end)
   end, parseTime("2026-12-24T12:00:00Z"))
 end
@@ -1438,9 +1481,9 @@ fn get(path: string): string
 end
 
 fn main()
-  print(get("/notes/7")) --> 200 note 7
-  print(get("/notes/x"):sub(1, 3)) --> 404
-  print(get("/"):match("<li>.*</li>")) --> <li><a href="/notes/1">a &lt; b</a></li>
+  assert(get("/notes/7") == "200 note 7")
+  assert(get("/notes/x"):sub(1, 3) == "404")
+  assert(get("/"):match("<li>.*</li>") == '<li><a href="/notes/1">a &lt; b</a></li>')
 end
 ```
 
@@ -1508,8 +1551,8 @@ end
 fn main()
   local req = Request { method = "GET", path = "/openapi.json", query = {}, headers = {}, body = "" }
   local api = answer(req).body
-  print(api:match('"summary":"[^"]*"')) --> "summary":"Adds a note"
-  print(api:match('"201"') and api:match('"400"') and "both answers") --> both answers
+  assert(api:match('"summary":"[^"]*"') == '"summary":"Adds a note"')
+  assert(api:match('"201"') and api:match('"400"'))
 end
 ```
 
@@ -1535,8 +1578,8 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/", query = {}, headers = { cookie = "theme=Blue" }, body = "" }
-  print(theme:get(req) == Dark) --> true
-  print((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*")) --> theme=light
+  assert(theme:get(req) == Dark)
+  assert((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*") == "theme=light")
 end
 ```
 
@@ -1581,8 +1624,8 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/tea", query = {}, headers = { host = "ann.writers.localhost:8080" }, body = "" }
-  print(answer(req).body) --> tea by ann
-  print(site:url("/tea", "ann")) --> http://ann.writers.localhost:8080/tea
+  assert(answer(req).body == "tea by ann")
+  assert(site:url("/tea", "ann") == "http://ann.writers.localhost:8080/tea")
 end
 ```
 
@@ -1617,7 +1660,7 @@ fn note(longest: integer): Html
 end
 
 fn main()
-  print(render(note(200)):match("Write")) --> Write
+  assert(render(note(200)):match("Write") == "Write")
 end
 ```
 
@@ -1759,10 +1802,12 @@ fn main()
       MailError e => print(e.message),
     }
   end
-  for sent in inbox.sent do print(sent.to, sent.text) end
-  --> Ann <ann@example.com>	Hello Ann,
-  -->
-  --> set a new password (https://notes.example/reset/k3)
+  local sent = inbox.sent[1]
+  assert(#inbox.sent == 1 and sent ~= nil and sent.to == "Ann <ann@example.com>")
+  assert(sent.text == [[
+Hello Ann,
+
+set a new password (https://notes.example/reset/k3)]])
 end
 ```
 

@@ -198,7 +198,7 @@ fn serve(_: &[&str], _: bool) -> ExitCode {
 #[cfg(feature = "serve")]
 fn program(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, String> {
     if !modules.iter().any(|m| m.runs) {
-        return Err(format!("`{}` has no `fn main()` to run", entry.display()));
+        return Err(format!("`{}` has no `fn main()` or test to run", entry.display()));
     }
     luajoon::serve::build(entry, modules, dir)
 }

@@ -996,7 +996,7 @@ fn says_what_is_wrong_with_the_command() {
     let poll = "examples/poll/main.joon";
     assert!(run(&[]).starts_with("Usage:"));
     assert!(run(&["none.joon"]).contains("none.joon"));
-    assert!(run(&["examples/poll/poll.joon"]).contains("has no `fn main()` to run"));
+    assert!(run(&["examples/poll/poll.joon"]).contains("has no `fn main()` or test to run"));
     assert!(run(&[poll, "--listen", "x y"]).contains("`x y` isn't an address to listen on"));
     assert!(run(&[poll, "--requests", "many"]).contains("`--requests` takes a number, or 0 for no limit, not `many`"));
     assert!(

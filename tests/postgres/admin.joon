@@ -19,80 +19,56 @@ fn send(method: string, path: string, query: {[string]: string}, body: string): 
   return answer
 end
 
-fn show(path: string, query: {[string]: string}) fails PostgresError requires Blog
+fn show(path: string, query: {[string]: string}): string fails PostgresError requires Blog
   local page = send("GET", path, query, "")?.body
   local out: string[] = {}
   for text in (page:match("<main>(.*)</main>") or ""):gmatch(">([^<>]+)<") do
     if text and text:find("%S") then table.insert(out, (text:gsub("\n", ""))) end
   end
-  print(table.concat(out, "|"))
+  return table.concat(out, "|")
 end
 
-fn post(path: string, query: {[string]: string}, body: string) fails PostgresError requires Blog
+fn post(path: string, query: {[string]: string}, body: string): string fails PostgresError requires Blog
   local answer = send("POST", path, query, body)?
-  print(answer.status, answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)"))
+  return `{answer.status} {answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)") or ""}`
 end
 
 -- Sends the form of a row again with one field changed.
-fn change(path: string, query: {[string]: string}, field: string, value: string) fails PostgresError requires Blog
+fn change(path: string, query: {[string]: string}, field: string, value: string): string fails PostgresError requires Blog
   local page = send("GET", path, query, "")?.body
   local mark = page:match("name=\"was%." .. field .. "\" value=\"([^\"]*)\"") or "none"
-  post(path, query, `f.{field}={value}&was.{field}={mark}`)?
+  return post(path, query, `f.{field}={value}&was.{field}={mark}`)?
 end
 
 fn test() fails PostgresError requires Blog
-  post("/staff/login", {}, "password=correct+horse+battery")?
-  --> 303	/staff/
-  post("/staff/table/users/new", {}, "f.email=ann%40x&f.born=1990-01-02&f.tags={a,\"b+c\"}&f.joined=2026-12-24T21:31:52Z")?
-  --> 303	/staff/table/users/row?is.id=1&done=added
-  post("/staff/table/users/new", {}, "f.email=ann%40x")?
-  --> 422	Another row has this already. duplicate key value violates unique constraint &quot;users_email_key&quot;
-  post("/staff/table/users/new", {}, "f.email=bo&f.mood=angry")?
-  --> 422	mood must be one of these
-  post("/staff/table/users/new", {}, "f.email=bo&f.born=never")?
-  --> 422	The database refused this. invalid input syntax for type date: &quot;never&quot;
-  post("/staff/table/posts/new", {}, "f.author=1&f.title=One&f.price=12.50&f.meta={\"a\":+[1]}")?
-  --> 303	/staff/table/posts/row?is.id=1&done=added
-  post("/staff/table/posts/new", {}, "f.author=99&f.title=Two")?
-  --> 422	Rows of other tables have to fit too. insert or update on table &quot;posts&quot; violates foreign key constraint &quot;posts_author_fkey&quot;
-  post("/staff/table/posts/new", {}, "f.author=1&f.title=" .. ("x"):rep(41))?
-  --> 422	The database refused this. new row for relation &quot;posts&quot; violates check constraint &quot;posts_title_check&quot;
-  show("/staff/table/users", { q = "ANN" })?
-  --> users|Search|New row|id|email|mood|tags|born|joined|admin|1|ann@x|happy|{a,&quot;b c&quot;}|1990-01-02|2026-12-24 21:31:52+00|false
-  show("/staff/table/users", { ["is.admin"] = "false", sort = "mood" })?
-  --> users|admin: false|Show all|Search|New row|id|email|mood ↑|tags|born|joined|admin|1|ann@x|happy|{a,&quot;b c&quot;}|1990-01-02|2026-12-24 21:31:52+00|false
-  show("/staff/table/posts", { ["is.author"] = "1" })?
-  --> posts|author: 1|Show all|Search|New row|id|author|title|price|meta|1|ann@x|One|12.50|{&quot;a&quot;: [1]}
+  assert(post("/staff/login", {}, "password=correct+horse+battery")? == "303 /staff/")
+  assert(post("/staff/table/users/new", {}, "f.email=ann%40x&f.born=1990-01-02&f.tags={a,\"b+c\"}&f.joined=2026-12-24T21:31:52Z")? == "303 /staff/table/users/row?is.id=1&done=added")
+  assert(post("/staff/table/users/new", {}, "f.email=ann%40x")? == "422 Another row has this already. duplicate key value violates unique constraint &quot;users_email_key&quot;")
+  assert(post("/staff/table/users/new", {}, "f.email=bo&f.mood=angry")? == "422 mood must be one of these")
+  assert(post("/staff/table/users/new", {}, "f.email=bo&f.born=never")? == "422 The database refused this. invalid input syntax for type date: &quot;never&quot;")
+  assert(post("/staff/table/posts/new", {}, "f.author=1&f.title=One&f.price=12.50&f.meta={\"a\":+[1]}")? == "303 /staff/table/posts/row?is.id=1&done=added")
+  assert(post("/staff/table/posts/new", {}, "f.author=99&f.title=Two")? == "422 Rows of other tables have to fit too. insert or update on table &quot;posts&quot; violates foreign key constraint &quot;posts_author_fkey&quot;")
+  assert(post("/staff/table/posts/new", {}, "f.author=1&f.title=" .. ("x"):rep(41))? == "422 The database refused this. new row for relation &quot;posts&quot; violates check constraint &quot;posts_title_check&quot;")
+  assert(show("/staff/table/users", { q = "ANN" })? == "users|Search|New row|id|email|mood|tags|born|joined|admin|1|ann@x|happy|{a,&quot;b c&quot;}|1990-01-02|2026-12-24 21:31:52+00|false")
+  assert(show("/staff/table/users", { ["is.admin"] = "false", sort = "mood" })? == "users|admin: false|Show all|Search|New row|id|email|mood ↑|tags|born|joined|admin|1|ann@x|happy|{a,&quot;b c&quot;}|1990-01-02|2026-12-24 21:31:52+00|false")
+  assert(show("/staff/table/posts", { ["is.author"] = "1" })? == "posts|author: 1|Show all|Search|New row|id|author|title|price|meta|1|ann@x|One|12.50|{&quot;a&quot;: [1]}")
   -- Not a number, or too large for one.
-  show("/staff/table/posts", { ["is.author"] = "x" })?
-  --> posts|author: x|Show all|Search|New row|Nothing here.
-  show("/staff/table/posts/row", { ["is.id"] = "99999999999999999999" })?
-  --> Not found|There is no such page or row.|All tables
-  show("/staff/table/posts/row", { ["is.id"] = "1" })?
-  --> One|All of posts|id|1|author|ann@x (1)|title|One|price|meta|{&quot;a&quot;: [1]}|Save|Delete|Delete this row
+  assert(show("/staff/table/posts", { ["is.author"] = "x" })? == "posts|author: x|Show all|Search|New row|Nothing here.")
+  assert(show("/staff/table/posts/row", { ["is.id"] = "99999999999999999999" })? == "Not found|There is no such page or row.|All tables")
+  assert(show("/staff/table/posts/row", { ["is.id"] = "1" })? == "One|All of posts|id|1|author|ann@x (1)|title|One|price|meta|{&quot;a&quot;: [1]}|Save|Delete|Delete this row")
 
   local one = { ["is.id"] = "1" }
-  change("/staff/table/posts/row", one, "price", "7.25")?
-  --> 303	/staff/table/posts/row?is.id=1&done=saved
-  change("/staff/table/posts/row", one, "meta", "[2]")?
-  --> 303	/staff/table/posts/row?is.id=1&done=saved
-  change("/staff/table/posts/row", one, "meta", "{")?
-  --> 422	The database refused this. invalid input syntax for type json
-  change("/staff/table/posts/row", one, "price", "")?
-  --> 303	/staff/table/posts/row?is.id=1&done=saved
-  change("/staff/table/users/row", one, "admin", "true")?
-  --> 303	/staff/table/users/row?is.id=1&done=saved
-  change("/staff/table/users/row", one, "tags", "{}")?
-  --> 303	/staff/table/users/row?is.id=1&done=saved
+  assert(change("/staff/table/posts/row", one, "price", "7.25")? == "303 /staff/table/posts/row?is.id=1&done=saved")
+  assert(change("/staff/table/posts/row", one, "meta", "[2]")? == "303 /staff/table/posts/row?is.id=1&done=saved")
+  assert(change("/staff/table/posts/row", one, "meta", "{")? == "422 The database refused this. invalid input syntax for type json")
+  assert(change("/staff/table/posts/row", one, "price", "")? == "303 /staff/table/posts/row?is.id=1&done=saved")
+  assert(change("/staff/table/users/row", one, "admin", "true")? == "303 /staff/table/users/row?is.id=1&done=saved")
+  assert(change("/staff/table/users/row", one, "tags", "{}")? == "303 /staff/table/users/row?is.id=1&done=saved")
   local row = Blog.first("SELECT p.price, p.meta, u.admin, u.tags FROM posts p JOIN users u ON u.id = p.author")?
-  if row then print(row.price, row.meta, row.admin, #row.tags) end
-  --> nil	[2]	true	0
-  show("/staff/table/users/delete", one)?
-  --> Delete ann@x?|This is from users, and it can't be undone.|posts: 1 row will be deleted too, with everything that is deleted with them|Delete|Keep it
-  post("/staff/table/users/delete", one, "")?
-  --> 303	/staff/table/users?done=deleted
-  print(#Blog.query("SELECT id FROM posts")?)
-  --> 0
+  assert(row ~= nil and row.price == nil and row.meta == "[2]" and row.admin and #row.tags == 0)
+  assert(show("/staff/table/users/delete", one)? == "Delete ann@x?|This is from users, and it can't be undone.|posts: 1 row will be deleted too, with everything that is deleted with them|Delete|Keep it")
+  assert(post("/staff/table/users/delete", one, "")? == "303 /staff/table/users?done=deleted")
+  assert(#Blog.query("SELECT id FROM posts")? == 0)
 end
 
 fn main()

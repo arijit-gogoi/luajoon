@@ -33,6 +33,7 @@ struct Emitter<'a> {
     module: &'a str,
     notes: &'a Notes,
     lines: Vec<&'a str>,
+    text: &'a str,
     out: String,
     line: u32,
     /// Writing the function of `x |> f`, which stays on the line of `x`.
@@ -141,6 +142,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         module,
         notes,
         lines: text.lines().collect(),
+        text,
         out: String::new(),
         line: 1,
         piped: false,
@@ -199,6 +201,21 @@ fn unused_name(text: &str, base: &str) -> String {
         name = format!("{base}{n}");
     }
     name
+}
+
+fn is_test(top: &TopStat) -> bool {
+    matches!(&top.stat.kind, StatKind::Fn(def) if def.test().is_some())
+}
+
+/// The parts of `a and b and c`, which all have to hold.
+fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.bare().kind {
+        ExprKind::Binary("and", a, b) => {
+            conjuncts(a, out);
+            conjuncts(b, out);
+        }
+        _ => out.push(e),
+    }
 }
 
 impl Emitter<'_> {
@@ -351,6 +368,8 @@ impl Emitter<'_> {
 
     fn module(&mut self, ast: &Module, want: Want) {
         let kept = |i: usize| match want {
+            // Only the tests of the file that `luajoon test` was given run.
+            Want::Module if is_test(&ast.stats[i]) => false,
             Want::Module | Want::Entry => !self.notes.dropped.contains(&i),
             Want::Derives => false,
             Want::Const(c) => c.needs.contains(&i) || c.item == i,
@@ -483,10 +502,10 @@ impl Emitter<'_> {
             self.expr(&sites);
             self.put(")");
         }
-        if let (Want::Entry, true) = (want, self.notes.has_main) {
+        if let (Want::Entry, true) = (want, self.notes.has_main || self.notes.has_tests) {
             self.put("\n");
-            self.runtime("main");
-            self.put("main)");
+            self.runtime(if self.notes.has_main { "main" } else { "runTests" });
+            self.put(if self.notes.has_main { "main)" } else { ")" });
         }
         let mut exports: Vec<String> = self.notes.made.iter().map(|(n, ..)| n.clone()).collect();
         for top in ast.stats.iter().filter(|t| t.exported) {
@@ -595,6 +614,9 @@ impl Emitter<'_> {
                 self.list(values);
             }
             StatKind::Expr(e) if matches!(e.kind, ExprKind::Match(..)) => self.match_stat(e, Use::Drop),
+            StatKind::Expr(Expr { id, kind: ExprKind::Call(_, args), .. }) if self.notes.asserts.contains(id) => {
+                self.assertion(args);
+            }
             StatKind::Expr(e) => match self.chain_stat(e) {
                 Some(chain) => self.fused(chain, End::Use(Use::Drop)),
                 None => self.expr(e),
@@ -659,6 +681,12 @@ impl Emitter<'_> {
                     self.expr(iter);
                 }
                 self.for_body(&names.iter().collect::<Vec<_>>(), 4, body);
+            }
+            StatKind::Fn(def) if def.test().is_some() => {
+                self.runtime("test");
+                self.put(&format!("{}, function", lua_string(def.test().unwrap_or_default())));
+                self.function(def);
+                self.put(")");
             }
             StatKind::Fn(def) => {
                 let name = def.name.as_ref().expect("a named function");
@@ -912,6 +940,12 @@ impl Emitter<'_> {
                 self.put("[");
                 self.bracketed(index);
                 self.put("]");
+            }
+            ExprKind::Call(_, args) if self.notes.asserts.contains(&e.id) => {
+                // A call that a function returns would hide where it stands from Lua's messages.
+                self.put("(");
+                self.assertion(args);
+                self.put(")");
             }
             ExprKind::Call(f, args) => {
                 self.callee(f, args);
@@ -1301,6 +1335,94 @@ impl Emitter<'_> {
         self.put(")");
     }
 
+    /// `assert(a == b)`, which shows both values if they differ. Lua's own `assert` only says that
+    /// something wasn't true.
+    fn assertion(&mut self, args: &[Expr]) {
+        let mut parts = Vec::new();
+        match args.get(1) {
+            // It would be worked out for each part.
+            Some(message) if !matches!(message.bare().kind, ExprKind::Str(_)) => parts.push(&args[0]),
+            _ => conjuncts(&args[0], &mut parts),
+        }
+        if parts.len() > 1 {
+            self.runtime("last");
+        }
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                self.put(", ");
+            }
+            self.assert_one(part, args.get(1));
+        }
+        if parts.len() > 1 {
+            self.put(")");
+        }
+    }
+
+    fn assert_one(&mut self, e: &Expr, message: Option<&Expr>) {
+        self.sync(e.span);
+        let e = e.bare();
+        let text = lua_string(&self.source(e.span));
+        let operator = self.notes.operators.get(&e.id).copied();
+        match &e.kind {
+            ExprKind::Binary(op @ ("==" | "~=" | "<" | "<=" | ">" | ">="), a, b) => {
+                self.runtime("compared");
+                self.put(&format!("\"{op}\", {text}, "));
+                match (operator, self.notes.is_unit.get(&e.id)) {
+                    (Some((table, name)), _) => {
+                        let table = self.tables[table].clone();
+                        self.used(&table);
+                        self.put(&format!("{table}.{name}, "));
+                    }
+                    (_, Some(test)) => {
+                        let rt = self.rt.clone();
+                        self.used(&rt);
+                        self.put(&format!("{rt}.sameCase({}), ", lua_string(&test.tag)));
+                    }
+                    _ => self.put("nil, "),
+                }
+                self.expr(a);
+                self.put(", ");
+                self.one_value(b, message.is_none());
+            }
+            ExprKind::Unary("not", inner) => {
+                self.runtime("refuted");
+                self.put(&format!("{text}, "));
+                self.one_value(inner, message.is_none());
+            }
+            _ => {
+                self.runtime("holds");
+                self.put(&format!("{text}, "));
+                self.expr(e);
+            }
+        }
+        if let Some(message) = message {
+            self.put(", ");
+            self.one_value(message, true);
+        }
+        self.put(")");
+    }
+
+    /// Write the last argument of a call, of which only the first value counts.
+    fn one_value(&mut self, e: &Expr, last: bool) {
+        let several = last && e.is_call();
+        self.put(if several { "(" } else { "" });
+        self.expr(e);
+        self.put(if several { ")" } else { "" });
+    }
+
+    /// The code at a place, on one line.
+    fn source(&self, at: Span) -> String {
+        /// More of it wouldn't help.
+        const MOST: usize = 200;
+        let text = self.text.get(at.start as usize..at.end as usize).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let whole = lines.join(" ");
+        match whole.char_indices().nth(MOST) {
+            Some((end, _)) => format!("{}...", &whole[..end]),
+            None => whole,
+        }
+    }
+
     /// Write a `match` as an `if`, which looks at a field of the value, or at the
     /// value itself.
     fn match_stat(&mut self, e: &Expr, to: Use) {
@@ -1479,6 +1601,10 @@ impl Emitter<'_> {
             ExprKind::Try(e) => e.is_call(),
             _ => false,
         };
+        match (&e.kind, to) {
+            (ExprKind::Call(_, args), Use::Drop) if self.notes.asserts.contains(&e.id) => return self.assertion(args),
+            _ => {}
+        }
         match to {
             Use::Drop if call => {}
             Use::Drop if matches!(e.kind, ExprKind::Nil) => return,

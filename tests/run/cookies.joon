@@ -48,48 +48,48 @@ fn main()
   local none = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
   local page = text(200, "hi")
 
-  print(theme:get(none) == Dark, theme:get(none):color()) --> true	#111
+  assert(theme:get(none) == Dark and theme:get(none):color() == "#111")
   local light = theme:set(page, Light)
-  print(light.headers["Set-Cookie"]) --> theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000
-  print(page.headers["Set-Cookie"], light.body) --> nil	hi
-  print(theme:get(back(light)):color()) --> #fff
+  assert(light.headers["Set-Cookie"] == "theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")
+  assert(page.headers["Set-Cookie"] == nil and light.body == "hi")
+  assert(theme:get(back(light)):color() == "#fff")
   -- What a visitor made up, or an older version of the site has left.
-  print(show(theme, "theme=Blue") == Dark, show(theme, "theme=Light") == Dark, show(theme, "theme=") == Dark) --> true	true	true
-  print(show(theme, "a=1; theme=day") == Light) --> true
-  print(theme:clear(page).headers["Set-Cookie"]) --> theme=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+  assert(show(theme, "theme=Blue") == Dark and show(theme, "theme=Light") == Dark and show(theme, "theme=") == Dark)
+  assert(show(theme, "a=1; theme=day") == Light)
+  assert(theme:clear(page).headers["Set-Cookie"] == "theme=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
 
-  print(show(language, "language=as"), show(language, "language=fr")) --> as	en
-  print(language:set(page, "hi").headers["Set-Cookie"]) --> language=hi; Path=/; HttpOnly; SameSite=Lax
+  assert(show(language, "language=as") == "as" and show(language, "language=fr") == "en")
+  assert(language:set(page, "hi").headers["Set-Cookie"] == "language=hi; Path=/; HttpOnly; SameSite=Lax")
 
   -- Any text fits, whatever a cookie itself can hold.
   local odd = "Zoë, \"100%\";\r\nX: y+z %41"
   local named = nick:set(page, odd)
-  print(named.headers["Set-Cookie"])
-  --> nick=Zo%C3%AB%2C%20%22100%25%22%3B%0D%0AX:%20y+z%20%2541; Path=/; HttpOnly; SameSite=Lax
-  print(nick:get(back(named)) == odd, nick:get(none), show(nick, "nick=") == "") --> true	guest	true
+  assert(named.headers["Set-Cookie"] == "nick=Zo%C3%AB%2C%20%22100%25%22%3B%0D%0AX:%20y+z%20%2541; Path=/; HttpOnly; SameSite=Lax")
+  assert(nick:get(back(named)) == odd and nick:get(none) == "guest" and show(nick, "nick=") == "")
 
-  print(show(visits, "visits=12") + 1, show(visits, "visits=1.5"), show(visits, "visits=x")) --> 13	0	0
-  print(visits:set(page, 123456789012345).headers["Set-Cookie"])
-  --> visits=123456789012345; Path=/; HttpOnly; SameSite=Lax; Max-Age=60
+  assert(show(visits, "visits=12") + 1 == 13 and show(visits, "visits=1.5") == 0 and show(visits, "visits=x") == 0)
+  assert(visits:set(page, 123456789012345).headers["Set-Cookie"] == "visits=123456789012345; Path=/; HttpOnly; SameSite=Lax; Max-Age=60")
   for n in { 0.1, 1 / 3, -2, 1e20, 0.00001 } do
-    if zoom:get(back(zoom:set(page, n))) ~= n then print("lost", n) end
+    assert(zoom:get(back(zoom:set(page, n))) == n)
   end
-  print(quiet:get(back(quiet:set(page, true))), quiet:get(none)) --> true	false
+  assert(quiet:get(back(quiet:set(page, true))) and not quiet:get(none))
 
-  print(seen:get(none), show(seen, "seen=2026-02-30"), seen:get(back(seen:set(page, date(2026, 12, 28))))) --> nil	nil	2026-12-28
+  assert(seen:get(none) == nil)
+  assert(show(seen, "seen=2026-02-30") == nil)
+  assert(tostring(seen:get(back(seen:set(page, date(2026, 12, 28))))) == "2026-12-28")
 
-  print(voter:get(none), voter:get(back(voter:set(page, Token("abc"))))) --> nil	abc
+  assert(voter:get(none) == nil and voter:get(back(voter:set(page, Token("abc")))) == "abc")
   -- Nil is no cookie.
-  print(voter:set(page, nil).headers["Set-Cookie"]) --> voter=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+  assert(voter:set(page, nil).headers["Set-Cookie"] == "voter=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
 
   -- Nobody can change the default for the next visitor.
   size:get(none).width = 9
-  print(size:get(none).width, size:get(back(size:set(page, Size { width = 40, height = 30 }))).width) --> 3	40
+  assert(size:get(none).width == 3 and size:get(back(size:set(page, Size { width = 40, height = 30 }))).width == 40)
 
   -- Two cookies on one page, and one that is read by its name.
   local both = voter:set(theme:set(page, Light), Token("t"))
-  print(both.headers["Set-Cookie"])
-  --> theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000
-  --> voter=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000
-  print(cookie(back(light), "theme")) --> day
+  assert(both.headers["Set-Cookie"] == [[
+theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000
+voter=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000]])
+  assert(cookie(back(light), "theme") == "day")
 end

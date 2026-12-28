@@ -1,4 +1,7 @@
 -- Fields and lists that can only be read.
+
+import { printed } from "luajoon.testing"
+
 record User { read id: number, read email: string?, name: string, read tags: read string[] }
 record Post { read author: User, read reply: Post?, title: string }
 
@@ -40,14 +43,12 @@ fn shown(all: read string[]): string return all[1] or "" end
 fn main()
   local ann = User { id = 1, email = "Ann@X.org", name = "Ann", tags = { "a", "b" } }
   ann.name = "Anna"
-  print(domain(ann), ann.name) --> ann@x.org X.org	Anna!
+  assert(domain(ann) == "ann@x.org X.org" and ann.name == "Anna!")
   local post = Post { author = ann, title = "1", reply = Post { author = ann, title = "2" } }
-  print(deep(post)) --> Ann@X.org
-  print(join(ann.tags), join({ "x" }), #ann.tags) --> a+b	x	2
-  for i, tag in ipairs(ann.tags) do print(i, tag) end
-  --> 1	a
-  --> 2	b
-  print(count({ a = 1, b = 2 })) --> 6
+  assert(deep(post) == "Ann@X.org")
+  assert(join(ann.tags) == "a+b" and join({ "x" }) == "x" and #ann.tags == 2)
+  assert(printed(fn() for i, tag in ipairs(ann.tags) do print(i, tag) end end) == "1\ta\n2\tb\n")
+  assert(count({ a = 1, b = 2 }) == 6)
   local states: Status[] = { "done" }
-  print(shown(states)) --> done
+  assert(shown(states) == "done")
 end

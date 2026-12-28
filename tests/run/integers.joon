@@ -5,6 +5,7 @@ import { newCounter, newTiming } from "luajoon.metrics"
 import { forAll } from "luajoon.samples"
 import { batched, CastError, forEach, parseInteger, sleep } from "luajoon.std"
 import { withTestClock } from "luajoon.test_clock"
+import { printed } from "luajoon.testing"
 
 newtype PostId = integer
 
@@ -61,9 +62,9 @@ end
 fn twice(n: integer): integer return n * 2 end
 
 fn try(text: string)
-  match Post.fromJson(text) {
-    Ok post => print(post.id, post.votes, post.score),
-    JsonError e => print(e.message),
+  return match Post.fromJson(text) {
+    Ok post => `{post.id} {post.votes} {post.score}`,
+    JsonError e => e.message,
   }
 end
 
@@ -82,42 +83,56 @@ end)
 fn together() requires Fiber
   local names = forEach({ 1, 2, 3 }, fn(i) => nameOf(PostId(i)) or "nobody")
   local times: integer = waits:count()
-  print(table.concat(names, ", "), asked:value(), times) --> post 1, post 2, post 3	1	1
+  assert(table.concat(names, ", ") == "post 1, post 2, post 3")
+  assert(tostring(asked:value()) == "1")
+  assert(tostring(times) == "1")
 end
 
 fn main()
   withTestClock(together)
   forAll(fn(a: integer, b: integer, id: PostId) => mixed(a, b) % 1 == 0 and parseInteger(`{id}`) == id)
 
-  print(half(3), pages(21, 10), mixed(5, 2)) --> 1.5	3	12
-  print(sum({ 1, 2, 3 }), cost({ 0.5, 1.25 }), follows(1.25)) --> 9	1.75	2.5
+  assert(tostring(half(3)) == "1.5" and tostring(pages(21, 10)) == "3" and tostring(mixed(5, 2)) == "12")
+  assert(tostring(sum({ 1, 2, 3 })) == "9")
+  assert(tostring(cost({ 0.5, 1.25 })) == "1.75")
+  assert(tostring(follows(1.25)) == "2.5")
   nextId()
-  print(nextId(), countLong({ "a", "abc", "abcd" }), largest({ 3, 9, 4 })) --> 2	2	9
+  assert(tostring(nextId()) == "2")
+  assert(tostring(countLong({ "a", "abc", "abcd" })) == "2")
+  assert(tostring(largest({ 3, 9, 4 })) == "9")
 
   -- A list that nothing else can change holds what is written.
-  print(table.concat(forEach({ 1, 2, 3 }, twice):map(tostring), " ")) --> 2 4 6
+  assert(table.concat(forEach({ 1, 2, 3 }, twice):map(tostring), " ") == "2 4 6")
 
   local list: integer[] = { 1, -2, 60 * 60 }
   local id: PostId = PostId(7)
-  print(#list, list[3], id + 1) --> 3	3600	8
+  assert(tostring(#list) == "3" and tostring(list[3]) == "3600" and tostring(id + 1) == "8")
 
-  print(parseInteger("12"), parseInteger("-3"), parseInteger("007")) --> 12	-3	7
-  print(parseInteger("1.5"), parseInteger("1e3"), parseInteger("0x10"), parseInteger(""), parseInteger(" 1")) --> nil	nil	nil	nil	nil
+  assert(tostring(parseInteger("12")) == "12")
+  assert(tostring(parseInteger("-3")) == "-3")
+  assert(tostring(parseInteger("007")) == "7")
+  assert(parseInteger("1.5") == nil)
+  assert(parseInteger("1e3") == nil)
+  assert(parseInteger("0x10") == nil)
+  assert(parseInteger("") == nil)
+  assert(parseInteger(" 1") == nil)
   -- Above this, two whole numbers can be the same one in Lua.
-  print(parseInteger("9007199254740991") ~= nil, parseInteger("9007199254740992")) --> true	nil
-  print(parseInteger("-9007199254740991") ~= nil, parseInteger("-9007199254740992")) --> true	nil
+  assert(parseInteger("9007199254740991") ~= nil and parseInteger("9007199254740992") == nil)
+  assert(parseInteger("-9007199254740991") ~= nil and parseInteger("-9007199254740992") == nil)
 
-  try('{"id":1,"votes":2,"score":1.5}') --> 1	2	1.5
+  assert(try('{"id":1,"votes":2,"score":1.5}') == "1 2 1.5")
   -- JSON doesn't tell 2.0 from 2.
-  try('{"id":2.0,"votes":3e2,"score":2}') --> 2	300	2
-  try('{"id":1.5,"votes":2,"score":1}') --> `id` must be a whole number, but is 1.5
-  try('{"id":"1","votes":2,"score":1}') --> `id` must be a whole number, but is a string
-  try('{"id":1,"votes":-1,"score":1}') --> `votes` must be at least 0, but is -1
-  try('{"id":1e300,"votes":1,"score":1}') --> `id` must be a whole number from -9007199254740991 to 9007199254740991, but is 1e+300
-  try('{"id":1,"votes":1,"score":1,"byDay":{"mon":0.5}}') --> `byDay.mon` must be a whole number, but is 0.5
-  print(asInteger(decode("3") expect "JSON"), asInteger(decode("3.5") expect "JSON"), asInteger("3")) --> 3	nil	nil
+  assert(try('{"id":2.0,"votes":3e2,"score":2}') == "2 300 2")
+  assert(try('{"id":1.5,"votes":2,"score":1}') == "`id` must be a whole number, but is 1.5")
+  assert(try('{"id":"1","votes":2,"score":1}') == "`id` must be a whole number, but is a string")
+  assert(try('{"id":1,"votes":-1,"score":1}') == "`votes` must be at least 0, but is -1")
+  assert(try('{"id":1e300,"votes":1,"score":1}') == "`id` must be a whole number from -9007199254740991 to 9007199254740991, but is 1e+300")
+  assert(try('{"id":1,"votes":1,"score":1,"byDay":{"mon":0.5}}') == "`byDay.mon` must be a whole number, but is 0.5")
+  assert(tostring(asInteger(decode("3") expect "JSON")) == "3")
+  assert(asInteger(decode("3.5") expect "JSON") == nil)
+  assert(asInteger("3") == nil)
 
-  match half(4) as integer { Ok n => print(n), CastError e => print(e.message) } --> 2
-  match half(3) as integer { Ok n => print(n), CastError e => print(e.message) } --> this must be a whole number, but is 1.5
-  match decode('{"1":2}') expect "JSON" as {[string]: integer} { Ok m => print(m["1"]), CastError e => print(e.message) } --> 2
+  assert(printed(fn() match half(4) as integer { Ok n => print(n), CastError e => print(e.message) } end) == "2\n")
+  assert(printed(fn() match half(3) as integer { Ok n => print(n), CastError e => print(e.message) } end) == "this must be a whole number, but is 1.5\n")
+  assert(printed(fn() match decode('{"1":2}') expect "JSON" as {[string]: integer} { Ok m => print(m["1"]), CastError e => print(e.message) } end) == "2\n")
 end

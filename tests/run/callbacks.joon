@@ -40,44 +40,36 @@ fn nested(n: number)
   return go(1)
 end
 fn main()
-  print(try(4), try(3), try(100))
-  print(len(Node { value = 1, next = Node { value = 2 } }))
+  assert(try(4) == "small" and try(3) == "odd 3" and try(100) == "big")
+  assert(len(Node { value = 1, next = Node { value = 2 } }) == 2)
   local d = ops.double
-  if d then print(d(4)) end
+  assert(d ~= nil and d(4) == 8)
   local op = ops["nope"] or fn(x) => x
-  print(op(1))
-  print((match h.run(8) { Ok v => v, E1 => 0 }) == 4)
-  print(nested(4))
-  print(match thunk(fn() => half(3)?)() { Ok v => v, _ e => e.n })
+  assert(op(1) == 1)
+  assert((match h.run(8) { Ok v => v, E1 => 0 }) == 4)
+  assert(nested(4) == 10)
+  assert((match thunk(fn() => half(3)?)() { Ok v => v, _ e => e.n }) == 3)
   local fs: (fn(): string)[] = {}
   for i = 1, 3 do fs[i] = fn() => "f" .. i end
-  for _, f in ipairs(fs) do io.write(f(), ";") end
-  print()
+  local joined = ""
+  for _, f in ipairs(fs) do joined ..= f() .. ";" end
+  assert(joined == "f1;f2;f3;")
   local x = (match half(3) {
     Ok v => v,
     E1 =>
       -1,
   }) +
     1
-  print(x)
+  assert(x == 0)
   local t = {
     [1] = "a",
     [2] = "b"
   }
-  print(t[2])
+  assert(t[2] == "b")
+  local multi = false
   if (match half(4) { Ok v => v, E1 => 0 }) == 2 and
     (match small(1) { Ok v => v, E2 => "x" }) == "small"
-  then print("multi") end
+  then multi = true end
+  assert(multi)
   do return end
 end
---> small	odd 3	big
---> 2
---> 8
---> 1
---> true
---> 10
---> 3
---> f1;f2;f3;
---> 0
---> b
---> multi

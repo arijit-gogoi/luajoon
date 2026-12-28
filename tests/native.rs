@@ -57,14 +57,14 @@ fn calls_rust() {
     expect(&dir, &["build", "main.joon", "-o", "made"], true, &[]);
     std::fs::rename(dir.join("made"), dir.join("moved")).expect("move");
     let out = Command::new("luajit").arg("main.lua").current_dir(dir.join("moved")).output().expect("run luajit");
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("3.5\n8\n"), "{out:?}");
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
 }
 
 /// With a library from crates.io.
 #[test]
 fn shows_markdown() {
     let dir = copy_of("examples/markdown", "markdown");
-    expect(&dir, &["test"], true, &["1 passed"]);
+    expect(&dir, &["test"], true, &["3 passed"]);
 }
 
 #[test]

@@ -415,6 +415,23 @@ pub struct Cached {
     pub max: u64,
 }
 
+/// What the function of `test "a deleted picture is gone"` is called, which no variable can be.
+pub fn test_name(what: &str) -> String {
+    format!("test \"{what}\"")
+}
+
+impl FnDef {
+    /// What a test is about, if this is one.
+    pub fn test(&self) -> Option<&str> {
+        self.name.as_ref()?.s.strip_prefix("test \"")?.strip_suffix('"')
+    }
+
+    /// Whether a program starts here: `main`, or a test.
+    pub fn is_start(&self) -> bool {
+        self.test().is_some() || self.name.as_ref().is_some_and(|n| n.s == "main")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Owner {
     pub name: Name,

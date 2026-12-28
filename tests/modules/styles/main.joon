@@ -17,16 +17,15 @@ fn card(title: string, open: boolean): Html
 end
 
 fn main()
-  print(render(card("A & B", true)))
-  --> <article class="card-2__card card-2__is-open"><h2 class="card-2__main-title">A &amp; B</h2><button class="card__card">Go</button></article>
-  print(render(card("C", false)):sub(1, 30)) --> <article class="card-2__card">
-  print(render(empty)) --> <p class="card-2__card">Nothing here</p>
+  assert(render(card("A & B", true)) == '<article class="card-2__card card-2__is-open"><h2 class="card-2__main-title">A &amp; B</h2><button class="card__card">Go</button></article>')
+  assert(render(card("C", false)):sub(1, 30) == '<article class="card-2__card">')
+  assert(render(empty) == '<p class="card-2__card">Nothing here</p>')
   local sheet = stylesheet()
-  print(sheet.status, sheet.headers["Content-Type"]) --> 200	text/css; charset=utf-8
-  print(sheet.body:sub(1, -2))
-  --> .card__card{padding:4px;}
-  --> .card-2__card{color:var(--ink);}
-  --> .card-2__main-title{font-size:1.5rem;}
-  --> @media (max-width: 40em){.card-2__card.card-2__is-open > .card-2__main-title:hover{font-size:1.2rem;}}
-  print(stylesheetUrl("/app.css")) --> /app.css?v=dbaa8b05
+  assert(sheet.status == 200 and sheet.headers["Content-Type"] == "text/css; charset=utf-8")
+  assert(sheet.body:sub(1, -2) == [[
+.card__card{padding:4px;}
+.card-2__card{color:var(--ink);}
+.card-2__main-title{font-size:1.5rem;}
+@media (max-width: 40em){.card-2__card.card-2__is-open > .card-2__main-title:hover{font-size:1.2rem;}}]])
+  assert(stylesheetUrl("/app.css") == "/app.css?v=dbaa8b05")
 end

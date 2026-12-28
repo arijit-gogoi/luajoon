@@ -65,22 +65,34 @@ fn simple(text: string): string requires Fiber
   return try(text, {}, memoryCache(), {})
 end
 
-fn main()
-  print(simple("task a\nneeds b\nrun ok\ntask b\nrun ok")) --> b ok, a ok
-  print(simple("task a\nrun exit 3\ntask b\nneeds a\nrun ok\ntask c\nneeds b\nrun ok")) --> a failed, b skipped, c skipped
-  print(simple("task a\nrun sleep 40\ntimeout 5\ntask b\nrun ok")) --> b ok, a failed
-  print(simple("task a\nneeds b\ntask b\nneeds c\ntask c\nneeds b")) --> cycle a>b>c>b
-  print(simple("task a\nneeds zed")) --> unknown zed
-  print(simple("task a\ntask a")) --> duplicate a
-  print(simple("task a\nretries many")) --> line 2: `retries` needs a whole number, not `many`
+test "needed tasks run first"
+  assert(simple("task a\nneeds b\nrun ok\ntask b\nrun ok") == "b ok, a ok")
+end
 
+test "what needs a failed task is skipped"
+  assert(simple("task a\nrun exit 3\ntask b\nneeds a\nrun ok\ntask c\nneeds b\nrun ok") == "a failed, b skipped, c skipped")
+end
+
+test "a time limit stops one task, not the others"
+  assert(simple("task a\nrun sleep 40\ntimeout 5\ntask b\nrun ok") == "b ok, a failed")
+end
+
+test "mistakes in the file are named"
+  assert(simple("task a\nneeds b\ntask b\nneeds c\ntask c\nneeds b") == "cycle a>b>c>b")
+  assert(simple("task a\nneeds zed") == "unknown zed")
+  assert(simple("task a\ntask a") == "duplicate a")
+  assert(simple("task a\nretries many") == "line 2: `retries` needs a whole number, not `many`")
+end
+
+test "a flaky task is tried again"
   local calls: string[] = {}
-  print(try("task a\nrun flaky 2\nretries 2", {}, memoryCache(), calls), #calls) --> a ok	3
+  assert(try("task a\nrun flaky 2\nretries 2", {}, memoryCache(), calls) == "a ok" and #calls == 3)
+end
 
-  -- A task runs again only when one of its inputs changes.
+test "a task runs again only when one of its inputs changes"
   local cache, files: {[string]: string} = memoryCache(), { x = "1" }
   local text = "task a\ninputs x\nrun ok"
-  print(try(text, files, cache, {}), try(text, files, cache, {})) --> a ok	a cached
+  assert(try(text, files, cache, {}) == "a ok" and try(text, files, cache, {}) == "a cached")
   files.x = "2"
-  print(try(text, files, cache, {})) --> a ok
+  assert(try(text, files, cache, {}) == "a ok")
 end

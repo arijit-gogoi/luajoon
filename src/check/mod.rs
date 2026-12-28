@@ -192,6 +192,9 @@ pub struct Notes {
     /// The Lua for each constant, by its statement. Filled in by `project.rs`.
     pub values: HashMap<usize, String>,
     pub has_main: bool,
+    pub has_tests: bool,
+    /// Calls of `assert`, which say what the values were.
+    pub asserts: HashSet<ExprId>,
     pub datastar: crate::datastar::Notes,
     /// The functions for the browser by name, and what this module's signals and those in them start as.
     pub browser: BTreeMap<String, String>,
@@ -724,7 +727,7 @@ impl<'a> Checker<'a> {
         }
         self.early = false;
         if entry {
-            self.check_main(stats);
+            self.check_starts(stats);
         }
         self.check_named_sites(ast);
         self.check_rules(ast);
@@ -979,27 +982,40 @@ impl<'a> Checker<'a> {
         out.into_iter().for_each(|d| self.report(d));
     }
 
-    fn check_main(&mut self, stats: &[TopStat]) {
-        let main = stats.iter().find_map(|t| match &t.stat.kind {
-            StatKind::Fn(def) if def.name.as_ref().is_some_and(|n| n.s == "main") => Some(def),
-            _ => None,
-        });
-        let Some(def) = main else { return };
-        self.notes.has_main = true;
+    /// Check that nothing is left to handle where the program starts: in `main`, or in its tests.
+    fn check_starts(&mut self, stats: &[TopStat]) {
+        let starts: Vec<&FnDef> = stats
+            .iter()
+            .filter_map(|t| match &t.stat.kind {
+                StatKind::Fn(def) if def.is_start() => Some(&**def),
+                _ => None,
+            })
+            .collect();
+        let main = starts.iter().find(|d| d.test().is_none());
+        self.notes.has_main = main.is_some();
+        self.notes.has_tests = starts.iter().any(|d| d.test().is_some());
+        if let (Some(name), true) = (main.and_then(|d| d.name.as_ref()), self.notes.has_tests) {
+            let d = Diag::new(name.span, "a file has either a `main` or tests, since only one of them can run");
+            self.report(d.note("put the tests in a file of their own, such as `prices_test.joon`"));
+        }
+        starts.into_iter().for_each(|def| self.check_start(def));
+    }
+
+    fn check_start(&mut self, def: &FnDef) {
         let name = def.name.as_ref().expect("a named function");
         if !def.params.is_empty() || !def.generics.is_empty() {
             self.error(name.span, "`main` can't take parameters");
             return;
         }
         // Check the body once more, muted, to find where each effect came from.
-        let id = self.find_var("main").expect("defined");
+        let id = self.find_var(&name.s).expect("defined");
         let Ty::Fn(sig) = self.vars[id].ty.clone() else { return };
         self.muted += 1;
         let (_, acc) = self.function_body(def, &sig, Some(None));
         self.muted -= 1;
         for (id, o) in acc.errs.iter().filter(|(_, o)| !o.reported) {
             let e = self.world.errors[*id as usize].name.clone();
-            let mut d = Diag::new(o.span, format!("`main` can fail with `{e}`, which nothing handles"));
+            let mut d = Diag::new(o.span, format!("`{}` can fail with `{e}`, which nothing handles", name.s));
             if let Some(c) = &o.callee {
                 d = d.note(format!("handle what `{c}` can fail with, using `match` or `expect`"));
             } else if self.is_cast_error(*id) {
@@ -1011,7 +1027,7 @@ impl<'a> Checker<'a> {
         }
         for (id, o) in &acc.svcs {
             let s = self.world.services[*id as usize].name.clone();
-            let mut d = Diag::new(o.span, format!("`main` needs the service `{s}`, which nothing provides"));
+            let mut d = Diag::new(o.span, format!("`{}` needs the service `{s}`, which nothing provides", name.s));
             if let Some(c) = &o.callee {
                 d = d.note(format!("the call to `{c}` needs `{s}`"));
             }

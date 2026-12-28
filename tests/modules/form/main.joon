@@ -2,6 +2,7 @@
 
 import { Form, FormError } from "form"
 import { Show } from "show"
+import { printed } from "luajoon.testing"
 
 record Signup derives Json, Form, Show {
   name: string with { label = "Your name", max = 10 },
@@ -17,18 +18,13 @@ fn try(sent: {[string]: string})
 end
 
 fn main()
-  print(table.concat(Signup.labels(), ", "))    --> Your name, age, email, news
-  try({ name = "Ann", age = "31", news = "on" })
-  --> Signup(name=Ann, age=31, news=true)
-  try({ name = "Ann", age = "31", email = "a@b.example" })
-  --> Signup(name=Ann, age=31, email=a@b.example, news=false)
-  try({ name = "Ann of the long name", age = "old" })
-  --> no	Your name is too long	age must be a number
-  try({ name = "Ann", age = "200" }) --> no	nil	must be at most 150, but is 200
-  print(Signup.toJson(Signup { name = "Bo", age = 5, news = true, email = "x" }))
-  --> {"name":"Bo","age":5,"e-mail":"x","news":true}
-  print(Tree.show(Tree { value = 1, children = { Tree { value = 2, children = {} } } }))
-  --> Tree(value=1, children=table)
-  print(Tree.kinds()) --> value:number children:list children.item:record(2)
-  print(Signup.check({ name = "Bo", age = "5", news = true })) --> age: `age` must be a number, but is a string
+  assert(table.concat(Signup.labels(), ", ") == "Your name, age, email, news")
+  assert(printed(fn() try({ name = "Ann", age = "31", news = "on" }) end) == "Signup(name=Ann, age=31, news=true)\n")
+  assert(printed(fn() try({ name = "Ann", age = "31", email = "a@b.example" }) end) == "Signup(name=Ann, age=31, email=a@b.example, news=false)\n")
+  assert(printed(fn() try({ name = "Ann of the long name", age = "old" }) end) == "no\tYour name is too long\tage must be a number\n")
+  assert(printed(fn() try({ name = "Ann", age = "200" }) end) == "no\tnil\tmust be at most 150, but is 200\n")
+  assert(Signup.toJson(Signup { name = "Bo", age = 5, news = true, email = "x" }) == '{"name":"Bo","age":5,"e-mail":"x","news":true}')
+  assert(Tree.show(Tree { value = 1, children = { Tree { value = 2, children = {} } } }) == "Tree(value=1, children=table)")
+  assert(Tree.kinds() == "value:number children:list children.item:record(2)")
+  assert(Signup.check({ name = "Bo", age = "5", news = true }) == "age: `age` must be a number, but is a string")
 end

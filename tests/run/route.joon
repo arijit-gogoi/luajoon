@@ -37,9 +37,9 @@ fn request(method: string, path: string, rawPath: string?): Request
   return { method = method, path = path, rawPath = rawPath, query = {}, headers = {}, body = "" }
 end
 
-fn try(method: string, path: string, rawPath: string?) requires Fiber
+fn try(method: string, path: string, rawPath: string?): string requires Fiber
   local res = match answer(request(method, path, rawPath)) { Ok v => v, NotFound e => text(404, "no " .. e.what) }
-  print(res.status, (res.body:gsub("\n", "")), res.headers.Allow or "-")
+  return `{res.status} {(res.body:gsub("\n", ""))} {res.headers.Allow or "-"}`
 end
 
 -- Any type can come out, and the paths can be asked for more than once.
@@ -53,31 +53,31 @@ fn section(req: Request): string
 end
 
 fn main()
-  try("GET", "/") --> 200	home	-
-  try("GET", "/notes/12") --> 200	note 13	-
+  assert(try("GET", "/") == "200 home -")
+  assert(try("GET", "/notes/12") == "200 note 13 -")
   -- What isn't whole, or too large for an `integer`, matches the next one.
-  try("GET", "/notes/1.5") --> 200	price 1.5	-
-  try("GET", "/notes/-3") --> 200	note -2	-
-  try("GET", "/notes/9007199254740991") --> 200	the last one	-
-  try("GET", "/notes/9007199254740992") --> 200	price 9007199254740992.0	-
-  try("GET", "/notes/99999999999999999999") --> 200	named 99999999999999999999	-
-  try("GET", "/notes/1e3") --> 200	named 1e3	-
-  try("GET", "/notes/0x10") --> 200	named 0x10	-
-  try("GET", "/notes/404") --> 404	no note	-
-  try("GET", "/notes/1x") --> 200	named 1x	-
-  try("GET", "/notes/new") --> 200	new 10	-
-  try("HEAD", "/notes/new") --> 200	new 10	-
-  try("GET", "/notes/-1.5/tags/a b") --> 200	-1.5:a b	-
-  try("GET", "/notes/") --> 200	rest notes/	-
-  try("GET", "/x/y") --> 200	rest x/y	-
-  try("POST", "/notes") --> 201	made	-
-  try("POST", "/notes/1") --> 405	this address doesn't take POST	DELETE, GET
-  try("PUT", "/files/a/b.txt") --> 200	a/b.txt	-
-  try("PUT", "/files") --> 405	this address doesn't take PUT	GET
-  try("DELETE", "/notes/") --> 405	this address doesn't take DELETE	GET
+  assert(try("GET", "/notes/1.5") == "200 price 1.5 -")
+  assert(try("GET", "/notes/-3") == "200 note -2 -")
+  assert(try("GET", "/notes/9007199254740991") == "200 the last one -")
+  assert(try("GET", "/notes/9007199254740992") == "200 price 9007199254740992.0 -")
+  assert(try("GET", "/notes/99999999999999999999") == "200 named 99999999999999999999 -")
+  assert(try("GET", "/notes/1e3") == "200 named 1e3 -")
+  assert(try("GET", "/notes/0x10") == "200 named 0x10 -")
+  assert(try("GET", "/notes/404") == "404 no note -")
+  assert(try("GET", "/notes/1x") == "200 named 1x -")
+  assert(try("GET", "/notes/new") == "200 new 10 -")
+  assert(try("HEAD", "/notes/new") == "200 new 10 -")
+  assert(try("GET", "/notes/-1.5/tags/a b") == "200 -1.5:a b -")
+  assert(try("GET", "/notes/") == "200 rest notes/ -")
+  assert(try("GET", "/x/y") == "200 rest x/y -")
+  assert(try("POST", "/notes") == "201 made -")
+  assert(try("POST", "/notes/1") == "405 this address doesn't take POST DELETE, GET")
+  assert(try("PUT", "/files/a/b.txt") == "200 a/b.txt -")
+  assert(try("PUT", "/files") == "405 this address doesn't take PUT GET")
+  assert(try("DELETE", "/notes/") == "405 this address doesn't take DELETE GET")
   -- The raw path keeps an encoded slash apart from the others.
-  try("GET", "/notes/1/tags/a/b", "/notes/1/tags/a%2Fb") --> 200	1:a/b	-
-  try("GET", "/notes/new", "/n%6Ftes/new") --> 200	new 10	-
-  try("DELETE", "/notes/100%", "/notes/100%25") --> 200	gone 100%	-
-  print(section(request("GET", "/a/b")), section(request("GET", "/"))) --> b	none
+  assert(try("GET", "/notes/1/tags/a/b", "/notes/1/tags/a%2Fb") == "200 1:a/b -")
+  assert(try("GET", "/notes/new", "/n%6Ftes/new") == "200 new 10 -")
+  assert(try("DELETE", "/notes/100%", "/notes/100%25") == "200 gone 100% -")
+  assert(section(request("GET", "/a/b")) == "b" and section(request("GET", "/")) == "none")
 end

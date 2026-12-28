@@ -1,0 +1,87 @@
+-- What a failed `assert` says, and what holds after one.
+
+import { all, sleep } from "luajoon.std"
+import { printed } from "luajoon.testing"
+
+record User { name: string, age: integer?, friend: User? }
+record Money { cents: integer }
+fn Money:__eq(other: Money): boolean return self.cents == other.cents end
+enum Order { Paid { total: number }, Unpaid }
+
+-- What it says without the place, which comes first.
+fn why(f: fn()): string
+  local ok, message = pcall(f)
+  assert(not ok)
+  return (tostring(message):gsub("^.-asserts%.lua:%d+: ", ""))
+end
+
+fn find(name: string): User?
+  if name == "Ann" then return User { name = "Ann", age = 30 } end
+  return nil
+end
+
+-- Every way in which code after an `assert` knows more.
+fn ageOf(user: User?): integer
+  assert(user ~= nil and user.age ~= nil)
+  return user.age
+end
+
+fn nameOf(user: User?): string
+  assert(user, "a user")
+  return user.name
+end
+
+fn total(order: Order): number
+  assert(order ~= Unpaid)
+  return order.total
+end
+
+local calls = 0
+fn count(): integer
+  calls += 1
+  return calls
+end
+
+fn main()
+  assert(ageOf(find("Ann")) == 30 and nameOf(find("Ann")) == "Ann")
+  assert(total(Paid { total = 5 }) == 5)
+
+  assert(why(fn() assert(1 + 1 == 3) end) == "this isn't true: 1 + 1 == 3\n  left: 2\n  right: 3")
+  assert(why(fn() assert(2 < 1, "sorted") end) == "sorted: this isn't true: 2 < 1\n  left: 2\n  right: 1")
+  assert(why(fn() assert("a" ~= "a") end) == "this isn't true: \"a\" ~= \"a\"\n  both: \"a\"")
+  assert(why(fn() assert(not find("Ann")) end):find("^this isn't true: not find%(\"Ann\"%)\n") ~= nil)
+
+  -- Only the part that isn't true.
+  assert(why(fn() ageOf(nil) end) == "this isn't true: user ~= nil\n  both: nil")
+  assert(why(fn() ageOf(User { name = "Bob" }) end) == "this isn't true: user.age ~= nil\n  both: nil")
+  assert(why(fn() nameOf(find("Bob")) end) == "a user: this isn't true: user\n  it is nil")
+
+  -- Records, their operators, and cases of enums.
+  local ann, other = User { name = "Ann" }, User { name = "Ann" }
+  assert(Money { cents = 5 } == Money { cents = 5 })
+  assert(why(fn() assert(Money { cents = 5 } == Money { cents = 6 }) end):find("left: { cents = 5 }\n  right: { cents = 6 }", 1, true) ~= nil)
+  assert(why(fn() assert(ann == other) end):find("but are two tables", 1, true) ~= nil)
+  local order: Order = Paid { total = 5 }
+  assert(why(fn() assert(order == Unpaid) end):find("total = 5", 1, true) ~= nil)
+
+  -- Of long texts, the first line that differs.
+  local text = "a\nb\nc"
+  assert(why(fn() assert(text == "a\nB\nc") end) == [[
+this isn't true: text == "a\nB\nc"
+  line 2 is the first that differs:
+    left: "b"
+    right: "B"]])
+
+  -- Each side runs once, and what stands after a part that isn't true doesn't run.
+  assert(count() == 1 and count() == 2)
+  assert(why(fn() assert(count() == 9 and count() == 10) end):find("left: 3", 1, true) ~= nil)
+  assert(calls == 3)
+
+  -- What each fiber prints is kept apart.
+  local both = all({
+    fn() => printed(fn() print("a", 1) sleep(2) print("b") end),
+    fn() => printed(fn() sleep(1) print("c", nil) end),
+  })
+  assert(both[1] == "a\t1\nb\n" and both[2] == "c\tnil\n")
+  assert(printed(fn() end) == "")
+end

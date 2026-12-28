@@ -1,5 +1,7 @@
 -- What calls work out from their arguments and from what they are for.
 
+import { printed } from "luajoon.testing"
+
 record Heap<T> { items: T[], less: fn(T, T): boolean }
 record Step { name: string, cost: number }
 
@@ -19,8 +21,5 @@ fn main()
   add(steps, { name = "b", cost = 2 })
   add(steps, { name = "c", cost = 3 })
   add(steps, { name = "a", cost = 1 })
-  for _, s in ipairs(steps.items) do print(s.name) end
-  --> a
-  --> b
-  --> c
+  assert(printed(fn() for _, s in ipairs(steps.items) do print(s.name) end end) == "a\nb\nc\n")
 end

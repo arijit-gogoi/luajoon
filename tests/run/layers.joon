@@ -1,4 +1,5 @@
 import { acquireRelease, scoped, sleep, timeout, Scope, Timeout } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error NoConfig {}
 error Refused { url: string }
@@ -66,49 +67,33 @@ fn using<T, fails e, requires r>(db: layer Db fails e requires r, body: fn(): T 
 end
 
 fn main()
-  print(match app("main") { Ok v => v, Refused => "refused" })
-  --> open main
-  --> mail as robot@main
-  --> mail to ari@main
-  --> close main
-  --> done
-  print(match app("bad") { Ok v => v, Refused e => "refused " .. e.url }) --> refused bad
+  assert(printed(fn() print(match app("main") { Ok v => v, Refused => "refused" }) end) == "open main\nmail as robot@main\nmail to ari@main\nclose main\ndone\n")
+  assert((match app("bad") { Ok v => v, Refused e => "refused " .. e.url }) == "refused bad")
 
   provide console in
-    match mixed() { Ok => nil, Refused => nil }
-    --> open hidden
-    --> x@hidden	outer
-    --> close hidden
+    assert(printed(fn() match mixed() { Ok => nil, Refused => nil } end) == "open hidden\nx@hidden\touter\nclose hidden\n")
 
-    provide loud in Log.line("hello") end --> HELLO
-    Log.line("hello") --> hello
+    assert(printed(fn() provide loud in Log.line("hello") end end) == "HELLO\n")
+    assert(printed(fn() Log.line("hello") end) == "hello\n")
 
     -- Used in two places, built once.
     local shared = countingLayer()
     local first: layer Mail requires Log = layer { layer Mail => viaConfig(), shared }
     local second: layer Db requires Log = layer { layer Db => { find = fn(id) => id }, shared }
-    provide first, second in print(Db.find("two")) end
-    --> built
-    --> two
+    assert(printed(fn() provide first, second in print(Db.find("two")) end end) == "built\ntwo\n")
 
-    print(match using(storage, fn() => Db.find("y")) { Ok v => v, Refused => "refused" })
-    --> open hidden
-    --> close hidden
-    --> y@hidden
+    assert(printed(fn() print(match using(storage, fn() => Db.find("y")) { Ok v => v, Refused => "refused" }) end) == "open hidden\nclose hidden\ny@hidden\n")
 
     -- Released on failure and on a timeout too.
     fn slow() fails Refused requires Log
       provide storage? in sleep(60000) end
     end
-    match timeout(5, slow) { Ok => nil, Timeout => print("late"), Refused => nil }
-    --> open hidden
-    --> close hidden
-    --> late
+    assert(printed(fn() match timeout(5, slow) { Ok => nil, Timeout => print("late"), Refused => nil } end) == "open hidden\nclose hidden\nlate\n")
   end
 
   -- `layer` is still an ordinary name.
   local layer = { "a" }
-  print(#layer) --> 1
+  assert(#layer == 1)
 end
 
 fn mixed() fails Refused requires Log

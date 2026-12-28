@@ -7,7 +7,8 @@
 use crate::parser::STABILITY;
 use crate::project::{
     BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, FILES_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LISTS_LIB, LUA_LIB, MAIL_LIB,
-    OBSERVE_LIB, POSTGRES_JOBS_LIB, PUBSUB_LIB, SAMPLES_LIB, SCHEDULE_LIB, STD_LIB, TEST_CLOCK_LIB, TIME_LIB,
+    OBSERVE_LIB, POSTGRES_JOBS_LIB, PUBSUB_LIB, SAMPLES_LIB, SCHEDULE_LIB, STD_LIB, TESTING_LIB, TEST_CLOCK_LIB,
+    TIME_LIB,
 };
 
 /// How to write programs, for someone who has never seen LuaJoon.
@@ -78,6 +79,7 @@ fn modules() -> Vec<Module> {
         SAMPLES_LIB,
         CLIENTS_LIB,
         SCHEDULE_LIB,
+        TESTING_LIB,
         TEST_CLOCK_LIB,
         JOBS_LIB,
         POSTGRES_JOBS_LIB,

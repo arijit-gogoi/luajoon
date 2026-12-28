@@ -2,6 +2,7 @@
 
 import { date } from "luajoon.time"
 import { sleep } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error NotFound { id: number }
 record Post { title: string, author: string?, score: number, published: boolean, read tags: string[] }
@@ -38,85 +39,80 @@ fn main()
   local titles = posts
     :filter(fn(p) => p.published)
     :map(fn(p) => p.title)
-  print(shown(titles)) --> [b c]
-  print(posts:fold(0, fn(sum, p) => sum + p.score)) --> 7
-  print(shown(posts:flatMap(fn(p) => p.tags))) --> [x y z]
+  assert(shown(titles) == "[b c]")
+  assert(posts:fold(0, fn(sum, p) => sum + p.score) == 7)
+  assert(shown(posts:flatMap(fn(p) => p.tags)) == "[x y z]")
   local best = posts:find(fn(p) => p.score > 2)
-  print(best and best.title or "none") --> a
-  print(posts:find(fn(p) => p.score > 5) == nil) --> true
-  print(posts:any(fn(p) => p.author == nil), posts:all(fn(p) => p.published)) --> true	false
+  assert((best and best.title or "none") == "a")
+  assert(posts:find(fn(p) => p.score > 5) == nil)
+  assert(posts:any(fn(p) => p.author == nil) and not posts:all(fn(p) => p.published))
   local none: number[] = {}
-  print(none:any(fn(n) => true), none:all(fn(n) => false), #none:map(fn(n) => n)) --> false	true	0
+  assert(not none:any(fn(n) => true) and none:all(fn(n) => false) and #none:map(fn(n) => n) == 0)
 
   -- Items with the same key stay in their order, and the list itself does too.
-  print(shown(posts:sortBy(fn(p) => p.score):map(fn(p) => p.title))) --> [b c a]
-  print(shown(posts:sortBy(fn(p) => p.author or ""):map(fn(p) => p.title))) --> [a b c]
-  print(shown(posts:map(fn(p) => p.title))) --> [b a c]
+  assert(shown(posts:sortBy(fn(p) => p.score):map(fn(p) => p.title)) == "[b c a]")
+  assert(shown(posts:sortBy(fn(p) => p.author or ""):map(fn(p) => p.title)) == "[a b c]")
+  assert(shown(posts:map(fn(p) => p.title)) == "[b a c]")
   local days = { date(2026, 12, 26), date(2025, 1, 2) }
-  print(shown(days:sortBy(fn(d) => d):map(fn(d) => d:text()))) --> [2025-01-02 2026-12-26]
+  assert(shown(days:sortBy(fn(d) => d):map(fn(d) => d:text())) == "[2025-01-02 2026-12-26]")
 
   local groups = posts:groupBy(fn(p) => p.score)
-  print(#(groups[2] or {}), #(groups[3] or {}), groups[4] == nil) --> 2	1	true
+  assert(#(groups[2] or {}) == 2 and #(groups[3] or {}) == 1 and groups[4] == nil)
   local byState: {[State]: Post[]} = posts:groupBy(fn(p): State
     if p.published then return "done" end
     return "open"
   end)
-  print(#(byState.open or {})) --> 1
+  assert(#(byState.open or {}) == 1)
 
-  print(shown(seconds({ { "a", "b" }, { "c" }, { "d", "e", "f" } }))) --> [b e]
-  print(squares:fold(0, fn(a, b) => a + b)) --> 14
+  assert(shown(seconds({ { "a", "b" }, { "c" }, { "d", "e", "f" } })) == "[b e]")
+  assert(squares:fold(0, fn(a, b) => a + b) == 14)
   -- A list that starts empty takes its type from where the result goes.
   local lengths: {[string]: number} = titles:fold({}, fn(all, t)
     all[t] = #t
     return all
   end)
-  print(lengths.b) --> 1
+  assert(lengths.b == 1)
 
   -- A callback can fail, use services and wait. The first failure ends the call.
   provide { get = fn() => "#" }: Prefix in
-    match loadAll({ 1, 2 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> [#1 #2]
-    match loadAll({ 1, 9, 8 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } --> no	9
+    assert(printed(fn() match loadAll({ 1, 2 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } end) == "[#1 #2]\n")
+    assert(printed(fn() match loadAll({ 1, 9, 8 }) { Ok all => print(shown(all)), NotFound e => print("no", e.id) } end) == "no\t9\n")
     local ids = { 5, 1 }
-    match ids:find(fn(id) => load(id)? == "#1") { Ok _ => print("found"), NotFound e => print("no", e.id) } --> no	5
-    print(#(({ 1, 2 }):map(load) expect "they are there")) --> 2
+    assert(printed(fn() match ids:find(fn(id) => load(id)? == "#1") { Ok _ => print("found"), NotFound e => print("no", e.id) } end) == "no\t5\n")
+    assert(#(({ 1, 2 }):map(load) expect "they are there") == 2)
   end
-  print(shown(({ 3, 1, 2 }):sortBy(fn(ms)
+  assert(shown(({ 3, 1, 2 }):sortBy(fn(ms)
     sleep(ms)
     return ms
-  end):map(fn(ms) => tostring(ms)))) --> [1 2 3]
+  end):map(fn(ms) => tostring(ms))) == "[1 2 3]")
 
-  for post in posts do
-    if post.title == "a" then continue end
-    for tag in post.tags do print(post.title, tag) end
-  end
-  --> b	x
-  --> b	y
-  --> c	z
-  for n in ({ 1, 2, 3 }):map(fn(n) => n * 10) do
-    if n > 20 then break end
-    print(n)
-  end
-  --> 10
-  --> 20
+  assert(printed(fn()
+    for post in posts do
+      if post.title == "a" then continue end
+      for tag in post.tags do print(post.title, tag) end
+    end
+  end) == "b\tx\nb\ty\nc\tz\n")
+  assert(printed(fn()
+    for n in ({ 1, 2, 3 }):map(fn(n) => n * 10) do
+      if n > 20 then break end
+      print(n)
+    end
+  end) == "10\n20\n")
 
   -- What the program calls `ipairs` and `_` stays its own.
   local _, ipairs = "mine", 5
-  for n in { 7 } do print(_, ipairs, n) end --> mine	5	7
+  for n in { 7 } do assert(_ == "mine" and ipairs == 5 and n == 7) end
 
   -- A check on a field lasts through a loop over a list, and through `take`.
   local first = posts[1]
-  if first ~= nil and first.author ~= nil then
-    for tag in first.tags do print(first.author:upper(), tag) end
-    local few = posts:take(1)
-    print(first.author:upper(), #few)
-    for post in posts do
-      for tag in post.tags do print(first.author:lower(), tag) end
+  assert(printed(fn()
+    if first ~= nil and first.author ~= nil then
+      for tag in first.tags do print(first.author:upper(), tag) end
+      local few = posts:take(1)
+      print(first.author:upper(), #few)
+      for post in posts do
+        for tag in post.tags do print(first.author:lower(), tag) end
+      end
     end
-  end
-  --> ANN	x
-  --> ANN	y
-  --> ANN	1
-  --> ann	x
-  --> ann	y
-  --> ann	z
+  end) == "ANN\tx\nANN\ty\nANN\t1\nann\tx\nann\ty\nann\tz\n")
 end

@@ -27,116 +27,141 @@ fn get(path: string): string fails SqliteError requires Db & Titles
   return send("GET", path, "", {})?.body
 end
 
--- Prints the status, and where to go or what is wrong.
-fn post(path: string, body: string) fails SqliteError requires Db & Titles
+-- The status, and where to go or what is wrong.
+fn post(path: string, body: string): string fails SqliteError requires Db & Titles
   local answer = send("POST", path, body, {})?
-  print(answer.status, answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)") or "-")
+  return `{answer.status} {answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)") or "-"}`
 end
 
-fn titlesOf(page: string)
+fn titlesOf(page: string): string
   local out: string[] = {}
   for title in page:gmatch("rel=\"noreferrer\">([^<]*)") do
     if title then table.insert(out, title) end
   end
-  print(#out == 0 and "none" or #out .. ": " .. table.concat(out, ", "))
+  return #out == 0 and "none" or #out .. ": " .. table.concat(out, ", ")
 end
 
-fn accounts() fails SqliteError requires Db & Titles
-  print(send("GET", "/", "", {})?.headers.Location) --> /setup
-  post("/setup", "name=ari&password=short")? --> 422	Choose a name, and a password of at least 10 characters.
-  post("/setup", "name=ari&password=correct+horse")? --> 303	/
-  print(#session) --> 64
-  titlesOf(get("/")?) --> none
-  -- Nobody else can make an account now.
-  post("/setup", "name=eve&password=correct+horse")? --> 303	/login
-  print(send("GET", "/setup", "", {})?.headers.Location) --> /login
-  local old = session
-  post("/logout", "")? --> 303	/login
-  session = old
-  print(send("GET", "/", "", {})?.headers.Location) --> /login
-  post("/login", "name=ari&password=wrong+horse")? --> 401	The name or password is wrong.
-  post("/login", "name=eve&password=correct+horse")? --> 401	The name or password is wrong.
-  post("/login", "name=ari&password=correct+horse")? --> 303	/
-  print(Db.first("SELECT count(*) AS n FROM sessions WHERE token = ?", session)? ~= nil) --> true
+-- Gives titles of addresses without asking the web.
+local pretend: Titles = {
+  find = fn(url)
+    if url:match("silent") then return nil end
+    return "Page of " .. (url:match("//([^/]*)") or "")
+  end,
+}
+
+-- Runs a test with a new database, and nobody logged in.
+fn fresh(body: fn() fails SqliteError requires Db & Titles) requires Fiber
+  session = ""
+  start(body) expect "the database"
 end
 
-fn bookmarks() fails SqliteError requires Db & Titles
-  post("/bookmarks", "url=https%3A%2F%2Flua.org%2F&title=Lua&tags=Lua,+%23web&note=The+language")? --> 303	/
-  -- Without a title, the page's own is used, or else the address.
-  post("/bookmarks", "url=https%3A%2F%2Ftitled.example%2F&tags=webs")? --> 303	/
-  post("/bookmarks", "url=https%3A%2F%2Fsilent.example%2F")? --> 303	/
-  post("/bookmarks", "url=https%3A%2F%2Flua.org%2F")? --> 303	/bookmarks/1?old=1
-  post("/bookmarks", "url=javascript%3Aalert(1)")? --> 422	The address must start with http:// or https://.
-  post("/bookmarks", "url=http%3A%2F%2Fa+b")? --> 422	The address must start with http:// or https://.
-
-  titlesOf(get("/")?) --> 3: https://silent.example/, Page of titled.example, Lua
-  titlesOf(get("/?q=LANGUAGE+lua")?) --> 1: Lua
-  titlesOf(get("/?q=web")?) --> 2: Page of titled.example, Lua
-  titlesOf(get("/?q=%23web")?) --> 1: Lua
-  titlesOf(get("/?q=lua+nothing")?) --> none
-  titlesOf(get("/?page=2")?) --> none
-  titlesOf(get("/?page=-1")?) --> 3: https://silent.example/, Page of titled.example, Lua
-
-  post("/bookmarks/1", "url=https%3A%2F%2Flua.org%2F&title=%3Cscript%3E&tags=x")? --> 303	/
-  print(get("/")?:find("<script>", 1, true), get("/?q=%23x")?:match("&lt;script&gt;")) --> nil	&lt;script&gt;
-  titlesOf(get("/?q=%23web")?) --> none
-  post("/bookmarks/2", "url=https%3A%2F%2Flua.org%2F")? --> 422	Another bookmark has this address.
-  post("/bookmarks/9", "url=https%3A%2F%2Fnew.example")? --> 404	-
-  post("/bookmarks/3/delete", "")? --> 303	/
-  print(send("GET", "/bookmarks/3", "", {})?.status, send("GET", "/none", "", {})?.status) --> 404	404
-  print(get("/new?url=https://x.example/&title=A+b")?:match("value=\"(https:[^\"]*)\"")) --> https://x.example/
+fn start(body: fn() fails SqliteError requires Db & Titles) fails SqliteError requires Fiber
+  provide layer Db => Db.open(":memory:")?, pretend: Titles in body()? end
 end
 
--- What belongs to someone else can't be seen or changed.
-fn others() fails SqliteError requires Db & Titles
-  local new = Db.first("INSERT INTO users (name, password) VALUES ('eve', '') RETURNING id")?
-  local eve = User { id = new and new.id or 0, name = "eve" }
-  local id = add(eve, Draft { url = "https://eve.example/", title = "Eve's", note = "", tags = { "secret" } }, 5)? or 0
-  print(id, send("GET", "/bookmarks/" .. id, "", {})?.status) --> 3	404
-  post("/bookmarks/" .. id, "url=https%3A%2F%2Fmine.example&title=x")? --> 404	-
-  post("/bookmarks/" .. id .. "/delete", "")? --> 303	/
-  local still = find(eve, id)?
-  print(still and still.title, get("/")?:find("eve", 1, true), get("/")?:find("secret", 1, true)) --> Eve's	nil	nil
+-- The same with an account, logged in.
+fn asAri(body: fn() fails SqliteError requires Db & Titles) requires Fiber
+  fresh(fn()
+    post("/setup", "name=ari&password=correct+horse")?
+    body()?
+  end)
 end
 
-fn sites() fails SqliteError requires Db & Titles
-  local from = send("POST", "/bookmarks/1/delete", "", { origin = "https://evil.example" })?
-  local own = send("POST", "/bookmarks/1", "url=https%3A%2F%2Flua.org%2F&title=Lua", { origin = "https://app.example" })?
-  print(from.status, own.status) --> 403	303
+test "only the first visitor can make an account, and log in"
+  fresh(fn()
+    assert(send("GET", "/", "", {})?.headers.Location == "/setup")
+    assert(post("/setup", "name=ari&password=short")? == "422 Choose a name, and a password of at least 10 characters.")
+    assert(post("/setup", "name=ari&password=correct+horse")? == "303 /")
+    assert(#session == 64)
+    assert(titlesOf(get("/")?) == "none")
+    -- Nobody else can make an account now.
+    assert(post("/setup", "name=eve&password=correct+horse")? == "303 /login")
+    assert(send("GET", "/setup", "", {})?.headers.Location == "/login")
+    local old = session
+    assert(post("/logout", "")? == "303 /login")
+    session = old
+    assert(send("GET", "/", "", {})?.headers.Location == "/login")
+    assert(post("/login", "name=ari&password=wrong+horse")? == "401 The name or password is wrong.")
+    assert(post("/login", "name=eve&password=correct+horse")? == "401 The name or password is wrong.")
+    assert(post("/login", "name=ari&password=correct+horse")? == "303 /")
+    assert(Db.first("SELECT count(*) AS n FROM sessions WHERE token = ?", session)? ~= nil)
+  end)
 end
 
-fn pages() fails SqliteError requires Db & Titles
-  local ari = User { id = 1, name = "ari" }
-  for i = 1, 60 do
-    add(ari, Draft { url = "https://many.example/" .. i, title = "n" .. i, note = "", tags = { "many" } }, i)?
-  end
-  local first, second = get("/?q=%23many")?, get("/?q=%23many&page=2")?
-  print(first:match("n60<") ~= nil, first:match("Older"), first:match("Newer")) --> true	Older	nil
-  titlesOf(second) --> 10: n10, n9, n8, n7, n6, n5, n4, n3, n2, n1
-  print(second:match("Older"), second:match("Newer")) --> nil	Newer
+test "bookmarks are added, found, changed and deleted"
+  asAri(fn()
+    assert(post("/bookmarks", "url=https%3A%2F%2Flua.org%2F&title=Lua&tags=Lua,+%23web&note=The+language")? == "303 /")
+    -- Without a title, the page's own is used, or else the address.
+    assert(post("/bookmarks", "url=https%3A%2F%2Ftitled.example%2F&tags=webs")? == "303 /")
+    assert(post("/bookmarks", "url=https%3A%2F%2Fsilent.example%2F")? == "303 /")
+    assert(post("/bookmarks", "url=https%3A%2F%2Flua.org%2F")? == "303 /bookmarks/1?old=1")
+    assert(post("/bookmarks", "url=javascript%3Aalert(1)")? == "422 The address must start with http:// or https://.")
+    assert(post("/bookmarks", "url=http%3A%2F%2Fa+b")? == "422 The address must start with http:// or https://.")
+
+    assert(titlesOf(get("/")?) == "3: https://silent.example/, Page of titled.example, Lua")
+    assert(titlesOf(get("/?q=LANGUAGE+lua")?) == "1: Lua")
+    assert(titlesOf(get("/?q=web")?) == "2: Page of titled.example, Lua")
+    assert(titlesOf(get("/?q=%23web")?) == "1: Lua")
+    assert(titlesOf(get("/?q=lua+nothing")?) == "none")
+    assert(titlesOf(get("/?page=2")?) == "none")
+    assert(titlesOf(get("/?page=-1")?) == "3: https://silent.example/, Page of titled.example, Lua")
+
+    assert(post("/bookmarks/1", "url=https%3A%2F%2Flua.org%2F&title=%3Cscript%3E&tags=x")? == "303 /")
+    assert(get("/")?:find("<script>", 1, true) == nil)
+    assert(get("/?q=%23x")?:match("&lt;script&gt;") == "&lt;script&gt;")
+    assert(titlesOf(get("/?q=%23web")?) == "none")
+    assert(post("/bookmarks/2", "url=https%3A%2F%2Flua.org%2F")? == "422 Another bookmark has this address.")
+    assert(post("/bookmarks/9", "url=https%3A%2F%2Fnew.example")? == "404 -")
+    assert(post("/bookmarks/3/delete", "")? == "303 /")
+    assert(send("GET", "/bookmarks/3", "", {})?.status == 404 and send("GET", "/none", "", {})?.status == 404)
+    assert(get("/new?url=https://x.example/&title=A+b")?:match("value=\"(https:[^\"]*)\"") == "https://x.example/")
+  end)
 end
 
-fn main()
-  local pretend: Titles = {
-    find = fn(url)
-      if url:match("silent") then return nil end
-      return "Page of " .. (url:match("//([^/]*)") or "")
-    end,
-  }
-  run(pretend) expect "the database"
-
-  print(titleIn("<html><TITLE lang=en>\n A &amp; B &#39;c&#39;\n &bogus; </TITLE><title>x</title>")) --> A & B 'c' &bogus;
-  print(titleIn("<title> </title>"), titleIn("no title")) --> nil	nil
-  print(follow("https://a.example/x?y", "/z"), follow("http://a.example", "//b.example/"), follow("http://a", "z"))
-  --> https://a.example/z	http://b.example/	nil
+test "what belongs to someone else can't be seen or changed"
+  asAri(fn()
+    local new = Db.first("INSERT INTO users (name, password) VALUES ('eve', '') RETURNING id")?
+    local eve = User { id = new and new.id or 0, name = "eve" }
+    local id = add(eve, Draft { url = "https://eve.example/", title = "Eve's", note = "", tags = { "secret" } }, 5)? or 0
+    assert(id == 1 and send("GET", "/bookmarks/" .. id, "", {})?.status == 404)
+    assert(post("/bookmarks/" .. id, "url=https%3A%2F%2Fmine.example&title=x")? == "404 -")
+    assert(post("/bookmarks/" .. id .. "/delete", "")? == "303 /")
+    local still = find(eve, id)?
+    assert((still and still.title) == "Eve's")
+    assert(get("/")?:find("eve", 1, true) == nil)
+    assert(get("/")?:find("secret", 1, true) == nil)
+  end)
 end
 
-fn run(pretend: Titles) fails SqliteError requires Fiber
-  provide layer Db => Db.open(":memory:")?, pretend: Titles in
-    accounts()?
-    bookmarks()?
-    others()?
-    sites()?
-    pages()?
-  end
+test "other websites can't change anything"
+  asAri(fn()
+    post("/bookmarks", "url=https%3A%2F%2Flua.org%2F")?
+    local from = send("POST", "/bookmarks/1/delete", "", { origin = "https://evil.example" })?
+    local own = send("POST", "/bookmarks/1", "url=https%3A%2F%2Flua.org%2F&title=Lua", { origin = "https://app.example" })?
+    assert(from.status == 403 and own.status == 303)
+  end)
+end
+
+test "a long list has pages"
+  asAri(fn()
+    local ari = User { id = 1, name = "ari" }
+    for i = 1, 60 do
+      add(ari, Draft { url = "https://many.example/" .. i, title = "n" .. i, note = "", tags = { "many" } }, i)?
+    end
+    local first, second = get("/?q=%23many")?, get("/?q=%23many&page=2")?
+    assert((first:match("n60<") ~= nil) and first:match("Older") == "Older" and first:match("Newer") == nil)
+    assert(titlesOf(second) == "10: n10, n9, n8, n7, n6, n5, n4, n3, n2, n1")
+    assert(second:match("Older") == nil and second:match("Newer") == "Newer")
+  end)
+end
+
+test "titles in HTML"
+  assert(titleIn("<html><TITLE lang=en>\n A &amp; B &#39;c&#39;\n &bogus; </TITLE><title>x</title>") == "A & B 'c' &bogus;")
+  assert(titleIn("<title> </title>") == nil and titleIn("no title") == nil)
+end
+
+test "redirects"
+  assert(follow("https://a.example/x?y", "/z") == "https://a.example/z")
+  assert(follow("http://a.example", "//b.example/") == "http://b.example/")
+  assert(follow("http://a", "z") == nil)
 end

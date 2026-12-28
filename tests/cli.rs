@@ -53,7 +53,7 @@ fn runs_a_program() {
         assert_eq!(out.status.code(), Some(1));
     }
     let out = luajoon(&dir, &["run", "app/lib/numbers.joon"]);
-    assert!(text(&out.stderr).contains("has no `fn main()` to run"));
+    assert!(text(&out.stderr).contains("has no `fn main()` or test to run"));
     assert_eq!(out.status.code(), Some(1));
     let out = luajoon(&dir, &["run", "--lua", "no-such-lua", "app/main.joon"]);
     assert!(text(&out.stderr).contains("can't run `no-such-lua`"));
@@ -139,32 +139,31 @@ fn album_example() {
 
 #[test]
 fn runs_tests() {
-    let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";
+    let named = "fn twice(n: number): number return n * 2 end\n\ntest \"twice\"\n  assert(twice(2) == 4)\nend\n\n\
+        test \"one that says something\"\n  print(\"anything\")\nend\n";
     let files = [
-        ("test.joon", good),
+        ("test.joon", named),
         ("a/list_test.joon", "fn main()\n  assert(1 + 1 == 2)\n  print(\"anything\")\nend\n"),
         ("a/main.joon", "fn main() error(\"not a test\") end\n"),
         ("build/test.joon", "not even LuaJoon"),
     ];
     let here = dir("tests-pass", &files);
     let out = luajoon(&here, &["test"]);
-    assert_eq!(text(&out.stdout), "ok      a/list_test.joon\nok      test.joon\n2 passed, 0 failed\n");
+    assert_eq!(text(&out.stdout), "ok      a/list_test.joon\nok      test.joon\n3 passed, 0 failed\n");
     assert!(out.status.success());
+    let out = luajoon(&here, &["run", "test.joon"]);
+    assert_eq!(text(&out.stdout), "ok      twice\nanything\nok      one that says something\n2 passed, 0 failed\n");
 
     let files = [
-        ("wrong_test.joon", "fn main()\n  print(1) --> 1\n  print(2) --> 3\nend\n"),
-        ("short_test.joon", "fn main()\n  print(1) --> 1\n  --> 2\nend\n"),
-        ("long_test.joon", "fn main()\n  print(1) --> 1\n  print(2)\nend\n"),
-        ("bug_test.joon", "fn main()\n  print(1) --> 1\n  error(\"boom\")\nend\n"),
+        ("bug_test.joon", "fn main()\n  print(1)\n  error(\"boom\")\nend\n"),
         ("type_test.joon", "fn main()\n  local a: string = 1\nend\n"),
+        ("wrong_test.joon", "fn main()\n  local n = 1\n  assert(n + 1 == 3)\nend\n"),
     ];
     let here = dir("tests-fail", &files);
     for (file, expected) in [
-        ("wrong_test.joon", "wrong_test.joon:3: expected: 3\n  wrong_test.joon:3:  printed: 2"),
-        ("short_test.joon", "short_test.joon:3: expected: 2\n  short_test.joon:3: nothing more was printed"),
-        ("long_test.joon", "long_test.joon: printed more than expected: 2"),
         ("bug_test.joon", "bug_test.joon:3: boom"),
         ("type_test.joon", "type_test.joon:2:21: error: expected `string`, found `number`"),
+        ("wrong_test.joon", "wrong_test.joon:3: this isn't true: n + 1 == 3\n    left: 2\n    right: 3\n"),
     ] {
         let out = luajoon(&here, &["test", file]);
         let shown = text(&out.stdout);
@@ -174,6 +173,82 @@ fn runs_tests() {
     }
     let out = luajoon(&dir("tests-none", &[("main.joon", "")]), &["test"]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+/// One that fails doesn't stop the others, and says which values it had.
+#[test]
+fn explains_failed_tests() {
+    let source = r#"import { all, sleep } from "luajoon.std"
+import { reveal, secret } from "luajoon.config"
+import { printed } from "luajoon.testing"
+
+record Order { id: number, state: string }
+error Gone { id: number }
+
+fn check(n: number)
+  assert(n > 3, "too few")
+end
+
+fn find(id: number): Order fails Gone
+  if id > 1 then fail Gone { id = id } end
+  return Order { id = id, state = "paid" }
+end
+
+test "values"
+  local order = Order { id = 7, state = "draft" }
+  assert(order.id == 7 and order.state == "paid")
+end
+
+test "helper" check(3) end
+
+test "record"
+  local order = find(1) expect "an order"
+  local other = Order { id = 1, state = "paid" }
+  assert(order == other)
+end
+
+test "one of several at once"
+  all({ fn() sleep(1) end, fn() assert(not true) end })
+end
+
+test "an error" find(2) expect "the order" end
+
+test "output"
+  assert(printed(fn() for i = 1, 3 do print(i) end end) == "1\n3\n3\n")
+end
+
+test "nothing"
+  local names: {[string]: string} = {}
+  assert(names.ann)
+end
+
+test "secret"
+  local key = secret("hunter22")
+  assert(reveal(key) == "x")
+end
+
+test "fine" assert(1 == 1) end
+"#;
+    let here = dir("tests-explain", &[("test.joon", source)]);
+    for lua in ["luajit", "lua5.4"] {
+        let out = luajoon(&here, &["test", "--lua", lua]);
+        let shown = text(&out.stdout);
+        for expected in [
+            "FAILED  values\n    test.joon:19: this isn't true: order.state == \"paid\"\n      left: \"draft\"\n      right: \"paid\"\n",
+            "FAILED  helper\n    test.joon:9: too few: this isn't true: n > 3\n      left: 3\n      right: 3\n    called at test.joon:22\n",
+            "      left: { id = 1, state = \"paid\" }\n      right: { id = 1, state = \"paid\" }\n      they hold the same, but are two tables",
+            "test.joon:31: this isn't true: not true\n",
+            "the order: test/Gone { id = 2 }",
+            "      line 2 is the first that differs:\n        left: \"2\"\n        right: \"3\"\n",
+            "test.joon:42: this isn't true: names.ann\n      it is nil\n",
+            "  ok      fine\n",
+        ] {
+            assert!(shown.contains(expected), "{lua}: {expected}\n{shown}");
+        }
+        assert!(shown.ends_with("  ok      fine\n1 passed, 8 failed\n"), "{shown}");
+        assert!(!shown.contains("hunter22"), "{shown}");
+        assert_eq!(out.status.code(), Some(1));
+    }
 }
 
 /// A failed test that made up its data says how to get the same again.

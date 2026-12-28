@@ -1,0 +1,18 @@
+error Gone {}
+service Db fn find(id: string): string end
+
+fn load(): string fails Gone return fail Gone {} end
+
+test "fails"
+  load()? --! can fail with `Gone`, which nothing handles
+end
+
+test "needs"
+  assert(Db.find("a") == "b") --! needs the service `Db`, which nothing provides
+end
+
+test "compares"
+  assert(1 == "a") --! `number` and `string` are never equal
+end
+
+fn main() end --! a file has either a `main` or tests

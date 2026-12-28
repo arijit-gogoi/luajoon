@@ -1,5 +1,6 @@
 -- What happens to a call that can fail: `?`, `match` and `expect`.
 import { CastError, timeout, Timeout } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error NotFound { id: string }
 error Busy { message: string }
@@ -78,53 +79,54 @@ fn outside(id: string): string fails NotFound | Busy requires Fiber
 end
 
 fn main()
-  print(describe("ari"), describe("none"), describe("busy")) --> user ari	no none	try later
-  print(match size("ari") { Ok n => n, _ => 0 })
-  --> loaded	user ari
-  --> 8
-  print(match size("none") { Ok n => n, _ => 0 }) --> 0
-  print(match unlessBusy("busy") { Ok v => v, NotFound => "none" }, match unlessBusy("none") { Ok v => v, NotFound => "none" }) --> later	none
-  print(blocks("ari") expect "a name", blocks("none") expect "a name") --> ari 3	instead later
-  print(match outside("none") { Ok v => v, NotFound => "outer", Busy => "busy" }) --> outer
+  assert(describe("ari") == "user ari" and describe("none") == "no none" and describe("busy") == "try later")
+  assert(printed(fn() print(match size("ari") { Ok n => n, _ => 0 }) end) == "loaded\tuser ari\n8\n")
+  assert((match size("none") { Ok n => n, _ => 0 }) == 0)
+  assert((match unlessBusy("busy") { Ok v => v, NotFound => "none" }) == "later")
+  assert((match unlessBusy("none") { Ok v => v, NotFound => "none" }) == "none")
+  assert((blocks("ari") expect "a name") == "ari 3" and (blocks("none") expect "a name") == "instead later")
+  assert((match outside("none") { Ok v => v, NotFound => "outer", Busy => "busy" }) == "outer")
 
   -- Several values, none, and only the first.
-  match pair("a") { Ok name, n => print(name, n), NotFound => nil } --> a	3
-  match pair("none") { Ok name, n => print(name, n), NotFound e => print(e.id) } --> none
-  match check("none") { Ok => print("fine"), NotFound e => print("not", e.id) } --> not	none
-  match check("a") { Ok => print("fine"), NotFound => nil } --> fine
+  match pair("a") { Ok name, n => assert(name == "a" and n == 3), NotFound => nil }
+  assert(printed(fn() match pair("none") { Ok name, n => print(name, n), NotFound e => print(e.id) } end) == "none\n")
+  assert(printed(fn() match check("none") { Ok => print("fine"), NotFound e => print("not", e.id) } end) == "not\tnone\n")
+  assert((match check("a") { Ok => "fine", NotFound => nil }) == "fine")
   local name, n = pair("b") expect "a pair"
-  print(name, n) --> b	3
-  print((pair("c") expect "a pair")) --> c
+  assert(name == "b" and n == 3)
+  assert((pair("c") expect "a pair") == "c")
   check("a") expect "a check"
 
   -- Methods, functions of records, services, and values of functions.
   local one = Money { cents = 1 }
-  print(match one:half() { Ok m => tostring(m.cents), NotFound e => e.id }) --> half
-  print(((Money { cents = 3 }):half() expect "a half").cents) --> 1.5
+  assert((match one:half() { Ok m => tostring(m.cents), NotFound e => e.id }) == "half")
+  assert(((Money { cents = 3 }):half() expect "a half").cents == 1.5)
   provide { find = fn(id) => load(id == "busy" and "none" or id) expect "never busy" }: Names in
-    print(match Names.find("x") { Ok v => v, NotFound => "?" }) --> user x
+    assert((match Names.find("x") { Ok v => v, NotFound => "?" }) == "user x")
   end
   local fs: (fn(string): string fails NotFound | Busy)[] = { load }
-  for _, f in ipairs(fs) do print(match f("busy") { Ok v => v, _ => "one of a list" }) end --> one of a list
+  for _, f in ipairs(fs) do assert((match f("busy") { Ok v => v, _ => "one of a list" }) == "one of a list") end
 
   -- Operators and `as`.
-  print(match one / 0 { Ok v => tostring(v), Busy e => e.message }, (one / 2) expect "a half") --> zero	0.5
+  assert((match one / 0 { Ok v => tostring(v), Busy e => e.message }) == "zero")
+  assert(((one / 2) expect "a half") == 0.5)
   local two = Money { cents = 2 }
   local owed = Money { cents = -1 }
-  print(match one == owed { Ok same => tostring(same), Busy e => e.message }, (one == one) expect "the same") --> negative	true
-  print(match one ~= two { Ok other => tostring(other), Busy e => e.message }) --> true
-  print(match one > two { Ok more => tostring(more), Busy e => e.message }) --> false
+  assert((match one == owed { Ok same => tostring(same), Busy e => e.message }) == "negative")
+  assert((one == one) expect "the same")
+  assert(match one ~= two { Ok other => tostring(other), Busy e => e.message })
+  assert(tostring(match one > two { Ok more => tostring(more), Busy e => e.message }) == "false")
   local value: unknown = "text"
-  print(match value as number { Ok v => tostring(v), CastError e => e.message }) --> this must be a number, but is a string
-  print((value as string expect "a text"):upper()) --> TEXT
+  assert((match value as number { Ok v => tostring(v), CastError e => e.message }) == "this must be a number, but is a string")
+  assert((value as string expect "a text"):upper() == "TEXT")
 
   -- Around code that waits, and inside a loop.
-  print(match timeout(5000, fn() => load("none")?) { Ok v => v, Timeout => "late", _ => "failed" }) --> failed
+  assert((match timeout(5000, fn() => load("none")?) { Ok v => v, Timeout => "late", _ => "failed" }) == "failed")
   for _, id in ipairs({ "none", "a", "busy", "b" }) do
-    match load(id) { Ok v => print(v), NotFound => do continue end, Busy => do break end } --> user a
+    match load(id) { Ok v => assert(v == "user a"), NotFound => do continue end, Busy => do break end }
   end
 
   -- `expect` is a defect, with the error's own message.
   local fine, why = pcall(fn() => load("busy") expect `the user {n}`)
-  print(fine, (tostring(why):gsub("^.-: ", ""))) --> false	the user 3: try later
+  assert(not fine and tostring(why):gsub("^.-: ", "") == "the user 3: try later")
 end

@@ -2,6 +2,7 @@
 
 import { each, Html, render, trusted } from "luajoon.html"
 import { sleep } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 record Note { id: number, title: string, about: string?, tags: string[], done: boolean }
 
@@ -27,62 +28,61 @@ fn less(a: number, b: number): boolean return a <b end
 
 fn main()
   local evil = "<script>alert('&')</script>"
-  print(render(card(Note { id = 7, title = "a & b/c", about = evil, tags = { "x", "<y>" }, done = true })))
-  --> <article id="note-7" class="done"><h2><a href="/notes/7?q=a%20%26%20b%2Fc">a &amp; b/c</a></h2><p>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</p><ul><li class="tag">x</li><li class="tag">&lt;y&gt;</li></ul></article>
-  print(render(card(Note { id = 8, title = "t", tags = {}, done = false })))
-  --> <article id="note-8"><h2><a href="/notes/8?q=t">t</a></h2><ul></ul></article>
+  assert(render(card(Note { id = 7, title = "a & b/c", about = evil, tags = { "x", "<y>" }, done = true })) == '<article id="note-7" class="done"><h2><a href="/notes/7?q=a%20%26%20b%2Fc">a &amp; b/c</a></h2><p>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</p><ul><li class="tag">x</li><li class="tag">&lt;y&gt;</li></ul></article>')
+  assert(render(card(Note { id = 8, title = "t", tags = {}, done = false })) == '<article id="note-8"><h2><a href="/notes/8?q=t">t</a></h2><ul></ul></article>')
 
   -- Spaces that show are kept, as one.
-  print(render(<p>
+  assert(render(<p>
     It's {1 + 1}   <i>very</i> <b>nice</b>,
     isn't -- "it"?
-  </p>)) --> <p>It's 2 <i>very</i> <b>nice</b>, isn't -- &quot;it&quot;?</p>
-  print(render(<pre>  a
-  {"b"} </pre>))
-  --> <pre>  a
-  -->   b </pre>
-  print(render(<>AT&T &amp; 1 > 0 {"{"} <!-- not this --><br/> <span/></>)) --> AT&amp;T &amp; 1 &gt; 0 { <br> <span></span>
+  </p>) == "<p>It's 2 <i>very</i> <b>nice</b>, isn't -- &quot;it&quot;?</p>")
+  assert(render(<pre>  a
+  {"b"} </pre>) == "<pre>  a\n  b </pre>")
+  assert(printed(fn() print(render(<>AT&T &amp; 1 > 0 {"{"} <!-- not this --><br/> <span/></>)) end) == "AT&amp;T &amp; 1 &gt; 0 { <br> <span></span>\n")
 
   -- Addresses can't run scripts.
-  for _, address in ipairs({ "/a?b=1&c=2", "https://x.org/\"", "JavaScript:alert(1)", " java\nscript:alert(1)", "data:text/html,x", "a:b", "mailto:a@b.c", "/a:b" }) do
-    print(render(<a href={address}/>), render(<a href="{address}#x"/>))
-  end
-  --> <a href="/a?b=1&amp;c=2"></a>	<a href="/a?b=1&amp;c=2#x"></a>
-  --> <a href="https://x.org/&quot;"></a>	<a href="https://x.org/&quot;#x"></a>
-  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
-  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
-  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
-  --> <a href="#blocked"></a>	<a href="#blocked#x"></a>
-  --> <a href="mailto:a@b.c"></a>	<a href="mailto:a@b.c#x"></a>
-  --> <a href="/a:b"></a>	<a href="/a:b#x"></a>
+  assert(printed(fn()
+    for _, address in ipairs({ "/a?b=1&c=2", "https://x.org/\"", "JavaScript:alert(1)", " java\nscript:alert(1)", "data:text/html,x", "a:b", "mailto:a@b.c", "/a:b" }) do
+      print(render(<a href={address}/>), render(<a href="{address}#x"/>))
+    end
+  end) == [[
+<a href="/a?b=1&amp;c=2"></a>	<a href="/a?b=1&amp;c=2#x"></a>
+<a href="https://x.org/&quot;"></a>	<a href="https://x.org/&quot;#x"></a>
+<a href="#blocked"></a>	<a href="#blocked#x"></a>
+<a href="#blocked"></a>	<a href="#blocked#x"></a>
+<a href="#blocked"></a>	<a href="#blocked#x"></a>
+<a href="#blocked"></a>	<a href="#blocked#x"></a>
+<a href="mailto:a@b.c"></a>	<a href="mailto:a@b.c#x"></a>
+<a href="/a:b"></a>	<a href="/a:b#x"></a>
+]])
 
   local none: string? = nil
   local on = less(1, 2)
-  print(render(<input name="q" value={none} disabled={on} checked={not on} data-n={1.5} hx-get="/s/{"a/b"}" onclick="go({ a: 1 })">))
-  --> <input name="q" disabled data-n="1.5" hx-get="/s/a%2Fb" onclick="go({ a: 1 })">
-  print(render(<div style="width: {50}%" title='{evil}!' hidden></div>))
-  --> <div style="width: 50%" title="&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;!" hidden></div>
-  print(render(<html lang="en">
-    <head><title>{evil}</title><style>a { color: red }</style></head>
-    <body>
-      <script>if (1 < 2) { go("x") }</script>
-      <svg viewBox="0 0 1 1"><path d="M0 0"/></svg>
-      <my-part any={1}>{ --[[ nothing ]] }</my-part>
-    </body>
-  </html>))
-  --> <!DOCTYPE html><html lang="en"><head><title>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</title><style>a { color: red }</style></head><body><script>if (1 < 2) { go("x") }</script><svg viewBox="0 0 1 1"><path d="M0 0"></path></svg> <my-part any="1"></my-part></body></html>
+  assert(render(<input name="q" value={none} disabled={on} checked={not on} data-n={1.5} hx-get="/s/{"a/b"}" onclick="go({ a: 1 })">) == '<input name="q" disabled data-n="1.5" hx-get="/s/a%2Fb" onclick="go({ a: 1 })">')
+  assert(render(<div style="width: {50}%" title='{evil}!' hidden></div>) == '<div style="width: 50%" title="&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;!" hidden></div>')
+  assert(printed(fn()
+    print(render(<html lang="en">
+      <head><title>{evil}</title><style>a { color: red }</style></head>
+      <body>
+        <script>if (1 < 2) { go("x") }</script>
+        <svg viewBox="0 0 1 1"><path d="M0 0"/></svg>
+        <my-part any={1}>{ --[[ nothing ]] }</my-part>
+      </body>
+    </html>))
+  end) == [[
+<!DOCTYPE html><html lang="en"><head><title>&lt;script&gt;alert(&#39;&amp;&#39;)&lt;/script&gt;</title><style>a { color: red }</style></head><body><script>if (1 < 2) { go("x") }</script><svg viewBox="0 0 1 1"><path d="M0 0"></path></svg> <my-part any="1"></my-part></body></html>
+]])
 
   -- A function can give a part of a drawing.
   local dots = { <circle r="1"/>, <g><path d="M0 {on and 1 or 0}"/></g> }
-  print(render(<svg viewBox="0 0 1 1">{dots}</svg>))
-  --> <svg viewBox="0 0 1 1"><circle r="1"></circle><g><path d="M0 1"></path></g></svg>
+  assert(render(<svg viewBox="0 0 1 1">{dots}</svg>) == '<svg viewBox="0 0 1 1"><circle r="1"></circle><g><path d="M0 1"></path></g></svg>')
 
   local rows = { <td>1</td>, <td>2</td> }
-  print(render(<table><tr>{rows}</tr></table>)) --> <table><tr><td>1</td><td>2</td></tr></table>
+  assert(render(<table><tr>{rows}</tr></table>) == "<table><tr><td>1</td><td>2</td></tr></table>")
   -- With this many holes, it is put together in another way.
   local n = 1
-  print(render(<p class={on and "many"}>{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},</p>)) --> <p class="many">1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,</p>
-  print(render(<p>{slow(1)}{ on and slow(2) }{ if_not(on) or trusted("<hr>") }</p>)) --> <p><b>1</b><b>2</b><hr></p>
+  assert(render(<p class={on and "many"}>{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},{n},</p>) == '<p class="many">1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,</p>')
+  assert(render(<p>{slow(1)}{ on and slow(2) }{ if_not(on) or trusted("<hr>") }</p>) == "<p><b>1</b><b>2</b><hr></p>")
 end
 
 fn if_not(on: boolean): Html?

@@ -66,7 +66,7 @@ impl Checker<'_> {
             self.notes.consts.push(Const { item: i, needs });
         }
         // The program itself starts from its other statements and its exports.
-        let is_main = |i: usize| self.notes.has_main && top_names(&stats[i].stat).iter().any(|n| n.s == "main");
+        let is_main = |i: usize| matches!(&stats[i].stat.kind, StatKind::Fn(def) if def.is_start());
         // A record may be read in another module.
         let is_check =
             |i: usize| top_names(&stats[i].stat).iter().any(|n| self.notes.checks.iter().any(|(.., f)| *f == n.s));

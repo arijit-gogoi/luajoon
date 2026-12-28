@@ -2,6 +2,7 @@
 -- databases stand for versions of one.
 
 import { SqliteError } from "luajoon.sqlite"
+import { printed } from "luajoon.testing"
 
 database First from "schemas/v1.sql"
 database Second from "schemas/v2.sql"
@@ -16,7 +17,7 @@ end
 fn second() fails SqliteError requires Fiber
   provide layer Second => Second.open("upgrade.db")? in
     Second.execute("INSERT INTO items (name) VALUES (?)", "new")?
-    for _, row in ipairs(Second.query("SELECT name, count FROM items ORDER BY id")?) do print(row.name, row.count) end
+    assert(printed(fn() for _, row in ipairs(Second.query("SELECT name, count FROM items ORDER BY id")?) do print(row.name, row.count) end end)? == "old\t2\nnew\t1\n")
   end
 end
 
@@ -28,12 +29,8 @@ end
 
 fn main()
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do os.remove("upgrade.db" .. suffix) end
-  match first() { Ok => nil, SqliteError e => print(e.message) }
-  match second() { Ok => nil, SqliteError e => print(e.message) }
-  --> old	2
-  --> new	1
-  match first() { Ok => nil, SqliteError e => print(e.message) }
-  --> upgrade.db was made with a newer schema of First, which has 3 statements, not 1
-  match third() { Ok => nil, SqliteError e => print(e.message) }
-  --> upgrade.db was made with another schema: statement 1 of Third was `CREATE TABLE items ( id INTEGER PRIMARY KEY , name TEXT NOT NULL )`. Statements that have run can't change; add new ones, such as ALTER TABLE, at the end
+  first() expect "the first version"
+  second() expect "the second version"
+  assert((match first() { Ok => nil, SqliteError e => e.message }) == "upgrade.db was made with a newer schema of First, which has 3 statements, not 1")
+  assert((match third() { Ok => nil, SqliteError e => e.message }) == "upgrade.db was made with another schema: statement 1 of Third was `CREATE TABLE items ( id INTEGER PRIMARY KEY , name TEXT NOT NULL )`. Statements that have run can't change; add new ones, such as ALTER TABLE, at the end")
 end

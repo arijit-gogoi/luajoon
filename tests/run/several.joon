@@ -1,4 +1,7 @@
 -- Several return values, and functions with any number of arguments.
+
+import { printed } from "luajoon.testing"
+
 error DivZero {}
 service Log fn write(text: string) end
 
@@ -70,37 +73,32 @@ fn List:ends(): (string?, string?) return self.items[1], self.items[#self.items]
 
 fn main()
   local q, r = divide(17, 5)
-  print(q, r) --> 3	2
-  print(divide(9, 2)) --> 4	1
-  print((divide(9, 2))) --> 4
+  assert(q == 3 and r == 2)
+  assert(printed(fn() print(divide(9, 2)) end) == "4\t1\n")
+  assert(divide(9, 2) == 4)
   local only = divide(20, 6)
-  print(only) --> 3
-  match checked(7, 2) { Ok a, b => print(a, b), DivZero => print("zero") } --> 3	1
-  match checked(7, 0) { Ok a, b => print(a, b), DivZero => print("zero") } --> zero
+  assert(only == 3)
+  assert(printed(fn() match checked(7, 2) { Ok a, b => print(a, b), DivZero => print("zero") } end) == "3\t1\n")
+  assert(printed(fn() match checked(7, 0) { Ok a, b => print(a, b), DivZero => print("zero") } end) == "zero\n")
   local e, f = checked(7, 3) expect "not zero"
-  print(e, f) --> 2	1
-  print(1 + (match checked(8, 2) { Ok v => v, DivZero => 0 })) --> 5
-  print(find({ "x", "y" }, "y")) --> 2	found
-  print(find({ "x", "y" }, "z")) --> nil	missing
+  assert(e == 2 and f == 1)
+  assert(1 + (match checked(8, 2) { Ok v => v, DivZero => 0 }) == 5)
+  assert(printed(fn() print(find({ "x", "y" }, "y")) end) == "2\tfound\n")
+  assert(printed(fn() print(find({ "x", "y" }, "z")) end) == "nil\tmissing\n")
   local s, n = pair(true)
-  print(s:upper(), n + 1) --> B	2
-  print(logged(6, 4))
-  --> dividing
-  --> inner too
-  --> 2	done
-  for i, xs in upto(2) do print(i, xs) end
-  --> 1	x
-  --> 2	xx
+  assert(s:upper() == "B" and n + 1 == 2)
+  assert(printed(fn() print(logged(6, 4)) end) == "dividing\ninner too\n2\tdone\n")
+  assert(printed(fn() for i, xs in upto(2) do print(i, xs) end end) == "1\tx\n2\txx\n")
 
-  print(sum(), sum(1), sum(1, 2, 3)) --> 0	1	6
+  assert(sum() == 0 and sum(1) == 1 and sum(1, 2, 3) == 6)
   local more = { 4, 5 }
-  print(sum(...more), sum(1, ...more)) --> 9	10
-  print(log("info"), log("warn", "a", "b")) --> info: 0 	warn: 2 a|b
-  print(log("x", ...{ "p", "q", "r" })) --> x: 3 p|q|r
-  print(largest(fn(x, y) => x > y, 3, 9, 4)) --> 9
-  print(sum(divide(17, 5))) --> 5
+  assert(sum(...more) == 9 and sum(1, ...more) == 10)
+  assert(log("info") == "info: 0 " and log("warn", "a", "b") == "warn: 2 a|b")
+  assert(log("x", ...{ "p", "q", "r" }) == "x: 3 p|q|r")
+  assert(largest(fn(x, y) => x > y, 3, 9, 4) == 9)
+  assert(sum(divide(17, 5)) == 5)
   local each = fn(...names: string) => #names
-  print(each("a", "b")) --> 2
-  print((List { items = {} }):add("a", "b"):add("c"):ends()) --> a	c
-  print(string.format("%s-%s", ...{ "l", "m" })) --> l-m
+  assert(each("a", "b") == 2)
+  assert(printed(fn() print((List { items = {} }):add("a", "b"):add("c"):ends()) end) == "a\tc\n")
+  assert(string.format("%s-%s", ...{ "l", "m" }) == "l-m")
 end

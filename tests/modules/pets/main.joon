@@ -17,9 +17,9 @@ fn show(name: string, years: string): string requires Fiber
 end
 
 fn main()
-  print(show("Tom", "3")) --> Tom 3
-  print(show("", "3")) --> nobody 0
-  print(show("Tom", "x")) --> not a number: x -1
-  print(inspect("v", { suffix = "!" }), inspect(1), version) --> <v!>	<1>	1.0
-  print(#kinds) --> 2
+  assert(show("Tom", "3") == "Tom 3")
+  assert(show("", "3") == "nobody 0")
+  assert(show("Tom", "x") == "not a number: x -1")
+  assert(inspect("v", { suffix = "!" }) == "<v!>" and inspect(1) == "<1>" and version == "1.0")
+  assert(#kinds == 2)
 end

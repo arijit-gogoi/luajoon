@@ -10,6 +10,8 @@ local base = {
   YIELD = {},
   ---Returned by an instruction that finished the fiber.
   DONE = {},
+  ---What the program runs, for messages, if that isn't `main`.
+  running = nil,
 }
 
 ---Define an instruction class. Instances inherit `evaluate`, optional frame

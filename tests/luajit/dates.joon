@@ -2,6 +2,7 @@
 
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 import { date, Date, now, parseTime, Time, utc } from "luajoon.time"
+import { printed } from "luajoon.testing"
 
 database Bills from "bills.sql"
 
@@ -19,29 +20,31 @@ fn add(due: Date, paid: Time?, total: Money) fails SqliteError requires Bills
   Bills.execute("INSERT INTO bills (due, paid, total) VALUES (?, ?, ?)", due, paid, total:toText())?
 end
 
+local problem = ""
+
 fn demo() fails SqliteError requires Bills
   add(date(2026, 12, 24), parseTime("2026-12-24T21:31:52Z"), Money { cents = 1250 })?
   add(date(2027, 1, 5), nil, Money { cents = 300 })?
   Bills.execute("UPDATE bills SET told = date('2026-12-30') WHERE id = 2")?
 
   local all: Bill[] = Bills.query("SELECT id, due, paid, total, told FROM bills ORDER BY due")?
-  for _, b in ipairs(all) do print(b.id, b.due:addDays(1), b.paid, b.total.cents, b.told) end
-  --> 1	2026-12-25	2026-12-24T21:31:52.000Z	1250	nil
-  --> 2	2027-01-06	nil	300	2026-12-30
+  assert(printed(fn() for _, b in ipairs(all) do print(b.id, b.due:addDays(1), b.paid, b.total.cents, b.told) end end) == [[
+1	2026-12-25	2026-12-24T21:31:52.000Z	1250	nil
+2	2027-01-06	nil	300	2026-12-30
+]])
 
   local late = Bills.first("SELECT count(*) AS n, max(due) AS last FROM bills WHERE due < ?", date(2027, 1, 1))?
-  print(late and late.n, late and late.last) --> 1	2026-12-24
+  assert((late and late.n) == 1 and tostring(late and late.last) == "2026-12-24")
   local made = Bills.first("SELECT made, date(made) AS day FROM bills WHERE made <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND made > ?", now():addSeconds(-60))?
-  if made then print(made.day == made.made:toDate(utc)) end --> true
+  assert(made ~= nil and made.day == made.made:toDate(utc))
 
   Bills.execute("UPDATE bills SET total = 'much'")?
   local wrong: Bill[] = match Bills.query("SELECT id, due, total FROM bills WHERE id = 1") { Ok v => v, SqliteError e => failed(e) }
-  print(#wrong) --> `total` must be a valid Money
-  --> 0
+  assert(#wrong == 0 and problem == "`total` must be a valid Money")
 end
 
 fn failed(e: SqliteError): Bill[]
-  print(e.message)
+  problem = e.message
   return {}
 end
 
@@ -51,7 +54,7 @@ fn run() fails SqliteError requires Fiber
 end
 
 fn main()
-  match run() { Ok => nil, SqliteError e => print("failed: " .. e.message) }
+  run() expect "SQLite"
 end
 
 fn raw() fails SqliteError requires Sqlite & Fiber
@@ -60,5 +63,7 @@ fn raw() fails SqliteError requires Sqlite & Fiber
   local row = rows[1]
   if not row then return end
   local bill = Bill.fromRow(row)?
-  print(bill.due, bill.paid, bill.total:toText()) --> 2026-12-24	2026-12-24T21:31:52.000Z	5.00
+  assert(tostring(bill.due) == "2026-12-24")
+  assert(tostring(bill.paid) == "2026-12-24T21:31:52.000Z")
+  assert(tostring(bill.total:toText()) == "5.00")
 end

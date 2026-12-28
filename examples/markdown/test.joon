@@ -3,17 +3,23 @@
 import { handle } from "app"
 import { Request } from "luajoon.server"
 
-fn show(method: string, body: string) requires Fiber
+fn show(method: string, body: string): string requires Fiber
   local headers = { ["content-type"] = "application/x-www-form-urlencoded" }
   local res = handle(Request { method = method, path = "/", query = {}, headers = headers, body = body })
   local shown = (res.body:match("</form>%s*(.-)%s*</body>") or ""):gsub("\n", "")
-  print(res.status, shown)
+  return `{res.status} {shown}`
 end
 
-fn main()
-  show("POST", "text=*a*+%3Cscript%3E") --> 200	<section><p><em>a</em> &lt;script&gt;</p><p>2 words</p></section>
-  show("POST", "") --> 400	<p>`text` is missing</p>
-  show("POST", "text=" .. ("a"):rep(200001)) --> 413	<p>That is longer than 200000 bytes.</p>
+test "Markdown becomes HTML"
+  assert(show("POST", "text=*a*+%3Cscript%3E") == "200 <section><p><em>a</em> &lt;script&gt;</p><p>2 words</p></section>")
+end
+
+test "nothing, or too much"
+  assert(show("POST", "") == "400 <p>`text` is missing</p>")
+  assert(show("POST", "text=" .. ("a"):rep(200001)) == "413 <p>That is longer than 200000 bytes.</p>")
+end
+
+test "the first page shows an example"
   local first = handle(Request { method = "GET", path = "/", query = {}, headers = {}, body = "" })
-  print(first.body:find("<td>1</td>", 1, true) ~= nil) --> true
+  assert(first.body:find("<td>1</td>", 1, true) ~= nil)
 end

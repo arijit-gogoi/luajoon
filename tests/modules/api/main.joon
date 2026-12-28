@@ -25,31 +25,30 @@ end
 
 fn description() requires Fiber
   local own = ask("GET", "/openapi.json")
-  print(own.status, own.headers["Content-Type"]) --> 200	application/json
-  print(own.body:sub(1, 66)) --> {"openapi":"3.2.0","info":{"title":"Notes","version":"2.1"},"paths
+  assert(own.status == 200 and own.headers["Content-Type"] == "application/json")
+  assert(own.body:sub(1, 66) == '{"openapi":"3.2.0","info":{"title":"Notes","version":"2.1"},"paths')
 end
 
 fn try() fails OwnError requires Own
   local new = postNotes(NewNote { title = "Tea", due_date = "2027-01-02", mark = Label { text = "x" } })?
-  print(new.title, new.due_date) --> Tea	2027-01-02
-  print(getNotesId(3)?.made, getNotesIdExact(3)?.made) --> 3	3
+  assert(new.title == "Tea" and new.due_date == "2027-01-02")
+  assert(getNotesId(3)?.made == 3 and getNotesIdExact(3)?.made == 3)
   deleteNotesNote(3)?
-  print(table.concat(list({ q = "tea", size = 5 })?.items, ",")) --> tea
-  print(table.concat(queryNotes("q=milk")?.items, ",")) --> found milk
-  print(#queryNotesTitles(Titles { titles = { "Tea", "Milk" } })?.titles) --> 2
-  print(health()?.ok, size("a/b", "four", { from = 1 })?) --> true	3
+  assert(table.concat(list({ q = "tea", size = 5 })?.items, ",") == "tea")
+  assert(table.concat(queryNotes("q=milk")?.items, ",") == "found milk")
+  assert(#queryNotesTitles(Titles { titles = { "Tea", "Milk" } })?.titles == 2)
+  assert(health()?.ok and size("a/b", "four", { from = 1 })? == "3")
 end
 
 fn main()
   description()
   provide client("secret"): Own in
     try() expect "it is as described"
-    match getNotesId(10) { Ok => nil, OwnError e => print(e.status, e.body) } --> 404	{"error":"no such note","id":10}
-    match list({ size = 1000 }) { Ok => nil, OwnError e => print(e.status, e.body) }
-    --> 400	{"error":"`size` must be at most 100, but is 1000"}
-    match health({ xStop = "1" }) { Ok => nil, OwnError e => print(e.status, e.body) } --> 503	closed for today
+    match getNotesId(10) { Ok => nil, OwnError e => assert(e.status == 404 and e.body == '{"error":"no such note","id":10}') }
+    match list({ size = 1000 }) { Ok => nil, OwnError e => assert(e.status == 400 and e.body == '{"error":"`size` must be at most 100, but is 1000"}') }
+    match health({ xStop = "1" }) { Ok => nil, OwnError e => assert(e.status == 503 and e.body == "closed for today") }
   end
   provide client(nil): Own in
-    match deleteNotesNote(1) { Ok => nil, OwnError e => print(e.status, e.body) } --> 401	{"error":"log in first"}
+    match deleteNotesNote(1) { Ok => nil, OwnError e => assert(e.status == 401 and e.body == '{"error":"log in first"}') }
   end
 end

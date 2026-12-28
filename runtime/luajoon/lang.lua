@@ -1,6 +1,7 @@
 -- What compiled .joon files call. See "What the runtime must provide" in
 -- docs/SPEC.md.
 
+local base = require("luajoon.base")
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local html = require("luajoon.html")
@@ -91,6 +92,61 @@ end
 function rt.provideAll(order, entries, body)
   return run(gen(body):provide(rt.layers(order, entries)))
 end
+
+local compare = {
+  ["=="] = function(a, b) return a == b end,
+  ["~="] = function(a, b) return a ~= b end,
+  ["<"] = function(a, b) return a < b end,
+  ["<="] = function(a, b) return a <= b end,
+  [">"] = function(a, b) return a > b end,
+  [">="] = function(a, b) return a >= b end,
+}
+---The same where a record defines the operator.
+local compareWith = {
+  ["=="] = function(f, a, b) return rt.equals(f, a, b) end,
+  ["~="] = function(f, a, b) return not rt.equals(f, a, b) end,
+  ["<"] = function(f, a, b) return f(a, b) end,
+  ["<="] = function(f, a, b) return f(a, b) end,
+  [">"] = function(f, a, b) return f(b, a) end,
+  [">="] = function(f, a, b) return f(b, a) end,
+}
+
+---`assert(a == b)`, and other comparisons. `code` is how the program writes it, and `f` the
+---function of a record that compares them, if there is one.
+function rt.compared(op, code, f, a, b, message)
+  local yes
+  if f then yes = compareWith[op](f, a, b) else yes = compare[op](a, b) end
+  if yes then return yes end
+  error(require("luajoon.assert").compared(op, code, a, b, message), 2)
+end
+
+---Whether two values are the same case without fields, for `compared`.
+function rt.sameCase(tag)
+  return function(a, b) return type(a) == "table" and type(b) == "table" and a[tag] == b[tag] end
+end
+
+---`assert(not value)`
+function rt.refuted(code, value, message)
+  if not value then return true end
+  local assert = require("luajoon.assert")
+  if value == true then error(assert.failed(code, message), 2) end
+  error(assert.failed(code, message, "it is " .. assert.show(value)), 2)
+end
+
+---`assert(value)`, for anything else.
+function rt.holds(code, value, message)
+  if value then return value end
+  local assert = require("luajoon.assert")
+  if value == nil then error(assert.failed(code, message, "it is nil"), 2) end
+  error(assert.failed(code, message), 2)
+end
+
+---What `assert(a and b)` gives, once both hold.
+function rt.last(...) return (select(select("#", ...), ...)) end
+
+---Add a test, and run them all; see testing.lua.
+function rt.test(name, body) require("luajoon.testing").add(name, body) end
+function rt.runTests() require("luajoon.testing").run(rt.main) end
 
 ---HTML in code; see html.lua.
 rt.html, rt.text, rt.attribute = html.make, html.text, html.attribute
@@ -238,7 +294,7 @@ function rt.main(main)
   end
   local problem
   if not fiber.exit then
-    problem = "main is waiting for something that never happens"
+    problem = (base.running or "main") .. " is waiting for something that never happens"
   elseif fiber.exit._op == "Failure" then
     problem = Cause.pretty(fiber.exit.cause)
   end

@@ -1,5 +1,7 @@
 -- `{ ...user, age = 3 }` copies a record, with some of its fields changed.
 
+import { printed } from "luajoon.testing"
+
 record User { read id: number, name: string, age: number?, tags: string[] }
 enum Link { Page { title: string, words: number }, Video { title: string, minutes: number } }
 record Box<T> { value: T, label: string }
@@ -31,40 +33,38 @@ end
 fn main()
   local ann = User { id = 1, name = "Ann", age = 30, tags = { "a" } }
   local older = User { ...ann, age = 31 }
-  print(show(ann), show(older)) --> 1 Ann 30 1	1 Ann 31 1
+  assert(show(ann) == "1 Ann 30 1" and show(older) == "1 Ann 31 1")
   -- A new record can have another `read` field, and nil takes the place of a value.
-  print(show(User { ...ann, id = 2, age = nil })) --> 2 Ann 0 1
+  assert(show(User { ...ann, id = 2, age = nil }) == "2 Ann 0 1")
   -- What it holds is shared.
   table.insert(older.tags, "b")
-  print(#ann.tags) --> 2
+  assert(#ann.tags == 2)
   -- An expected type, or the record itself, says what it is.
   local named: User = { ...ann, name = "Bob" }
   local plain = { ...named }
   plain.name = "Dee"
-  print(show(named), show(plain)) --> 1 Bob 30 2	1 Dee 30 2
+  assert(show(named) == "1 Bob 30 2" and show(plain) == "1 Dee 30 2")
   -- The source is worked out once, before the rest.
   local log: string[] = {}
   local cy = User {
     ...made(log),
     age = #log,
   }
-  print(show(cy), #log) --> 9 Cy 1 0	1
+  assert(show(cy) == "9 Cy 1 0" and #log == 1)
   local holder = Holder { user = ann }
-  print(show(User { ...holder.user, name = "In" }), show(ann:older():older(5))) --> 1 In 30 2	1 Ann 36 2
-  for link in { retitled(Page { title = "x", words = 2 }), retitled(Video { title = "y", minutes = 3 }) } do
-    print(match link { Page p => `page {p.title} {p.words}`, Video v => `video {v.title} {v.minutes}` })
-  end
-  --> page x! 2
-  --> video y? 3
+  assert(show(User { ...holder.user, name = "In" }) == "1 In 30 2" and show(ann:older():older(5)) == "1 Ann 36 2")
+  assert(printed(fn()
+    for link in { retitled(Page { title = "x", words = 2 }), retitled(Video { title = "y", minutes = 3 }) } do
+      print(match link { Page p => `page {p.title} {p.words}`, Video v => `video {v.title} {v.minutes}` })
+    end
+  end) == "page x! 2\nvideo y? 3\n")
   local box = Box { ...Box { value = 3, label = "n" }, label = "m" }
-  print(box.value + 1, box.label) --> 4	m
+  assert(box.value + 1 == 4 and box.label == "m")
   -- A record that was made an interface is copied without that.
   local one: Named = ann
   local two: Named = User { ...ann, name = "Eve" }
-  print(one:hi(), two:hi()) --> hi Ann	hi Eve
-  print(match refuse(Refused { why = "no", code = 1 }) { Ok => "", Refused e => `{e.why} {e.code}` }) --> no 2
+  assert(one:hi() == "hi Ann" and two:hi() == "hi Eve")
+  assert((match refuse(Refused { why = "no", code = 1 }) { Ok => "", Refused e => `{e.why} {e.code}` }) == "no 2")
   local users = ({ ann, cy }):map(fn(u) => User { ...u, name = u.name:upper() })
-  for u in users do print(u.name) end
-  --> ANN
-  --> CY
+  assert(printed(fn() for u in users do print(u.name) end end) == "ANN\nCY\n")
 end

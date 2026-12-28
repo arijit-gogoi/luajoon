@@ -1,3 +1,5 @@
+import { printed } from "luajoon.testing"
+
 type Status = "unread" | "reading" | "done"
 
 enum Link {
@@ -47,12 +49,12 @@ fn parse(text: string): Status fails BadStatus
 end
 
 -- Every kind of place that a `match` can be in.
-fn places(link: Link)
+fn places(link: Link): string
   local x = match link { Page => 1, _ => 2 }
   x = match link { Page => x + 10, _ => x + 20 }
   local link = match link { Page p => p.title, _ => "other" }
   local both = { match link { "Lua" => "a", _ => "z" }, "b" }
-  print(x, link, both[1] or "", "in " .. match link { "Lua" => "place", _ => "?" })
+  return `{x} {link} {both[1] or ""} in ` .. match link { "Lua" => "place", _ => "?" }
 end
 
 fn count(links: Link[]): number
@@ -141,33 +143,38 @@ fn main()
   local talk: Link = Video { title = "Fibers", minutes = 90 }
   local song = Audio { title = "Song" }
   local links: Link[] = { page, page, song, talk, page }
-  print(label(page), label(talk), label(song)) --> Lua	Fibers (90 min)	Song (audio)
-  print(length(page), length(talk), length(song), length(nil)) --> 0	90	0	-1
-  print(next_("unread"), next_('done')) --> reading	done
-  print(match parse("done") { Ok v => v, BadStatus e => e.text }, match parse("dnoe") { Ok v => v, BadStatus e => e.text }) --> done	dnoe
-  places(page) --> 11	Lua	a	in place
-  places(talk) --> 22	other	z	in ?
-  print(count(links)) --> 2
-  print(early(page)) --> Lua
-  print(early(song)) --> media
-  --> none
+  assert(label(page) == "Lua" and label(talk) == "Fibers (90 min)" and label(song) == "Song (audio)")
+  assert(length(page) == 0 and length(talk) == 90 and length(song) == 0 and length(nil) == -1)
+  assert(next_("unread") == "reading" and next_('done') == "done")
+  assert((match parse("done") { Ok v => v, BadStatus e => e.text }) == "done")
+  assert((match parse("dnoe") { Ok v => v, BadStatus e => e.text }) == "dnoe")
+  assert(places(page) == "11 Lua a in place")
+  assert(places(talk) == "22 other z in ?")
+  assert(count(links) == 2)
+  assert(early(page) == "Lua")
+  assert(printed(fn() print(early(song)) end) == "media\nnone\n")
   local tree: Tree = Branch { left = Leaf { value = 1 }, right = Branch { left = Leaf { value = 2 }, right = Leaf { value = 3 } } }
-  print(sum(tree)) --> 6
-  print(show(Ok { value = 5 }, fn(n) => "" .. n), show(Failed { why = "x" }, fn(s: string) => s)) --> 5	failed: x
-  print(fetched(0), fetched(1), fetched(2), done(Ok { value = 1 })) --> refused	got 1	failed: big	true
-  print(explain(0), explain(1), explain(2)) --> 0	2	100
+  assert(sum(tree) == 6)
+  assert(show(Ok { value = 5 }, fn(n) => "" .. n) == "5")
+  assert(show(Failed { why = "x" }, fn(s: string) => s) == "failed: x")
+  assert(fetched(0) == "refused" and fetched(1) == "got 1" and fetched(2) == "failed: big" and done(Ok { value = 1 }))
+  assert(explain(0) == "0" and explain(1) == "2" and explain(2) == "100")
   provide { now = fn() => 41 }: Clock in
-    print(match effects(page) { Ok v => v, Refused => 0 }, match effects(song) { Ok v => v, Refused => 0 }) --> 42	0
+    assert((match effects(page) { Ok v => v, Refused => 0 }) == 42)
+    assert((match effects(song) { Ok v => v, Refused => 0 }) == 0)
   end
-  print(either(true).title, either(false).title) --> a	b
-  print(checks(page, "done"), checks(page, nil), checks(talk, nil), checks(song, "unread")) --> done	unread	90	Song
-  print(lent(page)) --> Lua
+  assert(either(true).title == "a" and either(false).title == "b")
+  assert(checks(page, "done") == "done")
+  assert(checks(page, nil) == "unread")
+  assert(checks(talk, nil) == "90")
+  assert(checks(song, "unread") == "Song")
+  assert(lent(page) == "Lua")
   local counts: {[Status]: number} = { unread = 1, ["done"] = 2 }
-  print(counts.unread, counts["done"], counts[page.status]) --> 1	2	1
+  assert(counts.unread == 1 and counts["done"] == 2 and counts[page.status] == 1)
   local status: Status = "unread"
   status = next_(status)
-  print(status:upper(), #status, status < "z") --> READING	7	true
+  assert(status:upper() == "READING" and #status == 7 and status < "z")
   -- `match` is still an ordinary name elsewhere.
   local match = fn(s: string) => s:match("%d+") or ""
-  print(match("a12")) --> 12
+  assert((match("a12")) == "12")
 end

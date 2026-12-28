@@ -1,6 +1,7 @@
 -- Texts and numbers with a type of their own, which is gone when the program runs.
 import { JsonError } from "luajoon.json"
 import { CastError } from "luajoon.std"
+import { printed } from "luajoon.testing"
 newtype UserId = string
 newtype OrderId = string
 newtype Cents = number
@@ -32,32 +33,39 @@ fn read(i: number): unknown return ({ "9" })[i] end
 fn main()
   local id = UserId("u1")
   local user = User { id = id, name = "Ada", owes = Cents(250 * 2), orders = { OrderId("o1") } }
-  print(id, greet(id), length(id), #id, id:upper(), `<{id}>`) --> u1	hi u1	2	2	U1	<u1>
-  print(greet(UserId("a" .. "b")), UserId("abc"):upper(), UserId("abc") == id) --> hi ab	ABC	false
-  print(user.owes + 1, -user.owes, user.owes > 100, Cents(1 + 2) * 2) --> 501	-500	true	6
+  assert(id == "u1")
+  assert(greet(id) == "hi u1")
+  assert(length(id) == 2)
+  assert(#id == 2)
+  assert(id:upper() == "U1")
+  assert(`<{id}>` == "<u1>")
+  assert(greet(UserId("a" .. "b")) == "hi ab" and UserId("abc"):upper() == "ABC" and UserId("abc") ~= id)
+  assert(user.owes + 1 == 501 and -user.owes == -500 and user.owes > 100 and Cents(1 + 2) * 2 == 6)
   local users: {[UserId]: User} = {}
   users[id] = user
   local found = find(users, id)
-  print(found and found.name, find(users, UserId("u2"))) --> Ada	nil
-  print(kind(id), kind(UserId("root")), kind(UserId("x1"))) --> user	admin	guest
-  print(owner(Order { id = OrderId("o") }), owner(Order { id = OrderId("o"), by = id })) --> nobody	u1
-  print(total({ Cents(1), Cents(2) })) --> 3
-  print(same(id) == "u1", id ~= "u1") --> true	false
-  print(UserId(two())) --> first
+  assert((found and found.name) == "Ada" and find(users, UserId("u2")) == nil)
+  assert(kind(id) == "user" and kind(UserId("root")) == "admin" and kind(UserId("x1")) == "guest")
+  assert(owner(Order { id = OrderId("o") }) == "nobody" and owner(Order { id = OrderId("o"), by = id }) == "u1")
+  assert(total({ Cents(1), Cents(2) }) == 3)
+  assert(same(id) == "u1" and id == "u1")
+  assert(UserId(two()) == "first")
   local ids = ({ "a", "b" }):map(fn(s) => UserId(s))
-  print(table.concat(ids:map(greet), ", ")) --> hi a, hi b
+  assert(table.concat(ids:map(greet), ", ") == "hi a, hi b")
   local maybe: UserId? = nil
-  print(maybe or "none") --> none
+  assert((maybe or "none") == "none")
   -- Outside the program it is a text or a number.
-  match User.fromJson("{\"id\":\"u7\",\"name\":\"Bo\",\"owes\":3,\"orders\":[\"o2\"]}") {
-    Ok bo => print(greet(bo.id), bo.owes, bo.orders[1]),
-    JsonError e => print(e.message),
-  } --> hi u7	3	o2
-  print(match User.fromJson("{\"id\":7,\"name\":\"Bo\",\"owes\":3,\"orders\":[]}") { Ok => "read", _ => "no" }) --> no
-  print(match read(1) as UserId { Ok it => greet(it), CastError => "no" }, match read(0) as Cents { Ok it => it + 1, CastError => 0 }) --> hi 9	0
+  assert(printed(fn()
+    match User.fromJson("{\"id\":\"u7\",\"name\":\"Bo\",\"owes\":3,\"orders\":[\"o2\"]}") {
+      Ok bo => print(greet(bo.id), bo.owes, bo.orders[1]),
+      JsonError e => print(e.message),
+    }
+  end) == "hi u7\t3\to2\n")
+  assert((match User.fromJson("{\"id\":7,\"name\":\"Bo\",\"owes\":3,\"orders\":[]}") { Ok => "read", _ => "no" }) == "no")
+  assert((match read(1) as UserId { Ok it => greet(it), CastError => "no" }) == "hi 9")
+  assert((match read(0) as Cents { Ok it => it + 1, CastError => 0 }) == 0)
   for name in { "a", "b" } do
-    if maybe then print(maybe) end
+    if maybe then assert(maybe == "a") end
     maybe = UserId(name)
   end
-  --> a
 end

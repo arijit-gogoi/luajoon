@@ -1,0 +1,4 @@
+fn main()
+  test "inside" --! a test goes at the top level of a file
+  end
+end

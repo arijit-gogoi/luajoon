@@ -43,6 +43,7 @@ details; add to it when you make another choice.
 | Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
 | Calls that can fail: `f()?`, `match f() { Ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
+| Tests with names (`test "a post is gone" ... end`), and `assert`, which shows the values that differ | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Tests that make up their own data (`forAll(fn(user: User) => ...)` of `luajoon.samples`), and show the smallest that breaks them | Done |
@@ -108,13 +109,14 @@ server/                           the web server, a package of its own; lib.rs e
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
 src/check/probe.rs                checks a program as if a function had a new error or service
 src/check/rules.rs                rules on fields; runtime/luajoon/rules.lua applies them, and schema.lua describes them
+runtime/luajoon/testing.lua       runs `test` blocks; assert.lua says what a failed `assert` shows
 src/bench.rs                      `luajoon bench`, which measures with runtime/luajoon/bench.lua
 src/check/hints.rs                what an error suggests to write instead
 src/lsp.rs, check/facts.rs        language server, and what the checker notes for it
 lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
+tests/                            compiler tests; programs.rs explains them, watch.lua finds asserts that never ran, lsp.rs plays an editor, cli.rs and impact.rs run the command
 examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; album/ takes and keeps pictures; markdown/ uses a Rust library
 ```
 
@@ -152,7 +154,7 @@ and not skip, when nginx is missing.
 - Report an error once. Give anything already wrong the type `Bad`, which fits
   everywhere.
 - A new check needs a line in `tests/reject/`; new behaviour needs a program in
-  `tests/run/`, which runs on both targets.
+  `tests/run/`, which runs on both targets. Its `main` asserts what should be true, and prints nothing.
 - `mlua`, with LuaJIT inside, and `syn`, which reads Rust, are the only dependencies of the
   compiler. Keep it that way unless another clearly pays for itself. `server/` has its own, and only `web.rs` there uses Rama.
   `cargo build --no-default-features` leaves the server out.

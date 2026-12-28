@@ -1,4 +1,7 @@
 -- Methods, interfaces and `continue` together.
+
+import { printed } from "luajoon.testing"
+
 record Node<T> { read value: T, next: Node<T>? }
 fn Node<T>:map<U>(f: fn(T): U): Node<U>
   local rest: Node<U>? = nil
@@ -29,51 +32,41 @@ fn risky(n: number): number fails Bad
 end
 fn main()
   local l = Node { value = 1, next = Node { value = 2 } }
-  l:map(fn(x) => `<{x}>`):each(fn(s) print(s) end)
-  print(pick(true):area(), pick(false):area())
+  assert(printed(fn() l:map(fn(x) => `<{x}>`):each(fn(s) print(s) end) end) == "<1>\n<2>\n")
+  assert(pick(true):area() == 4 and pick(false):area() == 3)
   local a, b = both()
-  print(a:area() + b:area())
+  assert(a:area() + b:area() == 16)
   local shapes: {[string]: Shape} = { a = Sq { s = 3 } }
   shapes.b = Ci { r = 2 }
-  for k, s in pairs(shapes) do if k == "b" then print(s:area()) end end
+  for k, s in pairs(shapes) do if k == "b" then assert(s:area() == 6) end end
   local sh: Shape = pick(true) or Sq { s = 1 }
-  print(sh:area())
-  for i = 1, 3 do
-    local v = match risky(i) { Ok v => v, Bad => 0 }
-    if v == 0 then continue end
-    for j = 1, 2 do
-      if j == 1 then continue end
-      print(i, j)
+  assert(sh:area() == 4)
+  assert(printed(fn()
+    for i = 1, 3 do
+      local v = match risky(i) { Ok v => v, Bad => 0 }
+      if v == 0 then continue end
+      for j = 1, 2 do
+        if j == 1 then continue end
+        print(i, j)
+      end
     end
-  end
+  end) == "1\t2\n3\t2\n")
   local fs: (fn(): number)[] = {}
   for i = 1, 3 do
     if i == 2 then continue end
     table.insert(fs, fn() => i)
   end
-  for _, f in ipairs(fs) do print(f()) end
+  assert(printed(fn() for _, f in ipairs(fs) do print(f()) end end) == "1\n3\n")
   local n = 0
   while true do
     n += 1
     if n < 5 then continue end
     break
   end
-  print(n)
+  assert(n == 5)
   local m: {[string]: number} = {}
   m.a = 1
   m["b"] = 1
   if m.a then m.a += 1 end
-  print(m.a)
-  --> <1>
-  --> <2>
-  --> 4	3
-  --> 16
-  --> 6
-  --> 4
-  --> 1	2
-  --> 3	2
-  --> 1
-  --> 3
-  --> 5
-  --> 2
+  assert(m.a == 2)
 end

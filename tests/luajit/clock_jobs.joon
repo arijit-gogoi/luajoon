@@ -32,9 +32,9 @@ fn retries() fails SqliteError requires Sqlite & TestClock
     end) end)
     mails:add(Mail { to = "Ann" })?
     advance(HOUR)
-    print(tries, sent == "", mails:waiting()?) --> 6	true	1
+    assert(tries == 6 and sent == "" and mails:waiting()? == 1)
     advance(HOUR)
-    print(tries, sent, mails:waiting()?) --> 7	Ann Thu 13:00:54	0
+    assert(tries == 7 and sent == "Ann Thu 13:00:54" and mails:waiting()? == 0)
   end)?
 end
 
@@ -46,7 +46,7 @@ fn regular() requires Sqlite & TestClock
       { name = "monthly", when = cron("0 12 1 * *", utc), job = Mail { to = "some" } },
     } }) end)
     advance(48 * HOUR)
-    print(table.concat(times, ", ")) --> all Fri 02:00:00, all Sat 02:00:00
+    assert(table.concat(times, ", ") == "all Fri 02:00:00, all Sat 02:00:00")
   end)
 end
 

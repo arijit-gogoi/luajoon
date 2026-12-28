@@ -3,8 +3,9 @@
 //! - `reject/*.joon` must fail to compile. `--! text` on a line expects an
 //!   error there containing `text`, and there must be no others.
 //! - `syntax/*.joon` do the same for syntax errors, one per file.
-//! - `run/*.joon` and `modules/*/main.joon` must compile and print the lines
-//!   given in comments starting with `--> `, on both LuaJIT and Lua 5.4.
+//! - `run/*.joon` and `modules/*/main.joon` must compile and end well, on both LuaJIT and
+//!   Lua 5.4. They check themselves with `assert`, so they print nothing, and each `assert`
+//!   must run at least once.
 //! - `loops/main.joon` compiles, and `--~ text` on a line expects a warning there that contains `text`.
 //! - `luajit/*.joon` do the same on LuaJIT only.
 
@@ -48,19 +49,12 @@ fn write(dir: &Path, path: &str, text: &str) {
     fs::write(path, text).expect("write file");
 }
 
-/// Compile, then run on every target and compare what is printed.
+/// Compile, then run on every target.
 fn run_program(entry: &Path, name: &str) {
     run_program_on(&TARGETS, entry, name);
 }
 
 fn run_program_on(targets: &[&str], entry: &Path, name: &str) {
-    let expected: Vec<String> = read(entry)
-        .expect("source")
-        .lines()
-        // An empty line that is printed is only an arrow.
-        .filter_map(|l| if l.trim() == "-->" { Some("") } else { l.split_once("--> ").map(|(_, out)| out.trim_end()) })
-        .map(str::to_string)
-        .collect();
     let modules = compile(entry, &read).unwrap_or_else(|e| panic!("{name}:\n{}", e.join("\n")));
     let dir = out_dir(name);
     for m in &modules {
@@ -69,6 +63,7 @@ fn run_program_on(targets: &[&str], entry: &Path, name: &str) {
     for (path, text) in RUNTIME {
         write(&dir, path, text);
     }
+    write(&dir, "watch.lua", include_str!("watch.lua"));
     let main = format!("{}.lua", entry.file_stem().and_then(|s| s.to_str()).expect("a name"));
     // Without luv, programs fall back to a scheduler in plain Lua.
     for (lua, luv) in targets.iter().flat_map(|t| [(t, true), (t, false)]) {
@@ -79,14 +74,18 @@ fn run_program_on(targets: &[&str], entry: &Path, name: &str) {
             command.env("LUA_CPATH", "./none/?.so");
         }
         let out = command
-            .args([&main, "one", "two words"])
+            .args(["watch.lua", &main, "one", "two words"])
             .env("LUA_PATH", path)
             .current_dir(&dir)
             .output()
             .unwrap_or_else(|e| panic!("can't run {lua}: {e}"));
         let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines, expected, "{name} on {lua}, luv: {luv}");
+        // Named tests say how each of them went.
+        let quiet = match modules.iter().any(|m| m.tests) {
+            true => text.lines().all(|l| l.starts_with("ok      ") || l.ends_with(" passed, 0 failed")),
+            false => text.is_empty(),
+        };
+        assert!(out.status.success() && quiet, "{name} on {lua}, luv: {luv}\n{text}");
     }
 }
 
@@ -183,7 +182,7 @@ fn runs_programs_with_several_modules() {
     }
 }
 
-/// Every example in the guide compiles, and prints what its comments say.
+/// Every example in the guide compiles, and what it asserts is true.
 #[test]
 fn guide_examples() {
     document_examples("GUIDE.md", "guide");
@@ -216,13 +215,14 @@ fn document_examples(file: &str, name: &str) {
         }
         let named = block.strip_prefix("-- file: ").and_then(|b| b.lines().next());
         write(&dir, named.unwrap_or("only.joon"), &format!("{block}\n"));
-        if block.contains("luajoon.bench") || block.contains("from \"native.") {
-            // It prints how long something took, or needs Cargo, as in native.rs.
-            compile(&dir.join("only.joon"), &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let path = dir.join(named.unwrap_or("only.joon"));
+        if block.contains("luajoon.bench") || block.contains("from \"native.") || block.contains(" args()") {
+            // It prints how long something took, or needs Cargo, as in native.rs, or a file to read.
+            compile(&path, &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         } else if block.contains("luajoon.sqlite") {
-            run_program_on(&["luajit"], &dir.join("only.joon"), &format!("{name}-{i}"));
-        } else if *lang == "joon" && block.contains("fn main()") {
-            run_program(&dir.join(named.unwrap_or("only.joon")), &format!("{name}-{i}"));
+            run_program_on(&["luajit"], &path, &format!("{name}-{i}"));
+        } else if *lang == "joon" && (block.contains("fn main()") || block.contains("\ntest \"")) {
+            run_program(&path, &format!("{name}-{i}"));
         }
     }
 }

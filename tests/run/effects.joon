@@ -1,4 +1,5 @@
 import { sleep, timeout, Timeout } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error NotFound { id: string }
 error Denied {}
@@ -35,28 +36,25 @@ fn load(id: string)
 end
 
 fn main()
-  provide printer: Log in
-    provide db: Db in
-      each({ "a", "b", "" }, fn(id)
-        local e = "outer"
-        local name = match load(id) {
-          Ok v => v,
-          NotFound err => "no " .. err.id,
-          Denied => "denied " .. e,
-        }
-        print(name)
-      end)
+  assert(printed(fn()
+    provide printer: Log in
+      provide db: Db in
+        each({ "a", "b", "" }, fn(id)
+          local e = "outer"
+          local name = match load(id) {
+            Ok v => v,
+            NotFound err => "no " .. err.id,
+            Denied => "denied " .. e,
+          }
+          print(name)
+        end)
+      end
     end
-  end
-  --> log: find a
-  --> Ari
-  --> log: find b
-  --> no b
-  --> denied outer
-  print(match timeout(60000, fn() => slow(1)) { Ok v => v, Timeout => "late" }) --> slept
-  print(match timeout(5, fn() => slow(60000)) { Ok v => v, Timeout => "late" }) --> late
+  end) == "log: find a\nAri\nlog: find b\nno b\ndenied outer\n")
+  assert((match timeout(60000, fn() => slow(1)) { Ok v => v, Timeout => "late" }) == "slept")
+  assert((match timeout(5, fn() => slow(60000)) { Ok v => v, Timeout => "late" }) == "late")
   local shown = tail("x")
-  print(shown) --> tail x
+  assert(shown == "tail x")
 
 end
 

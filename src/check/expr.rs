@@ -1824,10 +1824,33 @@ impl Checker<'_> {
             }
         };
         self.called(f, None, e.span);
+        if matches!(&f.kind, ExprKind::Name(n) if n == "assert") && self.is_builtin("assert") {
+            if let [condition] | [condition, _] = args {
+                self.notes.asserts.insert(e.id);
+                self.assumed(condition);
+            }
+        }
         self.signals_read(f, args, &rets);
         self.redirected(f, args);
         self.note_json(f, args);
         rets
+    }
+
+    /// After `assert(e)`: what follows only runs if `e` holds.
+    fn assumed(&mut self, e: &Expr) {
+        let e = unwrap_parens(e);
+        if let ExprKind::Binary("and", a, b) = &e.kind {
+            self.assumed(a);
+            return self.assumed(b);
+        }
+        // What a call gives is no variable, and looking at it twice costs time.
+        let scan = Scan::expr(e);
+        if scan.calls.is_empty() && !matches!(e.kind, ExprKind::Fn(_) | ExprKind::Match(..)) {
+            self.muted += 1;
+            let (yes, _) = self.condition(e);
+            self.muted -= 1;
+            self.state = yes;
+        }
     }
 
     fn method(&mut self, e: &Expr, base: &Expr, name: &Name, args: &[Expr], want: Option<&Ty>) -> Vec<Ty> {

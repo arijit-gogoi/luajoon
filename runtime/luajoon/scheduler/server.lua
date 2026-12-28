@@ -5,7 +5,7 @@
 -- Each request has a scheduler, which knows what the request still waits for. They share
 -- one queue, so that requests take turns.
 
-local captureDefect = require("luajoon.base").captureDefect
+local base = require("luajoon.base")
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
@@ -92,7 +92,7 @@ function ServerScheduler:precise() return host.clock() end
 ---Returns a function that stops it.
 function ServerScheduler:spawn(body, onDone)
   local stopped, id = false, nil
-  local co = coroutine.create(function() return xpcall(body, captureDefect) end)
+  local co = coroutine.create(function() return xpcall(body, base.captureDefect) end)
   threads[co] = true
   local function go(...)
     id = nil
@@ -168,7 +168,7 @@ function ServerScheduler:finish(exit)
   count = count - 1
   local problem
   if not exit or self.stuck and Cause.hasInterruptsOnly(exit.cause) then
-    problem = "main is waiting for something that never happens"
+    problem = (base.running or "main") .. " is waiting for something that never happens"
   elseif exit._op ~= "Success" then
     if not (self.gone and Cause.hasInterruptsOnly(exit.cause)) then problem = Cause.pretty(exit.cause) end
   elseif not self.answered then
@@ -219,7 +219,7 @@ local function begin(self, program)
   requests[self.id] = self
   count = count + 1
   starting = self
-  local ok, problem = xpcall(program, captureDefect)
+  local ok, problem = xpcall(program, base.captureDefect)
   starting = nil
   if ok and self.fiber then return end
   if self.fiber then return self.fiber:interruptUnsafe() end

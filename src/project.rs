@@ -34,6 +34,7 @@ pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
 pub(crate) const SAMPLES_LIB: &str = include_str!("../lib/samples.d.joon");
 pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
+pub(crate) const TESTING_LIB: &str = include_str!("../lib/testing.d.joon");
 pub(crate) const TEST_CLOCK_LIB: &str = include_str!("../lib/test_clock.d.joon");
 pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
@@ -44,6 +45,8 @@ pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
 pub const RUNTIME: &[(&str, &str)] = &[
+    ("luajoon/assert.lua", include_str!("../runtime/luajoon/assert.lua")),
+    ("luajoon/testing.lua", include_str!("../runtime/luajoon/testing.lua")),
     ("luajoon/auth.lua", include_str!("../runtime/luajoon/auth.lua")),
     ("luajoon/auth_native.lua", include_str!("../runtime/luajoon/auth_native.lua")),
     ("luajoon/web.lua", include_str!("../runtime/luajoon/web.lua")),
@@ -128,6 +131,8 @@ pub struct Output {
     /// Whether running it does something, because it is the program's first file
     /// and has a `main`.
     pub runs: bool,
+    /// Whether it has tests, which run in place of a `main`.
+    pub tests: bool,
     /// For a module of Rust functions, what makes them callable.
     pub(crate) rust: Option<Glue>,
 }
@@ -404,18 +409,24 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
             lua_string(FIRST_VERSION),
             lua_string(&rest.join(","))
         );
-        out.push(Output { path: DESCRIPTION.into(), lua, runs: false, rust: None });
+        out.push(Output { path: DESCRIPTION.into(), lua, runs: false, tests: false, rust: None });
     }
     warnings.extend(l.asked_in_loops());
     prune(&mut l.units);
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
     for u in &mut l.units {
         let want = if u.name == name { Want::Entry } else { Want::Module };
-        let runs = u.name == name && u.notes.has_main;
+        let runs = u.name == name && (u.notes.has_main || u.notes.has_tests);
         match run_early(&mut sandbox, u).and_then(|()| emit(&u.name, &u.ast, &u.notes, &u.source.text, want)) {
             Ok(lua) => {
                 sandbox.add(&u.name, &lua);
-                out.push(Output { path: format!("{}.lua", u.name.replace('.', "/")), lua, runs, rust: None });
+                out.push(Output {
+                    path: format!("{}.lua", u.name.replace('.', "/")),
+                    lua,
+                    runs,
+                    tests: runs && u.notes.has_tests,
+                    rust: None,
+                });
             }
             // What imports this module may need it to run.
             Err(diags) => {
@@ -585,6 +596,7 @@ impl<'a> Loader<'a> {
             ("observe.d.joon", OBSERVE_LIB),
             ("clients.d.joon", CLIENTS_LIB),
             ("schedule.d.joon", SCHEDULE_LIB),
+            ("testing.d.joon", TESTING_LIB),
             ("test_clock.d.joon", TEST_CLOCK_LIB),
             ("jobs.d.joon", JOBS_LIB),
             ("postgres_jobs.d.joon", POSTGRES_JOBS_LIB),
@@ -930,7 +942,7 @@ impl<'a> Loader<'a> {
             return Err(None);
         }
         let path = format!("{}.lua", name.replace('.', "/"));
-        self.rust.push(Output { path, lua: found.lua, runs: false, rust: Some(found.glue) });
+        self.rust.push(Output { path, lua: found.lua, runs: false, tests: false, rust: Some(found.glue) });
         Ok(())
     }
 

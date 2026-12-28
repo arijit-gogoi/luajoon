@@ -3,18 +3,18 @@
 import { checkPassword, digest, hashPassword, randomToken } from "luajoon.auth"
 
 fn main()
-  print(digest("abc")) --> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+  assert(digest("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
   local a, b = randomToken(), randomToken()
-  print(#a, a:match("^%x+$") == a, a == b) --> 64	true	false
+  assert(#a == 64 and (a:match("^%x+$") == a) and a ~= b)
 
   local hash = hashPassword("correct horse")
-  print((hash:gsub("%$[%w+/]+%$[%w+/]+$", "$SALT$KEY"))) --> $argon2id$v=19$m=19456,t=2,p=1$SALT$KEY
-  print(checkPassword("correct horse", hash), checkPassword("correct horsf", hash)) --> true	false
-  print(hash == hashPassword("correct horse"), checkPassword("x", nil)) --> false	false
+  assert(hash:gsub("%$[%w+/]+%$[%w+/]+$", "$SALT$KEY") == "$argon2id$v=19$m=19456,t=2,p=1$SALT$KEY")
+  assert(checkPassword("correct horse", hash) and not checkPassword("correct horsf", hash))
+  assert(hash ~= hashPassword("correct horse") and not checkPassword("x", nil))
   -- From the tests of Argon2's own library, with other numbers than ours.
   local other = "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4"
-  print(checkPassword("password", other), checkPassword("Password", other)) --> true	false
+  assert(checkPassword("password", other) and not checkPassword("Password", other))
   -- LuaJoon made such hashes before it had Argon2id. This one is from RFC 7914.
   local old = "scrypt$1024$8$16$4e61436c$fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
-  print(checkPassword("password", old), checkPassword("Password", old)) --> true	false
+  assert(checkPassword("password", old) and not checkPassword("Password", old))
 end

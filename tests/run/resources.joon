@@ -1,4 +1,5 @@
 import { all, forEach, sleep, scoped, acquireRelease, timeout, Scope, Timeout } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error Broken { name: string }
 service Log fn write(text: string) end
@@ -24,37 +25,28 @@ end
 
 fn main()
   provide { write = print }: Log in
-    print(match withConn("a", fn(c) => "using " .. c.name) { Ok v => v, Broken => "none" })
-    --> open a
-    --> close a
-    --> using a
-    print(match withConn("bad", fn(c) => c.name) { Ok v => v, Broken e => "broken " .. e.name }) --> broken bad
-    local late = match timeout(5, fn() => withConn("slow", fn(c) => after(60000, c.name))?) {
-      Ok v => v,
-      Timeout => "late",
-      Broken => "broken",
-    }
-    print(late)
-    --> open slow
-    --> close slow
-    --> late
-    match scoped(fn()
-      open("x")?
-      open("y")?
-    end) { Ok => nil, Broken => nil }
-    --> open x
-    --> open y
-    --> close y
-    --> close x
+    assert(printed(fn() print(match withConn("a", fn(c) => "using " .. c.name) { Ok v => v, Broken => "none" }) end) == "open a\nclose a\nusing a\n")
+    assert((match withConn("bad", fn(c) => c.name) { Ok v => v, Broken e => "broken " .. e.name }) == "broken bad")
+    assert(printed(fn()
+      print(match timeout(5, fn() => withConn("slow", fn(c) => after(60000, c.name))?) {
+        Ok v => v,
+        Timeout => "late",
+        Broken => "broken",
+      })
+    end) == "open slow\nclose slow\nlate\n")
+    assert(printed(fn()
+      match scoped(fn()
+        open("x")?
+        open("y")?
+      end) { Ok => nil, Broken => nil }
+    end) == "open x\nopen y\nclose y\nclose x\n")
     -- Services reach the work that runs at the same time.
-    forEach({ "1", "2" }, fn(x) Log.write("item " .. x) end)
-    --> item 1
-    --> item 2
+    assert(printed(fn() forEach({ "1", "2" }, fn(x) Log.write("item " .. x) end) end) == "item 1\nitem 2\n")
   end
   -- The slower task starts first, but results keep their order.
-  print(table.concat(all({ fn() => after(4, "a"), fn() => after(1, "b") }), " ")) --> a b
-  print(#forEach({ 1, 2, 3 }, fn(x) => after(1, x * 2), 2)) --> 3
-  print(#(match all({ fn() => check(1)?, fn() => check(2)? }) { Ok v => v, Broken => {} })) --> 0
+  assert(table.concat(all({ fn() => after(4, "a"), fn() => after(1, "b") }), " ") == "a b")
+  assert(#forEach({ 1, 2, 3 }, fn(x) => after(1, x * 2), 2) == 3)
+  assert(#(match all({ fn() => check(1)?, fn() => check(2)? }) { Ok v => v, Broken => {} }) == 0)
 end
 
 fn check(n: number): number fails Broken

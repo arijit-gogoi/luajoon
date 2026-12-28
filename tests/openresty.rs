@@ -790,17 +790,11 @@ fn runs_slow_queries_on_threads() {
     assert!((2000..2500).contains(&took), "took {took} ms");
 }
 
-/// The program that runs without nginx gives the same results on its threads.
+/// The program that runs without nginx gives the same results on its threads: it checks itself.
 #[test]
 fn runs_the_sqlite_program() {
     let Some(app) = with_sqlite("sqlite-program", "tests/luajit/sqlite.joon", true) else { return };
     app.expect("GET", "/", "", 200, "");
-    let log = app.log();
-    let mut rest = log.as_str();
-    for line in include_str!("luajit/sqlite.joon").lines().filter_map(|l| l.split_once("--> ")) {
-        let at = rest.find(&format!(": {}", line.1));
-        rest = &rest[at.unwrap_or_else(|| panic!("expected {}\n{log}", line.1))..][1..];
-    }
 }
 
 #[test]

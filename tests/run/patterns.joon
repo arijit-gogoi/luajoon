@@ -1,4 +1,7 @@
 -- Cases of a `match` that look into fields, have a condition, or look for numbers.
+
+import { printed } from "luajoon.testing"
+
 enum Address with { tag = "the place" } { Home { city: string }, Shop { name: string, open: boolean } }
 enum Order {
   Paid { total: number, express: boolean, to: Address? },
@@ -96,31 +99,35 @@ fn grade(points: number): string
 end
 
 fn main()
-  print(ship(Paid { total = 2000, express = true })) --> free and fast 2000
-  print(ship(Paid { total = 20, express = true, to = home("Goa") })) --> by hand
-  print(ship(Paid { total = 20, express = true, to = home("Delhi") })) --> by post
-  print(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = false } })) --> x is closed
-  print(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = true } })) --> x 20
-  print(ship(Paid { total = 20, express = false })) --> no address 20
-  for n in { 0, 2, 3 } do print(ship(Unpaid { total = 1, reminders = n })) end
-  --> ask
-  --> ask again 2
-  --> give up
-  print(number(0), number(2), number(-1), number(7), number(70)) --> none	few	minus one	some 7	many
-  print(yes(true), yes(false), yes(nil)) --> yes	no	unsure
-  print(who(User { name = "a", admin = true, role = "editor" })) --> admin without mail
-  print(who(User { name = "a", admin = true, email = "A@B", role = "editor" })) --> admin a@b
-  print(who(User { name = "a", admin = false, role = "editor" })) --> editor a
-  print(who(User { name = "a", admin = false, role = "reader" })) --> reader reader
-  print(mail(User { name = "a", admin = false, role = "reader" }), mail(User { name = "a", email = "x", admin = false, role = "reader" })) --> -	X
-  print(try(0), try(-1), try(-9), try(1), try(3), try(8)) --> no 0	soon	in 9	u1!	u3	u8+
-  print(first({ 1, 2, 14, 3 }))
-  --> skip	2
-  --> after	2
-  --> seven 14
-  print(first({ 200, 14 })) --> none
-  print(swap(Pair { left = 1, right = 2 })) --> 12
-  print(grade(95), grade(60), grade(3)) --> A	B	C
+  assert(ship(Paid { total = 2000, express = true }) == "free and fast 2000")
+  assert(ship(Paid { total = 20, express = true, to = home("Goa") }) == "by hand")
+  assert(ship(Paid { total = 20, express = true, to = home("Delhi") }) == "by post")
+  assert(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = false } }) == "x is closed")
+  assert(ship(Paid { total = 20, express = false, to = Shop { name = "x", open = true } }) == "x 20")
+  assert(ship(Paid { total = 20, express = false }) == "no address 20")
+  assert(printed(fn() for n in { 0, 2, 3 } do print(ship(Unpaid { total = 1, reminders = n })) end end) == "ask\nask again 2\ngive up\n")
+  assert(number(0) == "none")
+  assert(number(2) == "few")
+  assert(number(-1) == "minus one")
+  assert(number(7) == "some 7")
+  assert(number(70) == "many")
+  assert(yes(true) == "yes" and yes(false) == "no" and yes(nil) == "unsure")
+  assert(who(User { name = "a", admin = true, role = "editor" }) == "admin without mail")
+  assert(who(User { name = "a", admin = true, email = "A@B", role = "editor" }) == "admin a@b")
+  assert(who(User { name = "a", admin = false, role = "editor" }) == "editor a")
+  assert(who(User { name = "a", admin = false, role = "reader" }) == "reader reader")
+  assert(mail(User { name = "a", admin = false, role = "reader" }) == "-")
+  assert(mail(User { name = "a", email = "x", admin = false, role = "reader" }) == "X")
+  assert(try(0) == "no 0")
+  assert(try(-1) == "soon")
+  assert(try(-9) == "in 9")
+  assert(try(1) == "u1!")
+  assert(try(3) == "u3")
+  assert(try(8) == "u8+")
+  assert(printed(fn() print(first({ 1, 2, 14, 3 })) end) == "skip\t2\nafter\t2\nseven 14\n")
+  assert(first({ 200, 14 }) == "none")
+  assert(swap(Pair { left = 1, right = 2 }) == 12)
+  assert(grade(95) == "A" and grade(60) == "B" and grade(3) == "C")
   local names = ({ 1, 2, 3 }):map(fn(n) => match n { 1 => "one", _ if n == 2 => "two", _ => "more" })
-  print(table.concat(names, " ")) --> one two more
+  assert(table.concat(names, " ") == "one two more")
 end

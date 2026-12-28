@@ -36,38 +36,38 @@ fn inside(req: Request): Response
   }
 end
 
-fn try(method: string, path: string, site: string?) requires Fiber
+fn try(method: string, path: string, site: string?): string requires Fiber
   local headers: {[string]: string} = { host = "shop.example" }
   headers.origin = site
   local req = Request { method = method, path = path, query = {}, headers = headers, body = "order=7" }
   local res = match answer(req) { Ok res => res, FormError e => text(400, e.message) }
-  print(res.status, (res.body:gsub("\n", "")))
+  return `{res.status} {(res.body:gsub("\n", ""))}`
 end
 
 fn main()
   local pay = "https://pay.example.com"
   local evil = "https://evil.example"
-  try("GET", "/", evil) --> 200	home
-  try("POST", "/paid", pay) --> 200	order 7 at the shop
-  try("POST", "/paid", "https://checkout.example.org:8443") --> 200	order 7 at the shop
-  try("POST", "/paid", "https://checkout.example.org") --> 403	This came from another website.
-  try("POST", "/paid", evil) --> 403	This came from another website.
-  try("POST", "/paid", "https://pay.example.com.evil.example") --> 403	This came from another website.
-  try("POST", "/paid", "http://pay.example.com") --> 403	This came from another website.
+  assert(try("GET", "/", evil) == "200 home")
+  assert(try("POST", "/paid", pay) == "200 order 7 at the shop")
+  assert(try("POST", "/paid", "https://checkout.example.org:8443") == "200 order 7 at the shop")
+  assert(try("POST", "/paid", "https://checkout.example.org") == "403 This came from another website.")
+  assert(try("POST", "/paid", evil) == "403 This came from another website.")
+  assert(try("POST", "/paid", "https://pay.example.com.evil.example") == "403 This came from another website.")
+  assert(try("POST", "/paid", "http://pay.example.com") == "403 This came from another website.")
   -- A website that hides its name.
-  try("POST", "/paid", "null") --> 403	This came from another website.
-  try("POST", "/paid", "https://shop.example") --> 200	order 7 at the shop
-  try("POST", "/orders", pay) --> 403	This came from another website.
-  try("POST", "/orders", "https://shop.example") --> 200	order 7 at the shop
+  assert(try("POST", "/paid", "null") == "403 This came from another website.")
+  assert(try("POST", "/paid", "https://shop.example") == "200 order 7 at the shop")
+  assert(try("POST", "/orders", pay) == "403 This came from another website.")
+  assert(try("POST", "/orders", "https://shop.example") == "200 order 7 at the shop")
   -- Not from a browser.
-  try("POST", "/orders") --> 200	order 7 at the shop
-  try("DELETE", "/orders/7", pay) --> 403	This came from another website.
-  try("PUT", "/hooks/tea", pay) --> 200	tea
-  try("PUT", "/hooks/admin", pay) --> 403	This came from another website.
+  assert(try("POST", "/orders") == "200 order 7 at the shop")
+  assert(try("DELETE", "/orders/7", pay) == "403 This came from another website.")
+  assert(try("PUT", "/hooks/tea", pay) == "200 tea")
+  assert(try("PUT", "/hooks/admin", pay) == "403 This came from another website.")
   -- Every line on the way has to allow it, but `_` leaves that to the next.
-  try("POST", "/inside/open", bank) --> 403	This came from another website.
-  try("PATCH", "/other", bank) --> 200	other
-  try("PATCH", "/other", "http://localhost:8080") --> 200	other
-  try("PATCH", "/other", pay) --> 403	This came from another website.
-  try("PATCH", "/closed", bank) --> 403	This came from another website.
+  assert(try("POST", "/inside/open", bank) == "403 This came from another website.")
+  assert(try("PATCH", "/other", bank) == "200 other")
+  assert(try("PATCH", "/other", "http://localhost:8080") == "200 other")
+  assert(try("PATCH", "/other", pay) == "403 This came from another website.")
+  assert(try("PATCH", "/closed", bank) == "403 This came from another website.")
 end

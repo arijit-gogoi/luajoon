@@ -30,7 +30,8 @@ details; add to it when you make another choice.
 | Typed routes (`route req { GET "/notes/:id" => ... }`), also with forms (`POST "/notes" (new: NewNote) => ...`) | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`) | Done |
 | The program's own API as OpenAPI (`luajoon openapi`, `openapi()`) | Done |
-| Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`) | Done |
+| Functions in Rust (`import { render } from "native.pdf"`) | Done |
+| Programs in one file, for the command line and the web, without Rust unless they have functions in it (`build --program`) | Done |
 | Values worked out while compiling (`const table = build()`) | Done |
 | Functions that keep their answers (`cached fn card(title: string): Html`), checked to depend on nothing else | Done |
 | Own derives (`derives Form`, where `Form` is a function) | Done |
@@ -104,6 +105,7 @@ src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `co
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
 src/serve.rs                      `luajoon serve`, which gives the program to server/
+src/attach.rs                     `build --program`: puts a program at the end of a copy of `luajoon`, which runs it
 src/dev.rs                        `luajoon dev`, which looks for changes; server/src/dev.rs swaps the program, and dev.js runs in the page
 server/                           the web server, a package of its own; lib.rs explains its parts
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`

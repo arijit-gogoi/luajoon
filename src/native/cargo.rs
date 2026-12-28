@@ -166,12 +166,12 @@ const SERVER: &[(&str, &str)] = &[
     ("src/web.rs", include_str!("../../server/src/web.rs")),
 ];
 
-/// Compile a web app into one program, and give its path.
+/// Compile a program and its Rust functions into one file, and give its path.
 #[cfg(feature = "serve")]
-pub fn program(root: &Path, program: &luajoon_server::Program, all: &[Glue]) -> Result<PathBuf, String> {
+pub fn program(root: &Path, program: &luajoon_server::Program, all: &[Glue], web: bool) -> Result<PathBuf, String> {
     let shop = workshop(root)?;
     let dir = shop.join("program");
-    let native = if all.is_empty() { String::new() } else { dependency(root)? };
+    let native = dependency(root)?;
     let manifest = format!(
         "[package]\nname = \"luajoon-program\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
          [[bin]]\nname = \"luajoon-program\"\npath = \"main.rs\"\n\n\
@@ -183,19 +183,20 @@ pub fn program(root: &Path, program: &luajoon_server::Program, all: &[Glue]) -> 
     for (path, text) in SERVER {
         write(&dir.join("server").join(path), text)?;
     }
-    let mut main = "// Written by `luajoon build --program`.\n".to_string();
-    if !all.is_empty() {
-        write(&dir.join("glue.rs"), &glue(all)?)?;
-        main += "mod glue;\n";
-    }
+    write(&dir.join("glue.rs"), &glue(all)?)?;
+    let mut main = "// Written by `luajoon build --program`.\nmod glue;\n".to_string();
     main += "\nconst MODULES: &[(&str, &str, &str)] = &[\n";
     // The first one has `main`.
     for (i, m) in std::iter::once(&program.main).chain(&program.modules).enumerate() {
         write(&dir.join("lua").join(format!("{i}.lua")), &m.lua)?;
         main += &format!("    ({:?}, {:?}, include_str!(\"lua/{i}.lua\")),\n", m.name, m.file);
     }
-    let call = if all.is_empty() { "None" } else { "Some(glue::luajoon_call)" };
-    main += &format!("];\n\nfn main() -> std::process::ExitCode {{\n    luajoon_server::run(MODULES, {call})\n}}\n");
+    main += &format!(
+        "];\n\nfn main() -> std::process::ExitCode {{\n    \
+         let modules = MODULES.iter().map(|(name, file, lua)| luajoon_server::Module {{\n        \
+         name: name.to_string(),\n        file: file.to_string(),\n        lua: lua.to_string(),\n    }});\n    \
+         luajoon_server::run({web}, modules.collect(), Some(glue::luajoon_call))\n}}\n"
+    );
     write(&dir.join("main.rs"), &main)?;
     lock(&dir, &[include_str!("../../Cargo.lock").to_string(), own_lock(root)])?;
     build(root, &shop, "program", &format!("luajoon-program{}", std::env::consts::EXE_SUFFIX), false)

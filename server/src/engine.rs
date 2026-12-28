@@ -849,6 +849,7 @@ impl Engine {
         });
         let module = host_module(&lua, &host)?;
         module.set("dev", mails.is_some())?;
+        module.set("once", arguments.is_some())?;
         if let Some(mails) = mails {
             module.set("mail", lua.create_function(move |_, mail: Table| mails.add(&mail))?)?;
         }

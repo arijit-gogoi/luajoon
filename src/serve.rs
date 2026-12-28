@@ -5,6 +5,8 @@ use std::process::ExitCode;
 
 use luajoon_server::{Module, Options, Program};
 
+use crate::attach;
+use crate::graph::serves;
 use crate::native::cargo;
 use crate::project::{join, Output, RUNTIME};
 use crate::run::{compiled, find, named, read};
@@ -82,30 +84,53 @@ pub fn run_lua(name: &str, lua: &str, extra: (&str, String)) -> Result<u8, Strin
     luajoon_server::run_once(program, Vec::new())
 }
 
-/// Compile a web app into one program in `dir`, with the server, its Rust functions and
-/// the Lua files that it declares. Gives its path.
-pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, String> {
+/// Make one file of a program in `dir`, with everything that it needs from LuaJoon, and the Lua
+/// files that it declares. Gives its path, and what the program will miss elsewhere.
+pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let root = entry.parent().unwrap_or(Path::new(""));
+    let web = serves(entry, &read);
     let rust: Vec<_> = modules.iter().filter_map(|m| m.rust.clone()).collect();
+    let own = modules.len() - 1;
     let mut program = program(entry, modules)?;
+    // Those of the program follow the runtime.
+    program.modules.rotate_left(RUNTIME.len());
     let mut declared = Vec::new();
     let near = if root.as_os_str().is_empty() { Path::new(".") } else { root };
     find(near, |name| name.ends_with(".d.joon"), &mut declared);
+    let (mut added, mut missing) = (Vec::new(), Vec::new());
     for file in declared {
         let lua = PathBuf::from(file.to_string_lossy().replace(".d.joon", ".lua"));
         let path = lua.strip_prefix(near).unwrap_or(&lua).to_string_lossy().replace('\\', "/");
+        let name = named(&path);
         if let Some(text) = read(&lua) {
-            program.modules.push(Module { name: named(&path), file: lua.display().to_string(), lua: text });
+            added.push(Module { name, file: lua.display().to_string(), lua: text });
+            continue;
         }
+        let wanted = format!("require(\"{name}\")");
+        if !program.modules[..own].iter().chain([&program.main]).any(|m| m.lua.contains(&wanted)) {
+            continue;
+        }
+        if name == "luv" {
+            return Err("a program in one file has no `luv`, since its timers and connections are Rust's; \
+                        `luajoon build` writes Lua files that can use it"
+                .into());
+        }
+        let why = format!("since there is no `{}`", lua.display());
+        let what = "It has to be on the computer, and in Lua, since libraries in C can't be used";
+        missing.push(format!("note: `{name}` isn't in the program, {why}. {what}"));
     }
-    let made = cargo::program(root, &program, &rust)?;
-    let name = entry.file_stem().unwrap_or_default().to_string_lossy() + std::env::consts::EXE_SUFFIX;
-    let path = dir.join(&*name);
-    let copied = std::fs::create_dir_all(dir).and_then(|()| {
-        // A program that runs can't be written to, but another can take its name.
-        let _ = std::fs::remove_file(&path);
-        std::fs::copy(&made, &path)
-    });
-    copied.map_err(|e| format!("can't write `{}`: {e}", path.display()))?;
-    Ok(path)
+    let path = attach::path(entry, dir);
+    let path = path.strip_prefix(".").map(Path::to_path_buf).unwrap_or(path);
+    std::fs::create_dir_all(dir).map_err(|e| format!("can't write `{}`: {e}", dir.display()))?;
+    if rust.is_empty() {
+        let all = [&program.main].into_iter().chain(&program.modules[..own]).chain(&added);
+        attach::write(&path, web, &all.collect::<Vec<_>>())?;
+        return Ok((path, missing));
+    }
+    // Before Cargo takes its minutes.
+    attach::clear(&path)?;
+    program.modules.extend(added);
+    let made = cargo::program(root, &program, &rust, web)?;
+    std::fs::copy(&made, &path).map_err(|e| format!("can't write `{}`: {e}", path.display()))?;
+    Ok((path, missing))
 }

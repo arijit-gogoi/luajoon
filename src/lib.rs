@@ -2,6 +2,8 @@
 //! for editors.
 
 mod ast;
+#[cfg(feature = "serve")]
+pub mod attach;
 pub mod bench;
 mod browser;
 mod check;

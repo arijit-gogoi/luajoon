@@ -211,6 +211,10 @@ mod serve {
             std::fs::rename(&kept, &made).expect("bring back what Cargo made");
         }
         expect(&dir, &["build", "--program", "app.joon", "-o", "made"], true, &["Made made/app"]);
+        // One for the command line, with the same Rust.
+        expect(&dir, &["build", "--program", "main.joon", "-o", "made"], true, &["Made made/main"]);
+        let out = Command::new(dir.join("made/main")).current_dir("/").output().expect("run it");
+        assert!(out.status.success(), "{out:?}");
         // It needs nothing else.
         let alone = dir.with_file_name("native-program-alone");
         std::fs::rename(dir.join("made/app"), &alone).expect("move");

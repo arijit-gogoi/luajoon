@@ -163,7 +163,7 @@ local function transaction(db, body) return turns.within(db, body, act) end
 
 -- Connections -----------------------------------------------------------------------------
 
----Unused connections by path. Without nginx there is nothing to keep them for.
+---Unused connections by path. Only a server has something to keep them for.
 local idle = {}
 
 ---Whether nginx has the threads. Found out once for each worker.
@@ -210,7 +210,8 @@ local function release(db)
   local path = db.path
   local private = path == "" or path == ":memory:" or path:find("mode=memory", 1, true)
   local kept = idle[path] or {}
-  if (host or rawget(_G, "ngx")) and not private and #kept < MAX_IDLE and not native.inTransaction(db.address) then
+  local serves = host and not host.once or rawget(_G, "ngx")
+  if serves and not private and #kept < MAX_IDLE and not native.inTransaction(db.address) then
     idle[path] = kept
     kept[#kept + 1] = { address = db.address, guard = db.guard }
   else

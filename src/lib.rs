@@ -7,6 +7,8 @@ mod check;
 mod css;
 mod datastar;
 mod describe;
+#[cfg(feature = "serve")]
+pub mod dev;
 mod diag;
 pub mod doc;
 mod emit;

@@ -30,6 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::address;
 use crate::desks::{Engines, Seat};
+use crate::dev::{self, Dev};
 use crate::engine::Event;
 use crate::visitors::{self, Place, Places};
 use crate::{Network, Options};
@@ -182,8 +183,8 @@ impl StreamingBody for Parts {
     }
 }
 
-fn plain(status: StatusCode, text: &'static str) -> Response {
-    let mut response = Response::new(Body::from(text));
+fn plain(status: StatusCode, text: impl Into<Body>) -> Response {
+    let mut response = Response::new(text.into());
     *response.status_mut() = status;
     response.headers_mut().insert("content-type", HeaderValue::from_static("text/plain; charset=utf-8"));
     response
@@ -415,20 +416,88 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
     response
 }
 
+/// Where the program for a request comes from.
+#[derive(Clone)]
+pub enum Source {
+    Program(Arc<Engines>),
+    Dev(Arc<Dev>),
+}
+
+/// Answer a request while someone works on the program.
+async fn respond_dev(mut request: rama::http::Request, dev: &Dev, limits: &Limits) -> Response {
+    let whole = request.uri().as_str().into_owned();
+    let (path, query) = address::split(&whole);
+    if let Some(own) = path.strip_prefix(dev::OWN) {
+        let (kind, body) = match own {
+            "dev.js" => ("text/javascript; charset=utf-8", Body::from(dev::SCRIPT)),
+            "news" => {
+                let seen = query.strip_prefix("seen=").unwrap_or_default();
+                ("text/plain; charset=utf-8", Body::from(dev.news(seen).await))
+            }
+            _ => return plain(StatusCode::NOT_FOUND, "`luajoon dev` has nothing here.\n"),
+        };
+        let mut response = Response::new(body);
+        response.headers_mut().insert("content-type", HeaderValue::from_static(kind));
+        response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+        return response;
+    }
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let page = request.method() != Method::HEAD && dev::is_page(header("sec-fetch-dest"), header("accept"));
+    let host = header("host").unwrap_or_default().to_string();
+    let sent = request.method() != Method::GET;
+    if page {
+        // Otherwise the browser could be told to show what it has, with the old script in it.
+        request.headers_mut().remove("if-none-match");
+        request.headers_mut().remove("if-modified-since");
+    }
+    let (program, engines) = dev.engines().await;
+    let response = match engines {
+        Ok(engines) => respond(request, engines, limits).await,
+        Err(problem) => plain(StatusCode::INTERNAL_SERVER_ERROR, problem.to_string()),
+    };
+    // Streams have no length, and have to go out as they come.
+    let whole = response.body().size_hint().exact().is_some();
+    let kind = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let (html, text) = (kind.starts_with("text/html"), kind.starts_with("text/plain"));
+    if !page || !whole || !(html || text) || response.headers().contains_key("content-disposition") {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(body) = body.collect().await else {
+        return plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
+    };
+    let change = if html { dev::add_script } else { dev::text_page };
+    let body = change(&body.to_bytes(), &program, sent);
+    parts.headers.insert("content-type", HeaderValue::from_static("text/html; charset=utf-8"));
+    parts.headers.insert("content-length", HeaderValue::from(body.len()));
+    for (name, value) in &mut parts.headers {
+        if name.as_str() == "content-security-policy" {
+            let allowed = value.to_str().ok().map(|policy| dev::allow_script(policy, &host));
+            if let Some(allowed) = allowed.and_then(|a| HeaderValue::from_str(&a).ok()) {
+                *value = allowed;
+            }
+        }
+    }
+    Response::from_parts(parts, Body::from(body))
+}
+
 /// Answer visitors until a signal to stop, and then until the last request has ended, but
 /// not for long.
-pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>, options: &Options) -> Result<(), String> {
+pub async fn serve(listener: std::net::TcpListener, source: Source, options: &Options) -> Result<(), String> {
     let limits = Arc::new(Limits::new(options));
     let scope = Scope::new().with_default_signal().with_grace(GRACE);
     let listener = TcpListener::try_from_std_tcp_listener(listener, scope.clone_weak()).map_err(|e| e.to_string())?;
     let mut http = HttpServer::new_http1(scope.clone_weak());
     http.http1_mut().set_max_header_size(MAX_HEADERS);
     http.http1_mut().try_set_max_buf_size(BUFFER).map_err(|e| e.to_string())?;
-    let counted = limits.clone();
+    let (counted, all) = (limits.clone(), source.clone());
     let answer = service_fn(move |request: rama::http::Request| {
-        let (engines, limits) = (engines.clone(), counted.clone());
+        let (source, limits) = (all.clone(), counted.clone());
         async move {
-            let mut response = respond(request, engines, &limits).await;
+            let mut response = match source {
+                Source::Program(engines) => respond(request, engines, &limits).await,
+                Source::Dev(dev) => respond_dev(request, &dev, &limits).await,
+            };
             response.headers_mut().typed_insert(Date::from(SystemTime::now()));
             Ok::<_, Infallible>(response)
         }
@@ -452,6 +521,9 @@ pub async fn serve(listener: std::net::TcpListener, engines: Arc<Engines>, optio
     tokio::select! {
         () = listener.serve(Arc::new(connection)) => {}
         () = scope.cancelled() => {}
+    }
+    if let Source::Dev(dev) = &source {
+        dev.close();
     }
     let _ = scope.join_once_cancelled().await;
     Ok(())

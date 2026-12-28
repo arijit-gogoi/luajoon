@@ -11,8 +11,8 @@ use crate::run::{compiled, find, named, read};
 
 /// What follows `serve` on the command line.
 pub struct Request<'a> {
-    file: &'a Path,
-    options: Options,
+    pub(crate) file: &'a Path,
+    pub(crate) options: Options,
 }
 
 impl<'a> Request<'a> {
@@ -25,7 +25,7 @@ impl<'a> Request<'a> {
     }
 }
 
-fn program(entry: &Path, compiled: Vec<Output>) -> Result<Program, String> {
+pub(crate) fn program(entry: &Path, compiled: Vec<Output>) -> Result<Program, String> {
     let dir = entry.parent().unwrap_or(Path::new(""));
     let module = |path: &str, file: String, lua: &str| Module { name: named(path), file, lua: lua.to_string() };
     let mut modules: Vec<Module> = RUNTIME.iter().map(|(path, lua)| module(path, path.to_string(), lua)).collect();

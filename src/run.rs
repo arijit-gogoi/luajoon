@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::native::cargo;
-use crate::project::{compile_messages, join, Output, RUNTIME};
+use crate::project::{compile_messages, join, Output, Reader, RUNTIME};
 
 /// Interpreters to look for, best first.
 const LUAS: &[&str] = &["luajit", "lua5.4", "lua54", "lua"];
@@ -75,7 +75,16 @@ pub(crate) fn interpreter(name: &str) -> Command {
 
 /// Compile a program that has a `main`.
 pub(crate) fn compiled(entry: &Path) -> Result<Vec<Output>, String> {
-    let modules = compile_messages(entry, &read).map_err(|all| {
+    compiled_with(entry, &read, Ok)
+}
+
+/// The same with files from `read`. `place` can put the library of Rust functions elsewhere.
+pub(crate) fn compiled_with(
+    entry: &Path,
+    read: Reader,
+    place: impl FnOnce(PathBuf) -> Result<PathBuf, String>,
+) -> Result<Vec<Output>, String> {
+    let modules = compile_messages(entry, read).map_err(|all| {
         let texts: Vec<String> = all.iter().map(|m| m.text.clone()).collect();
         texts.join("\n") + &count(all.len(), "error") + "\n"
     })?;
@@ -83,7 +92,8 @@ pub(crate) fn compiled(entry: &Path) -> Result<Vec<Output>, String> {
     if !modules.iter().any(|m| m.runs) {
         return Err(format!("error: `{}` has no `fn main()` to run\n", entry.display()));
     }
-    if let Some(path) = library(entry, &modules).map_err(|e| format!("error: {e}\n"))? {
+    let library = library(entry, &modules).and_then(|path| path.map(place).transpose());
+    if let Some(path) = library.map_err(|e| format!("error: {e}\n"))? {
         modules.push(native_library(format!("return {}\n", quoted_line(&path.display().to_string()))));
     }
     Ok(modules)

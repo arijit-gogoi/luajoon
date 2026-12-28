@@ -104,7 +104,7 @@ fn build(root: &Path, shop: &Path, name: &str, made: &str, quiet: bool) -> Resul
     command.stdout(std::process::Stdio::null());
     match command.status() {
         Ok(status) if status.success() => Ok(made),
-        Ok(_) => Err("the Rust code doesn't compile; the messages above are from Cargo".into()),
+        Ok(_) => Err("the Rust code doesn't compile; the terminal shows Cargo's messages".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Err("this needs Rust, which https://rustup.rs installs: there is no `cargo`".into())
         }

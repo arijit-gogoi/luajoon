@@ -1,6 +1,5 @@
 -- For tests of what a program prints.
--- Stability: unstable
-extern module "luajoon.testing"
+unstable extern module "luajoon.testing"
   -- What `body` prints with `print`, also in the fibers that it starts. Each time ends with a line
   -- break, as in `assert(printed(fn() print("a", 1) end) == "a\t1\n")`. Nothing of it is shown.
   fn printed<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber

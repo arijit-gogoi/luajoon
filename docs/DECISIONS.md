@@ -175,6 +175,34 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
 - **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
 
+## Channels
+
+`luajoon.channels` has a typed pipe between fibers, like Go's channels and Effect's `Queue`.
+
+- **It is a type of the library.** `send`, `receive` and `each` are ordinary calls that wait, so neither a keyword nor
+  Go's `<-` is needed. `each()` is an iterator, as in `luajoon.collections`, so loops and `map` work.
+- **Every channel has a size.** Without one, a sender that is faster than its receivers fills the memory, and only once
+  there is much to do. Effect and Go's libraries offer it; whoever wants it here can write a large number and
+  sees it. 0, where a sender waits until its value is taken, is refused until a program needs it.
+- **To send into a closed channel fails with `Closed`.** Effect's `offer` gives false, which is easily overlooked, and the
+  value would be lost in silence. Go panics, but with several senders one can't always know.
+- **`close` lets what is inside be received.** Whoever waits to send fails, since nothing says when there would be room.
+- **A side that fails doesn't close the channel.** The runtime can't tell whether another fiber will go on with it, as after
+  a `timeout` around a loop. `all` already does what is right: it stops the other side, and the error is the real one and
+  not `Closed`. So the documentation shows channels with `all`, and not with `start`, where a failure is silent.
+- **It needs no `Scope`**, because it holds nothing that has to be released. Whoever waits is stopped by the scope or the
+  `all` of its own fiber.
+- **Being interrupted loses no value.** Who waits to receive is only woken, and takes the value when it runs. If it is stopped
+  before that, the next one is woken. So who has waited longest usually gets the next value, but one that
+  asks just then can be faster.
+- **`timeout` gives the result if there is one**, also if time is up at the same moment. Before, a value that was taken in the
+  same turn was lost. That also goes for whatever else takes something.
+- **One request, one channel.** In a server, two requests are only sometimes in the same Lua, and background work never is with
+  one. A channel at the top of a module would work in a test and then not, so its first user decides who can use it, and
+  any other request gets a defect that names what to use.
+- Over a channel, a loop that asks a database is no warning (see below), as its values aren't there at once.
+- **Actors** can come with the first game or chat, so that a real program shapes them.
+
 ## One question for many
 
 `batched(ask)` in `luajoon.std` gives a function that asks for one key, while `ask` gets all the keys at once.

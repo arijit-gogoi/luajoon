@@ -1,0 +1,41 @@
+-- Channels between the fibers of a program, which come with the LuaJoon runtime.
+
+-- A pipe between fibers that run side by side: some put values in, and others take them out, each
+-- value once and in order. `max` is how many it holds, so that a fast sender waits for a slow receiver
+-- and memory stays small.
+--
+--   local pages: Channel<string> = newChannel(100)
+--   all({
+--     fn()
+--       for url in urls do pages:send(url)? end
+--       pages:close()
+--     end,
+--     fn() for url in pages:each() do save(url)? end end,
+--   })?
+--
+-- Run both sides in one `all`, as here. If one side fails, that stops the other, which would
+-- otherwise wait forever. For more at once, start the receiving side several times. If everything is
+-- in a list already, `forEach(urls, save, 10)` does the same without a channel.
+--
+-- It belongs to one program or one request of a server. Between requests, use a topic of
+-- `luajoon.pubsub`, a queue of `luajoon.shared`, or `luajoon.jobs` for work that mustn't get lost.
+unstable extern module "luajoon.channels"
+  -- `close` was called, so nobody would receive the value.
+  error Closed {}
+  record Channel<T> {
+    -- Waits while the channel is full.
+    fn send(value: T) fails Closed needs Fiber,
+    -- Takes the next value, and waits if there is none yet. Gives nil once the channel is closed and empty.
+    fn receive(): T? needs Fiber,
+    -- For loops: `for page in pages:each() do`, which ends once the channel is closed and empty. Several
+    -- fibers can do this at once, and share the values.
+    fn each(): fn(): T? needs Fiber,
+    -- Says that nothing more comes. What is in the channel can still be received, but whoever waits to
+    -- send fails with `Closed`. Closing it again does nothing.
+    fn close(),
+    -- How many values are in it now.
+    fn size(): integer,
+  }
+  -- `max` is a whole number from 1.
+  fn newChannel<T>(max: integer): Channel<T>
+end

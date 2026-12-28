@@ -570,6 +570,8 @@ uninterruptibleMask(restore →
   `raceFirst` settles on the first exit of any kind. **Changed** from `raceAll`:
   with it, work that failed at once would wait out the deadline and then report
   `None`, losing the error.
+  **Changed:** if `eff` ends after the sleep but before the fiber that waits has run, the
+  result is `Some` with its value. What it took from a channel would be lost otherwise.
 - `timeoutFail` maps `None` to a `TimeoutError`.
 
 Because the losers are awaited, a timeout returns only after the timed-out

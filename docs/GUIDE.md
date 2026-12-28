@@ -597,6 +597,7 @@ will do, put it in [a Lua file](#calling-lua).
 | go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
 | give up after a while, or try again | `timeout`, `retry`, or `retryWith` for [longer and longer waits](#regular-work-and-lasting-jobs) |
 | close something whatever happens | `acquireRelease` in a `scoped` |
+| hand values from one task to others while both run | [a channel](#from-one-task-to-another) |
 | give many values one by one, as a generator does | a parameter such as `each: fn(item: Item)`, called with each |
 
 ```joon
@@ -618,6 +619,57 @@ end
 ```
 
 When a `scoped` ends, it stops what `start` left running in it.
+
+### From one task to another
+
+If all the work is in a list, `forEach(pages, fetch, 10)` does 10 at a time. If it is only found on the
+way, put it in a `Channel`: some tasks send values into it, and others take them out, each value once.
+
+```joon
+import { Channel, Closed, newChannel } from "luajoon.channels"
+import { all, sleep } from "luajoon.std"
+
+error NotFound { page: integer }
+
+fn fetchPage(page: integer): string fails NotFound needs Fiber
+  sleep(1)
+  if page > 1000 then fail NotFound { page = page } end
+  return `page {page}`
+end
+
+fn fetchAll(count: integer): string[] fails NotFound | Closed needs Fiber
+  local found: Channel<integer> = newChannel(100)   -- holds at most 100
+  local texts: string[] = {}
+  local sides: (fn() fails NotFound | Closed needs Fiber)[] = {
+    fn()
+      for page = 1, count do found:send(page)? end  -- waits while it is full
+      found:close()                                 -- nothing more comes, so the loops below end
+    end,
+  }
+  for _ = 1, 10 do                                  -- at most 10 pages at once
+    table.insert(sides, fn()
+      for page in found:each() do table.insert(texts, fetchPage(page)?) end
+    end)
+  end
+  all(sides)?
+  return texts
+end
+
+fn main()
+  local texts = fetchAll(25) expect "the pages are there"
+  assert(#texts == 25)
+end
+```
+
+- **Run both sides in one `all`.** When one fails, `all` stops the others and fails with its error. With
+  `start`, a side that has failed stays silent, and the other can wait for it forever.
+- `close` belongs after the last `send`. With several senders, call it once all are done, as after a
+  `forEach` that sends. To send into a closed channel fails with `Closed`.
+- `receive()` takes a single value, and gives nil once the channel is closed and empty.
+- There is no channel without a size, since a fast sender would fill the memory.
+- A channel belongs to one program, or to one request of a server. Between requests, use
+  [a topic](#telling-everyone-who-is-listening) or [jobs](#regular-work-and-lasting-jobs). What is in a
+  channel is lost when the program stops.
 
 ### One question for many
 

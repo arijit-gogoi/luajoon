@@ -1,0 +1,140 @@
+-- Values that go from some fibers to others. spec/channels_spec.lua stops fibers at bad moments.
+import { Channel, Closed, newChannel } from "luajoon.channels"
+import { all, forEach, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
+import { advance, withTestClock } from "luajoon.test_clock"
+
+error Down { page: integer }
+record Job { id: integer }
+
+-- Made outside of `main`, where no fiber runs yet.
+local early: Channel<integer> = newChannel(1)
+
+fn inOrder() fails Closed needs Fiber
+  local jobs: Channel<Job> = newChannel(2)
+  local ids: integer[] = {}
+  all({
+    fn()
+      for id = 1, 5 do jobs:send(Job { id = id })? end
+      jobs:close()
+    end,
+    fn() for job in jobs:each() do table.insert(ids, job.id) end end,
+  })?
+  assert(table.concat(ids:map(fn(id) => tostring(id)), " ") == "1 2 3 4 5")
+  assert(jobs:receive() == nil)
+end
+
+fn waits() fails Closed needs Fiber
+  withTestClock(fn()
+    scoped(fn()
+      local numbers: Channel<integer> = newChannel(2)
+      local sent = 0
+      start(fn()
+        for i = 1, 4 do
+          numbers:send(i)?
+          sent = i
+        end
+      end)
+      advance(10)
+      assert(sent == 2 and numbers:size() == 2)
+      assert(numbers:receive() == 1)
+      advance(10)
+      assert(sent == 3 and numbers:size() == 2)
+    end)
+  end)
+end
+
+-- What `forEach` with a limit does for a list, here for pages that are found on the way.
+fn atMostThree() fails Closed needs Fiber
+  local found: Channel<integer> = newChannel(1)
+  local now, most, done = 0, 0, 0
+  local sides: (fn() fails Closed needs Fiber)[] = {
+    fn()
+      for page = 1, 10 do found:send(page)? end
+      found:close()
+    end,
+  }
+  for _ = 1, 3 do
+    table.insert(sides, fn()
+      for _ in found:each() do
+        now += 1
+        most = math.max(most, now)
+        sleep(100)
+        now -= 1
+        done += 1
+      end
+    end)
+  end
+  withTestClock(fn() => all(sides)?)?
+  assert(most == 3 and done == 10)
+end
+
+-- Neither side waits forever for one that has failed, and the error is that of the one that failed.
+fn sidesFail(sender: boolean): string needs Fiber
+  local pages: Channel<integer> = newChannel(1)
+  return match all({
+    fn()
+      for page = 1, 10 do
+        if sender and page == 5 then fail Down { page = page } end
+        pages:send(page)?
+      end
+      pages:close()
+    end,
+    fn()
+      for page in pages:each() do
+        if not sender and page == 3 then fail Down { page = page } end
+      end
+    end,
+  }) {
+    Ok => "done",
+    Closed => "closed",
+    Down d => `down at {d.page}`,
+  }
+end
+
+fn closes() needs Fiber
+  local words: Channel<string> = newChannel(1)
+  assert((match words:send("a") { Ok => "sent", Closed => "closed" }) == "sent")
+  scoped(fn()
+    local waiting = start(fn() => match words:send("b") { Ok => "sent", Closed => "closed" })
+    sleep(1)
+    words:close()
+    words:close()
+    assert(waiting() == "closed")
+  end)
+  assert((match words:send("c") { Ok => "sent", Closed => "closed" }) == "closed")
+  -- What was in it is still there.
+  assert(words:receive() == "a" and words:receive() == nil)
+end
+
+fn givesUp() fails Closed needs Fiber
+  local words: Channel<string> = newChannel(1)
+  assert((match timeout(5, fn() => words:receive()) { Ok word => word or "end", Timeout => "late" }) == "late")
+  words:send("a")?
+  assert((match timeout(5, fn() => words:send("b")?) { Ok => "sent", Timeout => "late", Closed => "closed" }) == "late")
+  assert(words:receive() == "a" and words:size() == 0)
+end
+
+-- `each` is an iterator like any other. `false` is a value too.
+fn iterates() fails Closed needs Fiber
+  local flags: Channel<boolean> = newChannel(3)
+  forEach({ true, false, true }, fn(flag) => flags:send(flag)?)?
+  assert(flags:each():take(2):toList()[2] == false)
+  flags:close()
+  assert(#flags:each():toList() == 1)
+end
+
+fn everything() fails Closed needs Fiber
+  inOrder()?
+  waits()?
+  atMostThree()?
+  assert(sidesFail(true) == "down at 5")
+  assert(sidesFail(false) == "down at 3")
+  closes()
+  givesUp()?
+  iterates()?
+  -- A test clock doesn't make it another program.
+  early:send(1)?
+  assert(withTestClock(fn() => early:receive()) == 1)
+end
+
+fn main() everything() expect "only `closes` closes too early" end

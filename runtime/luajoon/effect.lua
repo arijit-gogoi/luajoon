@@ -561,10 +561,21 @@ end
 ---Succeeds with `{ _tag = "Some", value = v }`, or `{ _tag = "None" }` if `eff`
 ---took longer than `ms`. A failure of `eff` is passed on at once.
 function Effect.timeout(eff, ms)
-  return Effect.raceFirst({
-    Effect.map(eff, function(value) return { _tag = "Some", value = value } end),
-    Effect.as(Effect.sleep(ms), { _tag = "None" }),
-  })
+  return Effect.suspend(function()
+    local result = { _tag = "None" }
+    return raceWith({
+      Effect.map(eff, function(value)
+        result = { _tag = "Some", value = value }
+        return result
+      end),
+      Effect.sleep(ms),
+    }, function(resume, exit, i)
+      if i == 1 then return resume(exit) end
+      -- `eff` can still end before the one who waits goes on. What it has taken from
+      -- somewhere, such as a channel, would be lost then.
+      resume(Effect.suspend(function() return Exit.succeed(result) end))
+    end)
+  end)
 end
 
 ---Like `timeout`, but fails with `makeError()` at the deadline.

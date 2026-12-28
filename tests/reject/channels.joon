@@ -1,0 +1,15 @@
+-- What the declarations of luajoon.channels rule out.
+import { Channel, newChannel } from "luajoon.channels"
+
+record Job { id: integer }
+record Other { id: integer }
+local jobs: Channel<Job> = newChannel(10)
+local endless: Channel<Job> = newChannel() --! argument
+local named: Channel<Job> = newChannel("jobs") --! expected `integer`, found `string`
+
+fn main()
+  jobs:send(Job { id = 1 }) --! `Closed`
+  jobs:send(Other { id = 1 }) expect "it is open" --! `Job`
+  for job in jobs:each() do print(job.name) end --! `Job` has no field `name`
+  print(jobs:receive().id) --! nil
+end

@@ -320,6 +320,12 @@ impl<'a> Walk<'a> {
     /// Whether what a loop goes over says that it is meant, also as in `oneByOne(posts):filter(f)`.
     fn is_meant(&self, e: &Expr) -> bool {
         match &e.called().kind {
+            // What comes through a channel isn't there at once, so nothing could ask for all of it.
+            ExprKind::Method(_, name, ..)
+                if self.defs.get(&name.span.start).is_some_and(|(module, _)| module == "luajoon.channels") =>
+            {
+                true
+            }
             ExprKind::Method(base, ..) => self.is_meant(base),
             ExprKind::Call(f, args) => match (&f.kind, args.as_slice()) {
                 (ExprKind::Name(n), [list]) if matches!(n.as_str(), "ipairs" | "pairs") => self.is_meant(list),

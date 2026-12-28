@@ -19,8 +19,7 @@ import { Time } from "luajoon.time"
 --
 -- A job can run twice, if the program stops before it could note that the job is done. So
 -- a job should first look whether its work is done already, wherever twice would be wrong.
--- Stability: unstable
-extern module "luajoon.jobs"
+unstable extern module "luajoon.jobs"
   record AddOptions {
     -- Not before this moment.
     at: Time?,

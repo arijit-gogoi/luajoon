@@ -1,0 +1,1 @@
+unstable fn live() end --! `unstable` belongs in a declaration file

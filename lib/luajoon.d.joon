@@ -3,8 +3,7 @@
 import { Html } from "luajoon.html"
 import { Problem } from "luajoon.json"
 
--- Stability: unstable
-extern module "luajoon.std"
+unstable extern module "luajoon.std"
   -- What the program was started with, as in `lua main.lua one two`.
   fn args(): string[]
   error Timeout {}
@@ -63,8 +62,7 @@ extern module "luajoon.std"
   ): T fails e requires r & s & Scope
 end
 
--- Stability: unstable
-extern module "luajoon.fs"
+unstable extern module "luajoon.fs"
   error FsError { path: string, message: string }
   fn readFile(path: string): string fails FsError
   -- Creates the file, or replaces what it holds.
@@ -76,8 +74,7 @@ end
 -- only `load` of a cache waits. In a web app, each processor core has its own copy: what all must
 -- agree on belongs in `luajoon.shared`, Redis or a database. None can hold nil, and a
 -- record is found again only by the same table, not by an equal one.
--- Stability: unstable
-extern module "luajoon.collections"
+unstable extern module "luajoon.collections"
   -- Holds each item once, in the order they were added.
   record Set<T> {
     -- Says whether the item is new.
@@ -173,8 +170,7 @@ end
 
 -- What a record looks like to a function that gives it members, such as
 -- `fn Form<T>(shape: Shape<T>): Forms<T>`, used as `record Signup derives Form`.
--- Stability: unstable
-extern module "luajoon.derive"
+unstable extern module "luajoon.derive"
   -- What a field holds.
   enum FieldKind {
     StringField as "string",
@@ -231,8 +227,7 @@ extern module "luajoon.derive"
 end
 
 -- Web apps, for `luajoon serve` and OpenResty. The program's `main` runs once for each request.
--- Stability: unstable
-extern module "luajoon.server"
+unstable extern module "luajoon.server"
   record Request {
     method: string,
     -- Decoded, and without the query.

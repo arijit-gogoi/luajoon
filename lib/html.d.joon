@@ -1,6 +1,5 @@
 -- HTML written in code, as in `<p class="intro">{text}</p>`.
--- Stability: unstable
-extern module "luajoon.html"
+unstable extern module "luajoon.html"
   -- What such code gives. A hole takes text, a number, more `Html`, a list of
   -- these, or nothing. Text is escaped.
   record Html {}

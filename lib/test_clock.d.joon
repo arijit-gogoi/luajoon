@@ -16,8 +16,7 @@ import { Time } from "luajoon.time"
 -- `sleep`, `timeout`, `retry`, schedules, jobs, `now()`, caches and limits go by it. Real time
 -- goes on for `os.time`, for what databases, Redis and `luajoon.shared` time themselves, and for
 -- time limits of the network.
--- Stability: unstable
-extern module "luajoon.test_clock"
+unstable extern module "luajoon.test_clock"
   -- Only `withTestClock` can provide it, because no value fits `opaque`.
   service TestClock opaque: never end
   -- Runs `body` with a clock of its own, which starts at `start`, or now.

@@ -345,6 +345,21 @@ fn reports_import_problems() {
     assert!(twice.contains("`a` has a cookie `theme` too"), "{twice}");
     let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
+    // How stable something is comes first. A value can be called so too.
+    let labelled = |lib: &str| {
+        let files = |p: &Path| match p.to_str() {
+            Some("main.joon") => Some("import { x } from \"a\"\nprint(x)\n".to_string()),
+            Some("a.d.joon") => Some(lib.to_string()),
+            _ => None,
+        };
+        compile(Path::new("main.joon"), &files).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    let fine = labelled("unstable extern module \"a\"\n  stable x: number\n  stable: number\n  pure deprecated: number\n  deprecated record R { n: number }\nend\n");
+    assert!(fine.is_empty(), "{fine}");
+    let after = labelled("extern unstable module \"a\"\n  x: number\nend\n");
+    assert!(after.contains("write `unstable extern module`, in this order"), "{after}");
+    let after = labelled("extern module \"a\"\n  pure stable fn x()\nend\n");
+    assert!(after.contains("write `stable pure`, in this order"), "{after}");
     const OLD: &str = "extern module \"a\"\n  x: fn(): number\nend\n";
     let old = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", OLD)]);
     assert!(old.contains("write a function here as `fn x(...)`"), "{old}");

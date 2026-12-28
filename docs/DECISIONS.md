@@ -796,8 +796,14 @@ page of the app.
 
 ## Stability
 
-- A comment, `-- Stability: stable`, `unstable` or `deprecated`, above a module in `lib/`
-  counts for everything in it. One above a single name counts for that.
+- **A word and not a comment**: `unstable extern module "luajoon.std"` counts for everything in
+  the module, and `stable fn retry(...)` in it for one name. The words are `stable`, `unstable`
+  and `deprecated`. It was `-- Stability: unstable` before, but a comment shouldn't do the work of
+  code: a typing mistake in one goes unnoticed. The word comes first, also before `pure` and `opaque`.
+- They only have this meaning in a declaration file, so names can still be called `stable`.
+  A program can't use them, since `luajoon doc` shows only LuaJoon's own library.
+- **No warning for using something unstable.** Everything is, so it would be on every line
+  that uses the library. `luajoon doc` says it to whoever asks.
 - Everything is unstable for now. Ari thinks it is too early to call anything stable.
 - What becomes stable goes in `tests/stable.txt`. A test then fails if a declaration there
   changes or goes, and says how to add one.

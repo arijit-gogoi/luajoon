@@ -4,8 +4,7 @@
 import { Html } from "luajoon.html"
 import { Request, Response } from "luajoon.server"
 
--- Stability: unstable
-extern module "luajoon.datastar"
+unstable extern module "luajoon.datastar"
   -- Where `place` puts something: around, inside or next to what the selector finds.
   -- "outer" and "inner" change only what differs, and "replace" doesn't look.
   type Place = "outer" | "inner" | "replace" | "prepend" | "append" | "before" | "after"

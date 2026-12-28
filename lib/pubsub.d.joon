@@ -22,8 +22,7 @@ import { Scope } from "luajoon.std"
 -- This reaches all of one `luajoon serve`. For servers on several computers, import the same
 -- functions from `luajoon.postgres_pubsub`. In OpenResty it works too, within a tenth of a
 -- second, and nginx.conf needs `lua_shared_dict luajoon_pubsub 10m;`.
--- Stability: unstable
-extern module "luajoon.pubsub"
+unstable extern module "luajoon.pubsub"
   record Topic<T> {
     -- Never waits for those who listen.
     fn publish(key: string, message: T),
@@ -46,8 +45,7 @@ end
 --   provide layer Blog => Blog.open(url)?, layer Postgres => Blog.postgres() in ... end
 --
 -- Only in `luajoon serve`, `run` and `test`.
--- Stability: unstable
-extern module "luajoon.postgres_pubsub"
+unstable extern module "luajoon.postgres_pubsub"
   record Topic<T> {
     -- Inside `Blog.transaction`, the message goes out when that succeeds, and never if it fails.
     fn publish(key: string, message: T) fails PostgresError requires Postgres & Fiber,

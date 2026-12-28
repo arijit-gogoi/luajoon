@@ -25,8 +25,7 @@ import { JsonError } from "luajoon.json"
 --   export local outbox: Jobs<Mail> = newJobs("mail", writeMail, readMail)
 --   outbox:add(resetMail(user, token))?
 --   serveAndRun(answer, fn() work(outbox, fn(mail) Mailer.send(mail)? end) end)
--- Stability: unstable
-extern module "luajoon.mail"
+unstable extern module "luajoon.mail"
   -- `final` is true if trying again is no use: an address is broken, or the mail server
   -- refused it or the mail for good. A job that fails with it isn't tried again.
   error MailError { message: string, final: boolean }

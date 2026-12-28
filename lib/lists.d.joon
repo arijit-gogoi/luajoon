@@ -1,8 +1,7 @@
 -- The methods of lists and iterators, which need no import: `xs:map(f)` is `map(xs, f)`.
 
 -- What every list can do. Each gives a new list, and the old one stays as it is.
--- Stability: unstable
-extern module "luajoon.list"
+unstable extern module "luajoon.list"
   pure fn map<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r): U[] fails e requires r
   pure fn filter<T, fails e, requires r>(xs: read T[], keep: fn(T): boolean fails e requires r): T[] fails e requires r
   -- Like `map`, where each item gives a list, and the lists are joined into one.
@@ -30,8 +29,7 @@ end
 -- end, such as `xs:iter()`, `text:gmatch("%a+")` or `set:each()`. `map`, `filter`, `flatMap`,
 -- `take` and `drop` give another iterator, and nothing happens until that is used. What a
 -- callback fails with or needs shows where it is used too.
--- Stability: unstable
-extern module "luajoon.iterator"
+unstable extern module "luajoon.iterator"
   pure fn toList<T, fails e, requires r>(it: fn(): T? fails e requires r): T[] fails e requires r
   pure fn map<T, U, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, f: fn(T): U fails f requires s): fn(): U? fails e | f requires r & s
   pure fn filter<T, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, keep: fn(T): boolean fails f requires s): fn(): T? fails e | f requires r & s

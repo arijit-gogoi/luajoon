@@ -11,7 +11,7 @@ LuaJoon is a typed Lua dialect. The compiler works out which errors a function c
 - **Source files** end in `.joon`, and declarations for Lua code in `.d.joon`. The command, packages and Lua modules are called `luajoon`.
 - **Targets:** LuaJIT 2.1 and Lua 5.4. SQLite, `luajoon.auth` and functions in Rust need LuaJIT. Postgres works in `luajoon serve`, `run` and `test`.
 - **Calling a function runs it.** To delay, retry or time out work, pass a function.
-- **Nothing is stable yet.** Every module of the library is labelled `unstable`, and the language can still change too.
+- **Nothing is stable yet.** Every module of the library is `unstable`, and the language can still change too.
 
 **Not in the language:** classes and inheritance, metatables written by hand, `goto`, bitwise operators, coroutines, a block that handles the errors of all statements in it, and syntax for concurrency, which is ordinary functions in `luajoon.std`. There is no formatter.
 
@@ -187,7 +187,8 @@ plains    = String | [ "-" ] Number | "true" | "false" | "nil"
 fields    = "{" list( Name [ "=" pattern ] ) "}"
 path      = ( Method String | "_" ) "=>" expr
 
-declaration file = { import } { "extern" "module" String { decl | [ "pure" ] named [ "," ] } "end" }
+declaration file = { import } { [ stability ] "extern" "module" String { [ stability ] ( decl | [ "pure" ] named ) [ "," ] } "end" }
+stability = "stable" | "unstable" | "deprecated"
 ```
 
 **Rules the grammar can't show**
@@ -1137,6 +1138,7 @@ end
 - A callback type with nothing written, such as `f` here, takes only functions without effects. That is right for all Lua code that calls them itself.
 - A Lua error is a defect. For a typed one, write a function that checks the result and uses `fail`.
 - A record can have methods here, which Lua finds itself. Such a record can't be made from a table.
+- `unstable extern module "words"` says that a later version may change what is in it, `stable` that it stays, and `deprecated` that it will go. Before one name, as in `stable fn counter(...)`, the word counts for that name only. `luajoon doc` shows it for LuaJoon's own library. The compiler doesn't warn of anything because of it.
 
 ### Rust
 

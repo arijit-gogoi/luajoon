@@ -1,11 +1,14 @@
 //! `route req { GET "/notes/:id" => show(id), ... }`
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::attempt::Handling;
 use super::{Checker, Origin, RouteFact, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::Diag;
+use crate::lexer::unquote;
 use crate::types::*;
 
 fn rank(s: Option<&Segment>) -> u8 {
@@ -82,6 +85,55 @@ fn reads_form(t: &Ty) -> bool {
     f.rets.len() == 1 && matches!(f.params.as_slice(), [Ty::Map(k, v)] if text(k) && text(v))
 }
 
+/// Why this can't be a website after `from`. It has to be just as browsers write it in `Origin`.
+/// See `isSite` in route.lua.
+fn site_problem(site: &str) -> Option<String> {
+    if site.contains('*') {
+        return Some("each website has to be named, so `*` can't stand here".into());
+    }
+    let (scheme, rest) = site.split_once("://").unwrap_or(("", site));
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let place = rest[..end].to_ascii_lowercase();
+    let (host, port) = place.split_once(':').map_or((place.as_str(), None), |(h, p)| (h, Some(p)));
+    let local = host == "localhost" || host == "127.0.0.1";
+    let good = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let named = local || host.contains('.') && host.split('.').all(|part| !part.is_empty() && part.chars().all(good));
+    let counted = port.is_none_or(|p| !p.starts_with('0') && p.parse::<u16>().is_ok());
+    if !host.is_ascii() {
+        return Some("browsers send such a name in another form, which starts with `xn--`, so write that".into());
+    }
+    if !named || !counted {
+        return Some(format!("`{site}` isn't the address of a website, such as `https://pay.example.com`"));
+    }
+    let scheme = if local && scheme == "http" { "http" } else { "https" };
+    // Browsers leave out the usual port.
+    let port = port.filter(|p| *p != if scheme == "http" { "80" } else { "443" });
+    let right = format!("{scheme}://{host}{}", port.map_or(String::new(), |p| format!(":{p}")));
+    (site != right).then(|| format!("browsers name only the website, as `{right}`, so write that"))
+}
+
+/// The variables that a statement defines, with their values.
+fn written(top: &TopStat) -> impl Iterator<Item = (&String, &Expr)> {
+    let (names, values) = match &top.stat.kind {
+        StatKind::Local(names, values) => (names.as_slice(), values.as_slice()),
+        _ => (&[][..], &[][..]),
+    };
+    names.iter().map(|(n, _)| &n.s).zip(values)
+}
+
+/// A text, or those in a list, where they are written out.
+fn texts(value: &Expr) -> impl Iterator<Item = &Expr> {
+    let items = if let ExprKind::Table(items) = &value.kind { items.as_slice() } else { &[] };
+    let items = items.iter().filter_map(|i| if let Item::Pos(one) = i { Some(one) } else { None });
+    std::iter::once(value).chain(items).filter(|e| matches!(e.kind, ExprKind::Str(_)))
+}
+
+pub(super) fn exported_texts(stats: &[TopStat]) -> HashMap<String, Vec<String>> {
+    let text = |e: &Expr| if let ExprKind::Str(raw) = &e.kind { unquote(raw).0 } else { String::new() };
+    let exported = stats.iter().filter(|t| t.exported).flat_map(written);
+    exported.map(|(name, value)| (name.clone(), texts(value).map(text).collect())).collect()
+}
+
 impl Checker<'_> {
     pub(super) fn route(&mut self, e: &Expr, req: &Expr, arms: &[RouteArm], want: Option<&Ty>) -> Ty {
         let library = |name: &str| match self.modules.get("luajoon.server").and_then(|m| m.types.get(name)) {
@@ -102,12 +154,7 @@ impl Checker<'_> {
         let mut lines: Vec<String> = Vec::new();
         for i in order {
             let route = arms[i].route.as_ref().expect("filtered above");
-            let mark = if arms[i].anywhere { "*" } else { "" };
-            let line = format!("{}{mark} {} {}", i + 1, route.method, route.path);
-            if arms[i].anywhere {
-                self.notes.anywhere.insert(line.clone());
-            }
-            lines.push(line);
+            lines.push(format!("{} {} {}", i + 1, route.method, route.path));
         }
         let rest = arms.iter().position(|a| a.route.is_none());
         lines.extend(rest.map(|i| format!("{} _ _", i + 1)));
@@ -134,6 +181,7 @@ impl Checker<'_> {
                 self.error(arm.body.span, "`_` takes everything that is left, so it must come last");
             }
             self.state = before.clone();
+            arm.from.iter().for_each(|sites| self.sites(sites));
             self.scopes.push(Default::default());
             for segment in arm.route.iter().flat_map(|r| &r.segments) {
                 if let Some(name) = segment.name() {
@@ -206,6 +254,83 @@ impl Checker<'_> {
         self.ran(form.read.id, &eff, Origin { form: true, ..Origin::new(form.read.span, None) });
         self.failures.remove(&form.read.id);
         read.rets.first().cloned().unwrap_or(Ty::Bad)
+    }
+
+    /// `from "https://pay.example.com"`, `from { "https://...", bank }` or `from paySites`.
+    fn sites(&mut self, sites: &Expr) {
+        let list = Ty::Read(Rc::new(Ty::Array(Rc::new(Ty::Str))));
+        match &sites.kind {
+            ExprKind::Table(items) => {
+                self.expect(sites, &list);
+                if items.is_empty() {
+                    self.error(sites.span, "this names no website; leave out `from` to refuse them all");
+                }
+                for item in items {
+                    match item {
+                        Item::Pos(one) if matches!(one.kind, ExprKind::Str(_)) => self.site(one),
+                        Item::Pos(one) if matches!(one.kind, ExprKind::Name(_)) => self.site_name(one),
+                        Item::Pos(one) | Item::Copy(one) | Item::Named(_, one) | Item::Keyed(_, one) => {
+                            self.error(one.span, "a list after `from` has only addresses such as `\"https://pay.example.com\"`, or names of them");
+                        }
+                    }
+                }
+            }
+            ExprKind::Str(_) => {
+                self.expect(sites, &Ty::Str);
+                self.site(sites);
+            }
+            ExprKind::Name(_) => {
+                let got = self.check(sites, None);
+                if self.sub(&got, &Ty::Str).is_err() {
+                    self.fit(sites, &got, &list);
+                }
+                self.site_name(sites);
+            }
+            _ => self.error(
+                sites.span,
+                "after `from` comes a website such as `\"https://pay.example.com\"`, a list of them, or the name of one",
+            ),
+        }
+    }
+
+    /// `serve` has to know the websites before there is a request, so only a name of the module will do.
+    fn site_name(&mut self, e: &Expr) {
+        let ExprKind::Name(name) = &e.kind else { return };
+        let Some(id) = self.find_var(name) else { return };
+        if self.scopes[0].get(name) != Some(&id) {
+            let msg = format!("`{name}` belongs to a function, but `from` is read when the program starts");
+            self.report(Diag::new(e.span, msg).note("define it at the top level of a module"));
+            return;
+        }
+        self.site_names.entry(name.clone()).or_insert(e.span);
+    }
+
+    /// Look at what the names after `from` stand for, as far as it is written out.
+    pub(super) fn check_named_sites(&mut self, ast: &Module) {
+        for (name, value) in ast.stats.iter().flat_map(written) {
+            if self.site_names.contains_key(name) {
+                texts(value).for_each(|one| self.site(one));
+            }
+        }
+        for import in &ast.imports {
+            let Some(info) = self.modules.get(&import.from) else { continue };
+            let mut problems = Vec::new();
+            for name in &import.names {
+                let (Some(at), Some(all)) = (self.site_names.get(&name.s), info.texts.get(&name.s)) else { continue };
+                problems.extend(all.iter().filter_map(|t| site_problem(t)).map(|p| (*at, p)));
+            }
+            for (at, problem) in problems {
+                self.report(Diag::new(at, problem).note(format!("it is written in the module `{}`", import.from)));
+            }
+        }
+    }
+
+    /// An address that is written out. route.lua looks at the others when the program starts.
+    fn site(&mut self, e: &Expr) {
+        let ExprKind::Str(raw) = &e.kind else { return };
+        if let Some(problem) = site_problem(&unquote(raw).0) {
+            self.error(e.span, problem);
+        }
     }
 
     fn check_clashes(&mut self, arms: &[RouteArm]) {

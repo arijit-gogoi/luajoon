@@ -1,0 +1,3 @@
+-- Websites that several modules allow after `from`.
+
+export const shops = { "https://pay.example.com", "https://bank.example.com" }

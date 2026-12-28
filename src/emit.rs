@@ -55,6 +55,8 @@ struct Emitter<'a> {
     words: HashSet<String>,
     /// Names in use by the chains around this place; see fuse.rs.
     fused: Vec<String>,
+    /// The lines of a `route` that other websites may send to, and which ones.
+    sites: Vec<(String, String, Expr)>,
 }
 
 /// What to do with the value of a `match` that is written as statements.
@@ -153,6 +155,7 @@ pub fn emit(module: &str, ast: &Module, notes: &Notes, text: &str, want: Want) -
         diags: Vec::new(),
         words: words(text).map(str::to_string).collect(),
         fused: Vec::new(),
+        sites: Vec::new(),
     };
     e.name_tables(ast, text);
     e.module(ast, want);
@@ -406,12 +409,6 @@ impl Emitter<'_> {
             self.runtime("browser");
             self.put(&format!("{}, {})", table(&self.notes.browser), table(&self.notes.starts)));
         }
-        if !self.notes.anywhere.is_empty() && matches!(want, Want::Module | Want::Entry) {
-            let lines: Vec<&str> = self.notes.anywhere.iter().map(String::as_str).collect();
-            self.put("; ");
-            self.runtime("anywhere");
-            self.put(&format!("{})", lua_string(&lines.join("\n"))));
-        }
         for (name, cases) in &self.notes.enums {
             self.put("; ");
             self.runtime("cases");
@@ -476,6 +473,15 @@ impl Emitter<'_> {
             }
             self.put("\n");
             return self.close_frame();
+        }
+        // After the variables that these can name.
+        for (i, (method, path, sites)) in std::mem::take(&mut self.sites).into_iter().enumerate() {
+            self.put("; ");
+            self.runtime("from");
+            let key = format!("{}#{i}", self.module);
+            self.put(&format!("{}, \"{method}\", {}, ", lua_string(&key), lua_string(&path)));
+            self.expr(&sites);
+            self.put(")");
         }
         if let (Want::Entry, true) = (want, self.notes.has_main) {
             self.put("\n");
@@ -1052,6 +1058,17 @@ impl Emitter<'_> {
                         self.put(&format!("{before}[{}] = ", i + 1));
                         self.expr(&form.read);
                         before = ", ";
+                    }
+                }
+                let forms = before == ", ";
+                self.put(if forms { " }" } else { "" });
+                before = if forms { ", { " } else { ", nil, { " };
+                for (i, arm) in arms.iter().enumerate() {
+                    if let (Some(route), Some(sites)) = (&arm.route, &arm.from) {
+                        self.put(&format!("{before}[{}] = ", i + 1));
+                        self.expr(sites);
+                        before = ", ";
+                        self.sites.push((route.method.clone(), route.path.clone(), sites.clone()));
                     }
                 }
                 self.put(if before == ", " { " })" } else { ")" });

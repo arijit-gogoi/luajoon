@@ -1,0 +1,16 @@
+-- A `route` that allows the websites of another module.
+
+import { Request, Response, text } from "luajoon.server"
+import { shops } from "shops"
+
+fn answer(req: Request): Response
+  return route req { POST "/paid" from shops => text(200, "paid") }
+end
+
+fn main()
+  for origin in { "https://bank.example.com", "https://evil.example" } do
+    local req = Request { method = "POST", path = "/paid", query = {}, headers = { origin = origin }, body = "" }
+    print(answer(req).status) --> 200
+    --> 403
+  end
+end

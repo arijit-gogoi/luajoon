@@ -177,7 +177,8 @@ expr      = Lua's expressions, where the last argument of a call can be "..." ex
           | "layer" "{" list(expr) "}"
           | HTML
 lparams   = like params, where each type can be left out
-line      = ( Name String [ "(" Name ":" Name ")" ] [ "from" "anywhere" ] | "_" ) "=>" expr
+line      = ( Name String [ "(" Name ":" Name ")" ] [ "from" sites ] | "_" ) "=>" expr
+sites     = String | Name | "{" list( String | Name ) "}"
 case      = ( pattern | "Ok" ( [ list(Name) ] | fields [ Name ] ) ) [ "if" expr ] "=>" ( expr | "do" block "end" )
 pattern   = ( Name { "|" Name } [ fields ] | plains { "|" plains } | "_" ) [ Name ]
 plains    = String | [ "-" ] Number | "true" | "false" | "nil"
@@ -880,8 +881,9 @@ end
 - `:name` is a string, `:id(integer)` an `integer`, `:price(number)` a `number`, and `*path` the rest of the path. If a part isn't such a number, as in `/notes/1.5`, the line doesn't match.
 - The order doesn't matter: text wins over an integer, that over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
 - `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
-- **Other websites** can't use a line for `POST`, `PUT`, `PATCH` or `DELETE`: the answer is 403, and nothing in the line runs. `POST "/paid" from anywhere => ...` allows them. It goes right before the `=>`, after the form if there is one. If a `route` is inside a line of another one, both lines need it.
-- `serve` refuses the same before the program gets the request, unless a line `from anywhere` somewhere in the program fits it. So this also holds without a `route`, and in a line with `_`.
+- **Other websites** can't use a line for `POST`, `PUT`, `PATCH` or `DELETE`: the answer is 403, and nothing in the line runs. `POST "/paid" from "https://pay.example.com" => ...` lets that one do it. For several, write `from { "https://pay.example.com", "https://bank.example.com" }`, or `from paySites` with the name of such a text or list at the top level of a module. There is no way to allow all. It goes right before the `=>`, after the form if there is one. If a `route` is inside a line of another one, both lines need it.
+- A website is written as browsers send it in `Origin`: `https://`, the name in lower case and maybe a port, but no path. `http://` is only for `localhost`. The compiler checks those that are written out. If another one is wrong, such as one put together from parts, every request fails and the log says why.
+- `serve` refuses the same before the program gets the request, unless a line somewhere in the program fits it and allows that website with `from`. So this also holds without a `route`, and in a line with `_`.
 - Only browsers say which website a request comes from, so what other programs send is never refused.
 
 A line can take a form, as a record that derives `Form` of `luajoon.web`:
@@ -1109,7 +1111,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `match x { P { a = 1, b } if b > 2 => c, _ => d }` | `if x.a == 1 then local b = x.b; if b > 2 then c goto matched end end do d end ::matched::` |
 | `route req { ... }` | `rt.route(req, "1 GET /notes/:id", { function(id) ... end })` |
 | `POST "/posts" (new: NewPost) => ...` in it | One more argument, `{ [2] = NewPost.fromForm }`, and `function(new) ... end` |
-| `POST "/paid" from anywhere => ...` in it | `"2* POST /paid"` in the list, and `rt.anywhere("2* POST /paid")` on the first line |
+| `POST "/paid" from paySites => ...` in it | A last argument, `{ [2] = paySites }`, and `rt.from("main#0", "POST", "/paid", paySites)` at the end of the module |
 | `<p>{x}</p>` | `rt.html("<p>" .. rt.text(x) .. "</p>")` |
 | `Card.title` | `"card__title"` |
 | `<p data-text={$count + n}/>` | `rt.html("<p" .. rt.browserAttribute("data-text", "2db0...", 1, n) .. "></p>")`, and the JavaScript in `rt.browser(...)` on the first line |

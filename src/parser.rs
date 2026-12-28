@@ -1811,9 +1811,9 @@ impl Parser<'_> {
                 Some(route) if self.is_op("(") => Some(self.route_form(route)?),
                 _ => None,
             };
-            let anywhere = self.anywhere(route.as_ref())?;
+            let from = self.sites(route.as_ref())?;
             self.op("=>")?;
-            arms.push(RouteArm { route, form, anywhere, body: self.expr()? });
+            arms.push(RouteArm { route, form, from, body: self.expr()? });
             if !self.eat_op(",") {
                 break;
             }
@@ -1825,25 +1825,23 @@ impl Parser<'_> {
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
     }
 
-    /// `from anywhere` before the `=>` of a line that other websites may send to.
-    fn anywhere(&mut self, route: Option<&Route>) -> Res<bool> {
+    /// `from "https://pay.example.com"` before the `=>`, or a list, or the name of one.
+    fn sites(&mut self, route: Option<&Route>) -> Res<Option<Expr>> {
         if !matches!(self.tok(), Tok::Name(n) if n == "from") {
-            return Ok(false);
+            return Ok(None);
         }
         let from = self.bump();
-        let what = self.name("`anywhere`")?;
-        if what.s != "anywhere" {
-            return Err(Diag::new(what.span, "after `from`, only `anywhere` can follow"));
-        }
+        let sites = self.expr()?;
+        let all = from.to(sites.span);
         let Some(route) = route else {
-            let d = Diag::new(from.to(what.span), "`_` can't be `from anywhere`");
-            return Err(d.note("write a line with the method and the path that other websites send to"));
+            let d = Diag::new(all, "`_` can't have `from`");
+            return Err(d.note("write a line with the method and the path that the other website sends to"));
         };
         if !CHANGES.contains(&route.method.as_str()) {
-            let msg = format!("other websites can always send `{}`, so leave out `from anywhere`", route.method);
-            return Err(Diag::new(from.to(what.span), msg));
+            let msg = format!("other websites can always send `{}`, so leave out `from`", route.method);
+            return Err(Diag::new(all, msg));
         }
-        Ok(true)
+        Ok(Some(sites))
     }
 
     /// `(new: NewPost)` after a path, for a form that is read before the line runs.

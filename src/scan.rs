@@ -264,6 +264,7 @@ impl Scan {
                 for a in arms {
                     a.names().for_each(|n| self.declare(n));
                     a.form.iter().for_each(|f| self.visit_expr(&f.read));
+                    a.from.iter().for_each(|e| self.visit_expr(e));
                     self.visit_expr(&a.body);
                 }
             }

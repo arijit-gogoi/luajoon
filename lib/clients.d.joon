@@ -237,7 +237,7 @@ extern module "luajoon.web"
   pure fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can
   -- change something. `serve` and `route` refuse those already, so this is only for a route
-  -- `from anywhere` that wants to know.
+  -- with `from` that wants to know.
   fn sameSite(request: Request): boolean
 end
 

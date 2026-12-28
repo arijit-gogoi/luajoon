@@ -100,8 +100,8 @@ rt.scriptText, rt.jsonAttribute = html.scriptText, html.jsonAttribute
 ---Answer a request with one of several functions; see route.lua.
 function rt.route(...) return require("luajoon.route").run(...) end
 
----Say which routes of a module other websites may send to.
-function rt.anywhere(routes) require("luajoon.route").open(routes) end
+---Say which other websites may send to a route.
+function rt.from(...) require("luajoon.route").open(...) end
 
 ---Add what a record derives; see derive.lua.
 function rt.derive(...) require("luajoon.derive").define(...) end

@@ -77,6 +77,8 @@ pub enum TypeDef {
 /// What a checked module offers to others.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleInfo {
+    /// The texts that exported variables are written out with, for `from` in a `route`.
+    pub texts: HashMap<String, Vec<String>>,
     pub types: HashMap<String, TypeDef>,
     pub values: HashMap<String, Ty>,
     /// Values that exist but aren't exported, for a better message.
@@ -141,8 +143,6 @@ pub struct Notes {
     pub classes: HashMap<ExprId, String>,
     /// What each `route` matches, by the id of the expression; see route.lua.
     pub routes: HashMap<ExprId, String>,
-    /// The lines of all of them that are `from anywhere`.
-    pub anywhere: BTreeSet<String>,
     /// How to tell the cases of each `match` apart.
     pub matches: HashMap<ExprId, MatchNote>,
     /// Fields that a record needs and that can only hold one text, for tables
@@ -403,6 +403,8 @@ pub struct Checker<'a> {
     /// Checking code for the browser, which can use signals.
     in_browser: bool,
     scopes: Vec<HashMap<String, usize>>,
+    /// Names after `from` in a `route`, which stand for other websites.
+    site_names: BTreeMap<String, Span>,
     /// Names assigned anywhere in the module.
     assigned: HashSet<String>,
     /// The same for each module-level statement.
@@ -537,6 +539,7 @@ impl<'a> Checker<'a> {
             signals: HashMap::new(),
             in_browser: false,
             scopes: vec![HashMap::new()],
+            site_names: BTreeMap::new(),
             assigned: HashSet::new(),
             assigned_in: Vec::new(),
             counters: HashMap::new(),
@@ -719,6 +722,7 @@ impl<'a> Checker<'a> {
         if entry {
             self.check_main(stats);
         }
+        self.check_named_sites(ast);
         self.check_rules(ast);
         self.check_texts(ast);
         self.finish_shapes();
@@ -730,6 +734,7 @@ impl<'a> Checker<'a> {
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };
         info.places = names_of(&ast.types).collect();
         self.offer_signals(&ast.signals, &mut info);
+        info.texts = route::exported_texts(stats);
         for top in stats {
             for name in top_names(&top.stat) {
                 if owned(&top.stat) {

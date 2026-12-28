@@ -1,6 +1,6 @@
 -- Finds the function for a request. The compiler lists the routes as lines such
 -- as `2 GET /notes/:id(integer)`, the most specific first, with the position of each
--- one's function. `2* POST /paid` is a line with `from anywhere`.
+-- one's function.
 
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
@@ -21,11 +21,11 @@ end
 
 local function parse(routes)
   local out = {}
-  for at, mark, method, path in routes:gmatch("(%d+)(%*?) (%S+) ([^\n]+)") do
+  for at, method, path in routes:gmatch("(%d+) (%S+) ([^\n]+)") do
     if method == "_" then
       out.rest = tonumber(at)
     else
-      local one = { at = tonumber(at), method = method, path = path, anywhere = mark == "*" }
+      local one = { at = tonumber(at), method = method, path = path }
       -- For the counts of requests.
       if host then one.number = host.routeNumber(path) end
       for i, part in ipairs(split(path)) do
@@ -91,38 +91,70 @@ local function sent(request, method)
   return web.form(request)
 end
 
----The routes of the whole program that other websites may send to.
-local open = {}
-
----@param routes string the lines of a module that have `from anywhere`
-function route.open(routes)
-  open[routes] = parsed[routes] or parse(routes)
+---Whether this is a website as browsers write it in `Origin`; see `site_problem` in route.rs. Nothing
+---else could ever match, so this only finds mistakes.
+local function isSite(site)
+  local scheme, name, port = site:match("^(https?)://([%l%d._-]+)(:?%d*)$")
+  if not scheme or port == ":" or port == (scheme == "http" and ":80" or ":443") then return false end
+  if name == "localhost" or name == "127.0.0.1" then return true end
+  return scheme == "https" and name:find("^[^.]+%.[^.]") ~= nil and not name:find("..", 1, true) and not name:find("%.$")
 end
 
----Whether a route says that other websites may send this.
-function route.isOpen(request)
-  if next(open) == nil then return false end
-  local plain = not request.rawPath
-  local parts = split(request.rawPath or request.path)
-  for _, all in pairs(open) do
-    for _, one in ipairs(all) do
-      if one.method == request.method and match(one, parts, plain) then return true end
+---The routes of the whole program that other websites may send to, and which ones.
+local open = {}
+
+---@param key string which `from` this is, since nginx runs the first file for each request
+---@param method string
+---@param path string
+---@param sites string|string[] what follows `from`
+function route.open(key, method, path, sites)
+  for _, site in ipairs(type(sites) == "string" and { sites } or sites) do
+    if not isSite(site) then
+      error("`" .. site .. "` can't follow `from` at `" .. method .. " " .. path
+        .. "`; write only the website's address, such as `https://pay.example.com`", 0)
     end
+  end
+  local line = "1 " .. method .. " " .. path
+  open[key] = { line = (parsed[line] or parse(line))[1], sites = sites }
+end
+
+---Whether one of these websites sent a request.
+local function isFrom(request, sites)
+  local origin = request.headers.origin
+  if not origin or not sites then return false end
+  if type(sites) == "string" then return origin == sites end
+  for _, site in ipairs(sites) do
+    if origin == site then return true end
   end
   return false
 end
 
-local warned = false
+---Whether a route lets the website that sent this do so.
+function route.isOpen(request)
+  if next(open) == nil then return false end
+  local plain = not request.rawPath
+  local parts = split(request.rawPath or request.path)
+  for _, one in pairs(open) do
+    if one.line.method == request.method and isFrom(request, one.sites) and match(one.line, parts, plain) then return true end
+  end
+  return false
+end
+
+---The websites that the log has named, and how many more it can.
+local logged, left = {}, 20
 
 ---The answer to a request that another website sent, and that no route allows it.
 function route.refuse(request)
   local fiber = Effect.currentFiber()
   -- Not in a test, which asks for this.
   local serving = rawget(_G, "ngx") or host and fiber and fiber.scheduler.id
-  if serving and not warned then
-    warned = true
-    log.logWarning("refused `" .. request.method .. " " .. request.path .. "`, which another website sent. If that is right, "
-      .. "write `from anywhere` before the `=>` of its route. This is logged once.")
+  local origin = request.headers.origin or "null"
+  if serving and left > 0 and not logged[origin] then
+    logged[origin], left = true, left - 1
+    local what = "refused `" .. request.method .. " " .. request.path .. "`, which "
+    log.logWarning(isSite(origin)
+      and what .. origin .. " sent. If that is right, write `from \"" .. origin .. "\"` before the `=>` of its route"
+      or what .. "another website sent without a name that a route could allow")
   end
   return { status = 403, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = "This came from another website.\n" }
 end
@@ -131,7 +163,8 @@ end
 ---@param routes string
 ---@param bodies function[] what each line does with the values in its path
 ---@param forms table<integer, function>? what reads the form that a line takes, as `fromForm` does
-function route.run(request, routes, bodies, forms)
+---@param sites table<integer, string|string[]>? the other websites that may send to a line
+function route.run(request, routes, bodies, forms, sites)
   local all = parsed[routes] or parse(routes)
   local plain = not request.rawPath
   local parts = split(request.rawPath or request.path)
@@ -148,7 +181,7 @@ function route.run(request, routes, bodies, forms)
           local id = fiber and fiber.scheduler.id
           if id then host.route(id, one.number) end
         end
-        if not one.anywhere and not web.sameSite(request) then return route.refuse(request) end
+        if not (web.sameSite(request) or isFrom(request, sites and sites[one.at])) then return route.refuse(request) end
         local read = forms and forms[one.at]
         if read then
           values[#values + 1] = read(sent(request, method))

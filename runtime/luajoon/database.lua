@@ -60,7 +60,8 @@ function database.define(holder, tag, spec)
 
   local function lasts(path)
     if not (host or rawget(_G, "ngx")) then return false end
-    return isPostgres or path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
+    -- A program that runs once doesn't keep SQLite's connections either.
+    return isPostgres or not (host and host.once) and path ~= "" and not path:find(":memory:", 1, true) and not path:find("mode=memory", 1, true)
   end
 
   ---See `derive.columns`.

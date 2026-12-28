@@ -60,7 +60,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[cfg(unix)]
 const MAX_FILES: u64 = 65536;
 
-/// A Lua module, under the name that `require` takes.
+/// A Lua module of a program, under the name that `require` takes.
 pub struct Module {
     pub name: String,
     /// What messages about bugs call it.
@@ -108,11 +108,26 @@ pub struct Options {
     pub(crate) mails: Arc<mails::Mails>,
 }
 
-/// Run a program that `luajoon build --program` made. Each module has its name, its file
-/// and its Lua, and the first one has `main`.
-pub fn run(modules: &[(&str, &str, &str)], native: Option<NativeCall>) -> std::process::ExitCode {
+/// Run a program that `luajoon build --program` made. The first module has `main`. If the program
+/// is for the `web`, it answers requests, and otherwise `main` runs once.
+pub fn run(web: bool, modules: Vec<Module>, native: Option<NativeCall>) -> std::process::ExitCode {
     use std::process::ExitCode;
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut modules = modules.into_iter();
+    let Some(main) = modules.next() else { return ExitCode::FAILURE };
+    let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
+    let program = Program { main, modules: modules.collect(), dir, native };
+    // Files can have names that aren't text.
+    let arguments = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
+    let arguments: Vec<String> = arguments.collect();
+    if !web {
+        return match run_once(program, arguments) {
+            Ok(status) => ExitCode::from(status),
+            Err(problem) => {
+                eprintln!("error: {problem}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let options = match Options::read(&arguments) {
         Ok((options, rest)) if rest.is_empty() => options,
@@ -124,15 +139,6 @@ pub fn run(modules: &[(&str, &str, &str)], native: Option<NativeCall>) -> std::p
             return ExitCode::from(2);
         }
     };
-    let module = |(name, file, lua): &(&str, &str, &str)| Module {
-        name: name.to_string(),
-        file: file.to_string(),
-        lua: lua.to_string(),
-    };
-    let mut modules = modules.iter().map(module);
-    let Some(main) = modules.next() else { return ExitCode::FAILURE };
-    let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
-    let program = Program { main, modules: modules.collect(), dir, native };
     match serve(program, &options, |address| eprintln!("Serving on http://{address} until Ctrl+C")) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {

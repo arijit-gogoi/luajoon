@@ -15,6 +15,7 @@ luajoon check --json app.joon   # the same as JSON
 luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
 luajoon run --trace app.joon    # also show every step, its time and how it failed
+luajoon build --program app.joon # make `app`, one file that runs without LuaJoon or Lua
 luajoon dev app.joon            # serve a web app, and refresh the browser on every save
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
@@ -34,6 +35,9 @@ luajoon doc fetch               # one name, and the import it needs
   [below](#changing-a-program).
 - `luajoon doc` says how stable each thing is. Everything is `unstable` for now, so a new
   version may change it; check your program again after an update.
+- `build --program` works for command-line programs and for web apps, which take the options of `serve`,
+  such as `./app --listen 80`. The file runs on Linux like the one it was made on. Lua libraries in C, such as `luv`,
+  don't work in it.
 - If the program compiles, no error is unhandled and no value is unexpectedly nil. What
   is left are mistakes in logic, so test those.
 
@@ -1081,8 +1085,8 @@ end
   not one item at a time.
 - A panic is a bug like `error("...")`: it ends the request, and not the server.
 - It needs LuaJIT, so use `luajoon bench --lua luajit`. `const` can't call Rust.
-- `luajoon build --program main.joon` makes one program of a web app: Rust, LuaJoon and the
-  server. `examples/markdown` uses a library from crates.io.
+- `luajoon build --program main.joon` puts the Rust into the program too, and then needs Cargo and
+  a few minutes the first time. `examples/markdown` uses a library from crates.io.
 
 ## Settings and secrets
 

@@ -122,6 +122,87 @@ fn jumps_ahead_on_the_servers_lua() {
     assert!(out.status.success(), "{}", text(&out.stdout));
 }
 
+/// What `build --program` makes, for the command line.
+#[cfg(feature = "serve")]
+#[test]
+fn makes_a_program() {
+    let tool = "import { args } from \"luajoon.std\"
+import { twice } from \"lib.numbers\"
+import { shout } from \"words\"
+import { unused } from \"site\"
+fn main()
+  print(shout(args()[1] or \"nobody\"), io.read(\"*l\") or \"no input\", twice(4))
+  if args()[2] == \"bug\" then error(\"broken\") end
+  os.exit(3)
+end
+";
+    let site = "import { serve, text } from \"luajoon.server\"
+export fn unused() needs Fiber serve(fn(req) => text(200, \"hi\")) end
+";
+    let files = [
+        ("app/tool.joon", tool),
+        ("app/site.joon", site),
+        ("app/lib/numbers.joon", LIB),
+        ("app/words.d.joon", "extern module \"words\"\n  fn shout(text: string): string\nend\n"),
+        ("app/words.lua", "return { shout = function(text) return text:upper() .. \"!\" end }\n"),
+        ("app/loop.joon", "import { now } from \"luv\"\nfn main() print(now()) end\n"),
+        ("app/luv.d.joon", "extern module \"luv\"\n  fn now(): number\nend\n"),
+        ("app/other.joon", "import { now } from \"elsewhere\"\nfn main() print(now()) end\n"),
+        ("app/elsewhere.d.joon", "extern module \"elsewhere\"\n  fn now(): number\nend\n"),
+        ("app/notes.joon", "fn main() end\n"),
+        ("notes", "to do\n"),
+    ];
+    let dir = dir("program", &files);
+    let make = |file: &str| {
+        let out = luajoon(&dir, &["build", "--program", file]);
+        (out.status.success(), text(&out.stderr))
+    };
+    // Twice, since the second one takes the place of the first.
+    for _ in 0..2 {
+        assert_eq!(make("app/tool.joon"), (true, "Made tool\n".to_string()));
+    }
+    // It needs nothing of what it was made from, and no Lua.
+    let alone = dir.join("elsewhere");
+    std::fs::rename(dir.join("tool"), &alone).expect("move");
+    std::fs::remove_file(dir.join("app/words.lua")).expect("remove file");
+    let run = |args: &[&str]| {
+        let mut command = Command::new(&alone);
+        command.args(args).current_dir(dir.join("app")).env("PATH", "").stdin(std::process::Stdio::null());
+        command.output().expect("run the program")
+    };
+    let out = run(&["--help"]);
+    assert_eq!((text(&out.stdout).as_str(), out.status.code()), ("--HELP!\tno input\t8\n", Some(3)), "{out:?}");
+    let out = run(&["é", "bug"]);
+    assert!(text(&out.stderr).starts_with("luajoon: app/tool.joon:7: broken\n"), "{out:?}");
+    assert_eq!(out.status.code(), Some(1));
+
+    let (made, why) = make("app/loop.joon");
+    assert!(!made && why.contains("has no `luv`") && !dir.join("loop").exists(), "{why}");
+    let (made, why) = make("app/other.joon");
+    assert!(made && why.contains("`elsewhere` isn't in the program, since there is no `app/elsewhere.lua`"), "{why}");
+    let (made, why) = make("app/notes.joon");
+    assert!(!made && why.contains("`notes`: it exists and isn't a program"), "{why}");
+    assert_eq!(std::fs::read_to_string(dir.join("notes")).expect("the notes"), "to do\n");
+}
+
+/// Databases that change while a program runs, which a server's connections would miss.
+#[cfg(feature = "serve")]
+#[test]
+fn programs_close_their_databases() {
+    let programs = [
+        ("migrations.joon", include_str!("luajit/migrations.joon")),
+        ("upgrade.joon", include_str!("luajit/upgrade.joon")),
+    ];
+    let dir = dir("program-databases", &programs);
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/luajit");
+    for (file, _) in programs {
+        let out = luajoon(&dir, &["build", "--program", &from.join(file).display().to_string()]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let out = Command::new(dir.join(file.trim_end_matches(".joon"))).current_dir(&dir).output().expect("run it");
+        assert!(out.status.success(), "{file}: {}", text(&out.stderr));
+    }
+}
+
 /// Its test needs the pictures of the server, but none.
 #[cfg(feature = "serve")]
 #[test]

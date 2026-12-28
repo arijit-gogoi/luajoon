@@ -1596,13 +1596,36 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
   `thread_pool luajoon threads=8;`, and otherwise hold up the worker.
 - Rust can't call LuaJoon, and `async fn` isn't supported: there is no runtime for it in a
   library.
-- **`luajoon build --program`** writes a crate to `target/luajoon/program/`, with the server's
-  source, which `luajoon` contains, and lets Cargo compile it. The first time takes
-  minutes, later ones seconds. SQLite is still loaded from the system by the
-  module that uses it, and the system's C library must not be older than the one it was
-  built with. Lua files with a `.d.joon` are included; what those load themselves isn't.
+- **With functions in Rust, `luajoon build --program`** writes a crate to `target/luajoon/program/`,
+  with the server's source, which `luajoon` contains, and lets Cargo compile it. The first time
+  takes minutes, later ones seconds. Without such functions, it needs no Rust; see "Programs in
+  one file".
 - `syn` reads the Rust. Rama and mlua need it anyway, and its places in the text make good
   messages.
+
+## Programs in one file
+
+`luajoon build --program hello.joon` makes `hello`, for a command-line program or a web app.
+
+- **It is a copy of `luajoon` with the compiled modules at its end** (`src/attach.rs`), as Deno and Bun
+  do it. `luajoon` looks at its own end first, and runs what it finds there. That takes no Rust and
+  no linker, and about a second. The compiler comes along unused. The runtime isn't attached, since the copy has it.
+- **It is a web app if `main` gets to `serve` or `serveAndRun`**, also through functions of its own
+  modules. The graph behind `luajoon impact` knows. Then it takes the options of `serve`; otherwise all
+  arguments belong to the program, and `main` runs once.
+- **It runs on the Lua in `luajoon`**, as `luajoon serve` does, not on the installed one that `luajoon run` prefers.
+  Fibers, files, SQLite, Postgres and mail are the same, but Lua libraries in C don't load, since they
+  need functions that `luajoon` doesn't show them. `luv` is an error while building: its loop would never run.
+  Such programs still work as Lua files, with `luajoon build`.
+- **What runs once keeps no connections to SQLite** (`host.once`), unlike a server. They would have missed that
+  another one of its databases had changed the file, or that the file was removed.
+- Lua files with a `.d.joon` are included; what those load themselves isn't. SQLite is loaded from the
+  system by the module that uses it, and the system's C library must not be older than the one that
+  `luajoon` was built with.
+- It goes where the command runs, unless `-o` names a directory. A file of that name is
+  replaced only if it is a program for this system, so that no script or text is lost.
+- `strip` cuts off what is attached, and leaves a `luajoon`. The compiled Lua can be read in the
+  file, so it is no place for secrets.
 
 ## Values worked out while compiling
 

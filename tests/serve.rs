@@ -34,7 +34,11 @@ impl App {
     fn start_as(way: &str, main: &str, change: impl FnOnce(&mut Command) -> &mut Command) -> App {
         let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
         command.current_dir(env!("CARGO_MANIFEST_DIR")).args([way, main, "--listen", "0"]);
-        let mut server = change(&mut command).stderr(Stdio::piped()).spawn().expect("start the server");
+        App::watch(change(&mut command))
+    }
+
+    fn watch(command: &mut Command) -> App {
+        let mut server = command.stderr(Stdio::piped()).spawn().expect("start the server");
         let mut lines = BufReader::new(server.stderr.take().expect("stderr"));
         let mut first = String::new();
         lines.read_line(&mut first).expect("a line");
@@ -131,6 +135,22 @@ fn directory(name: &str) -> PathBuf {
 
 const MAIN: &str = "tests/openresty/main.joon";
 const CLIENTS: &str = "tests/openresty/clients.joon";
+
+/// One file with the app and its server, made without Rust.
+#[test]
+fn serves_from_a_program() {
+    let dir = directory("program");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+    build.current_dir(env!("CARGO_MANIFEST_DIR")).args(["build", "--program", MAIN, "-o"]).arg(&dir);
+    let out = build.output().expect("run luajoon");
+    assert!(out.status.success(), "{out:?}");
+    let mut app = App::watch(Command::new(dir.join("main")).current_dir(&dir).args(["--listen", "0"]));
+    app.expect("GET", "/hello", "", 200, "\r\n\r\nhello");
+    app.expect("GET", "/hello", "", 200, "\r\n\r\nhello");
+    assert_eq!(app.stop(), Some(0), "{}", app.log());
+    let out = Command::new(dir.join("main")).arg("--nope").output().expect("run it");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--shared-memory <MB>"), "{out:?}");
+}
 
 #[test]
 fn serves_requests() {

@@ -22,7 +22,7 @@ Usage:
   luajoon bench [<file or directory>...] Measure what bench.joon and ..._bench.joon do
   luajoon build <file.joon> [-o <dir>]   Write Lua to <dir> (default: build)
   luajoon build --program <file.joon> [-o <dir>]
-                                         Make one program of a web app, with its server
+                                         Make one file that runs without LuaJoon (default: here)
   luajoon impact [--json] <name> [<path>] What a change to it would reach, before you make it
   luajoon map [--json] [<path>]          The modules of a program, with what each offers
   luajoon openapi <file.joon>            Describe a program's own API as OpenAPI
@@ -58,8 +58,9 @@ file narrows the question down to what is in it.
 `bench` runs on both LuaJIT and Lua 5.4, unless `--lua <command>` names one. `--save`
 keeps the results, and later runs say what got faster or slower. It takes `--json` too.
 
-`build --program` needs Rust. The program runs without LuaJoon, and takes the options of
-`serve`. Functions in Rust, in a crate `native/` next to the program, work with `run`,
+`build --program hello.joon` makes the program `hello`, which runs on other computers of the same
+kind without LuaJoon or Lua. A web app has its server inside, and takes the options of `serve`.
+It takes about a second, and needs Rust only for functions in Rust. Those, in a crate `native/` next to the program, work with `run`,
 `serve`, `test` and `build` too; `luajoon doc native.<file>` shows what a file offers.
 
 `build` includes the runtime, so `cd build && luajit main.lua` runs main.joon.
@@ -72,6 +73,11 @@ nothing. Both take `--json`, which prints one object on stdout:
 const SHOWN: usize = 50;
 
 fn main() -> ExitCode {
+    // This may be a program that `build --program` made.
+    #[cfg(feature = "serve")]
+    if let Some(status) = luajoon::attach::start() {
+        return status;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     // What follows the file of `run` belongs to the program.
@@ -118,7 +124,8 @@ fn main() -> ExitCode {
     }
     match args.as_slice() {
         ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, how),
-        ["build", file] => build(file, Path::new("build"), how),
+        // A program is one file, which needs no directory of its own.
+        ["build", file] => build(file, Path::new(if program { "." } else { "build" }), how),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
         ["serve", rest @ ..] => serve(rest, false),
@@ -196,7 +203,7 @@ fn serve(_: &[&str], _: bool) -> ExitCode {
 }
 
 #[cfg(feature = "serve")]
-fn program(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, String> {
+fn program(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
     if !modules.iter().any(|m| m.runs) {
         return Err(format!("`{}` has no `fn main()` or test to run", entry.display()));
     }
@@ -204,7 +211,7 @@ fn program(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<PathBuf, St
 }
 
 #[cfg(not(feature = "serve"))]
-fn program(_: &Path, _: Vec<Output>, _: &Path) -> Result<PathBuf, String> {
+fn program(_: &Path, _: Vec<Output>, _: &Path) -> Result<(PathBuf, Vec<String>), String> {
     Err("this `luajoon` was built without its server".into())
 }
 
@@ -295,7 +302,8 @@ fn build(file: &str, dir: &Path, how: How) -> ExitCode {
     };
     if how.program {
         return match program(Path::new(file), modules, dir) {
-            Ok(path) => {
+            Ok((path, missing)) => {
+                missing.iter().for_each(|note| eprintln!("{note}"));
                 eprintln!("Made {}", path.display());
                 report(false, &warnings, how)
             }

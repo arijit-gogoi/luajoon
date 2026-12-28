@@ -1273,7 +1273,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | Command | What it does |
 |---|---|
 | `check`, `build` | Report every error, and write Lua. `--strict` makes warnings errors, and `--json` prints for programs. |
-| `build --program` | Make one program of a web app, with its server |
+| `build --program` | Make one file of a command-line program or a web app, which runs without LuaJoon |
 | `run`, `serve` | Run a program, or a web app |
 | `test`, `bench` | Run [tests](#tests), and measurements. `test --seed` makes up the same data again. |
 | `doc`, `guide` | Show what the library offers, and how to write LuaJoon |

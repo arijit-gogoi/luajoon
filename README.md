@@ -85,6 +85,14 @@ luajoon build examples/users/main.joon   # write Lua and the runtime to build/
 cd build && luajit main.lua
 ```
 
+`build --program` makes one file of a command-line program or a web app. It runs on other computers of the
+same kind, without LuaJoon or Lua, and takes about a second to make:
+
+```sh
+luajoon build --program hello.joon
+./hello Ari
+```
+
 Install the [luv](https://github.com/luvit/luv) module for real timers, files and
 clean stops on Ctrl+C (`luarocks install luv`, or `apt install lua-luv`). Programs
 run without it too, but then `sleep` keeps the CPU busy.
@@ -256,8 +264,7 @@ refuses two routes that match the same address.
 ## A larger example
 
 `examples/markdown` shows Markdown with a Rust library: every `pub fn` of a crate `native/` next
-to a program can be imported, with its types. `luajoon build --program` puts the Rust, the
-LuaJoon code and the server into one program. `luajoon guide` explains both.
+to a program can be imported, with its types. `luajoon guide` explains how.
 
 `examples/bookmarks` is a bookmark manager with a login, tags and search. It uses
 checked SQL, HTML, CSS and routes, and runs on your own computer. Its

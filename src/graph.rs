@@ -206,6 +206,25 @@ pub fn read_all(path: &Path, read: Reader) -> Result<Graph, String> {
     Ok(g)
 }
 
+/// Whether a program answers requests: whether its `main` gets to `serve`, also through functions
+/// of its own.
+#[cfg(feature = "serve")]
+pub fn serves(path: &Path, read: Reader) -> bool {
+    let mut g = Graph::default();
+    g.add(entry(path.parent().unwrap_or(Path::new("")), path), read);
+    let main = format!("{}#main", shown_path(path));
+    let mut left: Vec<Key> = ["serve", "serveAndRun"].map(|name| format!("luajoon.server#{name}")).into();
+    let mut seen = BTreeSet::new();
+    while let Some(key) = left.pop() {
+        if key == main {
+            return true;
+        }
+        let users = g.uses.get(&key).into_iter().flatten().map(|u| u.from.clone());
+        left.extend(users.filter(|k| seen.insert(k.clone())));
+    }
+    false
+}
+
 fn entry(root: &Path, path: &Path) -> Entry {
     let inside = path.strip_prefix(root).unwrap_or(path).with_extension("");
     let parts: Vec<_> = inside.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();

@@ -1,0 +1,35 @@
+import { Email } from "opaque.values"
+import { newSet, Set } from "luajoon.collections"
+import { Html } from "luajoon.html"
+import { forAll } from "luajoon.samples"
+
+interface Named { name: string }
+error Lost { id: string }
+service Db fn find(id: string): string end
+record Card { title: string, body: Html }
+record Deep { cards: Card[] }
+record Odd { x: number }
+fn Odd.sample(x: number): Odd[] return { Odd { x = x } } end
+record Wild { x: number }
+fn Wild.sample(x: fn()): Wild return Wild { x = 1 } end
+
+fn anything<T>(x: T): boolean return true end
+fn each<T>(x: T) requires Fiber
+  forAll(fn(y: T) => true) --! `forAll` can't make up a `T`
+end
+
+fn tests() requires Fiber
+  forAll(fn() => true) --! `forAll` needs a function that takes what to make up
+  forAll(anything) --! `forAll` needs a function that takes what to make up
+  forAll(fn(x) => true) --! parameter `x` needs a type
+  forAll(fn(s: Set<string>) => true) --! take what it is made from, such as a text or a list
+  forAll(fn(f: fn(): number) => true) --! take what the function gives instead
+  forAll(fn(e: Lost) => true) --! `forAll` can't make up a `Lost`
+  forAll(fn(d: Db) => true) --! `forAll` can't make up a `Db`
+  forAll(fn(n: Named) => true) --! many records can be this interface
+  forAll(fn(d: Deep) => true) --! can't make up a `Html`, for the field `body` of `Card`
+  forAll(fn(x: number, e: Email) => true) --! such as `fn Email.sample(text: string): Email?`
+  forAll(fn(o: Odd) => true) --! can't make up an `Odd` with `Odd.sample`, which is `fn(number): Odd[]`
+  forAll(fn(w: Wild) => true) --! which `Wild.sample` takes
+  forAll(fn(x: number) => x) --! expected
+end

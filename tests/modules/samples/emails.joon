@@ -1,0 +1,13 @@
+error BadEmail { text: string }
+
+opaque record Email { text: string }
+
+fn Email.new(text: string): Email fails BadEmail
+  if not text:find("^%w+@%w+%.org$") then fail BadEmail { text = text } end
+  return Email { text = text }
+end
+
+-- Most names don't fit, and are tried again.
+fn Email.sample(name: string, host: "a" | "b"): Email? requires Fiber
+  return match Email.new(`{name}@{host}.org`) { Ok e => e, BadEmail => nil }
+end

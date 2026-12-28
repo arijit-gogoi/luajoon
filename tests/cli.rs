@@ -165,6 +165,23 @@ fn runs_tests() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// A failed test that made up its data says how to get the same again.
+#[test]
+fn repeats_made_up_data() {
+    let source = "import { forAll } from \"luajoon.samples\"\nfn main()\n  forAll(fn(names: string[], n: number) => #names < 2 or n < 9)\nend\n";
+    let here = dir("tests-seed", &[("test.joon", source)]);
+    let first = text(&luajoon(&here, &["test"]).stdout);
+    assert!(first.contains("test.joon:3: `forAll` found something that breaks this, after "), "{first}");
+    assert!(first.contains("\n    names = { \"\", \"\" }\n    n = 9\n  it gave false\n"), "{first}");
+    let seed = first.split("luajoon test --seed ").nth(1).and_then(|s| s.lines().next()).expect("a seed");
+    for lua in ["luajit", "lua5.4"] {
+        let again = text(&luajoon(&here, &["test", "--seed", seed, "--lua", lua]).stdout);
+        let shown = |s: &str| s.lines().take(6).map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(shown(&again), shown(&first), "{lua}");
+    }
+    assert_eq!(luajoon(&here, &["test", "--seed", "x"]).status.code(), Some(2));
+}
+
 #[test]
 fn measures_and_compares() {
     let program = |n: u32| {

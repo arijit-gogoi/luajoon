@@ -1570,6 +1570,25 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
 - **`luajoon test`** needs no syntax and no library: a test is a program, and comments
   such as `--> 42` say what it prints, as in the compiler's own tests. It stops a test
   after 60 seconds.
+- **`forAll`** of `luajoon.samples` makes up data, as `Arbitrary` and `it.prop` do in Effect.
+  - It is a function in an ordinary test, so there is nothing new in the syntax. Its types say
+    what to make up; `src/check/samples.rs` describes them, in the way that `json` has.
+  - Values are made from a list of whole numbers, and only that list is made smaller, as in
+    Hypothesis. So no type needs code for that, and what comes out still fits the rules and
+    went through `sample`, like any other value.
+  - `sample` belongs to the type, like `fromText`, since a record can be deep inside another.
+    An opaque record needs one in its own module too: made from any fields, it would break
+    tests with values that can't exist.
+  - A new seed for each run finds more over time. The price is that a test can fail without a
+    change, so the message says how to repeat it.
+  - One seed is for all calls of `forAll` in a run. Each starts from it anew, so the same data
+    comes back when tests before it have changed.
+  - The random numbers are our own, since those of LuaJIT and Lua 5.4 differ.
+  - Strings are always valid UTF-8, and numbers never NaN or infinite, as in JSON. Without a
+    rule, numbers end at 32 bits: with larger ones, any test that multiplies would fail only
+    because doubles are rounded.
+  - A `check` or pattern is met by trying up to 20 values. A pattern is read to make texts that
+    fit it, so that only `%f` and rules on the length leave much to chance.
 - **`luajoon bench`** measures programs called `bench.joon` or `..._bench.joon`, with
   `bench(name, body)` from `luajoon.bench`. It is a function and not syntax, so `body` can
   fail and use services like any other.

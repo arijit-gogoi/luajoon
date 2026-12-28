@@ -30,6 +30,7 @@ pub(crate) const TIME_LIB: &str = include_str!("../lib/time.d.joon");
 pub(crate) const STD_LIB: &str = include_str!("../lib/luajoon.d.joon");
 pub(crate) const CLIENTS_LIB: &str = include_str!("../lib/clients.d.joon");
 pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
+pub(crate) const SAMPLES_LIB: &str = include_str!("../lib/samples.d.joon");
 pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
 pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
@@ -95,6 +96,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/turns.lua", include_str!("../runtime/luajoon/turns.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
     ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
+    ("luajoon/samples.lua", include_str!("../runtime/luajoon/samples.lua")),
     ("luajoon/schedule.lua", include_str!("../runtime/luajoon/schedule.lua")),
     ("luajoon/schema.lua", include_str!("../runtime/luajoon/schema.lua")),
     ("luajoon/scope.lua", include_str!("../runtime/luajoon/scope.lua")),
@@ -579,6 +581,7 @@ impl<'a> Loader<'a> {
             ("mail.d.joon", MAIL_LIB),
             ("files.d.joon", FILES_LIB),
             ("bench.d.joon", BENCH_LIB),
+            ("samples.d.joon", SAMPLES_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
         ] {
             l.externs(Rc::new(Source { path: file.into(), text: text.into() }));

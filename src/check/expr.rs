@@ -1825,6 +1825,7 @@ impl Checker<'_> {
             Ty::Fn(f) => {
                 let (f, given) = self.instantiate_with(f);
                 if let ExprKind::Call(callee, _) = &whole.kind {
+                    self.note_trial(callee, args, &given);
                     self.note_shaped(callee, given);
                 }
                 f

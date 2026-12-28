@@ -18,6 +18,7 @@ luajoon run --trace app.joon    # also show every step, its time and how it fail
 luajoon dev app.joon            # serve a web app, and refresh the browser on every save
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
+luajoon test --seed 48213       # the same made-up data again, which a failed test asks for
 luajoon bench                   # measure every bench.joon and ..._bench.joon
 luajoon doc                     # every module that comes with LuaJoon
 luajoon doc luajoon.std         # one module, with types and comments
@@ -1139,6 +1140,54 @@ luajoon test
 
 Give the code under test its services with `provide`, as in `main.joon` above, and it
 needs no network, files or clock.
+
+### Tests that make up their own data
+
+`forAll` calls a function with 200 made-up values, and it has to give true for all of them.
+LuaJoon knows the types and the rules on fields, so it tries odd ones that fit: empty texts,
+the limits of numbers, accents, the same item twice. Use it for what is always true, such as
+that writing and reading give the same, or that a total is never negative.
+
+```joon
+import { forAll } from "luajoon.samples"
+
+record Item derives Json { name: string with { min = 1 }, count: number with { min = 1, max = 99, whole = true } }
+
+fn initials(text: string): string
+  return text:gsub("(%S)%S*%s*", "%1")
+end
+
+fn main()
+  forAll(fn(item: Item) => Item.fromJson(Item.toJson(item))?.name == item.name)
+  forAll(fn(name: string) => #initials(name) <= #name)
+end
+```
+
+If it finds values that break it, the test stops and shows the smallest ones, as code:
+
+```
+shop_test.joon:9: `forAll` found something that breaks this, after 12 tries:
+  item = Item { name = "a", count = 10 }
+it gave false
+to try the same values again: luajoon test --seed 48213
+```
+
+- Every run tries other values. `--seed` repeats one while you look for the mistake. Then keep
+  the values that it showed in a test of their own.
+- It counts as broken too if the function fails, or stops as with `assert`.
+- The function takes one to four values. Rules stand on the fields of a record, so write one for
+  a number from 1 to 10. `forAll(f, 1000)` tries more.
+- An opaque record needs a function in its module that makes one from other made-up values. Nil
+  means that they don't fit, and others are tried. Any record or enum can have one, for what
+  its rules can't say:
+
+  ```
+  fn Email.sample(name: string): Email? requires Fiber
+    return match Email.new(name .. "@a.example") { Ok email => email, BadEmail => nil }
+  end
+  ```
+- Whatever `provide` gives around `forAll` is the same for all values. For an empty database
+  each time, `provide` it inside the function.
 
 ## Benchmarks
 

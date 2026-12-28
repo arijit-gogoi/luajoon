@@ -61,7 +61,7 @@ fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
   return json(200, Form { suggestion = "", problem = "" })
 end
 
-fn vote(voter: string, option: number): Response fails SharedFull requires Poll
+fn vote(voter: string, option: integer): Response fails SharedFull requires Poll
   Poll.vote(voter, option)?
   -- Every open page hears of it from `follow`, this one too.
   return Response { status = 204, headers = {}, body = "" }
@@ -73,7 +73,7 @@ fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & F
   return route req {
     GET "/" => index(req),
     GET "/live" => live(fn(page) match follow(page, voter) { Ok => nil, SharedFull => print("the poll's memory is full") } end),
-    POST "/votes/:option(number)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option)?,
+    POST "/votes/:option(integer)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option)?,
     POST "/options" => suggest(req)?,
     GET "/app.css" => stylesheet(),
     GET "/datastar.js" => script(),

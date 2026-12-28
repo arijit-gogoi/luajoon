@@ -9,7 +9,7 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::types::*;
 
-const BUILTIN_TYPES: &[&str] = &["boolean", "number", "string", "unknown", "never", "Fiber", "layer"];
+const BUILTIN_TYPES: &[&str] = &["boolean", "number", "integer", "string", "unknown", "never", "Fiber", "layer"];
 
 impl Checker<'_> {
     /// Declare every type first, then resolve the fields, so declarations can
@@ -94,8 +94,9 @@ impl Checker<'_> {
                     let base = match &base.kind {
                         TypeKind::Name(n, _) if n.s == "string" => Ty::Str,
                         TypeKind::Name(n, _) if n.s == "number" => Ty::Num,
+                        TypeKind::Name(n, _) if n.s == "integer" => Ty::Int,
                         _ => {
-                            let d = Diag::new(base.span, "a `newtype` stands for `string` or `number`");
+                            let d = Diag::new(base.span, "a `newtype` stands for `string`, `number` or `integer`");
                             self.report(d.note("a `record` with one field works for anything else"));
                             Ty::Bad
                         }
@@ -416,6 +417,7 @@ impl Checker<'_> {
         let basic = match name.s.as_str() {
             "boolean" => Some(Ty::Bool),
             "number" => Some(Ty::Num),
+            "integer" => Some(Ty::Int),
             "string" => Some(Ty::Str),
             "unknown" => Some(Ty::Unknown),
             "never" => Some(Ty::Never),

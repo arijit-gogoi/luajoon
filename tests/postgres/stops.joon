@@ -11,7 +11,7 @@ fn connection(): string fails PostgresError requires Postgres
   return row and tostring(row.id) or "none"
 end
 
-fn run(): number fails PostgresError requires Fiber
+fn run(): integer fails PostgresError requires Fiber
   local stopped = 0
   provide layer Postgres => open(args()[1] or "", { connections = 1 })? in
     local first = connection()?

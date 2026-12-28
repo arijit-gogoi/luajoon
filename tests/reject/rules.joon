@@ -8,7 +8,7 @@ local notFn = 1
 record A derives Json {
   a: number with { mni = 1 }, --! did you mean `min`?
   b: boolean with { max = 1 }, --! `max` is a rule for a number, a string, a list or a map, not for `boolean`
-  c: string with { whole = true }, --! `whole` is a rule for a number, not for `string`
+  c: integer with { min = 0.5, max = 2 },
   d: number with { min = 5, max = 1 }, --! nothing fits `d`, because `min` is more than `max`
   e: string with { min = -1 }, --! `min` is a length here
   f: string with { min = 1.5 }, --! `min` is a length here
@@ -16,7 +16,7 @@ record A derives Json {
   h: string with { format = "mail" }, --! `format` can be "email", "url", "uuid"
   i: string with { pattern = "[a-z" }, --! a `[` has no `]`
   j: string with { pattern = "a|b" }, --! Lua's patterns have no `|`
-  k: number with { whole = false }, --! `whole` can only be `true`
+  k: integer with { pattern = "%d+" }, --! `pattern` is a rule for a string, not for `integer`
   l: string with { check = "isGood" }, --! `check` takes the name of a function
   m: string with { check = isGod }, --! did you mean `isGood`?
   n: number with { check = isGood }, --! `isGood` can't check this field
@@ -30,7 +30,7 @@ record A derives Json {
 }
 
 record B derives Json {
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
   name: string? with { min = 2, max = 5 },
 }
 
@@ -39,12 +39,12 @@ fn isKnown(s: string): boolean requires Codes return Codes.known(s) end
 fn count(s: string): number return #s end
 
 -- What the program writes itself is compared while compiling.
-fn make(n: number): B[]
+fn make(n: integer): B[]
   return {
     B { age = n },
     B { age = 200 }, --! `age` must be at most 150, but is 200
     { age = -1, name = "Bob" }, --! `age` must be at least 0, but is -1
-    B { age = 1.5 }, --! `age` must be a whole number, but is 1.5
+    B { age = 1.5 }, --! expected `integer`, found `number`
     B { age = 1, name = "é" }, --! `name` must have at least 2 characters, but has 1
     B { age = 1, name = "Roberta" }, --! `name` must have at most 5 characters, but has 7
   }

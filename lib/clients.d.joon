@@ -14,7 +14,7 @@ extern module "luajoon.http"
   -- `limit` is the most bytes of the body to read; the rest is dropped.
   record Options { method: string?, headers: {[string]: string}?, body: string?, limit: number? }
   -- The names of the headers are in lower case.
-  record Answer { status: number, headers: {[string]: string}, body: string }
+  record Answer { status: integer, headers: {[string]: string}, body: string }
   -- Sends a request, `GET` unless `options` says otherwise. Redirects are
   -- answers like any other. For a deadline, put it inside `timeout`.
   fn fetch(url: string, options: Options?): Answer fails HttpError requires Fiber
@@ -35,9 +35,9 @@ extern module "luajoon.redis"
   error RedisError { message: string }
   record Options {
     -- 127.0.0.1 and 6379 unless given.
-    host: string?, port: number?,
+    host: string?, port: integer?,
     username: string?, password: string?,
-    database: number?,
+    database: integer?,
     tls: boolean?,
   }
   service Redis
@@ -47,7 +47,7 @@ extern module "luajoon.redis"
     -- Whether there was such a key.
     fn delete(key: string): boolean fails RedisError requires Fiber
     -- Adds `by`, or 1, and gives the new number. A missing key counts as 0.
-    fn increment(key: string, by: number?): number fails RedisError requires Fiber
+    fn increment(key: string, by: integer?): integer fails RedisError requires Fiber
     -- Any other command, as in `Redis.call({ "HGET", "user:1", "name" })`. The
     -- functions of `luajoon.json`, such as `asString`, check the reply.
     fn call(command: string[]): unknown fails RedisError requires Fiber
@@ -73,7 +73,7 @@ extern module "luajoon.sqlite"
     -- check what a row holds.
     fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError requires Fiber
     -- Runs one statement and gives how many rows it changed.
-    fn execute(sql: string, values: unknown[]?): number fails SqliteError requires Fiber
+    fn execute(sql: string, values: unknown[]?): integer fails SqliteError requires Fiber
     -- Runs any number of statements, separated by `;`.
     fn script(sql: string) fails SqliteError requires Fiber
     -- Keeps what `body` changes only if it succeeds. Other fibers and programs
@@ -106,13 +106,13 @@ extern module "luajoon.postgres"
   record PostgresOptions {
     -- The most connections to have open at once, 10 unless given. All of them can wait for
     -- each other, so many aren't faster.
-    connections: number?,
+    connections: integer?,
     -- How many seconds to wait for a free connection, 30 unless given.
     patience: number?,
   }
   -- For `open` of a database that the program declares, as in `Blog.open(url, { connections = 20 })`.
   record DatabaseOptions {
-    connections: number?, patience: number?,
+    connections: integer?, patience: number?,
     -- False to fail if there are migrations that haven't run, instead of running them. Then
     -- `luajoon migrate run` does it.
     migrate: boolean?,
@@ -125,7 +125,7 @@ extern module "luajoon.postgres"
     -- for the next of `values`: text, a number, a boolean, a list of these or nil.
     fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError requires Fiber
     -- Runs one statement and gives how many rows it changed.
-    fn execute(sql: string, values: unknown[]?): number fails PostgresError requires Fiber
+    fn execute(sql: string, values: unknown[]?): integer fails PostgresError requires Fiber
     -- Runs any number of statements, separated by `;`. If one fails, none of them has
     -- changed anything.
     fn script(sql: string) fails PostgresError requires Fiber
@@ -157,7 +157,7 @@ extern module "luajoon.shared"
     -- At most `limit` keys, or 1000. Other workers wait meanwhile.
     keys: fn(limit: number?): string[],
     -- Adds to the end of a queue and gives its length.
-    push: fn(queue: string, value: string): number fails SharedFull,
+    push: fn(queue: string, value: string): integer fails SharedFull,
     -- Takes the first of a queue. Each value goes to one taker.
     pop: fn(queue: string): string?,
     -- The same, but waits until there is one.
@@ -176,20 +176,20 @@ end
 -- Stability: unstable
 extern module "luajoon.limits"
   -- `seconds` is how long to wait, a whole number, as for the header `Retry-After`.
-  error TooMany { limit: string, seconds: number }
+  error TooMany { limit: string, seconds: integer }
   record Limit {
     -- Counts one for this key, such as the name of an account, and gives how many are left.
     -- What fails doesn't use anything up. To limit failed logins, take before you check the
     -- password, so that many tries at once can't get past, and `reset` when it is right.
-    take: fn(key: string): number fails TooMany,
+    take: fn(key: string): integer fails TooMany,
     -- How many are left, without counting.
-    left: fn(key: string): number,
+    left: fn(key: string): integer,
     -- Starts again for this key.
     reset: fn(key: string),
   }
   -- Allows `count` for each key in `seconds`, which begin with the first one. Limits with
   -- the same name count together. Make it at the top of a module.
-  fn newLimit(name: string, count: number, seconds: number): Limit
+  fn newLimit(name: string, count: integer, seconds: number): Limit
 
   -- Who to count, by address: `signups.take(visitor(req))`. Someone with IPv6 has many
   -- addresses, so this gives what they have in common. Many phones can share one address
@@ -207,7 +207,7 @@ extern module "luajoon.limits"
   }
   -- At most `count` run at once, for all visitors together, such as calls to a payment
   -- company. Caps with the same name share their places.
-  fn newCap(name: string, count: number): Cap
+  fn newCap(name: string, count: integer): Cap
 end
 
 -- What web pages need besides HTML.

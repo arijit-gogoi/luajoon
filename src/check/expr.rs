@@ -53,6 +53,29 @@ pub(super) fn describe(e: &Expr) -> String {
     }
 }
 
+/// Whether this is a whole number that is written out, such as `1`, `-1` or `60 * 60`.
+pub(super) fn is_whole(e: &Expr) -> bool {
+    fn value(e: &Expr) -> Option<f64> {
+        let n = match &unwrap_parens(e).kind {
+            ExprKind::Num(n) => super::rules::number(n)?,
+            ExprKind::Unary("-", a) => -value(a)?,
+            ExprKind::Binary(op, a, b) => {
+                // The right one first, which ends sooner in a long sum.
+                let (b, a) = (value(b)?, value(a)?);
+                match *op {
+                    "+" => a + b,
+                    "-" => a - b,
+                    "*" => a * b,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        (n.fract() == 0.0 && n.abs() <= MAX_INTEGER as f64).then_some(n)
+    }
+    value(e).is_some()
+}
+
 pub(super) fn unwrap_parens(e: &Expr) -> &Expr {
     e.bare()
 }
@@ -77,6 +100,11 @@ impl Checker<'_> {
         let t = match &e.kind {
             ExprKind::Nil => Ty::Nil,
             ExprKind::Bool(_) => Ty::Bool,
+            // `1` and `60 * 60` are whole where that is asked for, and otherwise a `number`.
+            _ if is_whole(e) => match want.map(|w| self.apply(w).non_nil().plain()) {
+                Some(Ty::Int) => Ty::Int,
+                _ => Ty::Num,
+            },
             ExprKind::Num(_) => Ty::Num,
             ExprKind::Str(raw) => self.text(raw, want),
             ExprKind::Name(n) => self.name(e, n),
@@ -238,6 +266,10 @@ impl Checker<'_> {
                 d.note(format!("a `match` on the text can turn it into a `{}`", self.world.show(&want.non_nil())))
             }
             (Ty::Unknown, _) => d.note(format!("if you are sure, write `as {w}`")),
+            _ if got.non_nil().is_number() && want.non_nil().plain() == Ty::Int => d.note(
+                "`math.floor(x)` makes a number whole, and `x as integer` fails if it isn't; for a text, use \
+                 `parseInteger` of `luajoon.std` instead of `tonumber`",
+            ),
             _ if self.same_enum(got, want).is_some() && got.non_nil().members().len() > 1 => {
                 d.note("use `match` to see which case it is")
             }
@@ -645,6 +677,15 @@ impl Checker<'_> {
     // Tables ------------------------------------------------------------------------
 
     fn table(&mut self, e: &Expr, items: &[Item], want: Option<&Ty>) -> Ty {
+        // `forEach({ 1, 2 }, f)` gives `f` an `integer`: nobody can add a fraction to this list.
+        if let Some(Ty::Read(list)) = want.map(|w| self.shallow(w)) {
+            let whole = |i: &Item| matches!(i, Item::Pos(v) if is_whole(v));
+            if let (Ty::Array(of), true) = (&*list, !items.is_empty() && items.iter().all(whole)) {
+                if matches!(self.shallow(of), Ty::Infer(_)) {
+                    let _ = self.sub(&Ty::Int, of);
+                }
+            }
+        }
         let want = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w).readable());
         if matches!(&want, Some(Ty::Rec(id, _)) if self.is_response(*id)) && self.muted == 0 {
             self.facts.responses.insert(e.id);
@@ -1082,19 +1123,21 @@ impl Checker<'_> {
         }
         if op == "-" {
             self.need(inner, &t, &[Ty::Num], "`-` needs a number");
+            return if t.plain() == Ty::Int { Ty::Int } else { Ty::Num };
         } else if !matches!(t.plain(), Ty::Str | Ty::Array(_) | Ty::EmptyTable | Ty::Bad) {
             let msg = format!("`#` needs a string or a list, found `{}`", self.world.show(&t));
             self.error(inner.span, msg);
         }
-        Ty::Num
+        Ty::Int
     }
 
     fn need(&mut self, e: &Expr, got: &Ty, allowed: &[Ty], msg: &str) -> bool {
-        if matches!(got, Ty::Bad | Ty::Never) || allowed.contains(&got.plain()) {
+        let fits = |t: &Ty| allowed.contains(&t.plain()) || t.is_number() && allowed.contains(&Ty::Num);
+        if matches!(got, Ty::Bad | Ty::Never) || fits(got) {
             return true;
         }
         let mut d = Diag::new(e.span, format!("{msg}, found `{}`", self.world.show(got)));
-        if allowed.contains(&got.non_nil().plain()) {
+        if fits(&got.non_nil()) {
             d = d.note("this may be nil; check it first");
         } else if got.non_nil() == Ty::Bool && allowed.contains(&Ty::Str) {
             d = d.note("write `tostring(...)` around it");
@@ -1174,7 +1217,7 @@ impl Checker<'_> {
                 let msg = format!("`{op}` compares two numbers or two strings");
                 if self.need(a, &x, &[Ty::Num, Ty::Str], &msg)
                     && self.need(b, &y, &[Ty::Num, Ty::Str], &msg)
-                    && x.plain() != y.plain()
+                    && x.is_number() != y.is_number()
                     && ![&x, &y].iter().any(|t| matches!(t, Ty::Bad | Ty::Never))
                 {
                     self.error(
@@ -1197,7 +1240,12 @@ impl Checker<'_> {
                 let both = !left && x.plain() == Ty::Str && y.plain() == Ty::Str;
                 let right = both || self.need(b, &y, &[Ty::Num], &msg);
                 if left && right {
-                    Ty::Num
+                    let whole = |t: &Ty, e: &Expr| t.plain() == Ty::Int || is_whole(e);
+                    if matches!(op, "+" | "-" | "*" | "%") && whole(&x, a) && whole(&y, b) {
+                        Ty::Int
+                    } else {
+                        Ty::Num
+                    }
                 } else {
                     Ty::Bad
                 }
@@ -1685,6 +1733,22 @@ impl Checker<'_> {
 
     // Calls -------------------------------------------------------------------------------------
 
+    /// Whether this gives an `integer`, also as a number that is written there.
+    pub(super) fn is_integer(&mut self, e: &Expr) -> bool {
+        is_whole(e) || self.known_ty(e).plain() == Ty::Int
+    }
+
+    /// The largest of whole numbers is one too, which no declaration can say.
+    fn stays_whole(&mut self, f: &Expr, args: &[Expr], rets: Vec<Ty>) -> Vec<Ty> {
+        let ExprKind::Field(base, name) = &f.kind else { return rets };
+        let math = matches!(&base.kind, ExprKind::Name(n) if n == "math" && self.is_builtin(n));
+        let keeps = math && matches!(name.s.as_str(), "max" | "min" | "abs" | "random") && !args.is_empty();
+        if keeps && rets == [Ty::Num] && args.iter().all(|a| self.is_integer(a)) {
+            return vec![Ty::Int];
+        }
+        rets
+    }
+
     /// Whether this is Lua's own `table.insert`.
     fn is_insert(&self, f: &Expr) -> bool {
         let ExprKind::Field(base, name) = &f.kind else { return false };
@@ -1752,7 +1816,8 @@ impl Checker<'_> {
                     t = Ty::Fn(Rc::new(at));
                 }
                 self.sends = self.sets_signals(f, &t);
-                self.call(&t, &describe(f), f.span, e, None, args, want)
+                let rets = self.call(&t, &describe(f), f.span, e, None, args, want);
+                self.stays_whole(f, args, rets)
             }
         };
         self.called(f, None, e.span);
@@ -1883,6 +1948,13 @@ impl Checker<'_> {
         let mut fitted: Vec<(&Expr, Ty, Ty)> = Vec::new();
         let mut given = args.len();
         let mut lost = false;
+        // As in `return posts:fold(0, ...)` where an `integer` is wanted.
+        if let (Some(w), [r]) = (want, f.rets.as_slice()) {
+            let whole = w.non_nil().plain() == Ty::Int && args.iter().any(is_whole);
+            if whole && self.is_open(r) {
+                let _ = self.sub(r, &w.non_nil()); // the caller reports a mismatch
+            }
+        }
         for now in 0..3 {
             // Then what the call is for can, as in `local h: Heap<Step> = new(fn(a, b) => ...)`.
             if let (1, Some(w), [r]) = (now, want, f.rets.as_slice()) {

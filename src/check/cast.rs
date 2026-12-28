@@ -41,6 +41,7 @@ impl Checker<'_> {
         }
         match self.shallow(&from) {
             Ty::Unknown | Ty::Bad => {}
+            from if from.non_nil() == Ty::Num && to.non_nil() == Ty::Int => {}
             from => {
                 let msg =
                     format!("`as` only works on `unknown`, and this is `{}`", self.world.show(&self.apply(&from)));
@@ -125,7 +126,7 @@ impl Checker<'_> {
     fn cast_kind(&self, t: &Ty, kinds: &mut Kinds) -> Result<String, String> {
         let shown = || self.world.show(t);
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => {
+            Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => {
                 Ok(self.describe_type(t))
             }
             Ty::Read(t) => self.cast_kind(t, kinds),
@@ -135,7 +136,7 @@ impl Checker<'_> {
                 let v = self.cast_kind(v, kinds)?;
                 match &k.bare() {
                     Ty::Str => Ok(format!("{{ map = {v} }}")),
-                    Ty::Num | Ty::Bool => Ok(format!("{{ map = {v}, names = {} }}", self.describe_type(k))),
+                    Ty::Num | Ty::Int | Ty::Bool => Ok(format!("{{ map = {v}, names = {} }}", self.describe_type(k))),
                     Ty::Texts(all) => Ok(format!("{{ map = {v}, keys = {} }}", text_list(all))),
                     _ => Err(format!("the names in a map are text, numbers or booleans, but this is `{}`", shown())),
                 }

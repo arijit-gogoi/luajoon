@@ -15,7 +15,7 @@ fn run(command: string): Output fails SpawnFailed
   local spawned = async(fn(resume: fn(Spawned)): (fn())?
     local out = new_pipe(false)
     local chunks: string[] = {}
-    local exitCode: number? = nil
+    local exitCode: integer? = nil
     local ended = false
     local process: Process? = nil
 

@@ -15,6 +15,9 @@ pub struct Checked {
     /// The columns of its rows. `None` for a change without `RETURNING`.
     pub rows: Option<Vec<(String, Value)>>,
     pub uses: BTreeSet<Use>,
+    /// The ends of the `?` that are compared with a column of a smaller type. Postgres would
+    /// refuse a larger number as one of that type, and not just find nothing.
+    pub wide: Vec<usize>,
 }
 
 /// A table that a query reads or changes, and which column, unless it is only the
@@ -66,6 +69,9 @@ pub fn check(schema: &Schema, sql: &str) -> Res<Checked> {
         }
     }
     let any = Value::new(Kind::Any, true);
+    let params = toks.iter().filter(|t| t.tok == Tok::Param).zip(&c.params);
+    let small = |p: &Option<Value>| p.is_some_and(|v| v.small && !v.list);
+    let wide = params.filter(|(_, p)| small(p)).map(|(t, _)| t.at.end).collect();
     let mut uses = std::mem::take(&mut c.uses);
     // What a view reads, its queries read too. Views can use other views.
     let mut open: Vec<Use> = uses.iter().cloned().collect();
@@ -78,6 +84,7 @@ pub fn check(schema: &Schema, sql: &str) -> Res<Checked> {
     }
     Ok(Checked {
         uses,
+        wide,
         params: c.params.iter().map(|p| p.unwrap_or(any)).collect(),
         rows: rows.map(|all| all.into_iter().map(|c| (c.name, c.value)).collect()),
     })
@@ -396,7 +403,7 @@ impl<'a> Checker<'a> {
 
     /// Check a value that goes into a column.
     fn store(&mut self, c: &Column, e: &Expr) -> Res<()> {
-        let got = self.value(e, Some(c.value))?;
+        let got = self.value(e, Some(c.value.stored()))?;
         self.storable(c, got, e.at)
     }
 
@@ -414,6 +421,13 @@ impl<'a> Checker<'a> {
             let holds = if c.value.list { "holds lists" } else { c.value.kind.holds() };
             let msg = format!("`{}` {holds}, and this is {}", c.name, got.name());
             return Err(Problem { at, msg, note: self.about_times(c.value.kind, got.kind), unknown: false });
+        }
+        if (got.kind, c.value.kind) == (Kind::Num, Kind::Int) {
+            // SQLite would keep the fraction, and Postgres round it.
+            let msg = format!("`{}` {}, and this may have a fraction", c.name, c.value.kind.holds());
+            let as_int = if self.postgres() { "BIGINT" } else { "INTEGER" };
+            let note = Some(format!("write `CAST(... AS {as_int})` around it, or `round(...)`"));
+            return Err(Problem { at, msg, note, unknown: false });
         }
         Ok(())
     }
@@ -454,7 +468,7 @@ impl<'a> Checker<'a> {
             .collect();
         if !missing.is_empty() {
             let msg = format!("a row of `{}` needs {}", t.name, missing.join(" and "));
-            let numbered = t.columns.iter().find(|c| c.key && c.value.kind == Kind::Num && !c.optional());
+            let numbered = t.columns.iter().find(|c| c.key && c.value.kind == Kind::Int && !c.optional());
             let note = numbered.filter(|c| self.postgres() && !targets.iter().any(|o| o.name == c.name));
             let note = note.map(|c| {
                 format!(
@@ -481,7 +495,7 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        let wants: Vec<Value> = targets.iter().map(|c| c.value).collect();
+        let wants: Vec<Value> = targets.iter().map(|c| c.value.stored()).collect();
         let got = self.select_for(s, &wants)?;
         count(got.len(), s.at)?;
         for (c, g) in targets.iter().zip(got) {
@@ -580,9 +594,9 @@ impl<'a> Checker<'a> {
         }
         for e in &s.limit {
             self.scopes.push(Scope::default());
-            let got = self.value(e, Some(Value::new(Kind::Num, false)))?;
+            let got = self.value(e, Some(Value::new(Kind::Int, false)))?;
             self.scopes.pop();
-            self.need(got, Kind::Num, e.at, "a limit")?;
+            self.need(got, Kind::Int, e.at, "a limit")?;
         }
         self.with.truncate(known);
         Ok(out)
@@ -721,11 +735,11 @@ impl<'a> Checker<'a> {
                 From::Series(args) => {
                     let mut kind = None;
                     for a in args {
-                        let v = self.value(a, kind.or(Some(Value::new(Kind::Num, false))))?;
+                        let v = self.value(a, kind.or(Some(Value::new(Kind::Int, false))))?;
                         kind.get_or_insert(v);
                     }
                     let name = src.alias.as_ref().map_or(String::new(), |a| a.s.clone());
-                    let v = kind.unwrap_or(Value::new(Kind::Num, false)).or_null(false);
+                    let v = kind.unwrap_or(Value::new(Kind::Int, false)).or_null(false);
                     let columns = vec![(name.clone(), v)];
                     Visible { name, table: None, columns, merged: Vec::new(), rowid: false }
                 }
@@ -899,7 +913,7 @@ impl<'a> Checker<'a> {
                         found.push((&t.name, *v, t.table.as_ref().map(used)));
                     }
                     None if t.rowid && ["rowid", "_rowid_", "oid"].iter().any(|r| name.is(r)) => {
-                        found.push((&t.name, Value::new(Kind::Num, false), None));
+                        found.push((&t.name, Value::new(Kind::Int, false), None));
                     }
                     None => {}
                 }
@@ -966,12 +980,24 @@ impl<'a> Checker<'a> {
         Ok((x, self.value(b, want)?))
     }
 
+    /// Two numbers to calculate with. A `?` is whole next to one that is, as in Postgres.
+    fn operands(&mut self, a: &Expr, b: &Expr) -> Res<(Value, Value)> {
+        let num = Value::new(Kind::Num, false);
+        let near = |v: Value| if v.kind == Kind::Int { Value::new(Kind::Int, false) } else { num };
+        if matches!(a.kind, ExprKind::Param(_)) {
+            let y = self.value(b, Some(num))?;
+            return Ok((self.value(a, Some(near(y)))?, y));
+        }
+        let x = self.value(a, Some(num))?;
+        Ok((x, self.value(b, Some(near(x)))?))
+    }
+
     /// The type of an expression. `want` is only a hint, for a `?`.
     fn value(&mut self, e: &Expr, want: Option<Value>) -> Res<Value> {
         let num = Some(Value::new(Kind::Num, false));
         Ok(match &e.kind {
             ExprKind::Null => Value::new(Kind::Null, true),
-            ExprKind::Num(_) => Value::new(Kind::Num, false),
+            ExprKind::Num(n) => Value::new(if n.parse::<i64>().is_ok() { Kind::Int } else { Kind::Num }, false),
             ExprKind::Str(text) if self.postgres() => {
                 let want = want.unwrap_or(Value::new(Kind::Str, false));
                 match text {
@@ -1013,7 +1039,7 @@ impl<'a> Checker<'a> {
             ExprKind::Unary(op, x) => {
                 let v = self.value(x, num)?;
                 self.need(v, Kind::Num, x.at, &format!("`{op}`"))?;
-                Value::new(Kind::Num, v.null)
+                Value::new(if v.kind == Kind::Int || *op == "~" { Kind::Int } else { Kind::Num }, v.null)
             }
             ExprKind::Binary(op @ ("AND" | "OR"), a, b) => {
                 let _ = op;
@@ -1056,12 +1082,12 @@ impl<'a> Checker<'a> {
                 Value::new(Kind::Any, true)
             }
             ExprKind::Binary(op, a, b) => {
-                let (x, y) = (self.value(a, num)?, self.value(b, num)?);
+                let (x, y) = self.operands(a, b)?;
                 self.need(x, Kind::Num, a.at, &format!("`{op}`"))?;
                 self.need(y, Kind::Num, b.at, &format!("`{op}`"))?;
                 // Dividing by zero gives null.
                 let nonzero = matches!(&b.kind, ExprKind::Num(n) if n.parse::<f64>().is_ok_and(|n| n != 0.0));
-                Value::new(Kind::Num, x.null || y.null || matches!(*op, "/" | "%") && !nonzero)
+                Value::new(calculated(op, x, y), x.null || y.null || matches!(*op, "/" | "%") && !nonzero)
             }
             ExprKind::IsNull(x, _) => {
                 self.value(x, None)?;
@@ -1173,8 +1199,8 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Item(x, index) => {
                 let v = self.value(x, None)?;
-                let i = self.value(index, num)?;
-                self.need(i, Kind::Num, index.at, "the position in a list")?;
+                let i = self.value(index, Some(Value::new(Kind::Int, false)))?;
+                self.need(i, Kind::Int, index.at, "the position in a list")?;
                 if !v.list {
                     return problem(x.at, format!("only a list has positions, and this is {}", v.name()));
                 }
@@ -1267,14 +1293,17 @@ impl<'a> Checker<'a> {
         }
         let text = Value::new(Kind::Str, false);
         let number = Value::new(Kind::Num, false);
+        let whole = Value::new(Kind::Int, false);
         let hint = |i: usize| match &*name {
+            "ntile" | "char" => Some(whole),
+            "round" if i == 1 => Some(whole),
             "sum" | "total" | "avg" | "abs" | "round" | "pow" | "power" | "mod" | "sign" | "ceil" | "ceiling"
-            | "floor" | "sqrt" | "exp" | "ln" | "log" | "log10" | "log2" | "ntile" | "char" | "trunc" => Some(number),
+            | "floor" | "sqrt" | "exp" | "ln" | "log" | "log10" | "log2" | "trunc" => Some(number),
             "length" | "octet_length" | "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "replace" | "instr"
             | "date" | "time" | "datetime" | "julianday" | "unixepoch" | "strftime" | "like" | "glob" | "unicode" => {
                 Some(text)
             }
-            "substr" | "substring" => Some(if i == 0 { text } else { number }),
+            "substr" | "substring" => Some(if i == 0 { text } else { whole }),
             "coalesce" | "ifnull" | "nullif" => want.map(|w| w.or_null(true)),
             "iif" if i > 0 => want,
             _ => None,
@@ -1288,7 +1317,7 @@ impl<'a> Checker<'a> {
             };
             let h = near.or(hint(i));
             let v = self.value(a, h)?;
-            if let Some(h) = h.filter(|h| *h == number) {
+            if let Some(h) = h.filter(|h| *h == number || *h == whole) {
                 self.need(v, h.kind, a.at, &format!("`{name}`"))?;
             }
             args.push(v);
@@ -1307,8 +1336,10 @@ impl<'a> Checker<'a> {
         let first = args.first().copied().unwrap_or(number);
         let all = || args.iter().copied().reduce(Value::join).unwrap_or(number);
         Ok(match &*name {
-            "count" | "total" | "random" | "changes" | "total_changes" | "last_insert_rowid" | "pi" => number,
-            "row_number" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile" => number,
+            "count" | "random" | "changes" | "total_changes" | "last_insert_rowid" => whole,
+            "row_number" | "rank" | "dense_rank" | "ntile" => whole,
+            "total" | "pi" | "percent_rank" | "cume_dist" => number,
+            "sum" if matches!(first.kind, Kind::Int | Kind::Bool) => Value::new(Kind::Int, null || none),
             "sum" | "avg" => Value::new(Kind::Num, null || none),
             "group_concat" | "string_agg" => Value::new(Kind::Str, null || none),
             "min" | "max" if aggregate => first.or_null(null || none),
@@ -1330,14 +1361,17 @@ impl<'a> Checker<'a> {
             "nullif" => first.or_null(true),
             "iif" => args[1].join(args[2]),
             "likely" | "unlikely" => first,
-            "length" | "octet_length" | "instr" | "abs" | "round" | "sign" | "ceil" | "ceiling" | "floor" | "trunc" => {
-                Value::new(Kind::Num, null)
+            "length" | "octet_length" | "instr" | "sign" | "ceil" | "ceiling" | "floor" | "trunc" => {
+                Value::new(Kind::Int, null)
             }
+            "round" if args.len() == 1 => Value::new(Kind::Int, null),
+            "abs" if first.kind == Kind::Int => Value::new(Kind::Int, null),
+            "abs" | "round" => Value::new(Kind::Num, null),
             // These give null for what they can't work out.
-            "unicode" | "pow" | "power" | "mod" | "sqrt" | "exp" | "ln" | "log" | "log10" | "log2" => {
-                Value::new(Kind::Num, true)
-            }
-            "julianday" | "unixepoch" => Value::new(Kind::Num, !clock(c)),
+            "unicode" => Value::new(Kind::Int, true),
+            "pow" | "power" | "mod" | "sqrt" | "exp" | "ln" | "log" | "log10" | "log2" => Value::new(Kind::Num, true),
+            "julianday" => Value::new(Kind::Num, !clock(c)),
+            "unixepoch" => Value::new(Kind::Int, !clock(c)),
             "date" => Value::new(Kind::Date, !clock(c)),
             "strftime" => {
                 let kind = match c.args.first().map(|a| &a.kind) {
@@ -1382,7 +1416,7 @@ impl<'a> Checker<'a> {
             let like = match op {
                 "->" | "->>" => {
                     let place = matches!(b.kind, ExprKind::Num(_));
-                    Some(Value::new(if place { Kind::Num } else { Kind::Str }, false))
+                    Some(Value::new(if place { Kind::Int } else { Kind::Str }, false))
                 }
                 "#>" | "#>>" => Some(Value { list: true, ..Value::new(Kind::Str, false) }),
                 "||" if !x.list && x.kind != Kind::Json => hint,
@@ -1394,6 +1428,7 @@ impl<'a> Checker<'a> {
         let at = a.at.to(b.at);
         let wrong = || problem(at, format!("`{op}` doesn't work with {} and {}", x.name(), y.name()));
         let is = |v: Value, k: Kind| !v.list && matches!(v.kind, Kind::Any | Kind::Null) || !v.list && v.kind == k;
+        let is_number = |v: Value| is(v, Kind::Num) || is(v, Kind::Int);
         if matches!(op, "+" | "-") {
             let date = |v: Value| matches!(v.kind, Kind::Date | Kind::Time | Kind::Interval);
             if param(a) && date(y) || param(b) && date(x) {
@@ -1412,12 +1447,12 @@ impl<'a> Checker<'a> {
                 Some(kind) => Value::new(kind, null),
                 None => return wrong(),
             },
-            "*" | "/" if x.kind == Kind::Interval && is(y, Kind::Num) => Value::new(Kind::Interval, null),
-            "*" if y.kind == Kind::Interval && is(x, Kind::Num) => Value::new(Kind::Interval, null),
+            "*" | "/" if x.kind == Kind::Interval && is_number(y) => Value::new(Kind::Interval, null),
+            "*" if y.kind == Kind::Interval && is_number(x) => Value::new(Kind::Interval, null),
             "*" | "/" | "%" | "^" | "&" | "|" | "#" | "<<" | ">>" => {
                 self.need(x, Kind::Num, a.at, &format!("`{op}`"))?;
                 self.need(y, Kind::Num, b.at, &format!("`{op}`"))?;
-                Value::new(Kind::Num, null)
+                Value::new(calculated(op, x, y), null)
             }
             "||" if x.list || y.list => {
                 let one = if x.list { x } else { y };
@@ -1520,6 +1555,10 @@ impl<'a> Checker<'a> {
             Some(kind) => Value::new(kind, null),
             None => args.first().copied().unwrap_or(Value::new(Kind::Any, true)).or_null(null),
         };
+        if matches!(name, "round" | "trunc") && args.len() == 1 {
+            out.kind = Kind::Int;
+        }
+        out.small = false;
         out.list |= functions::gives_texts(name);
         Ok(out)
     }
@@ -1567,7 +1606,7 @@ impl<'a> Checker<'a> {
         let none = !(self.scope().grouped || c.over.is_some()) || c.filter.is_some();
         let null = none || args.first().is_some_and(|a| a.null);
         Ok(match (name, args.first()) {
-            ("count", _) => Value::new(Kind::Num, false),
+            ("count", _) => Value::new(Kind::Int, false),
             ("json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg", _) => Value::new(Kind::Json, none),
             ("array_agg", Some(a)) => {
                 if a.null {
@@ -1583,7 +1622,9 @@ impl<'a> Checker<'a> {
                 }
                 Value { list: true, ..a.or_null(none) }
             }
-            ("sum" | "avg" | "min" | "max", Some(a)) => a.or_null(null),
+            ("avg", Some(a)) if a.kind == Kind::Int => Value::new(Kind::Num, null),
+            // The sum of a small type can be larger.
+            ("sum" | "avg" | "min" | "max", Some(a)) => a.or_null(null).stored(),
             _ => Value::new(kind.unwrap_or(Kind::Num), null),
         })
     }
@@ -1614,6 +1655,16 @@ impl<'a> Checker<'a> {
             return Some(if date { format!("{day}; or {help}") } else { help });
         }
         (text && date).then(|| "write a `?`, `date('now')`, or a text such as '2026-12-24'".into())
+    }
+}
+
+/// Whether calculating with these gives whole numbers, as dividing them does in SQL.
+fn calculated(op: &str, x: Value, y: Value) -> Kind {
+    let whole = x.kind == Kind::Int && y.kind == Kind::Int && op != "^";
+    if whole || matches!(op, "&" | "|" | "#" | "<<" | ">>") {
+        Kind::Int
+    } else {
+        Kind::Num
     }
 }
 

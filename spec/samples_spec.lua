@@ -43,7 +43,7 @@ describe("samples", function()
     }) do
       local least, most = math.huge, -math.huge
       for seed = 1, 300 do
-        local x = make(record(all, "number"), seed).x
+        local x = make(record(all, all.whole and "integer" or "number"), seed).x
         assert.is_nil(rules.broken(all, x))
         least, most = math.min(least, x), math.max(most, x)
       end
@@ -55,7 +55,7 @@ describe("samples", function()
   end)
 
   it("says so if nothing fits", function()
-    local value, why = make(record({ min = 0.2, max = 0.7, whole = true }, "number"), 1)
+    local value, why = make(record({ min = 0.2, max = 0.7 }, "integer"), 1)
     assert.is_nil(value)
     assert.equal("the field `x` of `X`", why)
   end)

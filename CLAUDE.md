@@ -19,6 +19,7 @@ details; add to it when you make another choice.
 | Typed layers (`layer`, `provide a, b in`) | Done |
 | `derives Json, Row` on records | Done |
 | Rules on fields (`age: number with { min = 0 }`) | Done |
+| Whole numbers (`integer`), also in routes (`/posts/:id(integer)`), checked SQL, JSON and forms | Done |
 | JSON Schema of records (`Note.jsonSchema()`) | Done |
 | Records that are text outside (`derives Text`) | Done |
 | Checked SQL (`database Notes from "schema.sql"`) | Done |

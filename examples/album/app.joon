@@ -47,7 +47,7 @@ fn addAll(req: Request): Response fails UploadError | PictureError | FilesError 
   return redirect("/")
 end
 
-fn delete(id: number): Response fails FilesError | SqliteError requires Db & Files & Fiber
+fn delete(id: integer): Response fails FilesError | SqliteError requires Db & Files & Fiber
   remove(id)?
   return redirect("/")
 end
@@ -58,11 +58,11 @@ fn answer(req: Request): Response fails UploadError | PictureError | FilesError 
     GET "/album.css" => stylesheet(),
     GET "/pictures/:name" => sendFile(req, name, { forever = true })?,
     POST "/pictures" => addAll(req)?,
-    POST "/pictures/:id(number)/delete" => delete(id)?,
+    POST "/pictures/:id(integer)/delete" => delete(id)?,
   }
 end
 
-fn failed(status: number, problem: string): Response requires Db & Fiber
+fn failed(status: integer, problem: string): Response requires Db & Fiber
   return match page(problem) { Ok shown => html(status, shown), SqliteError e => text(500, e.message) }
 end
 

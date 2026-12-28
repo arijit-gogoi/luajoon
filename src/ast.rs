@@ -257,7 +257,9 @@ pub struct Route {
 #[derive(Clone, Debug)]
 pub enum Segment {
     Text(String),
-    /// `:id(number)`
+    /// `:id(integer)`
+    Integer(Name),
+    /// `:price(number)`
     Number(Name),
     /// `:id`
     Any(Name),
@@ -270,7 +272,7 @@ impl Segment {
     pub fn name(&self) -> Option<&Name> {
         match self {
             Segment::Text(_) => None,
-            Segment::Number(n) | Segment::Any(n) | Segment::Rest(n) => Some(n),
+            Segment::Integer(n) | Segment::Number(n) | Segment::Any(n) | Segment::Rest(n) => Some(n),
         }
     }
 }

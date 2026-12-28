@@ -4,6 +4,7 @@ import { Link, Links, Taken, Unavailable, Web } from "links"
 import { Config, ConfigError, reveal, Secret } from "luajoon.config"
 import { fetch, HttpError } from "luajoon.http"
 import { asList, asString } from "luajoon.json"
+import { parseInteger } from "luajoon.std"
 import { connect, Redis, RedisError } from "luajoon.redis"
 
 -- Two hashes: the address for each code, and the visits.
@@ -32,14 +33,14 @@ fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fib
     find = fn(code)
       local url = asString(ask({ "HGET", urls, code })?)
       if url == nil then return nil end
-      local count = tonumber(asString(ask({ "HGET", visits, code })?) or "0") or 0
+      local count = parseInteger(asString(ask({ "HGET", visits, code })?) or "0") or 0
       return Link { code = code, url = url, visits = count }
     end,
     all = fn()
       local counts = readHash(visits)?
       local out: Link[] = {}
       for code, url in pairs(readHash(urls)?) do
-        table.insert(out, Link { code = code, url = url, visits = tonumber(counts[code] or "0") or 0 })
+        table.insert(out, Link { code = code, url = url, visits = parseInteger(counts[code] or "0") or 0 })
       end
       table.sort(out, fn(a, b) => a.code < b.code)
       return out
@@ -60,7 +61,7 @@ end
 -- From REDIS_HOST, REDIS_PORT and REDIS_PASSWORD.
 record Settings derives Config {
   redisHost: string?,
-  redisPort: number?,
+  redisPort: integer?,
   redisPassword: Secret?,
 }
 

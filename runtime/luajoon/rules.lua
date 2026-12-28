@@ -19,7 +19,7 @@ local function count(n, value)
   return ("%d %s"):format(n, n == 1 and one or many)
 end
 
----JSON has no word for infinity.
+---A number for a message. JSON has no word for infinity.
 local function show(n)
   if n ~= n or n == math.huge or n == -math.huge then return tostring(n) end
   return json.encode(n)
@@ -74,6 +74,8 @@ local whole = setmetatable({}, {
   end,
 })
 
+rules.show = show
+
 ---What a value of the right type breaks, or nil.
 ---@param all table
 ---@return string?
@@ -89,9 +91,6 @@ function rules.broken(all, value)
   if all.max and not (size <= all.max) then
     if isNumber then return "must be at most " .. show(all.max) .. ", but is " .. show(value) end
     return "must have at most " .. count(all.max, value) .. ", but has " .. size
-  end
-  if all.whole and (value % 1 ~= 0 or value == math.huge or value == -math.huge) then
-    return "must be a whole number, but is " .. show(value)
   end
   -- The text itself isn't shown here, because it may be a password.
   if all.pattern and not value:find(whole[all.pattern]) then

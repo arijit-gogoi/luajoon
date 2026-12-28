@@ -37,6 +37,7 @@ mod styles;
 
 pub(crate) use self::hints::{closest, COROUTINES};
 pub use self::probe::{Effect, Probe};
+pub use self::route::is_integer;
 pub use self::rules::is_rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -122,6 +123,8 @@ pub struct Notes {
     /// For each call that runs checked SQL, which columns to convert, as Lua for
     /// `derive.columns`.
     pub queries: HashMap<ExprId, Vec<String>>,
+    /// SQL with values to take as `bigint`, by where in the source text that goes.
+    pub wide: HashMap<ExprId, Vec<usize>>,
     /// The class each `Card.title` stands for, by the id of `Card`.
     pub classes: HashMap<ExprId, String>,
     /// What each `route` matches, by the id of the expression; see route.lua.
@@ -384,6 +387,10 @@ pub struct Checker<'a> {
     assigned: HashSet<String>,
     /// The same for each module-level statement.
     assigned_in: Vec<HashSet<String>>,
+    /// Variables without a written type that start as an `integer`, and where each is defined.
+    counters: HashMap<usize, Span>,
+    /// Those that something with a fraction is assigned to, which makes them a `number`.
+    fractions: HashSet<Span>,
     /// Variables that something assigns to.
     changed: HashSet<usize>,
     exported_fns: HashSet<Span>,
@@ -510,6 +517,8 @@ impl<'a> Checker<'a> {
             scopes: vec![HashMap::new()],
             assigned: HashSet::new(),
             assigned_in: Vec::new(),
+            counters: HashMap::new(),
+            fractions: HashSet::new(),
             changed: HashSet::new(),
             exported_fns: HashSet::new(),
             state: State::start(),
@@ -658,7 +667,7 @@ impl<'a> Checker<'a> {
             self.assigned_in.push(scan.assigned);
         }
         self.define_top_level(stats);
-        self.infer_top_level(stats);
+        self.find_fractions(stats);
 
         for (i, top) in stats.iter().enumerate() {
             self.item = i;
@@ -770,6 +779,38 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// Take each variable that starts as an `integer`, such as `0`, for one, until one gets something with
+    /// a fraction. Then others may too, so this begins again.
+    fn find_fractions(&mut self, stats: &[TopStat]) {
+        let reported = self.diags.len();
+        loop {
+            let found = self.fractions.len();
+            self.infer_top_level(stats);
+            self.muted += 1;
+            for (i, top) in stats.iter().enumerate() {
+                if self.assigned_in[i].is_empty() {
+                    continue;
+                }
+                self.item = i;
+                self.early = top.early;
+                match &top.stat.kind {
+                    StatKind::Fn(def) => {
+                        let id = self.find_var(&def.name.as_ref().expect("a named function").s).expect("defined");
+                        self.function_item(def, id);
+                    }
+                    _ => self.stat(&top.stat, false),
+                }
+            }
+            self.muted -= 1;
+            self.state = State::start();
+            self.acc = Acc::default();
+            if self.fractions.len() == found {
+                return;
+            }
+            self.diags.truncate(reported);
         }
     }
 

@@ -99,6 +99,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/postgres.lua", include_str!("../runtime/luajoon/postgres.lua")),
     ("luajoon/turns.lua", include_str!("../runtime/luajoon/turns.lua")),
     ("luajoon/redis.lua", include_str!("../runtime/luajoon/redis.lua")),
+    ("luajoon/integer.lua", include_str!("../runtime/luajoon/integer.lua")),
     ("luajoon/rules.lua", include_str!("../runtime/luajoon/rules.lua")),
     ("luajoon/samples.lua", include_str!("../runtime/luajoon/samples.lua")),
     ("luajoon/schedule.lua", include_str!("../runtime/luajoon/schedule.lua")),

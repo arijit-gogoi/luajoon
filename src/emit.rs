@@ -1162,7 +1162,17 @@ impl Emitter<'_> {
 
     fn arguments(&mut self, e: &Expr, args: &[Expr]) {
         let Some(columns) = self.notes.queries.get(&e.id) else { return self.list(args) };
-        self.expr(&args[0]);
+        let literal = args[0].bare();
+        match (&literal.kind, self.notes.wide.get(&literal.id)) {
+            (ExprKind::Str(raw), Some(places)) => {
+                let mut sql = raw.clone();
+                for at in places.iter().rev() {
+                    sql.insert_str(*at, "::bigint");
+                }
+                self.put(&sql);
+            }
+            _ => self.expr(&args[0]),
+        }
         self.put(", {");
         self.list(&args[1..]);
         self.put("}");

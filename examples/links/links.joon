@@ -6,7 +6,7 @@ error Taken { code: string }
 -- The links can't be reached now.
 error Unavailable { message: string }
 
-record Link { code: string, url: string, visits: number }
+record Link { code: string, url: string, visits: integer }
 
 service Links
   fn find(code: string): Link? fails Unavailable requires Fiber

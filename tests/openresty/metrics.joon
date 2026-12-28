@@ -27,6 +27,7 @@ fn crash(): Response error("a bug") end
 fn main()
   serve(fn(req) => route req {
     GET "/order/:kind" => order(kind),
+    GET "/items/:id(integer)" => text(200, `item {id}`),
     GET "/slow" => pack(),
     GET "/wait" => wait(),
     GET "/crash" => crash(),

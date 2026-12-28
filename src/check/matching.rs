@@ -11,7 +11,7 @@ use super::cover::{Head, Shape};
 use super::rules::number;
 use super::{Checker, Inside, MatchNote, Test, TypeDef, VarKind};
 use crate::ast::*;
-use crate::diag::{Diag, Span};
+use crate::diag::{with_article, Diag, Span};
 use crate::emit::{access, lua_string};
 use crate::types::*;
 
@@ -39,7 +39,7 @@ impl Left {
             texts: if let Ty::Texts(all) = &inner { all.clone() } else { BTreeSet::new() },
             errs: if let Ty::Errs(all, _) = &inner { all.clone() } else { Set::new() },
             err_vars: if let Ty::Errs(_, all) = &inner { all.clone() } else { Set::new() },
-            any: Some(inner.clone()).filter(|t| matches!(t, Ty::Str | Ty::Num | Ty::New(..))),
+            any: Some(inner.clone()).filter(|t| matches!(t, Ty::Str | Ty::Num | Ty::Int | Ty::New(..))),
             bools: if inner == Ty::Bool { BTreeSet::from([true, false]) } else { BTreeSet::new() },
             nil: t.accepts_nil() && !matches!(t, Ty::Bad | Ty::Unknown),
         }
@@ -137,7 +137,7 @@ impl Checker<'_> {
                 });
                 false
             }
-            Ty::Union(_) | Ty::Texts(_) | Ty::Errs(..) | Ty::Str | Ty::Num | Ty::New(..) | Ty::Bool => true,
+            Ty::Union(_) | Ty::Texts(_) | Ty::Errs(..) | Ty::Str | Ty::Num | Ty::Int | Ty::New(..) | Ty::Bool => true,
             // A single record needs no telling apart, only a check for nil.
             Ty::Rec(..) => {
                 let looks = |c: &Case| c.guard.is_some() || !c.look.fields.is_empty();
@@ -370,7 +370,7 @@ impl Checker<'_> {
             _ if !known => None,
             Ty::Rec(..) | Ty::Union(_) if !ty.accepts_nil() => None,
             Ty::Rec(..) | Ty::Union(_) => Some("this may be nil, so it has no fields for sure".to_string()),
-            _ => Some(format!("this is a `{}`, which has no fields to look at", self.world.show(ty))),
+            _ => Some(format!("this is {}, which has no fields to look at", with_article(&self.world.show(ty)))),
         };
         let usable = known && why.is_none();
         if let Some(why) = why {
@@ -497,8 +497,8 @@ impl Checker<'_> {
                 (Shape::Is(heads, Vec::new()), ty)
             }
             Pattern::Plain(all) => {
-                if let Some(n) = all.iter().find(|n| known && some.plain() != plain_type(n)) {
-                    let what = if plain_type(n) == Ty::Bool { "a boolean" } else { "a number" };
+                if let Some(n) = all.iter().find(|n| known && !fits_plain(n, &some)) {
+                    let what = pattern_name(n, &some);
                     wrong = Some((n.span, format!("this is `{shown}`, not {what}")));
                 }
                 inside.tests.push((path.clone(), all.iter().map(|n| n.s.clone()).collect()));
@@ -628,7 +628,7 @@ impl Checker<'_> {
             }
             Pattern::Texts(texts) => {
                 if whole.plain() != Ty::Str {
-                    let msg = format!("this is a `{}`, not a text", self.world.show(whole));
+                    let msg = format!("this is {}, not a text", with_article(&self.world.show(whole)));
                     self.error(texts[0].span, msg);
                     return bad;
                 }
@@ -648,9 +648,9 @@ impl Checker<'_> {
                 (Test::Texts(taken.iter().map(|t| lua_string(t)).collect()), ty)
             }
             Pattern::Plain(all) => {
-                if let Some(n) = all.iter().find(|n| plain_type(n) != whole.plain()) {
-                    let what = if plain_type(n) == Ty::Bool { "a boolean" } else { "a number" };
-                    self.error(n.span, format!("this is a `{}`, not {what}", self.world.show(whole)));
+                if let Some(n) = all.iter().find(|n| !fits_plain(n, whole)) {
+                    let what = pattern_name(n, whole);
+                    self.error(n.span, format!("this is {}, not {what}", with_article(&self.world.show(whole))));
                     return bad;
                 }
                 for (n, head) in all.iter().zip(heads_of(all)) {
@@ -670,8 +670,12 @@ impl Checker<'_> {
                 (Test::Texts(all.iter().map(|n| n.s.clone()).collect()), whole.clone())
             }
             Pattern::Names(names) => {
-                if matches!(whole.plain(), Ty::Num | Ty::Bool) {
-                    let msg = format!("this is a `{}`, so `{}` can't match it", self.world.show(whole), names[0].s);
+                if whole.is_number() || whole.plain() == Ty::Bool {
+                    let msg = format!(
+                        "this is {}, so `{}` can't match it",
+                        with_article(&self.world.show(whole)),
+                        names[0].s
+                    );
                     let d = Diag::new(names[0].span, msg);
                     self.report(d.note("to name the value, write `_` before the name, as in `_ n if n > 10 => ...`"));
                     return bad;
@@ -747,7 +751,7 @@ impl Checker<'_> {
             return;
         }
         let d = if let Some(t) = &left.any {
-            let what = if t.plain() == Ty::Num { "number" } else { "text" };
+            let what = if t.is_number() { "number" } else { "text" };
             Diag::new(at, format!("this `match` needs a `_`, because a `{}` can be any {what}", self.world.show(t)))
         } else if !left.err_vars.is_empty() {
             let msg = format!("this `match` needs a `_`, because `{}` isn't known here", self.world.show(whole));
@@ -783,10 +787,19 @@ impl Checker<'_> {
     }
 }
 
-fn plain_type(n: &Name) -> Ty {
-    if matches!(n.s.as_str(), "true" | "false") {
-        Ty::Bool
-    } else {
-        Ty::Num
+fn pattern_name(n: &Name, of: &Ty) -> &'static str {
+    match n.s.as_str() {
+        "true" | "false" => "a boolean",
+        _ if of.is_number() => "a number with a fraction",
+        _ => "a number",
+    }
+}
+
+/// Whether a number, `true` or `false` in a pattern can be a value of this type.
+fn fits_plain(n: &Name, whole: &Ty) -> bool {
+    match (n.s.as_str(), whole.plain()) {
+        ("true" | "false", t) => t == Ty::Bool,
+        (n, Ty::Int) => super::rules::number(n).is_some_and(|n| n.fract() == 0.0),
+        (_, t) => t == Ty::Num,
     }
 }

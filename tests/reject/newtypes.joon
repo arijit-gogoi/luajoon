@@ -2,8 +2,8 @@ newtype UserId = string
 newtype OrderId = string
 newtype Cents = number
 newtype Meters = number
-newtype Flags = boolean --! a `newtype` stands for `string` or `number`
-newtype Ids = string[] --! a `newtype` stands for `string` or `number`
+newtype Flags = boolean --! a `newtype` stands for `string`, `number` or `integer`
+newtype Ids = string[] --! a `newtype` stands for `string`, `number` or `integer`
 newtype UserId = number --! `UserId` is already defined
 record Order { id: OrderId, by: UserId }
 

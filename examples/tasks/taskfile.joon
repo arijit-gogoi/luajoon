@@ -8,8 +8,9 @@
 --     run ./check.sh
 
 import { lines, words } from "list"
+import { parseInteger } from "luajoon.std"
 
-error SyntaxError { line: number, message: string }
+error SyntaxError { line: integer, message: string }
 
 record Task {
   name: string,
@@ -17,20 +18,20 @@ record Task {
   needs: string[],
   inputs: string[],
   timeout: number,
-  retries: number,
+  retries: integer,
 }
 
 local defaultTimeout = 10000
 
-fn count(line: number, setting: string, text: string): number fails SyntaxError
-  local n = tonumber(text)
-  if n == nil or n < 0 or n % 1 ~= 0 then
+fn count(line: integer, setting: string, text: string): integer fails SyntaxError
+  local n = parseInteger(text)
+  if n == nil or n < 0 then
     fail SyntaxError { line = line, message = "`" .. setting .. "` needs a whole number, not `" .. text .. "`" }
   end
   return n
 end
 
-fn apply(task: Task, line: number, setting: string, value: string) fails SyntaxError
+fn apply(task: Task, line: integer, setting: string, value: string) fails SyntaxError
   if setting == "run" then
     task.command = value
   elseif setting == "needs" then

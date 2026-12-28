@@ -2,11 +2,11 @@
 -- server to ask.
 
 import { escape, fetch, HttpError } from "luajoon.http"
-import { asList, asNumber, asString, encode } from "luajoon.json"
+import { asInteger, asList, asString, encode } from "luajoon.json"
 import { json, Request, Response, serve, text } from "luajoon.server"
 import { connect, Redis, RedisError } from "luajoon.redis"
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
-import { forEach, sleep, timeout, Timeout } from "luajoon.std"
+import { forEach, parseInteger, sleep, timeout, Timeout } from "luajoon.std"
 
 database Counts from "counts.sql"
 
@@ -33,7 +33,7 @@ fn redis(): string[] fails RedisError requires Redis
   show(Redis.delete("n")?)
   show(Redis.delete("n")?)
   Redis.set("short", "x", 100)?
-  local left = asNumber(Redis.call({ "PTTL", "short" })?) or 0
+  local left = asInteger(Redis.call({ "PTTL", "short" })?) or 0
   show(left > 90000 and left <= 100000)
   show(Redis.call({ "MGET", "short", "none", "short" })?)
   show(asString((asList(Redis.call({ "MGET", "none" })?) or {})[1]))
@@ -57,14 +57,14 @@ fn redis(): string[] fails RedisError requires Redis
 end
 
 -- Reads a number, waits, and writes the next one.
-fn count(path: string): number fails SqliteError requires Fiber
+fn count(path: string): integer fails SqliteError requires Fiber
   provide layer Sqlite => open(path)? in
     return Sqlite.transaction(fn()
       Sqlite.script("CREATE TABLE IF NOT EXISTS counts (n)")?
       local row = Sqlite.query("SELECT count(*) AS n FROM counts")?[1]
       sleep(5)
       Sqlite.execute("INSERT INTO counts VALUES (1)")?
-      return (row and asNumber(row.n) or 0) + 1
+      return (row and asInteger(row.n) or 0) + 1
     end)?
   end
 end
@@ -79,7 +79,7 @@ fn visit(path: string): string fails SqliteError requires Fiber
 end
 
 -- Counts to `n` in one query, after a write that a deadline should undo.
-fn slow(path: string, n: number): Response fails SqliteError requires Fiber
+fn slow(path: string, n: integer): Response fails SqliteError requires Fiber
   provide layer Sqlite => open(path)? in
     Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")?
     return match timeout(2000, fn() => Sqlite.transaction(fn()
@@ -92,7 +92,7 @@ fn slow(path: string, n: number): Response fails SqliteError requires Fiber
 end
 
 fn route(req: Request): Response fails HttpError | RedisError | SqliteError requires Fiber
-  local port = tonumber(req.query.port or "")
+  local port = parseInteger(req.query.port or "")
   if req.path == "/get" then return get(req)? end
   if req.path == "/late" then
     return match timeout(100, fn() => get(req)?) { Ok v => v, Timeout => text(504, "late"), HttpError e => fail e }
@@ -101,7 +101,7 @@ fn route(req: Request): Response fails HttpError | RedisError | SqliteError requ
     get(req)?
     return get(req)?
   end
-  if req.path == "/slow" then return slow(req.query.file or "", tonumber(req.query.n or "") or 0)? end
+  if req.path == "/slow" then return slow(req.query.file or "", parseInteger(req.query.n or "") or 0)? end
   if req.path == "/count" then return text(200, "" .. count(req.query.file or "")?) end
   if req.path == "/visit" then return text(200, visit(req.query.file or "")?) end
   if req.path == "/escape" then return text(200, escape("a b&c/é~")) end

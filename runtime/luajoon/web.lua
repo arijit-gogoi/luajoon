@@ -25,7 +25,7 @@ end
 
 ---The kinds that a field of a form can hold.
 local KINDS = {
-  string = true, number = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
+  string = true, number = true, integer = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
 }
 
 ---What a record that derives `Form` gets. This also runs in the compiler.

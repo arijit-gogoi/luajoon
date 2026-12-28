@@ -8,13 +8,14 @@ import { Date, Time } from "luajoon.time"
 import { Email } from "emails"
 
 newtype UserId = string
+newtype OrderId = integer
 error Refused { why: string }
-service Limit most: number end
+service Limit most: integer end
 
 record User derives Json {
   id: UserId,
   name: string with { min = 1, max = 12 },
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
   code: string with { pattern = "%u%u%-%d+[abc]?" },
   mail: string? with { format = "email" },
   site: string with { format = "url", max = 40 },
@@ -37,7 +38,7 @@ record Rare derives Json { text: string with { check = never } }
 fn isEven(text: string): boolean return #text % 2 == 0 end
 fn never(text: string): string? return "never fits" end
 
-fn size(tree: Tree): number
+fn size(tree: Tree): integer
   return match tree { Node { left, right } => 1 + size(left) + size(right), _ => 1 }
 end
 
@@ -96,6 +97,13 @@ fn tests() requires Limit & Fiber
   shows(fn() forAll(fn(age: number, limit: number) => age < 10 or limit < 20) end)
   --> age = 10
   --> limit = 20
+  --> it gave false
+  shows(fn() forAll(fn(id: OrderId, by: {[integer]: integer}) => id % 1 == 0 and by[0] == nil) end)
+  --> id = OrderId(0)
+  --> by = { [0] = 0 }
+  --> it gave false
+  shows(fn() forAll(fn(n: integer) => n < 100) end)
+  --> n = 100
   --> it gave false
   shows(fn() forAll(sorts) end) --> fine
   shows(fn() forAll(fn(xs: string[]): boolean

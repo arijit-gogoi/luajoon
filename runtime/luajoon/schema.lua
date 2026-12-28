@@ -134,6 +134,7 @@ end
 local SIMPLE = {
   string = { type = "string" },
   number = { type = "number" },
+  integer = { type = "integer" },
   boolean = { type = "boolean" },
   null = { type = "null" },
   date = { type = "string", format = "date" },
@@ -147,6 +148,7 @@ local FORMATS = { email = "email", url = "uri", uuid = "uuid" }
 ---What `min` and `max` are called, by the type.
 local LIMITS = {
   number = { "minimum", "maximum" },
+  integer = { "minimum", "maximum" },
   string = { "minLength", "maxLength" },
   array = { "minItems", "maxItems" },
   object = { "minProperties", "maxProperties" },
@@ -159,7 +161,6 @@ local function addRules(out, field)
   local limits = LIMITS[kind]
   if limits and rules.min then out.add(limits[1], json.encode(rules.min)) end
   if limits and rules.max then out.add(limits[2], json.encode(rules.max)) end
-  if rules.whole then out.add("type", (out.get("type"):gsub("number", "integer"))) end
   if FORMATS[rules.format] then out.add("format", json.encode(FORMATS[rules.format])) end
   local notes = {}
   if rules.pattern then

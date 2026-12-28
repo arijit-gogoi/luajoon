@@ -640,7 +640,8 @@ end
         let texts = schema.at(&["enum"]).items();
         match kinds {
             ["string"] => "string".into(),
-            ["integer" | "number"] | ["integer", "number"] | ["number", "integer"] => "number".into(),
+            ["integer"] => "integer".into(),
+            ["number"] | ["integer", "number"] | ["number", "integer"] => "number".into(),
             ["boolean"] => "boolean".into(),
             ["array"] => self.list(schema, name, within),
             [] if *schema.at(&["items"]) != Json::Null => self.list(schema, name, within),

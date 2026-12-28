@@ -6,8 +6,8 @@
 -- nothing here has to know how to make a list or a record smaller, and what comes out always
 -- fits the rules, also if a function of the program made it.
 --
--- src/check/samples.rs describes the types: "string", "number", "boolean", "unknown", "date",
--- "time", "secret", or a table with one of these.
+-- src/check/samples.rs describes the types: "string", "number", "integer", "boolean", "unknown",
+-- "date", "time", "secret", or a table with one of these.
 --   optional, list    the type inside
 --   map, key          the types of its values and names
 --   choice            a list of texts
@@ -20,6 +20,7 @@
 local Cause = require("luajoon.cause")
 local derive = require("luajoon.derive")
 local Effect = require("luajoon.effect")
+local integer = require("luajoon.integer")
 local secret = require("luajoon.secret")
 local time = require("luajoon.time")
 
@@ -310,16 +311,18 @@ local function showNumber(n)
 end
 
 ---A number, counted from the one that is closest to 0. Gives nil if the rules allow none.
-local function makeNumber(draws, rules)
+---@param whole boolean? for an `integer`
+local function makeNumber(draws, rules, whole)
   local low, high = rules and rules.min, rules and rules.max
   low = low or math.min(-FAR, (high or 0) - FAR)
   high = high or math.max(FAR, low + FAR)
+  if whole then low, high = math.max(low, -integer.MAX), math.min(high, integer.MAX) end
   local first, last = ceil(low), floor(high)
   if first > last then
-    if rules.whole then return nil end
+    if whole then return nil end
     return math.min(high, low + (high - low) * draws:draw(1000, pickNear) / 1000)
   end
-  local kind = rules and rules.whole and 0 or draws:draw(4, rarely)
+  local kind = whole and 0 or draws:draw(4, rarely)
   local from = first > 0 and first or last < 0 and last or 0
   local up, down = last - from, from - first
   local sign = 1
@@ -474,6 +477,10 @@ local SIMPLE = {
   end,
   number = function(draws, rules)
     local value = makeNumber(draws, rules)
+    return value, value and draws.show and showNumber(value)
+  end,
+  integer = function(draws, rules)
+    local value = makeNumber(draws, rules, true)
     return value, value and draws.show and showNumber(value)
   end,
   unknown = function(draws)

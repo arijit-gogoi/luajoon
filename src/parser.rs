@@ -154,7 +154,7 @@ fn qualified(case: &Name) -> Diag {
 /// What a `route` can match. `GET` also answers `HEAD`.
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-/// The parts of a path such as `/notes/:id(number)`.
+/// The parts of a path such as `/notes/:id(integer)`.
 fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
     let mut out: Vec<Segment> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
@@ -179,10 +179,13 @@ fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
                 continue;
             }
         };
-        let (name, number) = match name.split_once('(') {
-            Some((name, "number)")) if kind == ':' => (name, true),
-            Some(_) => return Err(Diag::new(here, "a value in a path is text, or a number with `:id(number)`")),
-            None => (name, false),
+        let (name, of) = match name.split_once('(') {
+            Some((name, of @ ("integer)" | "number)"))) if kind == ':' => (name, of),
+            Some(_) => {
+                let d = Diag::new(here, "a value in a path is text, or a whole number with `:id(integer)`");
+                return Err(d.note("`:price(number)` also takes a fraction, as in `1.5`"));
+            }
+            None => (name, ""),
         };
         let word = matches!(lex(name).as_deref(), Ok([Token { tok: Tok::Name(_), .. }, _]));
         if !word {
@@ -193,9 +196,10 @@ fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
         }
         names.push(name);
         let name = Name { s: name.to_string(), span: here };
-        out.push(match (kind, number) {
+        out.push(match (kind, of) {
             ('*', _) => Segment::Rest(name),
-            (_, true) => Segment::Number(name),
+            (_, "integer)") => Segment::Integer(name),
+            (_, "number)") => Segment::Number(name),
             _ => Segment::Any(name),
         });
     }
@@ -991,7 +995,8 @@ impl Parser<'_> {
             Tok::Name(_) => {
                 let name = self.name("a type")?;
                 let mut args = Vec::new();
-                let basic = matches!(name.s.as_str(), "boolean" | "number" | "string" | "unknown" | "never");
+                let basic =
+                    matches!(name.s.as_str(), "boolean" | "number" | "integer" | "string" | "unknown" | "never");
                 if !basic && self.eat_op("<") {
                     loop {
                         args.push(self.ty()?);

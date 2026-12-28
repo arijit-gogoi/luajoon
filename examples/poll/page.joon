@@ -30,11 +30,11 @@ export fn layout(results: Html): Html
   </html>
 end
 
-fn count(n: number, one: string, many: string): string
+fn count(n: integer, one: string, many: string): string
   return string.format("%d", n) .. " " .. (n == 1 and one or many)
 end
 
-fn bar(option: Option, total: number, chosen: boolean): Html
+fn bar(option: Option, total: integer, chosen: boolean): Html
   local percent = total > 0 and math.floor(option.votes / total * 100 + 0.5) or 0
   return <li>
     <button class={Poll.option} aria-pressed={chosen and "true" or "false"} data-on:click="@post('/votes/{option.id}')">
@@ -46,7 +46,7 @@ fn bar(option: Option, total: number, chosen: boolean): Html
 end
 
 -- The part that changes. Datastar finds it by its id.
-export fn results(options: Option[], watching: number, choice: number?): Html
+export fn results(options: Option[], watching: integer, choice: integer?): Html
   local total = 0
   for option in options do total = total + option.votes end
   return <section id="results">

@@ -11,11 +11,17 @@ use crate::sql::Schema;
 
 pub type Set = BTreeSet<u32>;
 
+/// The largest `integer`. Beyond it, two whole numbers can become the same one in Lua, as in
+/// JavaScript.
+pub const MAX_INTEGER: u64 = (1 << 53) - 1;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Nil,
     Bool,
     Num,
+    /// `integer`: a `Num` without a fraction, and small enough to be exact.
+    Int,
     Str,
     Unknown,
     Never,
@@ -30,7 +36,7 @@ pub enum Ty {
     /// Never nested, and never around `Nil`, `Unknown` or `Never`; build with [`Ty::opt`].
     Opt(Rc<Ty>),
     Rec(u32, Vec<Ty>),
-    /// `newtype UserId = string`: a `Str` or `Num` with a name, which only the compiler sees.
+    /// `newtype UserId = string`: a `Str`, `Num` or `Int` with a name, which only the compiler sees.
     New(u32, Rc<Ty>),
     /// One of these texts, such as `"unread" | "done"`.
     Texts(BTreeSet<String>),
@@ -98,6 +104,11 @@ impl Ty {
             Ty::Opt(t) => t.plain().opt(),
             t => t.clone(),
         }
+    }
+
+    /// Whether it can be calculated with: a `number`, an `integer` or a `newtype` for one.
+    pub fn is_number(&self) -> bool {
+        matches!(self.plain(), Ty::Num | Ty::Int)
     }
 
     /// The text, if there is only one that this can be.
@@ -352,7 +363,6 @@ pub struct World {
 pub struct Rules {
     pub min: Option<f64>,
     pub max: Option<f64>,
-    pub whole: bool,
     /// "seconds" or "milliseconds" for a `Time` that is a number outside.
     pub unit: Option<String>,
     /// All that were written, as a Lua table for `derive.lua`.
@@ -506,6 +516,7 @@ impl World {
             Ty::Nil => "nil".into(),
             Ty::Bool => "boolean".into(),
             Ty::Num => "number".into(),
+            Ty::Int => "integer".into(),
             Ty::Str => "string".into(),
             Ty::Unknown => "unknown".into(),
             Ty::Never => "never".into(),

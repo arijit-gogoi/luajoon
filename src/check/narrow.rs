@@ -266,11 +266,14 @@ impl Checker<'_> {
         out
     }
 
-    /// Note what an optional variable or field holds after an assignment.
+    /// Note what a variable or field holds after an assignment, if its type allows more.
     pub(super) fn assigned_value(&mut self, path: Path, declared: &Ty, value: &Ty) {
         let now = match (declared, value) {
             (Ty::Opt(_), Ty::Nil) => Ty::Nil,
+            (Ty::Opt(t), Ty::Int) if **t == Ty::Num && path.fields.is_empty() => Ty::Int,
             (Ty::Opt(t), v) if !v.accepts_nil() => (**t).clone(),
+            // `local n = 0` is a `number`, and whole until it gets something else.
+            (Ty::Num, Ty::Int) if path.fields.is_empty() => Ty::Int,
             _ if path.fields.is_empty() => declared.clone(),
             _ => return,
         };

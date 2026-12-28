@@ -11,6 +11,9 @@ extern module "luajoon.std"
   -- `x as User` fails with this if `x` isn't a `User`. `message` and `problems` are those
   -- of `JsonError`.
   error CastError { message: string, problems: Problem[] }
+  -- The whole number that a text such as "12" or "-3" is, or nil. Also nil if it is too
+  -- large for an `integer`.
+  pure fn parseInteger(text: string): integer?
   fn sleep(ms: number) requires Fiber
   -- Waits for a callback. `start` begins the work and may return a function that
   -- cancels it. Only the first call of `resume` counts.
@@ -20,7 +23,7 @@ extern module "luajoon.std"
   -- Runs `body` again when it fails, at most `times` more, and then fails with
   -- its last error. `delay` gives the milliseconds to wait before each retry,
   -- counting from 1.
-  fn retry<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: number): number)?): T
+  fn retry<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: integer): number)?): T
     fails e requires r & Fiber
 
   -- Runs `body` next to the caller, from when the caller first waits. The result
@@ -38,7 +41,7 @@ extern module "luajoon.std"
   -- A key without an answer gives nil, and if `ask` fails, all of them fail with its error. Keys are
   -- texts, numbers or booleans.
   --
-  --   local writer = batched(writers)    -- fn writers(ids: number[]): {[number]: Writer}
+  --   local writer = batched(writers)    -- fn writers(ids: integer[]): {[integer]: Writer}
   --   local names = forEach(posts, fn(post) => writer(post.author))
   --
   -- Nothing is kept, so asking later asks again. A group never mixes requests, transactions or services,
@@ -80,7 +83,7 @@ extern module "luajoon.collections"
     -- Says whether it was there.
     fn remove(item: T): boolean,
     fn clear(),
-    fn size(): number,
+    fn size(): integer,
     -- For loops: `for item in set:each() do`. The set can be changed meanwhile.
     fn each(): fn(): T?,
     fn toList(): T[],
@@ -102,7 +105,7 @@ extern module "luajoon.collections"
     -- Says whether it was there.
     fn remove(key: K): boolean,
     fn clear(),
-    fn size(): number,
+    fn size(): integer,
     -- For loops: `for key, value in map:each() do`. The map can be changed meanwhile.
     fn each(): fn(): (K?, V),
     fn keys(): K[],
@@ -119,7 +122,7 @@ extern module "luajoon.collections"
     -- The first item, which stays.
     fn peek(): T?,
     fn clear(),
-    fn size(): number,
+    fn size(): integer,
     -- For loops: `for item in queue:each() do`. The queue can be changed meanwhile.
     fn each(): fn(): T?,
     fn toList(): T[],
@@ -135,7 +138,7 @@ extern module "luajoon.collections"
     -- The first item, which stays.
     fn peek(): T?,
     fn clear(),
-    fn size(): number,
+    fn size(): integer,
     -- Every item, first to last. The queue keeps them.
     fn toList(): T[],
   }
@@ -159,10 +162,10 @@ extern module "luajoon.collections"
     -- Says whether it was there.
     fn remove(key: K): boolean,
     fn clear(),
-    fn size(): number,
+    fn size(): integer,
   }
   -- `seconds` is how long entries last after `set`. Otherwise they never get too old.
-  fn newCache<K, V>(limit: number, seconds: number?): Cache<K, V>
+  fn newCache<K, V>(limit: integer, seconds: number?): Cache<K, V>
 end
 
 -- What a record looks like to a function that gives it members, such as
@@ -173,6 +176,7 @@ extern module "luajoon.derive"
   enum FieldKind {
     StringField as "string",
     NumberField as "number",
+    IntegerField as "integer",
     BooleanField as "boolean",
     UnknownField as "unknown",
     -- A `Secret` from `luajoon.config`.
@@ -243,7 +247,7 @@ extern module "luajoon.server"
     body: string,
   }
   record Response {
-    status: number,
+    status: integer,
     headers: {[string]: string},
     body: string,
     -- Sends the body bit by bit, instead of `body`. `stream` below makes these, and
@@ -258,14 +262,14 @@ extern module "luajoon.server"
   -- After a crash it starts again. nginx doesn't run it.
   fn serveAndRun<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
     fails e requires r & s & Fiber
-  pure fn text(status: number, body: string): Response
-  pure fn html(status: number, page: Html): Response
+  pure fn text(status: integer, body: string): Response
+  pure fn html(status: integer, page: Html): Response
   -- The CSS of every `styles` in the program. Browsers keep it for a year, so link
   -- to it with `stylesheetUrl("/app.css")`, which changes when the CSS does.
   fn stylesheet(): Response
   fn stylesheetUrl(path: string): string
   -- `value` is written as JSON, in the same way as `toJson` does it.
-  pure fn json(status: number, value: unknown): Response
+  pure fn json(status: integer, value: unknown): Response
   -- What a description of the API says about it as a whole. `url` is where the API is, for
   -- who reads the description elsewhere.
   record About { title: string?, version: string?, description: string?, url: string? }
@@ -277,7 +281,7 @@ extern module "luajoon.server"
   -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`
   -- can't fail, because by then the status is sent. Resources belong in a `scoped`
   -- inside it.
-  fn stream<requires r>(status: number, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
+  fn stream<requires r>(status: integer, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
     requires r & Fiber
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
   -- lets other tasks of the same request go on meanwhile.

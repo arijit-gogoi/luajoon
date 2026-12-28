@@ -17,15 +17,15 @@ import { Postgres, PostgresError } from "luajoon.postgres"
 extern module "luajoon.postgres_jobs"
   record Jobs<T> {
     -- Gives the job's number, or nil if there is one with this key.
-    fn add(job: T, options: AddOptions?): number? fails PostgresError requires Postgres & Fiber,
+    fn add(job: T, options: AddOptions?): integer? fails PostgresError requires Postgres & Fiber,
     -- How many are waiting or running.
-    fn waiting(): number fails PostgresError requires Postgres & Fiber,
+    fn waiting(): integer fails PostgresError requires Postgres & Fiber,
     -- The newest first, and at most 100 unless `limit` says otherwise.
-    fn failed(limit: number?): FailedJob[] fails PostgresError requires Postgres & Fiber,
+    fn failed(limit: integer?): FailedJob[] fails PostgresError requires Postgres & Fiber,
     -- Tries a failed job again from the beginning. Says whether there was one.
-    fn retry(id: number): boolean fails PostgresError requires Postgres & Fiber,
+    fn retry(id: integer): boolean fails PostgresError requires Postgres & Fiber,
     -- Forgets a job that is waiting or has failed. Says whether there was one.
-    fn remove(id: number): boolean fails PostgresError requires Postgres & Fiber,
+    fn remove(id: integer): boolean fails PostgresError requires Postgres & Fiber,
   }
   -- `write` and `read` turn a job into text and back.
   fn newJobs<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
@@ -34,6 +34,6 @@ extern module "luajoon.postgres_jobs"
   fn work<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
     requires r & Postgres & Fiber
   -- Does what is due now, one after the other, and gives how many jobs that were. For tests.
-  fn runDue<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
+  fn runDue<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): integer
     fails PostgresError requires r & Postgres & Fiber
 end

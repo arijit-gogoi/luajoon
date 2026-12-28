@@ -5,7 +5,7 @@ import {
   addVisit, Born, connectPets, createPet, end2, Event, events, EventSold, getPetsPetId, Guest, listPets, Moved, NewPet, Notice, Pets, PetsError, ProblemInfo, savePhoto, setStats, stats, Vet,
 } from "pets"
 
-fn pretend(status: number, body: string): Pets
+fn pretend(status: integer, body: string): Pets
   return {
     send = fn(method, path, headers, sent)
       print(method, path, headers["Content-Type"] or headers["X-Trace"] or "-", sent or "-")

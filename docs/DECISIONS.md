@@ -950,7 +950,7 @@ end
 ```
 record Signup derives Json {
   name: string with { min = 1, max = 80 },
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
   code: string with { check = isCode },
 }
 ```
@@ -958,7 +958,7 @@ record Signup derives Json {
 - Ari chose `with { ... }` over a condition such as `age: number where age <= 150`. The
   compiler can check rules written like this, and other code can read them: a derive of
   the program with `field.option("max")`, and the JSON Schema.
-- The names `min`, `max`, `whole`, `pattern`, `format`, `check` and `description` belong to rules. All
+- The names `min`, `max`, `pattern`, `format`, `check` and `description` belong to rules. All
   others are options for the program's own derives. One that nobody knows is an error.
 - `min` and `max` count characters, not bytes. `pattern` has to match the whole text, with
   or without `^` and `$`, because forgetting them lets anything through. The compiler
@@ -978,7 +978,7 @@ record Signup derives Json {
   gives rows without a declared record, and those have no rules.
 - `toJson` and building a record don't check, because the program would have to handle an
   error in each place. The compiler compares numbers and texts written out in the
-  program with `min`, `max` and `whole`, and `Signup.problems(value)` checks everything.
+  program with `min` and `max`, and `Signup.problems(value)` checks everything.
   Its paths have the program's names for fields, not those written with `as`.
 
 ## JSON Schema
@@ -1164,12 +1164,35 @@ end
 - It is only another way to write a call: nothing later in the compiler knows about it, except
   that the function is written on the line of the value.
 
+## Whole numbers
+
+- **Why:** `/posts/:id(number)` took `/posts/1.5`, and Postgres then failed on it, so a strange
+  address was an error of the server and not a 404. The same goes for ids above `BIGINT`.
+- **`integer` is a `number`**, so code that takes any number goes on working. Which numbers are
+  whole is known only to the compiler: LuaJIT has no type for it, and both targets should
+  do the same. Data from outside is checked, and `2.0` in JSON counts as 2, as in JSON Schema.
+- **Up to 2^53 - 1**, like JavaScript's safe integers. From 2^53 on, `n + 1` can be `n`, and
+  two ids can become the same. `BIGINT` goes further, and such an id has to be read as text.
+- **Arithmetic isn't checked** for leaving that range. No count gets there.
+- **`with { whole = true }` is gone**, since `integer` says the same and also holds after the
+  record was read. Two ways would be one too many.
+- `1` alone is a `number`, unless an `integer` is wanted, so that `Box { value = 1 }` and
+  `{ 1, 2 }` still take a fraction later. A list written as an argument for a `read` list
+  is the exception, because nobody can add to it: `forEach({ 1, 2 }, f)` gives `f` an `integer`.
+- **`local total = 0` is an `integer` until something with a fraction is assigned to it.** The
+  compiler tries this first, and checks the code again with a `number` for each that got one. Without
+  this, every counter would need its type. A written type always counts.
+- `x as integer` works on a `number`, where `as` otherwise takes only `unknown`: it is the one
+  check at runtime that narrows a plain type. `math.floor` is for rounding down on purpose.
+- In `lib/`, results that are whole say so. Parameters stay `number` unless a fraction is an
+  error there, such as the limit of a cache, or it is an id, such as that of a job.
+
 ## Newtypes
 
 - **A `UserId` fits a `string`**, as a choice of texts does. In Haskell and Rust it wouldn't, but
   then every query and text would need to unwrap it, and what goes wrong is nearly always the
   other way: the wrong text where an id is expected.
-- Only `string` and `number`, because a record does the job for tables, and a boolean is too little.
+- Only `string`, `number` and `integer`, because a record does the job for tables, and a boolean is too little.
 - `UserId(text)` looks like a call, since it is one in every language that has this. It isn't a
   value: `list:map(fn(s) => UserId(s))`.
 - `price * count` can mix two of them, but `price + count` can't.
@@ -1192,8 +1215,8 @@ end
   the compiler doesn't know, with rows as `Sqlite.query` gives them.
 - The compiler reads the schema and works out the type of every `?` and column.
   The SQL must be one string written in the call. Rows get a type of their own,
-  such as `{ id: number, title: string }`, unless a record is expected, which they
-  are then checked against. `n: INTEGER` that may be null is `number?`.
+  such as `{ id: integer, title: string }`, unless a record is expected, which they
+  are then checked against. `n: INTEGER` that may be null is `integer?`.
 - `src/sql/` has its own parser, so compiling doesn't need SQLite. Whatever it
   doesn't know is an error that points to `unchecked`: virtual tables such as
   FTS5, triggers, `MATCH`, functions that give tables, and window frames.
@@ -1203,6 +1226,13 @@ end
   with `email IS NOT NULL` or `age > ?`. An outer join makes a side optional.
 - `BOOLEAN` columns and conditions are booleans; the compiler tells the runtime
   which columns to convert from 1 and 0.
+- Columns with a whole number as their type are `integer`, and so is a `?` next to one: in a
+  comparison, in a calculation, and when it is stored. `CAST(? AS REAL)` is the way out.
+  SQLite keeps `1.5` in an `INTEGER` column and Postgres rounds it, both without a word, so
+  storing a value that may have a fraction is an error, too.
+- Postgres fails with "out of range" if an `INT` column is compared with 3000000000. The compiler
+  adds `::bigint` to such a `?`, so that no row fits, as with any other unknown id. Storing one that is
+  too large still fails.
 - `DATE` columns are `Date`, and `TIMESTAMP` and `DATETIME` are `Time`, both kept as text.
   `date(...)` gives a `Date`. Comparing a `Time` with `datetime('now')`, or filling
   it with `CURRENT_TIMESTAMP`, is an error: those have a space where the others have a `T`, so
@@ -1337,16 +1367,16 @@ end
 
 ```
 return route req {
-  GET "/notes/:id(number)" => show(id),
+  GET "/notes/:id(integer)" => show(id),
   GET "/tags/:name" => tagged(name),
   PUT "/files/*path" => save(path, req.body),
 }
 ```
 
-- A path sets variables: `:name` is a string, `:id(number)` a number, and `*path`
-  the rest, with its slashes. If a part isn't a number, the route doesn't match.
-- The order doesn't matter. Text wins over a number, a number over a string, and
-  `*` comes last. Two routes that some path would match equally well don't compile.
+- A path sets variables: `:name` is a string, `:id(integer)` a whole number, `:price(number)`
+  any number, and `*path` the rest, with its slashes. If a part isn't such a number, the route doesn't match.
+- The order doesn't matter. Text wins over a whole number, that over any number, a number over
+  a string, and `*` comes last. Two routes that some path would match equally well don't compile.
 - `_ =>` takes everything else, and then the result can have any type. Without it,
   the runtime answers 404, or 405 with the methods that the path does take.
 - `GET` also answers `HEAD`.
@@ -1745,8 +1775,10 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
 
 - A variable defined by calling a function can run code that uses a function
   defined further down, which is still nil then. The compiler doesn't notice.
-- On Lua 5.4, `4 / 2` prints as `2.0`, and on LuaJIT as `2`. There is one
-  `number` type, so the compiler can't tell them apart.
+- On Lua 5.4, `4 / 2` prints as `2.0`, and on LuaJIT as `2`. Both are a `number`;
+  `math.floor` and `as integer` give a `2` on both.
+- LuaJIT writes a number from 10^14 on as `1e+14` when it becomes a text, also an `integer` in an address.
+  `("%.0f"):format(id)` has all the digits. JSON and queries do that by themselves.
 - Without luv, `sleep` and `timeout` keep the CPU busy while they wait, because
   plain Lua can't sleep, and reading a file holds up other fibers.
 - Entries whose key is worked out, such as `xs[i + 1]`, aren't narrowed. Copy them to a local.

@@ -177,6 +177,9 @@ fn serves_requests() {
     app.expect("POST", "/tags/12", "other=1", 400, "`name` is missing");
     app.expect("DELETE", "/tags/12", "", 405, "Allow: GET, POST\r\n");
     app.expect("GET", "/tags/", "", 404, "not found");
+    app.expect("GET", "/posts/12", "", 200, "\r\n\r\npost 12");
+    app.expect("GET", "/posts/1.5", "", 404, "not found");
+    app.expect("GET", "/posts/9007199254740992", "", 404, "not found");
     app.expect("GET", "/clock", "", 200, "\r\n\r\n2026-12-25 03:01 true");
     app.expect("GET", "/empty", "", 204, "X-Kind: none\r\n");
     app.expect("GET", "/other", "", 404, "no such path");

@@ -10,7 +10,7 @@ fn vote(req: Request): Response fails JsonError
   local v = Vote.fromJson(signals(req))? --! no page has a signal `$chioce`, which `Vote` needs --! there is `$about.first` --! doesn't send `$_secret`
   return route req {
     GET "/votes" => text(200, v.choice),
-    POST "/votes/:id(number)" => text(200, "" .. id),
+    POST "/votes/:id(integer)" => text(200, "" .. id),
   }
 end
 
@@ -22,8 +22,8 @@ fn page(id: number, name: string): Html
     <b data-text="$count-1"/> --! to subtract, write `$count - ...`
     <b data-text="`${$conut}`"/> --! did you mean `$count`?
     <b data-on:click="@post('/votes/{id}')"/>
-    <b data-on:click="@get('/votes/{id}')"/> --! there is `POST "/votes/:id(number)"`, so write `@post(...)`
+    <b data-on:click="@get('/votes/{id}')"/> --! there is `POST "/votes/:id(integer)"`, so write `@post(...)`
     <b data-on:click="@get('/vots')"/> --! did you mean `/votes`?
-    <b data-on:click="@post('/votes/all', {})"/> --! the program's routes for POST are `/votes/:id(number)`
+    <b data-on:click="@post('/votes/all', {})"/> --! the program's routes for POST are `/votes/:id(integer)`
   </div>
 end

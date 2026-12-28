@@ -36,7 +36,7 @@ record Settings derives Config {
 record Order derives Form {
   name: string with { min = 1 },
   on: Date,
-  amount: number with { min = 1, whole = true },
+  amount: integer with { min = 1 },
   price: Money?,
   size: "s" | "m",
   gift: boolean,

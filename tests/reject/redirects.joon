@@ -5,7 +5,7 @@ fn answer(req: Request): Response
   return route req {
     GET "/" => text(200, "start"),
     GET "/new" => text(200, "new"),
-    GET "/notes/:id(number)" => text(200, `note {id}`),
+    GET "/notes/:id(integer)" => text(200, `note {id}`),
     POST "/logout" => text(200, "bye"),
   }
 end

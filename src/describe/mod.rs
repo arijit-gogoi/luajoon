@@ -293,7 +293,11 @@ fn parameters(line: &Line, path: &str, shapes: &mut Shapes) -> Vec<Json> {
     // Another line may have given the path other names.
     let names = path.split('/').filter_map(|p| p.strip_prefix('{')?.strip_suffix('}'));
     for (segment, name) in line.route.segments.iter().filter(|s| s.name().is_some()).zip(names) {
-        let kind = if matches!(segment, Segment::Number(_)) { "number" } else { "string" };
+        let kind = match segment {
+            Segment::Integer(_) => "integer",
+            Segment::Number(_) => "number",
+            _ => "string",
+        };
         let mut one = parameter("path", name, true, object! { "type" => kind });
         if let (Segment::Rest(_), Json::Obj(all)) = (segment, &mut one) {
             all.insert(2, ("description".into(), "The rest of the path, which can have slashes".into()));

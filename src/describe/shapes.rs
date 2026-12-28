@@ -94,6 +94,7 @@ impl<'a> Shapes<'a> {
             Ty::Nil => "\"null\"".into(),
             Ty::Bool => "\"boolean\"".into(),
             Ty::Num => "\"number\"".into(),
+            Ty::Int => "\"integer\"".into(),
             Ty::Str => "\"string\"".into(),
             Ty::New(_, base) => self.describe(base, derived),
             Ty::Read(t) => self.describe(t, derived),

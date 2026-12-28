@@ -1,9 +1,9 @@
 SELECT * FROM kv
- =  | k str, v str?, n num
+ =  | k str, v str?, n int
 SELECT id, NAME, u."email" FROM users u
- =  | id num, name str, email str?
+ =  | id int, name str, email str?
 SELECT * FROM users
- =  | id num, name str, email str?, age num?, admin bool, score num?, role reader/writer/admin, joined time, born date?, tags str[], about json?, token uuid?
+ =  | id int, name str, email str?, age int?, admin bool, score num?, role reader/writer/admin, joined time, born date?, tags str[], about json?, token uuid?
 SELECT id, title, price, data, search FROM posts
  ! `search` is of a type that LuaJoon doesn't know, which programs can't read [search]
 SELECT wait::text AS wait, search::text AS s FROM posts
@@ -11,11 +11,11 @@ SELECT wait::text AS wait, search::text AS s FROM posts
 SELECT u.name, p.title FROM users u LEFT JOIN posts p ON p.author = u.id
  =  | name str, title str?
 SELECT email FROM users WHERE email = ? AND age > ?
- = str, num | email str
+ = str, int | email str
 SELECT name FROM users WHERE id = ANY(?) AND role = ? AND NOT admin
- = num[], reader/writer/admin | name str
+ = int[], reader/writer/admin | name str
 SELECT name FROM users WHERE id IN (?, ?) AND born = ?
- = num, num, date | name str
+ = int, int, date | name str
 SELECT name FROM users WHERE tags @> ? AND 'x' = ANY(tags)
  = str[] | name str
 SELECT name FROM users WHERE ? = ANY(tags) AND role = 'admin'
@@ -23,41 +23,41 @@ SELECT name FROM users WHERE ? = ANY(tags) AND role = 'admin'
 SELECT name FROM users WHERE role = 'boss'
  ! this can only be 'reader', 'writer', 'admin' ['boss']
 SELECT name FROM users WHERE id = 'x'
- ! this compares a number with text [id = 'x']
+ ! this compares a whole number with text [id = 'x']
 SELECT name FROM users WHERE id = '12'
  =  | name str
 SELECT name FROM users WHERE age
- ! a condition is needed here, and this is a number [age]
+ ! a condition is needed here, and this is a whole number [age]
 SELECT name FROM users WHERE admin = 1
- ! this compares a boolean with a number [admin = 1]
+ ! this compares a boolean with a whole number [admin = 1]
 SELECT count(*) AS n, sum(age) AS s, avg(age) AS a, max(name) AS m, bool_or(admin) AS b FROM users
- =  | n num, s num?, a num?, m str?, b bool?
+ =  | n int, s int?, a num?, m str?, b bool?
 SELECT author, count(*) AS n FROM posts GROUP BY author HAVING count(*) > ? ORDER BY n DESC LIMIT ? OFFSET ?
- = num, num, num | author num, n num
+ = int, int, int | author int, n int
 SELECT author, title FROM posts GROUP BY author
  ! `title` has many values here; add it to `GROUP BY`, or choose one with `min` [title]
 SELECT u.id, u.name, count(p.id) AS n FROM users u JOIN posts p ON p.author = u.id GROUP BY u.id
- =  | id num, name str, n num
+ =  | id int, name str, n int
 SELECT name, count(*) AS n FROM users
  ! `name` has many values here; add it to `GROUP BY`, or choose one with `min` [name]
 SELECT date_trunc('month', at) AS month, count(*)::int AS n FROM posts GROUP BY 1 ORDER BY 1
- =  | month time, n num
+ =  | month time, n int
 SELECT lower(name) AS l FROM users GROUP BY lower(name)
  =  | l str
 SELECT coalesce(email, 'none') AS e, coalesce(age, ?) AS a, nullif(name, '') AS n, greatest(age, 3) AS g FROM users
- = num? | e str, a num?, n str?, g num
+ = int? | e str, a int?, n str?, g int
 SELECT name || ' <' || email || '>' AS x, id || '' AS y, tags || 'new'::text AS z, tags || ? AS w FROM users
  = str[] | x str?, y str, z str[], w str[]
 SELECT tags || 'new' AS z FROM users
  ! Postgres takes this text for a list; write `::text` after it for one item ['new']
 SELECT age + 1 AS a, age / 2 AS b, id % 2 AS c, -id AS d, id * score AS e, 2 ^ 3 AS f FROM users
- =  | a num?, b num?, c num, d num, e num?, f num
+ =  | a int?, b int?, c int, d int, e num?, f num
 SELECT joined + interval '1 day' AS t, joined - ? AS u FROM users
  ! Postgres can't tell what type the value has; write it, as in `?::interval` [?]
 SELECT joined - now() AS i FROM users
  ! `i` is an interval, which programs can't read [joined - now()]
 SELECT born + 7 AS d, born - born AS n, current_date AS today, joined::date AS j FROM users
- =  | d date?, n num?, today date, j date
+ =  | d date?, n int?, today date, j date
 SELECT joined FROM users WHERE joined > now() - ?::interval AND joined < ? AND born >= '2026-01-01'
  = interval?, time | joined time
 SELECT about -> 'x' AS j, about ->> 'x' AS t, about #>> '{a,b}' AS u, about @> '{"a":1}' AS b FROM users
@@ -65,35 +65,35 @@ SELECT about -> 'x' AS j, about ->> 'x' AS t, about #>> '{a,b}' AS u, about @> '
 SELECT jsonb_build_object('id', id, 'name', name) AS j, to_jsonb(tags) AS t FROM users
  =  | j json, t json
 SELECT json_agg(name) AS j, array_agg(id) AS a, string_agg(name, ', ' ORDER BY id) AS s FROM users
- =  | j json?, a num[]?, s str?
+ =  | j json?, a int[]?, s str?
 SELECT array_agg(age) AS a FROM users
  ! a list can't hold null, and this can be [age]
 SELECT tags[1] AS first, cardinality(tags) AS n, array_to_string(tags, ',') AS s FROM users
- =  | first str?, n num, s str
+ =  | first str?, n int, s str
 SELECT id, row_number() OVER (PARTITION BY author ORDER BY at) AS n, lag(title) OVER (ORDER BY id) AS before FROM posts
- =  | id num, n num, before str?
+ =  | id int, n int, before str?
 SELECT sum(price) OVER (ORDER BY id) AS total FROM posts
  =  | total num?
 SELECT DISTINCT ON (author) author, title FROM posts ORDER BY author, at DESC
- =  | author num, title str
+ =  | author int, title str
 SELECT DISTINCT name FROM users ORDER BY age
  ! with `DISTINCT`, the rows can be ordered only by their columns [age]
 SELECT * FROM (SELECT id FROM users) AS x WHERE id < ?
- = num | id num
+ = int | id int
 SELECT * FROM (SELECT id FROM users) WHERE id < ?
  ! this needs a name; add one with `AS` [)]
 SELECT u.name, l.title FROM users u LEFT JOIN LATERAL (SELECT title FROM posts WHERE author = u.id ORDER BY at DESC LIMIT 1) l ON true
  =  | name str, title str?
 SELECT d::date AS day, count(p.id) AS n FROM generate_series(?::date, ?::date, interval '1 day') AS d LEFT JOIN posts p ON p.at::date = d::date GROUP BY 1
- = date?, date? | day date, n num
+ = date?, date? | day date, n int
 SELECT n FROM generate_series(1, ?) AS n
- = num | n num
+ = int | n int
 SELECT ts_rank(search, websearch_to_tsquery('english', ?)) AS r FROM posts WHERE search @@ websearch_to_tsquery('english', ?)
  = str, str | r num?
 SELECT extract(year FROM joined) AS y, to_char(joined, 'YYYY-MM') AS m, joined AT TIME ZONE 'Asia/Kolkata' AS k FROM users
  =  | y num, m str, k time
 SELECT CASE WHEN age > 18 THEN 'adult' ELSE 'child' END AS k, CASE role WHEN 'admin' THEN 1 END AS r FROM users
- =  | k str, r num?
+ =  | k str, r int?
 SELECT name FROM users WHERE name ILIKE ? OR name ~ ? OR name LIKE 'a%' ESCAPE '!'
  = str, str | name str
 SELECT name FROM users WHERE email IS NOT DISTINCT FROM ? AND admin IS NOT TRUE
@@ -101,11 +101,11 @@ SELECT name FROM users WHERE email IS NOT DISTINCT FROM ? AND admin IS NOT TRUE
 SELECT ? AS x
  ! Postgres can't tell what type this value has; write it, as in `?::text` [?]
 SELECT ?::text AS x, ?::int AS y, ?::text[] AS z, ?::role AS r
- = str?, num?, str[]?, reader/writer/admin? | x str?, y num?, z str[]?, r reader/writer/admin?
+ = str?, int?, str[]?, reader/writer/admin? | x str?, y int?, z str[]?, r reader/writer/admin?
 SELECT ifnull(age, 0) AS a FROM users
  ! Postgres has no `ifnull` [ifnull]
 SELECT "Group", qty FROM "Order"
- =  | Group str, qty num
+ =  | Group str, qty int
 SELECT group FROM "Order"
  ! expected a value, found `group` [group]
 SELECT qty FROM Order
@@ -113,45 +113,45 @@ SELECT qty FROM Order
 SELECT Group FROM "Order"
  ! expected a value, found `group` [Group]
 SELECT id FROM posts ORDER BY at FOR UPDATE SKIP LOCKED LIMIT 1
- =  | id num
+ =  | id int
 SELECT id FROM posts WHERE status = 'live' ORDER BY at LIMIT 1 FOR UPDATE SKIP LOCKED
- =  | id num
+ =  | id int
 SELECT status, new, kind, level FROM posts, later
  =  | status draft/live, new str, kind z?, level low/high?
 SELECT count(*) FILTER (WHERE admin) AS admins FROM users
- =  | admins num
+ =  | admins int
 SELECT name FROM users WHERE EXISTS (SELECT 1 FROM posts WHERE author = users.id)
  =  | name str
 SELECT id FROM users UNION ALL SELECT id FROM posts
- =  | id num
+ =  | id int
 SELECT id FROM users UNION SELECT title FROM posts
- ! this is text, but in the first part it is a number [title]
+ ! this is text, but in the first part it is a whole number [title]
 WITH busy AS MATERIALIZED (SELECT author, count(*) AS n FROM posts GROUP BY author) SELECT u.name, b.n FROM users u JOIN busy b ON b.author = u.id
- =  | name str, n num
+ =  | name str, n int
 WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < ?) SELECT n FROM t
- = num | n num
+ = int | n int
 SELECT * FROM authors
- =  | id num, name str, posts num
+ =  | id int, name str, posts int
 SELECT * FROM over_gone
  ! there is no table `over_gone` [over_gone]
 INSERT INTO users (name, email, born, tags, about, token, role) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, joined
- = str, str?, date?, str[], json?, uuid?, reader/writer/admin | id num, joined time
+ = str, str?, date?, str[], json?, uuid?, reader/writer/admin | id int, joined time
 INSERT INTO users (id, name) VALUES (?, ?)
  ! `id` is numbered by Postgres, so it can't be set [?]
 INSERT INTO users (email) VALUES (?)
  ! a row of `users` needs `name` [users]
 INSERT INTO users (name, admin) VALUES (?, 1)
- ! `admin` holds booleans, and this is a number [1]
+ ! `admin` holds booleans, and this is a whole number [1]
 INSERT INTO users (name, role) VALUES (?, 'boss')
  ! this can only be 'reader', 'writer', 'admin' ['boss']
 INSERT INTO users (name, joined) VALUES (?, NULL)
  ! `joined` can't be null [NULL]
 INSERT INTO posts (author, title, status, data, price) VALUES (?, ?, 'live', ?, ?)
- = num, str, bytes?, num? |
+ = int, str, bytes?, num? |
 INSERT INTO posts (author, title, search) VALUES (?, ?, ?)
  ! `search` is worked out from other columns, so it can't be set [?]
 INSERT INTO kv (k, v, n) VALUES (?, ?, 1) ON CONFLICT (k) DO UPDATE SET v = excluded.v, n = kv.n + 1 RETURNING n
- = str, str? | n num
+ = str, str? | n int
 INSERT INTO kv (k, v, n) VALUES (?, ?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1
  ! both `kv` and `excluded` have a column `n`; write which one [n]
 INSERT INTO kv (k, n) SELECT name, count(*) FROM users GROUP BY name ON CONFLICT DO NOTHING
@@ -163,9 +163,9 @@ UPDATE posts SET title = ?, at = now(), price = price * ? WHERE id = ? RETURNING
 UPDATE posts p SET title = u.name FROM users u WHERE u.id = p.author AND u.name = ?
  = str |
 UPDATE users SET tags = array_append(tags, ?), about = jsonb_set(about, '{a}', ?) WHERE id = ?
- = str, json, num |
+ = str, json, int |
 UPDATE users SET age = NULL, role = 'writer', born = NULL WHERE id = ?
- = num |
+ = int |
 UPDATE users SET name = NULL
  ! `name` can't be null [NULL]
 DELETE FROM posts USING users u WHERE u.id = author AND u.name = ?
@@ -177,19 +177,19 @@ CREATE TABLE x (a int)
 BEGIN
  ! transactions can't be written by hand [BEGIN]
 SELECT later.id FROM later WHERE id = ? AND kind = 'z'
- = num | id num
+ = int | id int
 SELECT age::text AS a, '5'::int AS n, true AS t, ARRAY[1, 2] AS l, ARRAY['a', ?] AS m FROM users
- = str | a str?, n num, t bool, l num[], m str[]
+ = str | a str?, n int, t bool, l int[], m str[]
 SELECT (SELECT count(*) FROM posts WHERE author = u.id) AS n, (SELECT title FROM posts WHERE author = u.id LIMIT 1) AS t FROM users u
- =  | n num, t str?
+ =  | n int, t str?
 SELECT name FROM users WHERE joined > ? AND joined::date = ? AND age BETWEEN ? AND ?
- = time, date, num, num | name str
+ = time, date, int, int | name str
 SELECT name FROM users WHERE joined = 'soon'
  ! this compares a time with text [joined = 'soon']
 SELECT length(age) AS n FROM users
- ! `length` needs text, and this is a number [age]
+ ! `length` needs text, and this is a whole number [age]
 SELECT substr(name, 1, ?) AS s, round(score) AS r, abs(age) AS a, random() AS x FROM users
- = num | s str, r num?, a num?, x num
+ = int | s str, r int?, a int?, x num
 SELECT max(joined) AS m, min(born) AS b FROM users
  =  | m time?, b date?
 SELECT pg_try_advisory_xact_lock(1) AS x
@@ -199,6 +199,20 @@ SELECT token FROM users WHERE token = ? AND email ILIKE 'a%'
 SELECT 'a' AS x, NULL AS y
  =  | x str, y null?
 SELECT age, count(*) AS n FROM users WHERE age = ANY(?) GROUP BY age
- = num[] | age num, n num
+ = int[] | age int, n int
 SELECT age FROM users WHERE age = ALL(?)
- = num[] | age num?
+ = int[] | age int?
+SELECT id FROM users WHERE id = ? AND score > ?
+ = int, num | id int
+SELECT id / ? AS a, id * ? AS b, id + score AS c, id * 1.5 AS d, score::int AS e, round(score) AS f FROM users
+ = int, int | a int, b int, c num?, d num, e int?, f int?
+SELECT id FROM users WHERE id > ?::numeric
+ = num? | id int
+UPDATE users SET age = score
+ ! `age` holds whole numbers, and this may have a fraction [score]
+UPDATE users SET age = round(score), score = age
+ =  |
+SELECT count(*) AS a, sum(age) AS b, avg(age) AS c, max(age) AS d, sum(score) AS e FROM users
+ =  | a int, b int?, c num?, d int?, e num?
+SELECT id % ? AS c, -id AS d, length(name) + 1 AS e, CASE WHEN admin THEN 1 ELSE 0.5 END AS f FROM users LIMIT ?
+ = int, int | c int, d int, e int, f num

@@ -291,7 +291,7 @@ impl Checker<'_> {
     fn convertible(&self, t: &Ty, kind: &str) -> Result<(), String> {
         let shown = || self.world.show(t);
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => Ok(()),
+            Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Unknown | Ty::Bad => Ok(()),
             Ty::Opt(t) => self.convertible(t, kind),
             Ty::Rec(id, _) if self.is_secret(*id) => match KINDS.contains(&kind) {
                 true => Err("a `Secret` never leaves the program like this; use a string here, and `reveal`".into()),
@@ -357,6 +357,7 @@ impl Checker<'_> {
         match t {
             Ty::Bool => "\"boolean\"".into(),
             Ty::Num => "\"number\"".into(),
+            Ty::Int => "\"integer\"".into(),
             Ty::Str => "\"string\"".into(),
             Ty::New(_, base) => self.describe_type(base),
             Ty::Opt(t) => format!("{{ optional = {} }}", self.describe_type(t)),

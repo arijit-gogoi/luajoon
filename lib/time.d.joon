@@ -16,21 +16,21 @@
 -- Stability: unstable
 extern module "luajoon.time"
   record Date {
-    read year: number,
-    read month: number,
-    read day: number,
+    read year: integer,
+    read month: integer,
+    read day: integer,
     -- 1 is Monday, and 7 Sunday.
-    read weekday: number,
-    fn addDays(n: number): Date,
+    read weekday: integer,
+    fn addDays(n: integer): Date,
     -- A month after 31 January is the last day of February.
-    fn addMonths(n: number): Date,
+    fn addMonths(n: integer): Date,
     fn startOfMonth(): Date,
     fn endOfMonth(): Date,
     -- Negative if `other` is before.
-    fn daysUntil(other: Date): number,
+    fn daysUntil(other: Date): integer,
     -- The moment when clocks there show this time on this day, or midnight. Where clocks go
     -- forward and skip it, as much later. Where they show it twice, the first.
-    fn at(zone: Zone, hour: number?, minute: number?, second: number?): Time,
+    fn at(zone: Zone, hour: integer?, minute: integer?, second: number?): Time,
     fn format(pattern: string): string,
     -- As in `2026-12-24`.
     fn text(): string,
@@ -51,13 +51,13 @@ extern module "luajoon.time"
   record Zone {
     read name: string,
     -- What clocks there add to UTC at that moment, in seconds.
-    fn offset(time: Time): number,
+    fn offset(time: Time): integer,
   }
   -- What the calendar and the clock on the wall show.
-  record Clock { date: Date, hour: number, minute: number, second: number, offset: number }
+  record Clock { date: Date, hour: integer, minute: integer, second: number, offset: integer }
 
   -- A day that doesn't exist is a defect; `parseDate` is for what a user writes.
-  pure fn date(year: number, month: number, day: number): Date
+  pure fn date(year: integer, month: integer, day: integer): Date
   -- Takes only the form `2026-12-24`.
   pure fn parseDate(text: string): Date?
   -- Takes `2026-12-24T21:31:52Z`, also with a fraction, or with `+05:30` instead of `Z`.

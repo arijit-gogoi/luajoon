@@ -4,7 +4,7 @@ import { Request, Response, text } from "luajoon.server"
 fn answer(req: Request): Response
   return route req {
     GET "/" => text(200, "start"),
-    GET "/notes/:id(number)" => text(200, `note {id}`),
+    GET "/notes/:id(integer)" => text(200, `note {id}`),
     GET "/files/*path" => text(200, path),
     POST "/logout" => text(200, "bye"),
     PUT "/names/:name" => text(200, name),

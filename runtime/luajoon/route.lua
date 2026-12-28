@@ -1,9 +1,10 @@
 -- Finds the function for a request. The compiler lists the routes as lines such
--- as `2 GET /notes/:id(number)`, the most specific first, with the position of each
+-- as `2 GET /notes/:id(integer)`, the most specific first, with the position of each
 -- one's function.
 
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
+local integer = require("luajoon.integer")
 local log = require("luajoon.log")
 
 local route = {}
@@ -33,7 +34,7 @@ local function parse(routes)
         elseif kind ~= ":" then
           one[i] = part
         else
-          one[i] = part:sub(-8) == "(number)" and tonumber or true
+          one[i] = part:match("%(%a+%)$") or true
         end
       end
       out[#out + 1] = one
@@ -56,7 +57,11 @@ local function match(one, parts, plain)
     if wanted == true then
       if part == "" then return nil end
       values[#values + 1] = plain and part or decode(part)
-    elseif wanted == tonumber then
+    elseif wanted == "(integer)" then
+      local n = integer.read(part)
+      if not n then return nil end
+      values[#values + 1] = n
+    elseif wanted == "(number)" then
       if #part > 16 or not (part:match("^%-?%d+$") or part:match("^%-?%d+%.%d+$")) then return nil end
       values[#values + 1] = tonumber(part)
     elseif part ~= wanted and (plain or decode(part) ~= wanted) then

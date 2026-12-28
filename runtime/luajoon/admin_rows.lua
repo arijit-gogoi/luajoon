@@ -346,6 +346,7 @@ function Rows:read(c, text, old)
   if kind == "text" or kind == "json" then return text end
   text = text:match("^%s*(.-)%s*$")
   if kind == "number" and not isNumber(text) then return nil, "must be a number" end
+  if kind == "integer" and not text:find("^[-+]?%d+$") then return nil, "must be a whole number" end
   -- SQLite would take any text.
   if kind == "date" and not (time.parseDate(text) or self.postgres) then
     return nil, "must be a date such as 2026-12-24"

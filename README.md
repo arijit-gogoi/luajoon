@@ -60,7 +60,7 @@ Records can have methods and operators, and an interface takes every record that
 it names:
 
 ```
-record User { read id: number, name: string }
+record User { read id: integer, name: string }
 fn User:greet(greeting: string = "Hello"): string return `{greeting} {self.name}` end
 
 interface Greeter { fn greet(greeting: string?): string }
@@ -175,7 +175,7 @@ SQLite also works outside a server, on LuaJIT:
 ```
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 
-fn rename(id: number, name: string) fails SqliteError requires Sqlite
+fn rename(id: integer, name: string) fails SqliteError requires Sqlite
   Sqlite.transaction(fn()
     Sqlite.execute("UPDATE users SET name = ? WHERE id = ?", { name, id })
     Sqlite.execute("INSERT INTO changes (user) VALUES (?)", { id })
@@ -244,13 +244,13 @@ end
 fn answer(req: Request): Response fails SqliteError requires Notes
   return route req {
     GET "/" => home(),
-    GET "/notes/:id(number)" => show(id),
+    GET "/notes/:id(integer)" => show(id),
     POST "/notes" => create(req),
   }
 end
 ```
 
-Here `id` is a number, and an address where it isn't one gives 404. The compiler
+Here `id` is a whole number, and an address such as `/notes/1.5` or `/notes/x` gives 404. The compiler
 refuses two routes that match the same address.
 
 ## A larger example
@@ -294,7 +294,7 @@ Many services describe their API in an OpenAPI file. Put it next to your program
 ```
 import { connectPets, getPet, Pets, PetsError } from "pets"
 
-fn name(id: number): string fails PetsError requires Pets
+fn name(id: integer): string fails PetsError requires Pets
   return getPet(id).name
 end
 
@@ -425,7 +425,7 @@ wrong and where:
 ```
 import { JsonError } from "luajoon.json"
 
-record Note derives Json { id: number, title: string, tags: string[] }
+record Note derives Json { id: integer, title: string, tags: string[] }
 
 fn titleOf(text: string): string fails JsonError
   return Note.fromJson(text).title

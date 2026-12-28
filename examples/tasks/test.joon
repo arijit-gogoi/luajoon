@@ -1,6 +1,6 @@
 -- Tests the runner without running any command: every service is a fake.
 
-import { sleep } from "luajoon.std"
+import { parseInteger, sleep } from "luajoon.std"
 import { Cycle, DuplicateTask, plan, UnknownTask } from "plan"
 import { Result, runAll } from "runner"
 import { Cache, Clock, Files, Log, Output, Shell } from "services"
@@ -11,12 +11,12 @@ local frozen: Clock = { now = fn() => 0 }
 
 -- Commands are little scripts: "ok", "exit N", "sleep N" or "flaky N".
 fn fakeShell(calls: string[]): Shell
-  local tries: {[string]: number} = {}
+  local tries: {[string]: integer} = {}
   return {
     run = fn(command)
       table.insert(calls, command)
       local word, amount = command:match("^(%a+) ?(%d*)")
-      local n = tonumber(amount) or 0
+      local n = parseInteger(amount or "") or 0
       if word == "exit" then return Output { code = n, text = "" } end
       if word == "sleep" then sleep(n) end
       if word == "flaky" then

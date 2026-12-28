@@ -1,7 +1,7 @@
 -- What records get from `derives`. The compiler describes each field as
 -- `{ name, type, nameOutside, rules = { ... } }`, with the last two only if there are
 -- any. rules.lua explains the rules. A type is "string",
--- "number", "boolean", "unknown", "secret", or a table with `optional`, `list`, `map` or
+-- "number", "integer", "boolean", "unknown", "secret", or a table with `optional`, `list`, `map` or
 -- `record`. `{ choice = { "a", "b" } }` allows some texts, `{ map = type, keys =
 -- { "a", "b" } }` some names, and `{ union = { { "page", Page } }, tag = "kind" }`
 -- the cases of an enum, which have such a text in that field. The description of each case
@@ -19,6 +19,7 @@
 
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
+local integer = require("luajoon.integer")
 local json = require("luajoon.json")
 local rules = require("luajoon.rules")
 local secret = require("luajoon.secret")
@@ -36,6 +37,7 @@ local UNITS = { seconds = "time", milliseconds = "time" }
 
 local WANTED_TEXT = {
   number = "a number",
+  integer = "a whole number",
   boolean = "true or false",
   date = 'a date such as "2026-12-24"',
   time = 'a time with its zone, such as "2026-12-24T21:31:52Z"',
@@ -106,6 +108,17 @@ local function mismatch(found, value, path, wanted, texts)
   add(found, path, "must be " .. (wanted or oneOf(texts)) .. ", but is " .. describe(value, texts))
 end
 
+---Say what is wrong with a value that should be an `integer`, and whether something is.
+local function notInteger(found, value, path)
+  if type(value) ~= "number" then
+    mismatch(found, value, path, WANTED_TEXT.integer)
+    return true
+  end
+  local problem = integer.problem(value)
+  if problem then add(found, path, problem .. ", but is " .. rules.show(value)) end
+  return problem ~= nil
+end
+
 local function checkName(found, kind, name, path)
   if not kind.keys or contains(kind.keys, name) then return end
   add(found, path, "can't have the name " .. json.encode(name) .. ", only " .. oneOf(kind.keys))
@@ -169,6 +182,10 @@ local function read(found, kind, value, path)
     local out = readTime(kind, value)
     if not out then mismatch(found, value, path, WANTED_TEXT[kind], {}) end
     return out
+  end
+  if kind == "integer" then
+    if notInteger(found, value, path) then return nil end
+    return integer.exact(value)
   end
   if type(kind) == "string" then
     if type(value) ~= kind then return mismatch(found, value, path, "a " .. kind) end
@@ -346,6 +363,10 @@ function check(found, kind, value, path)
     if time.kind(value) ~= nameOf(kind) then mismatch(found, value, path, "a " .. nameOf(kind)) end
     return
   end
+  if kind == "integer" then
+    notInteger(found, value, path)
+    return
+  end
   if type(kind) == "string" then
     if type(value) ~= kind then mismatch(found, value, path, "a " .. kind) end
     return
@@ -485,6 +506,7 @@ end
 ---A value from what a person or the environment gives, or nil if it doesn't fit.
 local function fromText(kind, text)
   if kind == "string" then return text end
+  if kind == "integer" then return integer.read(text) end
   if kind == "number" or UNITS[kind] then
     local n = (text:find("^%-?%d+$") or text:find("^%-?%d+%.%d+$")) and tonumber(text) or nil
     return n and UNITS[kind] and time.fromNumber(n, kind) or not UNITS[kind] and n or nil
@@ -564,13 +586,14 @@ local function takeMap(found, kind, value, path, seen)
   local out, first, names, wrong = {}, #found + 1, kind.names or "string", nil
   for name, item in pairs(value) do
     if isFull(found) then break end
-    if type(name) ~= names then
+    if type(name) ~= (names == "integer" and "number" or names) then
       -- A list where a map belongs would have many of these.
-      if not wrong then add(found, path, "can't have a " .. type(name) .. " as a name, only a " .. names) end
+      if not wrong then add(found, path, "can't have a " .. type(name) .. " as a name, only " .. (WANTED_TEXT[names] or "a " .. names)) end
       wrong = true
     else
       checkName(found, kind, name, path)
       local at = names == "string" and join(path, name) or path .. "[" .. tostring(name) .. "]"
+      if names == "integer" then notInteger(found, name, at) end
       out[name] = take(found, kind.map, item, at, seen)
     end
   end
@@ -591,10 +614,11 @@ function take(found, kind, value, path, seen)
   end
   if value == nil then
     if path ~= "" then return add(found, path, "is missing") end
-    return add(found, path, "must be " .. (type(kind) == "string" and "a " .. nameOf(kind) or wantedOf(kind)) .. ", but is nil")
+    return add(found, path, "must be " .. (UNITS[kind] and "a " .. nameOf(kind) or wantedOf(kind)) .. ", but is nil")
   end
   if type(kind) == "string" or kind.choice then
     check(found, kind, value, path)
+    if kind == "integer" and #found == 0 then return integer.exact(value) end
     return value
   end
   -- These are tables only on the inside.

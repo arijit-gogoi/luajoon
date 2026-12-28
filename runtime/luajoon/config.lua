@@ -11,7 +11,7 @@ config.reveal = secret.reveal
 
 ---The kinds that one text can hold.
 local KINDS = {
-  string = true, number = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
+  string = true, number = true, integer = true, boolean = true, secret = true, choice = true, date = true, time = true, text = true,
 }
 
 ---`redisPassword` is REDIS_PASSWORD outside, unless the record names it with `as`.

@@ -142,7 +142,7 @@ impl Checker<'_> {
                 self.report(d.note("write `:text()` after it"));
             }
             "sortBy" => {
-                let sorts = matches!(given.plain(), Ty::Num | Ty::Str | Ty::Bad | Ty::Never | Ty::Infer(_));
+                let sorts = matches!(given.plain(), Ty::Num | Ty::Int | Ty::Str | Ty::Bad | Ty::Never | Ty::Infer(_));
                 if sorts || self.time_kind(&given).is_some() {
                     return true;
                 }

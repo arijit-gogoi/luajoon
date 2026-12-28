@@ -1,6 +1,7 @@
 -- Functions for .joon programs, declared in lib/luajoon.d.joon.
 
 local Effect = require("luajoon.effect")
+local integer = require("luajoon.integer")
 require("luajoon.scope") -- adds scoped and acquireRelease
 
 local gen, run = Effect.gen, Effect.run
@@ -14,6 +15,8 @@ function std.args()
   for i, a in ipairs(rawget(_G, "arg") or {}) do out[i] = a end
   return out
 end
+
+function std.parseInteger(text) return integer.read(text) end
 
 function std.sleep(ms) run(Effect.sleep(ms)) end
 

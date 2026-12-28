@@ -192,7 +192,8 @@ pub trait Codec {
 impl Type {
     pub fn joon(&self) -> String {
         match self {
-            Type::Number(_) | Type::Whole(_) => "number".into(),
+            Type::Number(_) => "number".into(),
+            Type::Whole(_) => "integer".into(),
             Type::Boolean => "boolean".into(),
             Type::Text | Type::Bytes => "string".into(),
             Type::List(t) => t.joon() + "[]",

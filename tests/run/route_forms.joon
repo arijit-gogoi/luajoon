@@ -5,7 +5,7 @@ import { Date } from "luajoon.time"
 import { Form, form, FormError } from "luajoon.web"
 
 record NewPost derives Form { title: string with { min = 1 }, on: Date?, public as "is-public": boolean }
-record Search derives Form { text as "q": string?, page: number? with { min = 1, whole = true } }
+record Search derives Form { text as "q": string?, page: integer? with { min = 1 } }
 
 fn save(id: number, new: NewPost): Response
   local on = new.on and tostring(new.on) or "-"
@@ -25,7 +25,7 @@ fn answer(req: Request): Response fails FormError requires Fiber
   return route req {
     GET "/" => text(200, "home"),
     -- The path's values come along, and `new` is an ordinary name.
-    POST "/blogs/:id(number)/posts" (new: NewPost) => save(id, new),
+    POST "/blogs/:id(integer)/posts" (new: NewPost) => save(id, new),
     -- GET has its form in the address.
     GET "/posts" (search: Search) => text(200, `{search.text or "all"} {(search.page or 1) + 1}`),
     PUT "/posts/*path" (new: NewPost) => json(200, { path, new.title }),

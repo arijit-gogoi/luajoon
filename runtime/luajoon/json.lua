@@ -2,6 +2,7 @@
 -- that it gives the same results wherever a program runs.
 
 local Effect = require("luajoon.effect")
+local integer = require("luajoon.integer")
 local secret = require("luajoon.secret")
 
 local MAX_DEPTH = 200
@@ -207,6 +208,12 @@ local function only(kind)
     if type(value) == kind then return value end
     return nil
   end
+end
+
+---@return integer?
+function json.asInteger(value)
+  if type(value) ~= "number" or integer.problem(value) then return nil end
+  return integer.exact(value)
 end
 
 json.asString, json.asNumber, json.asBoolean = only("string"), only("number"), only("boolean")

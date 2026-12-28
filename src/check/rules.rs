@@ -9,10 +9,9 @@ use crate::lexer::unquote;
 use crate::types::*;
 
 /// Every rule, with the types it is for and an example.
-const RULES: [(&str, &str, &str); 7] = [
+const RULES: [(&str, &str, &str); 6] = [
     ("min", "a number, a string, a list or a map", "min = 1"),
     ("max", "a number, a string, a list or a map", "max = 80"),
-    ("whole", "a number", "whole = true"),
     ("pattern", "a string", "pattern = \"%u%d+\""),
     ("format", "a string or a `Time`", "format = \"email\""),
     ("check", "any type", "check = isCode"),
@@ -33,8 +32,7 @@ pub fn is_rule(option: &str) -> bool {
 fn fits(rule: &str, t: &Ty) -> bool {
     match (rule, t.readable().bare()) {
         ("check" | "description", _) | (_, Ty::Bad) => true,
-        ("min" | "max", t) => matches!(t, Ty::Num | Ty::Str | Ty::Array(_) | Ty::Map(..)),
-        ("whole", t) => t == Ty::Num,
+        ("min" | "max", t) => matches!(t, Ty::Num | Ty::Int | Ty::Str | Ty::Array(_) | Ty::Map(..)),
         (_, t) => t == Ty::Str,
     }
 }
@@ -197,17 +195,12 @@ impl Checker<'_> {
         match name.s.as_str() {
             "min" | "max" => {
                 let n = number(literal).ok_or("takes a number")?;
-                if ty.plain() != Ty::Num && (n < 0.0 || n.fract() != 0.0) {
+                if !ty.is_number() && (n < 0.0 || n.fract() != 0.0) {
                     return Err("is a length here, so it takes a whole number that isn't negative".into());
                 }
                 *(if name.s == "min" { &mut rules.min } else { &mut rules.max }) = Some(n);
                 Ok(Some(literal.clone()))
             }
-            "whole" if literal == "true" => {
-                rules.whole = true;
-                Ok(Some(literal.clone()))
-            }
-            "whole" => Err("can only be `true`; leave it out otherwise".into()),
             "pattern" => {
                 let pattern = text().ok_or("takes a pattern in quotes")?;
                 match pattern_problem(&pattern) {
@@ -324,7 +317,6 @@ impl Checker<'_> {
                 match (rules.min, rules.max) {
                     (Some(min), _) if n < min => Some(format!("must be at least {}, {but}", show_number(min))),
                     (_, Some(max)) if n > max => Some(format!("must be at most {}, {but}", show_number(max))),
-                    _ if rules.whole && n.fract() != 0.0 => Some(format!("must be a whole number, {but}")),
                     _ => None,
                 }
             } else if let ExprKind::Str(raw) = &value.kind {

@@ -40,7 +40,7 @@ impl Checker<'_> {
 
     fn is_data(&self, t: &Ty, depth: u32) -> bool {
         match t {
-            Ty::Nil | Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) => true,
+            Ty::Nil | Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) => true,
             Ty::EmptyTable | Ty::Bad | Ty::Never => true,
             Ty::Opt(t) | Ty::Read(t) | Ty::Array(t) => self.is_data(&self.apply(t), depth),
             Ty::Map(k, v) => k.plain() == Ty::Str && self.is_data(&self.apply(v), depth),

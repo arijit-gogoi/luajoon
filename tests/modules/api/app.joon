@@ -4,7 +4,7 @@ import { html, json, openapi, Request, Response, text } from "luajoon.server"
 import { cookie, redirect } from "luajoon.web"
 import { explain, notes } from "notes"
 
-record Health { ok: boolean, queues: {[string]: number}, last: ("good" | "bad")? }
+record Health { ok: boolean, queues: {[string]: integer}, last: ("good" | "bad")? }
 
 fn health(req: Request): Response
   local ok = req.query["deep"] ~= "yes"

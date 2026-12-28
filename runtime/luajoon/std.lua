@@ -69,4 +69,7 @@ end
 -- Loaded only for programs that use it, since it brings the log.
 function std.batched(ask, limit) return require("luajoon.batched")(ask, limit) end
 
+-- Only the compiler looks at it; see src/loops.rs.
+function std.oneByOne(over) return over end
+
 return std

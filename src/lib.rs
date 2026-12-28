@@ -18,6 +18,7 @@ mod html;
 pub mod impact;
 mod json;
 mod lexer;
+mod loops;
 pub mod lsp;
 pub mod migrate;
 mod native;

@@ -47,6 +47,9 @@ extern module "luajoon.std"
   -- Nothing is kept, so asking later asks again. A group never mixes requests, transactions or services,
   -- and has at most `limit` keys, or 1000. Make it once, at the top of a module.
   fn batched<K, V, fails e, requires r>(ask: fn(keys: K[]): {[K]: V} fails e requires r, limit: number?): (fn(key: K): V? fails e requires r & Fiber)
+  -- Gives back what it gets. `for post in oneByOne(posts) do` and `oneByOne(posts):map(f)` tell the compiler that the loop
+  -- is meant to ask a database again for each item, so that it doesn't warn. It has to be written in the loop itself.
+  pure fn oneByOne<T>(over: T): T
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.

@@ -301,6 +301,19 @@ pub struct Check {
     pub exact: bool,
 }
 
+/// `REFERENCES`, for one column or several.
+#[derive(Clone, Debug)]
+pub struct ForeignKey {
+    pub name: Option<String>,
+    /// The table's own columns.
+    pub from: Vec<Id>,
+    pub table: Id,
+    /// Empty for the primary key of `table`.
+    pub to: Vec<Id>,
+    /// What `ON DELETE` says, such as `CASCADE`.
+    pub delete: Option<&'static str>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ColumnDef {
     pub name: Id,
@@ -326,7 +339,7 @@ pub struct TableDef {
     /// Columns that constraints mention.
     pub mentioned: Vec<Id>,
     pub checks: Vec<Check>,
-    pub references: Vec<(Id, Vec<Id>)>,
+    pub references: Vec<ForeignKey>,
     pub rowid: bool,
 }
 
@@ -364,7 +377,7 @@ pub enum Statement {
     /// Whether it can replace another one.
     CreateView(Id, Vec<Id>, Box<Select>, bool),
     CreateIndex(Id, Vec<Expr>),
-    AddColumn(Id, ColumnDef, Vec<Check>, Vec<(Id, Vec<Id>)>),
+    AddColumn(Id, ColumnDef, Vec<Check>, Vec<ForeignKey>),
     DropColumn(Id, Id),
     RenameColumn(Id, Id, Id),
     RenameTable(Id, Id),
@@ -381,7 +394,7 @@ pub enum Statement {
     Default(Id, Id, Option<Expr>),
     Retype(Id, Id, Type, Option<Expr>),
     /// Conditions, and foreign keys with the table's own columns first.
-    AddConstraint(Id, Vec<Check>, Vec<Id>, Vec<(Id, Vec<Id>)>, Vec<Vec<Id>>),
+    AddConstraint(Id, Vec<Check>, Vec<Id>, Vec<ForeignKey>, Vec<Vec<Id>>),
     DropConstraint(Id, String),
     RenameConstraint(Id, String, String),
     CreateEnum(Id, Vec<String>),
@@ -1389,9 +1402,9 @@ impl<'a> Parser<'a> {
             t.checks.push(Check { name, ..check });
         } else if self.eat("FOREIGN KEY") {
             let cols = self.names()?;
-            t.mentioned.extend(cols);
+            t.mentioned.extend(cols.clone());
             self.word("REFERENCES")?;
-            t.references.push(self.reference()?);
+            t.references.push(self.reference(name, cols)?);
         } else {
             return Ok(false);
         }
@@ -1445,7 +1458,7 @@ impl<'a> Parser<'a> {
         Ok(Check { name: None, e, exact: !self.collated })
     }
 
-    fn column(&mut self, checks: &mut Vec<Check>, references: &mut Vec<(Id, Vec<Id>)>) -> Res<ColumnDef> {
+    fn column(&mut self, checks: &mut Vec<Check>, references: &mut Vec<ForeignKey>) -> Res<ColumnDef> {
         let name = self.name("a column")?;
         let of = self.column_type()?;
         let mut constraint = None;
@@ -1489,7 +1502,7 @@ impl<'a> Parser<'a> {
                 self.name("a collation")?;
                 c.collated = true;
             } else if self.eat("REFERENCES") {
-                references.push(self.reference()?);
+                references.push(self.reference(constraint.take(), vec![c.name.clone()])?);
             } else if self.eat("GENERATED ALWAYS AS") || self.eat("AS") {
                 c.generated = true;
                 let made = self.check()?;
@@ -1503,21 +1516,26 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn reference(&mut self) -> Res<(Id, Vec<Id>)> {
+    fn reference(&mut self, name: Option<String>, from: Vec<Id>) -> Res<ForeignKey> {
         let table = self.table_name()?;
-        let cols = if self.is_op("(") { self.names()? } else { Vec::new() };
+        let to = if self.is_op("(") { self.names()? } else { Vec::new() };
+        let mut delete = None;
         loop {
-            if self.eat("ON DELETE") || self.eat("ON UPDATE") {
+            let deletes = self.eat("ON DELETE");
+            if deletes || self.eat("ON UPDATE") {
                 let known = ["CASCADE", "RESTRICT", "SET NULL", "SET DEFAULT", "NO ACTION"];
-                if !known.iter().any(|a| self.eat(a)) {
+                let Some(action) = known.into_iter().find(|a| self.eat(a)) else {
                     return self.unexpected("`CASCADE` or `SET NULL`");
+                };
+                if deletes {
+                    delete = Some(action);
                 }
             } else if self.eat("DEFERRABLE") || self.eat("NOT DEFERRABLE") {
                 if !self.eat("INITIALLY DEFERRED") {
                     self.eat("INITIALLY IMMEDIATE");
                 }
             } else {
-                return Ok((table, cols));
+                return Ok(ForeignKey { name, from, table, to, delete });
             }
         }
     }

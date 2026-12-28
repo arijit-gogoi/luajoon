@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::check::{conditions, Checker, Use};
 use super::migrations::{checksum, Migration, Way};
-use super::parse::{lex, Check, ColumnDef, Expr, ExprKind, Id, Parser, Statement, TableDef, Tok, Token};
+use super::parse::{lex, Check, ColumnDef, Expr, ExprKind, ForeignKey, Id, Parser, Statement, TableDef, Tok, Token};
 use super::{problem, At, Dialect, Kind, Problem, Res, Value};
 
 /// Before a statement, this says to run it without reading it.
@@ -50,7 +50,19 @@ pub struct Table {
     pub at: At,
     /// What a view gets its rows from.
     pub reads: BTreeSet<Use>,
+    /// Its foreign keys.
+    pub links: Vec<Link>,
     checks: Vec<Condition>,
+}
+
+/// A foreign key, once all tables are known.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub from: Vec<String>,
+    pub table: String,
+    pub to: Vec<String>,
+    /// What happens when the row that it refers to is deleted, such as `CASCADE`.
+    pub delete: Option<&'static str>,
 }
 
 impl Table {
@@ -132,17 +144,15 @@ pub fn find_column<'t>(t: &'t Table, name: &Id) -> Res<&'t Column> {
     }
 }
 
-type References = Vec<(Id, Vec<Id>)>;
-
 /// A foreign key.
 #[derive(Clone)]
 struct Reference {
     file: usize,
     /// The table that has it.
     owner: String,
-    /// What it refers to.
-    table: Id,
-    cols: Vec<Id>,
+    /// What Postgres calls it, to drop it by.
+    name: String,
+    key: ForeignKey,
 }
 
 /// One statement of a file.
@@ -284,7 +294,7 @@ struct Builder {
     /// Whether this reads migrations. They may have run already, so they can't be improved.
     steps: bool,
     file: usize,
-    /// What foreign keys need, with the file. SQLite looks for it only when rows change.
+    /// Foreign keys. SQLite looks for what they need only when rows change.
     references: Vec<Reference>,
     /// Names of tables that were dropped at some time.
     gone: Vec<String>,
@@ -316,8 +326,9 @@ impl Builder {
         self.s.dialect == Dialect::Postgres
     }
 
-    fn finish(self) -> Result<Schema, (usize, Problem)> {
-        for Reference { file, table, cols, .. } in &self.references {
+    fn finish(mut self) -> Result<Schema, (usize, Problem)> {
+        for Reference { file, owner, key, .. } in &self.references {
+            let (table, cols) = (&key.table, &key.to);
             // One that was dropped or renamed since is SQLite's to complain about.
             let found = self.s.find(table).and_then(|t| cols.iter().try_for_each(|c| find_column(t, c).map(|_| ())));
             found.map_err(|mut p| {
@@ -326,6 +337,18 @@ impl Builder {
                 }
                 (*file, p)
             })?;
+            let Ok(target) = self.s.find(table) else { continue };
+            let named = |all: &[Id], t: &Table| -> Vec<String> {
+                all.iter().filter_map(|c| t.column(c)).map(|c| c.name.clone()).collect()
+            };
+            let to = match cols.is_empty() {
+                true => target.columns.iter().filter(|c| c.key).map(|c| c.name.clone()).collect(),
+                false => named(cols, target),
+            };
+            let target = target.name.clone();
+            if let Some(t) = self.s.tables.iter_mut().find(|t| t.name == *owner) {
+                t.links.push(Link { from: named(&key.from, t), table: target, to, delete: key.delete });
+            }
         }
         Ok(self.s)
     }
@@ -450,14 +473,19 @@ impl Builder {
         Ok(())
     }
 
-    fn refer(&mut self, owner: &str, all: References) -> Res<()> {
-        for (table, cols) in all {
+    fn refer(&mut self, owner: &str, all: Vec<ForeignKey>) -> Res<()> {
+        // SQLite doesn't care about capitals here, and `finish` looks for the table's own name.
+        let owner = self.s.table(owner).map_or(owner, |t| &t.name).to_string();
+        for key in all {
             if self.postgres() {
-                let t = self.s.find(&table)?;
-                cols.iter().try_for_each(|c| find_column(t, c).map(|_| ()))?;
-            } else {
-                self.references.push(Reference { file: self.file, owner: owner.to_string(), table, cols });
+                let t = self.s.find(&key.table)?;
+                key.to.iter().try_for_each(|c| find_column(t, c).map(|_| ()))?;
             }
+            let name = key.name.clone().unwrap_or_else(|| {
+                let columns: Vec<&str> = key.from.iter().map(|c| c.s.as_str()).collect();
+                format!("{owner}_{}_fkey", columns.join("_"))
+            });
+            self.references.push(Reference { file: self.file, owner: owner.clone(), name, key });
         }
         Ok(())
     }
@@ -517,6 +545,7 @@ impl Builder {
             file: self.file,
             at: def.name.at,
             reads: BTreeSet::new(),
+            links: Vec::new(),
             name: def.name.s,
             columns: columns.iter().map(|c| self.column(c)).collect::<Res<_>>()?,
             rowid: def.rowid,
@@ -562,6 +591,7 @@ impl Builder {
                     rowid: false,
                     view: true,
                     reads,
+                    links: Vec::new(),
                     checks: Vec::new(),
                 });
             }
@@ -599,6 +629,10 @@ impl Builder {
                 let at = self.s.position(&table)?;
                 find_column(&self.s.tables[at], &name)?;
                 self.s.tables[at].columns.retain(|c| !name.is(&c.name));
+                let has = |all: &[Id]| all.iter().any(|c| c.is(&name.s));
+                self.references.retain(|r| {
+                    !(table.is(&r.owner) && has(&r.key.from) || r.key.table.is(&table.s) && has(&r.key.to))
+                });
                 self.unread(&table.s, Some(&name.s));
                 self.risk(&table.s, format!("drops the column `{}.{}`", table.s, name.s));
             }
@@ -613,8 +647,15 @@ impl Builder {
                 c.expect("found above").name = new.s.clone();
                 let limits = t.checks.iter_mut().flat_map(|c| &mut c.limits);
                 limits.filter(|c| old.is(c)).for_each(|c| *c = new.s.clone());
-                for r in self.references.iter_mut().filter(|r| r.table.is(&table.s)) {
-                    r.cols.iter_mut().filter(|c| c.is(&old.s)).for_each(|c| c.s = new.s.clone());
+                let rename =
+                    |all: &mut Vec<Id>| all.iter_mut().filter(|c| c.is(&old.s)).for_each(|c| c.s = new.s.clone());
+                for r in &mut self.references {
+                    if r.key.table.is(&table.s) {
+                        rename(&mut r.key.to);
+                    }
+                    if table.is(&r.owner) {
+                        rename(&mut r.key.from);
+                    }
                 }
                 self.views(|u| {
                     if table.is(&u.table) && u.column.as_ref().is_some_and(|c| old.is(c)) {
@@ -631,8 +672,8 @@ impl Builder {
                 let at = self.s.position(&old)?;
                 self.s.tables[at].name = new.s.clone();
                 for r in &mut self.references {
-                    if r.table.is(&old.s) {
-                        r.table.s = new.s.clone();
+                    if r.key.table.is(&old.s) {
+                        r.key.table.s = new.s.clone();
                     }
                     if old.is(&r.owner) {
                         r.owner = new.s.clone();
@@ -651,10 +692,14 @@ impl Builder {
                     let at = self.s.position(&name)?;
                     let gone = self.s.tables.remove(at);
                     self.unread(&gone.name, None);
-                    self.references.retain(|r| !name.is(&r.owner));
+                    let postgres = self.postgres();
+                    self.references.retain(|r| !name.is(&r.owner) && !(postgres && r.key.table.is(&name.s)));
                     self.gone.push(gone.name.clone());
                     if !self.fresh.contains(&gone.name) {
-                        if !self.postgres() && self.attached && self.references.iter().any(|r| r.table.is(&gone.name)) {
+                        if !self.postgres()
+                            && self.attached
+                            && self.references.iter().any(|r| r.key.table.is(&gone.name))
+                        {
                             self.risks.push(format!(
                                 "drops `{}` while other rows refer to it, which are then deleted if they have `ON DELETE CASCADE`; \
                                  `PRAGMA foreign_keys = OFF` after a first line `-- no-transaction` prevents that",
@@ -728,6 +773,7 @@ impl Builder {
             }
             Statement::DropConstraint(table, name) => {
                 let at = self.s.position(&table)?;
+                self.references.retain(|r| !(table.is(&r.owner) && r.name == name));
                 let t = &mut self.s.tables[at];
                 if name == format!("{}_pkey", t.name) {
                     t.columns.iter_mut().for_each(|c| c.key = false);
@@ -741,6 +787,8 @@ impl Builder {
             }
             Statement::RenameConstraint(table, old, new) => {
                 let at = self.s.position(&table)?;
+                let all = self.references.iter_mut().filter(|r| table.is(&r.owner) && r.name == old);
+                all.for_each(|r| r.name = new.clone());
                 self.s.tables[at].checks.iter_mut().filter(|c| c.name == old).for_each(|c| c.name = new.clone());
             }
             Statement::CreateEnum(name, texts) => {

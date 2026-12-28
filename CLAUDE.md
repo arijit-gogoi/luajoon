@@ -24,6 +24,7 @@ details; add to it when you make another choice.
 | Checked SQL (`database Notes from "schema.sql"`) | Done |
 | Checked Postgres (`database Blog from postgres "migrations"`) | Done |
 | Migrations like sqlx's, for both (`luajoon migrate`, `luajoon database`) | Done |
+| Admin pages for the tables of a database (`Blog.admin(req, { password = ... })`) | Done |
 | HTML in code (`<p>{text}</p>`) | Done |
 | Typed routes (`route req { GET "/notes/:id" => ... }`), also with forms (`POST "/notes" (new: NewNote) => ...`) | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`) | Done |
@@ -76,6 +77,7 @@ src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/emit/fuse.rs                  writes chains of list and iterator methods as one loop
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres
+src/check/admin.rs                what the admin pages know of the tables, and which columns are secret; runtime/luajoon/admin*.lua make the pages
 src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luajoon/migrations.lua has the rules
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
 src/css.rs                        reads a CSS file and names its classes

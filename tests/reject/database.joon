@@ -1,3 +1,4 @@
+import { Request, Response } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 
 database Notes from "database.sql"
@@ -63,4 +64,10 @@ fn choices(text: string) fails SqliteError requires Notes
   for _, note in ipairs(Notes.query("SELECT state FROM notes")?) do
     match note.state { "new" => print("new") } --! this `match` doesn't cover `"old"`
   end
+end
+
+fn admin(req: Request): Response fails SqliteError requires Notes
+  if req.path == "/b" then return Notes.admin(req, { password = "open sesame, please" })? end --! expected `Secret?`
+  if req.path == "/c" then return Notes.admin(req, { password = nil, hide = { "notes.abuot" } })? end --! notes.about
+  return Notes.admin(req, { password = nil, show = { "notes.about" } })? --! has no field `show`
 end

@@ -50,7 +50,7 @@ end
 
 ---@param holder table where to put `open`
 ---@param tag string such as `notes/Notes`
----@param spec table the statements of a schema file, or `migrations`, for `postgres` or SQLite
+---@param spec table the statements of a schema file, or `migrations`, for `postgres` or SQLite; and `tables`
 function database.define(holder, tag, spec)
   local name = tag:match("[^/]*$")
   local isPostgres = spec.postgres
@@ -65,6 +65,11 @@ function database.define(holder, tag, spec)
 
   ---See `derive.columns`.
   local function convert(rows, columns) return columns and derive.columns(rows, columns, failure) or rows end
+
+  ---Answer a request for the pages that show and change every table; see admin.lua.
+  function holder.admin(request, options)
+    return require("luajoon.admin").answer(tag, Effect.use(tag), spec, request, options)
+  end
 
   function holder.open(path, options)
     options = options or {}

@@ -3,6 +3,8 @@
 
 #![cfg(unix)]
 
+#[path = "admin/mod.rs"]
+mod admin;
 #[path = "mail/mod.rs"]
 mod mail;
 
@@ -681,6 +683,22 @@ fn shares_a_sqlite_file() {
         app.expect("GET", &visit, "", 200, "\r\n\r\n21 true");
         app.expect("GET", "/count?file=/none/x.db", "", 500, "can't open /none/x.db: unable to open database file");
     }
+}
+
+#[test]
+fn opens_the_admin_page() {
+    let app = App::start_with("admin", "tests/openresty/admin.joon", |conf, dir| {
+        let data = dir.join("data");
+        std::fs::create_dir(&data).expect("create directory");
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o777)).expect("set permissions");
+        let conf = conf
+            .replace("events {}", "worker_processes 3;\nevents {}")
+            .replace("http {\n", "http {\nlua_shared_dict luajoon_limits 1m;\n")
+            .replacen(";\n    # Stop", " reuseport;\n    # Stop", 1);
+        "thread_pool luajoon threads=4;\n".to_string() + &conf
+    });
+    let Some(app) = app else { return };
+    admin::logs_in(app.port, &app.dir.join("data/blog.db").display().to_string());
 }
 
 #[test]

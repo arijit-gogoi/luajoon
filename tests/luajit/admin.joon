@@ -1,0 +1,301 @@
+-- Uses the admin pages of a database as a browser would.
+
+import { hashPassword } from "luajoon.auth"
+import { Secret, secret } from "luajoon.config"
+import { escape } from "luajoon.http"
+import { capture } from "luajoon.log"
+import { Request, Response } from "luajoon.server"
+import { SqliteError } from "luajoon.sqlite"
+
+database Blog from "admin.sql"
+
+local cookie = ""
+local password: Secret? = secret("correct horse battery")
+
+fn decode(text: string): string
+  return (text:gsub("%%20", " "):gsub("%%2C", ","):gsub("%%22", "\""):gsub("%%25", "%%"):gsub("%%3A", ":"):gsub("%%26", "&"))
+end
+
+fn send(method: string, path: string, body: string, headers: {[string]: string}): Response fails SqliteError requires Blog
+  local query: {[string]: string} = {}
+  for name, value in (path:match("%?(.*)$") or ""):gmatch("([^&=]+)=([^&]*)") do
+    if name and value then query[decode(name)] = decode(value) end
+  end
+  headers.host = headers.host or "localhost:8080"
+  headers.cookie = "luajoon_admin=" .. cookie
+  local req = Request { method = method, path = path:match("^[^?]*") or "", query = query, headers = headers, body = body }
+  local answer = Blog.admin(req, { password = password, hide = { "writers.born" }, show = { "writers.pin" } })?
+  local set = answer.headers["Set-Cookie"]
+  if set then cookie = set:match("^luajoon_admin=([^;]*)") or "" end
+  return answer
+end
+
+fn get(path: string): string fails SqliteError requires Blog
+  return send("GET", path, "", {})?.body
+end
+
+-- The texts between tags, without the head.
+fn texts(page: string): string
+  local out: string[] = {}
+  for text in (page:match("<main>(.*)</main>") or page):gmatch(">([^<>]+)<") do
+    if text and text:find("%S") then table.insert(out, (text:gsub("\n", ""))) end
+  end
+  return table.concat(out, "|")
+end
+
+fn show(path: string) fails SqliteError requires Blog
+  print(texts(get(path)?))
+end
+
+-- The fields of a form as a browser sends them, with some of them changed.
+fn filled(page: string, changes: {[string]: string}): string
+  local out: string[] = {}
+  fn add(name: string, value: string)
+    table.insert(out, escape(name) .. "=" .. escape((changes[name] or value):gsub("\n", "\r\n")))
+  end
+  for tag in page:gmatch("<input[^>]*>") do
+    local name = tag and tag:match(" name=\"([^\"]*)\"")
+    if tag and name then add(name, tag:match(" value=\"([^\"]*)\"") or "") end
+  end
+  for name, value in page:gmatch("<textarea[^>]- name=\"([^\"]*)\"[^>]*>\n([^<]*)") do
+    if name and value then add(name, value) end
+  end
+  for name, options in page:gmatch("<select[^>]- name=\"([^\"]*)\"[^>]*>(.-)</select>") do
+    if name and options then
+      add(name, options:match("value=\"([^\"]*)\" selected") or options:match("value=\"([^\"]*)\"") or "")
+    end
+  end
+  return table.concat(out, "&")
+end
+
+-- Prints the status, and where to go or what is wrong.
+fn post(path: string, body: string) fails SqliteError requires Blog
+  local answer = send("POST", path, body, {})?
+  local wrong: string[] = {}
+  for text in answer.body:gmatch("role=\"alert\">([^<]*)") do
+    if text then table.insert(wrong, text) end
+  end
+  local more = answer.headers.Location or table.concat(wrong, " / ")
+  if more == "" then print(answer.status) else print(answer.status, more) end
+end
+
+fn change(path: string, changes: {[string]: string}) fails SqliteError requires Blog
+  post(path, filled(get(path)?, changes))?
+end
+
+fn logins() fails SqliteError requires Blog
+  print(send("GET", "/admin/table/writers", "", {})?.status, send("GET", "/admin/nothing", "", {})?.status)
+  --> 401	401
+  show("/admin/table/writers?q=a")? --> Admin|Password|Log in
+  print(get("/admin/table/writers?q=a")?:match("name=\"next\" value=\"([^\"]*)\"")) --> /table/writers?q=a
+  post("/admin/login", "password=guess")? --> 401	The password is wrong.
+  post("/admin/table/writers/new", "f.name=x")?
+  --> 401	You are logged out, so nothing was saved. Log in in another tab, go back here and send it again.
+  -- Never to another site.
+  post("/admin/login", "password=correct+horse+battery&next=//evil.example")? --> 303	/admin/
+  local first = cookie
+  show("/admin/")? --> Tables|writers|2|sessions|1|posts|3|tags|2|Odd &quot;one&quot;|1|authors|view, 2
+  post("/admin/logout", "")? --> 303	/admin/
+  cookie = first
+  print(send("GET", "/admin/", "", {})?.status) --> 401
+
+  -- Other sites, and connections that others can read.
+  local site = send("POST", "/admin/login", "password=correct+horse+battery", { origin = "https://evil.example" })?
+  local open = send("POST", "/admin/login", "password=correct+horse+battery", { host = "blog.example" })?
+  print(site.status, open.status, open.headers["Set-Cookie"]) --> 403	403	nil
+  local safe = send("POST", "/admin/login", "password=correct+horse+battery", {
+    host = "blog.example", ["x-forwarded-proto"] = "https",
+  })?
+  print((safe.headers["Set-Cookie"] or ""):match("; .*"))
+  --> ; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=43200; Secure
+  -- Another password ends the session.
+  password = secret("another long password")
+  print(send("GET", "/admin/", "", {})?.status) --> 401
+  password = nil
+  print(send("GET", "/admin/", "", {})?.status) --> 404
+  password = secret("correct horse battery")
+  print(send("GET", "/admin/", "", {})?.status, send("PUT", "/admin/", "", {})?.status) --> 200	405
+  print(send("GET", "/admin/none", "", {})?.status, send("GET", "/admin/table/none", "", {})?.status) --> 404	404
+  print(send("GET", "/admin/style.css", "", {})?.headers["Content-Type"]) --> text/css; charset=utf-8
+
+  local inside = cookie
+  for _ = 1, 5 do send("POST", "/admin/login", "password=guess", {})? end
+  post("/admin/login", "password=correct+horse+battery")? --> 429	Too many tries. Wait 900 seconds.
+  cookie = inside
+end
+
+fn secrets() fails SqliteError requires Blog
+  -- `password` and `token` by their names, `legacy` by what is in it, and `born` because the
+  -- program says so. `pin` is shown for the same reason.
+  show("/admin/table/writers")?
+  --> writers|Search|id|name|email|password|legacy|pin|admin|born|photo|2|Bo|bo@x|hidden|–|–|false|–|–|1|Ann &lt;b&gt;|ann@x|hidden|hidden|1234|true|hidden|3 bytes
+  show("/admin/table/writers/row?is.id=1")?
+  --> Ann &lt;b&gt;|All of writers|id|1|name|Ann &lt;b&gt;|email|ann@x|password|hidden|legacy|hidden|pin|1234|admin|yes|no|born|hidden|photo|3 bytes|Save|Rows that refer to this one|sessions, by writer|1|posts, by writer|2|Delete|Delete this row
+  show("/admin/table/sessions")? --> sessions|Search|token|writer|expires|hidden|Ann &lt;b&gt;|–
+  -- Without its key, nothing can be done with a session.
+  show("/admin/table/sessions/row?is.token=abcdef")? --> Not found|There is no such page or row.|All tables
+  show("/admin/table/writers/new")?
+  --> A new row can&#39;t be added here|`writers` needs `password`, which this page doesn&#39;t show or set.|All tables
+  local all = get("/admin/table/writers")? .. get("/admin/table/writers/row?is.id=1")? .. get("/admin/table/sessions")?
+  print(all:find("argon2", 1, true), all:find("abcdef", 1, true), all:find("1990", 1, true), all:find("<b>", 1, true))
+  --> nil	nil	nil	nil
+  show("/admin/table/writers?q=plain")? --> writers|Search|Nothing here.
+  show("/admin/table/writers?is.password=plain&sort=password")?
+  --> writers|Search|id|name|email|password|legacy|pin|admin|born|photo|2|Bo|bo@x|hidden|–|–|false|–|–|1|Ann &lt;b&gt;|ann@x|hidden|hidden|1234|true|hidden|3 bytes
+end
+
+fn lists() fails SqliteError requires Blog
+  show("/admin/table/posts")?
+  --> posts|Search|New row|id|title|body|writer|state|price|at|3|Three|–|draft|–|–|2|Two|Ann &lt;b&gt;|draft|–|–|1|One|Ann &lt;b&gt;|draft|–|–
+  show("/admin/table/posts?sort=title&is.writer=1")?
+  --> posts|writer: 1|Show all|Search|New row|id|title ↑|body|writer|state|price|at|1|One|Ann &lt;b&gt;|draft|–|–|2|Two|Ann &lt;b&gt;|draft|–|–
+  show("/admin/table/posts?q=thr")?
+  --> posts|Search|New row|id|title|body|writer|state|price|at|3|Three|–|draft|–|–
+  show("/admin/table/posts?q=%25")? --> posts|Search|New row|Nothing here.
+  show("/admin/table/posts?is.writer=x&page=2")? --> posts|writer: x|Show all|Search|New row|Nothing here.|Back
+  show("/admin/table/authors")? --> authors|Search|name|posts|Ann &lt;b&gt;|2|Bo|0
+  show("/admin/table/writers?is.admin=true")?
+  --> writers|admin: true|Show all|Search|id|name|email|password|legacy|pin|admin|born|photo|1|Ann &lt;b&gt;|ann@x|hidden|hidden|1234|true|hidden|3 bytes
+  print(get("/admin/table/posts?is.writer=1")?:match("href=\"([^\"]*/new[^\"]*)\""))
+  --> /admin/table/posts/new?is.writer=1
+  print(get("/admin/table/tags")?:match("href=\"([^\"]*/row[^\"]*)\""))
+  --> /admin/table/tags/row?is.post=3&amp;is.name=c
+  show("/admin/table/tags/row?is.post=3&is.name=a%2C%20b")?
+  --> a, b|All of tags|post|3|name|a, b|note|Save|Delete|Delete this row
+  print(get("/admin/table/Odd%20%22one%22")?:match("href=\"([^\"]*/row[^\"]*)\""))
+  --> /admin/table/Odd%20%22one%22/row?is.a%20b=100%25
+  -- No digits get lost.
+  print(get("/admin/table/Odd%20%22one%22/row?is.a%20b=100%25")?:match("value=\"(9[^\"]*)\""))
+  --> 9007199254740993
+end
+
+fn changes() fails SqliteError requires Blog
+  local one = "/admin/table/posts/row?is.id=1"
+  change(one, { ["f.title"] = "Uno", ["f.state"] = "published", ["f.body"] = "a\nb" })?
+  --> 303	/admin/table/posts/row?is.id=1&done=saved
+  local row = Blog.first("SELECT title, state, body, writer, price FROM posts WHERE id = 1")?
+  if row then print(row.title, row.state, #row.body, row.writer, row.price) end --> Uno	published	3	1	nil
+  -- Wrong values are named, and stay in the form.
+  local wrong = filled(get(one)?, { ["f.title"] = "", ["f.price"] = "x", ["f.at"] = "today", ["f.state"] = "gone", ["f.body"] = "kept" })
+  post(one, wrong)?
+  --> 422	title can&#39;t be empty / state must be one of these / price must be a number / at must be a time such as 2026-12-24T21:31:52Z
+  print(send("POST", one, wrong, {})?.body:match("\n(kept)</textarea>")) --> kept
+  change(one, { ["f.price"] = "-1" })? --> 422	The database refused this. CHECK constraint failed: price &gt; 0
+  change(one, { ["f.writer"] = "99" })?
+  --> 422	Rows of other tables have to fit too. FOREIGN KEY constraint failed
+  change(one, { ["f.price"] = "2.50", ["f.at"] = "2026-12-24T21:31:52+01:00", ["f.writer"] = "" })?
+  --> 303	/admin/table/posts/row?is.id=1&done=saved
+  local new = Blog.first("SELECT price, at, writer FROM posts WHERE id = 1")?
+  if new then print(new.price, new.at, new.writer) end --> 2.5	2026-12-24T20:31:52.000Z	nil
+
+  -- Two people at once: what only one of them changed is kept, and the rest is asked.
+  local mine = get(one)?
+  change(one, { ["f.title"] = "Theirs", ["f.state"] = "draft" })?
+  --> 303	/admin/table/posts/row?is.id=1&done=saved
+  post(one, filled(mine, { ["f.body"] = "mine" }))? --> 303	/admin/table/posts/row?is.id=1&done=saved
+  post(one, filled(mine, { ["f.title"] = "Mine" }))?
+  --> 422	title has changed in the meantime, to: Theirs. Save again to replace that
+  local again = send("POST", one, filled(mine, { ["f.title"] = "Mine" }), {})?.body
+  post(one, filled(again, {}))? --> 303	/admin/table/posts/row?is.id=1&done=saved
+  local both = Blog.first("SELECT title, body, state FROM posts WHERE id = 1")?
+  if both then print(both.title, both.body, both.state) end --> Mine	mine	draft
+
+  -- What a form doesn't show can't be changed by sending it anyway.
+  change("/admin/table/writers/row?is.id=2", { ["f.name"] = "Bob", ["f.admin"] = "true" })?
+  --> 303	/admin/table/writers/row?is.id=2&done=saved
+  post("/admin/table/writers/row?is.id=2", "f.password=x&f.born=2000-01-01&f.id=9&f.email=ann@x")?
+  --> 422	email has changed in the meantime, to: bo@x. Save again to replace that
+  post("/admin/table/writers/row?is.id=2", "f.password=x&f.born=2000-01-01&f.id=9")?
+  --> 303	/admin/table/writers/row?is.id=2&done=saved
+  local bob = Blog.first("SELECT id, name, password, admin, born FROM writers WHERE name = 'Bob'")?
+  if bob then print(bob.id, bob.password, bob.admin, bob.born) end --> 2	plain	true	nil
+
+  post("/admin/table/posts/new", "f.title=")? --> 422	title can&#39;t be empty
+  post("/admin/table/posts/new", "f.title=Four&f.writer=1")? --> 303	/admin/table/posts/row?is.id=4&done=added
+  post("/admin/table/tags/new", "f.post=4&f.name=c+%26+d&f.note=")?
+  --> 303	/admin/table/tags/row?is.post=4&is.name=c%20%26%20d&done=added
+  post("/admin/table/tags/new", "f.post=4&f.name=c+%26+d")?
+  --> 422	Another row has this already. UNIQUE constraint failed: tags.post, tags.name
+  post("/admin/table/writers/new", "f.name=x&f.email=y")? --> 200
+  post("/admin/table/authors/new", "f.name=x")? --> 404
+  post("/admin/table/posts/row?is.id=77", "f.title=x")? --> 404
+end
+
+fn deletes() fails SqliteError requires Blog
+  show("/admin/table/posts/delete?is.id=4")?
+  --> Delete Four?|This is from posts, and it can't be undone.|tags: 1 row by post, so the database will refuse until they are gone or changed|Delete|Keep it
+  post("/admin/table/posts/delete?is.id=4", "")?
+  --> 422	Rows of other tables have to fit too. FOREIGN KEY constraint failed
+  show("/admin/table/writers/delete?is.id=1")?
+  --> Delete Ann &lt;b&gt;?|This is from writers, and it can't be undone.|sessions: 1 row will be deleted too, with everything that is deleted with them|posts: 2 rows will be deleted too, with everything that is deleted with them|Delete|Keep it
+  post("/admin/table/tags/delete?is.post=4&is.name=c%20%26%20d", "")? --> 303	/admin/table/tags?done=deleted
+  post("/admin/table/writers/delete?is.id=1", "")? --> 303	/admin/table/writers?done=deleted
+  post("/admin/table/writers/delete?is.id=1", "")? --> 404
+  print(#Blog.query("SELECT token FROM sessions")?, #Blog.query("SELECT id FROM posts")?) --> 0	2
+end
+
+fn pages() fails SqliteError requires Blog
+  for i = 1, 120 do Blog.execute("INSERT INTO posts (title) VALUES (?)", `n{i}`)? end
+  local second = get("/admin/table/posts?q=n&page=2")?
+  local _, rows = second:gsub("<tr>", "")
+  print(rows - 1, second:match("href=\"([^\"]*)\">Back"), second:match("href=\"([^\"]*)\">More"))
+  --> 50	/admin/table/posts?q=n	/admin/table/posts?q=n&amp;page=3
+  print(get("/admin/table/posts?q=n&page=3")?:match(">More<")) --> nil
+  -- Too many to choose from, so the form asks for the number.
+  for i = 1, 210 do Blog.execute("INSERT INTO writers (name, email, password) VALUES (?, ?, 'x')", `w{i}`, `w{i}`)? end
+  print(get("/admin/table/posts/row?is.id=3")?:match("<input id=\"c4\"[^>]*>"))
+  --> <input id="c4" name="f.writer" value="" placeholder="none">
+end
+
+fn all() fails SqliteError requires Blog
+  logins()?
+  secrets()?
+  lists()?
+  changes()?
+  deletes()?
+  pages()?
+end
+
+-- What the log says besides the SQL.
+fn notes(log: string)
+  for line in log:gmatch("[^\n]+") do
+    if line and line:find("^%a+: ") then print(line) end
+  end
+end
+
+fn main()
+  run() expect "the database"
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Blog => Blog.open(":memory:")? in
+    local hash = hashPassword("swordfish")
+    Blog.execute("INSERT INTO writers (name, email, password, legacy, pin, admin, born, photo) VALUES ('Ann <b>', 'ann@x', ?, ?, '1234', 1, '1990-01-02', 'x')", hash, hash)?
+    Blog.unchecked("UPDATE writers SET photo = x'00ff00'")?
+    Blog.execute("INSERT INTO writers (name, email, password) VALUES ('Bo', 'bo@x', 'plain')")?
+    Blog.execute("INSERT INTO sessions (token, writer) VALUES ('abcdef', 1)")?
+    Blog.execute("INSERT INTO posts (title, writer) VALUES ('One', 1), ('Two', 1), ('Three', NULL)")?
+    Blog.execute("INSERT INTO tags (post, name) VALUES (3, 'a, b'), (3, 'c')")?
+    Blog.unchecked("INSERT INTO \"Odd \"\"one\"\"\" VALUES ('100%', 9007199254740993)")?
+    notes(capture(fn() all()? end)?)
+    --> warning: admin: wrong password
+    --> info: admin: logged in
+    --> info: admin: logged in
+    --> warning: `Blog.admin` has no password, so nobody can use it
+    --> warning: admin: wrong password
+    --> warning: admin: wrong password
+    --> warning: admin: wrong password
+    --> warning: admin: wrong password
+    --> warning: admin: wrong password
+    --> info: admin: changed a row  columns="title body state" row="id=1" table=posts
+    --> info: admin: changed a row  columns="writer price at" row="id=1" table=posts
+    --> info: admin: changed a row  columns="title state" row="id=1" table=posts
+    --> info: admin: changed a row  columns=body row="id=1" table=posts
+    --> info: admin: changed a row  columns=title row="id=1" table=posts
+    --> info: admin: changed a row  columns="name admin" row="id=2" table=writers
+    --> info: admin: added a row  table=posts
+    --> info: admin: added a row  table=tags
+    --> info: admin: deleted a row  row="post=4 name=c & d" table=tags
+    --> info: admin: deleted a row  row="id=1" table=writers
+  end
+end

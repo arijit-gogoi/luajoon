@@ -383,6 +383,9 @@ like [sqlx](https://github.com/launchbadge/sqlx)'s, and on the same databases.
 Postgres works in `luajoon serve`, `run` and `test`, which share its connections between all
 requests.
 
+`Blog.admin(req, { password = ... })` gives any app private pages with all its tables, where you
+search, add, change and delete rows in forms that follow the migrations. `luajoon guide` shows how.
+
 ## Editors
 
 `luajoon lsp` is a language server: it speaks the Language Server Protocol over

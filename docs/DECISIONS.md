@@ -1490,6 +1490,39 @@ it returns become members, such as `Signup.fromForm`.
 - A list of all requests is the job of the server in front.
 - `fetch` takes a `limit` for the size of an answer. It has none by itself.
 
+## Admin pages
+
+`Blog.admin(req, { password = ... })` is borrowed from Django's admin. `src/check/admin.rs` describes the
+tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `admin_html.lua` do the rest.
+
+- It is a function that answers a request, not a server or a command, so that the app decides where
+  it is, and it has the app's connections. It is a member of the database, since the
+  compiler has to know the tables. Programs that don't call it don't load it.
+- There is one password, from the settings, as for the database itself. Logins of the app's own users would
+  need to know which table has them, and a mistake in the app's roles would open every table. An app
+  that wants more, such as a list of addresses, checks it before it calls `admin`.
+- The password isn't hashed, since the settings hold it as it is. It has at least 12 characters, and an address
+  has 5 tries in 15 minutes. Digests are compared, so that the time says nothing.
+- Sessions are on the server: in the shared memory of `luajoon serve`, or nginx's `luajoon_limits`, which the limit
+  for guesses needs anyway. A restart, a new password or an hour without a request ends them, and 12
+  hours always do. The app's database gets no table for it.
+- Without a login, every address gives the login page, so it doesn't tell which tables exist.
+- The pages have no scripts, and their `Content-Security-Policy` allows none, so a text in a row
+  can't run anything even if a mistake let it through as HTML.
+- What is secret goes by the column's name. That misses some, so `hide` adds more, and any value that looks
+  like a password hash is masked whatever its column. Columns of passwords can't be shown at all.
+  A secret column can't be searched, sorted or filtered either, since the order alone would give it away.
+- `hide` and `show` are choices of texts, so a renamed column is an error where it is named.
+- Values travel as texts, in both directions, so that no digit of a large number and no part of a time is lost.
+- Only what was changed is written. Each form has a digest of what each column was, so that a change that
+  someone else made meanwhile isn't overwritten but shown.
+- Before deleting, the page says what else goes, by the `ON DELETE` of the tables that refer to the row.
+- The log says which row and which columns were changed, without the values, but not by whom, since there is one password.
+- Tables are counted up to 1000 rows, and a reference is a list to pick from up to 200. Counting a large table is slow
+  in Postgres.
+- The description of the app's API leaves the pages out, like other HTML.
+- Not there yet: several users with rights of their own, uploads, and changes to many rows at once.
+
 ## The command line
 
 - LuaJoon is mostly written by coding agents, so an error should be enough to fix the

@@ -363,6 +363,12 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether this is `Blog.admin`, which answers with pages for people.
+    fn is_admin(&self, m: usize, f: &Expr) -> bool {
+        let Some(("admin", f)) = self.member(m, f) else { return false };
+        f.eff.svcs.iter().any(|id| self.world.services[*id as usize].schema.is_some())
+    }
+
     fn known(&mut self, m: usize, e: &'a Expr) -> Known<'a> {
         let e = e.bare();
         let mut out = Known::default();
@@ -538,6 +544,11 @@ impl<'a> Walk<'a> {
         let own: Vec<Known> = args.iter().map(|a| self.known(m, a)).collect();
         if let Some(found) = f.and_then(|f| self.reads(m, f, &own)) {
             before.found.add(&found);
+            return (before, failing);
+        }
+        if f.is_some_and(|f| self.is_admin(m, f)) {
+            let content = Content::Page("text/html".into());
+            before.found.answers.push(Answer { status: Some(200), content, leads: false });
             return (before, failing);
         }
         let asks = own.iter().any(|k| matches!(k.source, Some(Source::Request | Source::Body)));

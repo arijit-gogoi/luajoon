@@ -1,0 +1,3 @@
+fn f()
+  cookie theme: string = "dark" --! a cookie is declared at the top level of a module
+end

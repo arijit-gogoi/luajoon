@@ -1,0 +1,1 @@
+cookie theme: string = "dark" with { days = 500 } --! browsers keep a cookie for 400 days at most

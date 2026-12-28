@@ -377,6 +377,7 @@ impl<'a> Walk<'a> {
         match &e.kind {
             ExprKind::Num(n) => out.numbers.extend(n.parse::<u32>().ok()),
             ExprKind::Str(raw) => out.text = Some(unquote(raw).0),
+            ExprKind::Cookie(c) => out.text = Some(c.name.s.clone()),
             ExprKind::Binary("and", _, b) => out = self.known(m, b),
             ExprKind::Binary("or", a, b) => {
                 let (a, b) = (self.known(m, a), self.known(m, b));
@@ -395,7 +396,7 @@ impl<'a> Walk<'a> {
                     Some(all) => out.numbers = join_numbers(all.iter().map(|k| k.numbers.clone())),
                     None => {
                         if let Some(Def::Value(m, value)) = place.and_then(|p| self.defs.get(&p)).copied() {
-                            if matches!(value.bare().kind, ExprKind::Num(_) | ExprKind::Str(_)) {
+                            if matches!(value.bare().kind, ExprKind::Num(_) | ExprKind::Str(_) | ExprKind::Cookie(_)) {
                                 out = self.known(m, value);
                             }
                         }
@@ -658,6 +659,8 @@ impl<'a> Walk<'a> {
             }
             (WEB, "redirect") => answer(vec![Some(303)], Content::Nothing),
             (WEB, "cookie") => out.cookies.extend(text(1)),
+            // `theme:get(req)` of a `cookie theme: Theme`.
+            (WEB, "get") => out.cookies.extend(text(0)),
             (DATASTAR, "live") => answer(vec![Some(200)], Content::Page("text/event-stream".into())),
             (DATASTAR, "script") => answer(vec![Some(200)], Content::Page("text/javascript".into())),
             (DATASTAR, "signals") => out.sent_by_page = true,
@@ -753,6 +756,8 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Fn(def) | ExprKind::Layer(_, def) => return self.body(m, def).quiet(),
+            // It runs before any request.
+            ExprKind::Cookie(_) => {}
             ExprKind::Layers(all) => {
                 for one in all {
                     out.add(self.expr(m, one));

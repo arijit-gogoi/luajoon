@@ -6,19 +6,21 @@ import { JsonError } from "luajoon.json"
 import { html, json, Request, Response, stylesheet, text } from "luajoon.server"
 import { SharedFull } from "luajoon.shared"
 import { acquireRelease, Scope, scoped } from "luajoon.std"
-import { cookie, setCookie } from "luajoon.web"
 import { layout, results } from "page"
 import { longest, mostOptions, Poll } from "poll"
 
 -- What the page's form holds, and what is wrong with it: the signals of page.joon.
 record Form derives Json { suggestion: string, problem: string }
 
+-- Who a vote is from, as a random text.
+cookie voter: string? with { days = 30 }
+
 fn index(req: Request): Response requires Poll
-  local voter = cookie(req, "voter")
-  local page = html(200, layout(results(Poll.options(), Poll.watching(), voter and Poll.choice(voter))))
+  local id = voter:get(req)
+  local page = html(200, layout(results(Poll.options(), Poll.watching(), id and Poll.choice(id))))
   page.headers["Cache-Control"] = "no-store"
-  if voter then return page end
-  return setCookie(page, "voter", randomToken(), { seconds = 86400 * 30 })
+  if id then return page end
+  return voter:set(page, randomToken())
 end
 
 -- Sends the results whenever they change, for as long as the page is open.
@@ -67,11 +69,11 @@ fn vote(voter: string, option: integer): Response fails SharedFull requires Poll
 end
 
 fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & Fiber
-  local voter = cookie(req, "voter") or ""
+  local id = voter:get(req) or ""
   return route req {
     GET "/" => index(req),
-    GET "/live" => live(fn(page) match follow(page, voter) { Ok => nil, SharedFull => print("the poll's memory is full") } end),
-    POST "/votes/:option(integer)" => voter == "" and text(400, "Voting needs cookies.\n") or vote(voter, option)?,
+    GET "/live" => live(fn(page) match follow(page, id) { Ok => nil, SharedFull => print("the poll's memory is full") } end),
+    POST "/votes/:option(integer)" => id == "" and text(400, "Voting needs cookies.\n") or vote(id, option)?,
     POST "/options" => suggest(req)?,
     GET "/app.css" => stylesheet(),
     GET "/datastar.js" => script(),

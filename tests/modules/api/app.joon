@@ -4,10 +4,12 @@ import { html, json, openapi, Request, Response, text } from "luajoon.server"
 import { cookie, redirect } from "luajoon.web"
 import { explain, notes } from "notes"
 
+cookie detail: "short" | "long" = "short"
+
 record Health { ok: boolean, queues: {[string]: integer}, last: ("good" | "bad")? }
 
 fn health(req: Request): Response
-  local ok = req.query["deep"] ~= "yes"
+  local ok = req.query["deep"] ~= "yes" and detail:get(req) == "short"
   return json(ok and 200 or 503, Health { ok = ok, queues = {} })
 end
 

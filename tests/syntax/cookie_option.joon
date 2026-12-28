@@ -1,0 +1,1 @@
+cookie theme: string = "dark" with { max = 5 } --! a cookie has no option `max`

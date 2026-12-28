@@ -1687,6 +1687,18 @@ it returns become members, such as `Signup.fromForm`.
 - Another subdomain counts as another website, since someone else may have it.
 - **Cookies get `Secure`** in `serve`, since `setCookie` doesn't have the request. That covers every
   `Set-Cookie`, also one that the program writes itself.
+- **`cookie theme: Theme = Dark`** is a declaration, like `signal $count = 0`, so that the name is written once. It makes
+  an ordinary variable, a `Cookie<Theme>`, which is why `get` and `set` are methods and not more syntax. `cookie` starts a
+  declaration only before a name on the same line, so the function `cookie(req, "name")` stays.
+- A value that doesn't fit is the default and no error: the visitor can't do anything about an old or broken cookie.
+- Its type has to be written. `= Dark` alone would make it a cookie that can only be `Dark`.
+- The default is a function in Lua, called each time, because a visitor's request could otherwise change a record that
+  the next one gets.
+- `with { days = 365 }` belongs to the declaration, since a cookie that lasts longer in one place than in another is a mistake.
+  More than 400 days is refused because browsers shorten it without a word.
+- Statements that drop the response of `set`, `clear`, `setCookie` or `clearCookie` are errors, because they look as if they changed
+  the page.
+- Cookies aren't signed. The type says what a value can be, not who wrote it.
 - **`Request.https`** is true if `X-Forwarded-Proto` says so and comes from a server that `--proxy` names, or from this
   computer. The second is so that forgetting `--proxy` doesn't leave cookies unprotected. If a server on this
   computer passes on what a visitor made up, only that visitor's own cookies change. In OpenResty it is nginx's own https,

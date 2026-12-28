@@ -107,7 +107,7 @@ The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and 
 ```
 module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] cached | [ "export" ] "local" ... | stat }
 import    = "import" "{" list([ "$" ] Name) "}" "from" String
-decl      = record | enum | interface | error | service | alias | newtype | const | database | styles | signal
+decl      = record | enum | interface | error | service | alias | newtype | const | database | styles | signal | cookie
 
 record    = [ "opaque" ] "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 enum      = "enum" Name [ generics ] [ derives ] [ "with" "{" "tag" "=" String "}" ] "{" list(variant) "}"
@@ -121,6 +121,7 @@ const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
 signal    = "signal" "$"Name [ ":" type ] "=" ( String | [ "-" ] Number | "true" | "false" )
+cookie    = "cookie" Name ":" type [ "=" expr ] [ "with" "{" ( "days" | "seconds" ) "=" Number "}" ]
 
 derives   = "derives" Name { "," Name }
 plain     = [ "read" ] Name ":" type
@@ -198,7 +199,7 @@ declaration file = { import } { "extern" "module" String { decl | [ "pure" ] nam
 - **Short functions:** the body of `fn(x) => expr` extends as far as possible. It can't have a written result or effects.
 - **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
 - **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
-- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `cached`, `read`, `layer`, `route` or `const`.
+- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `cached`, `cookie`, `read`, `layer`, `route` or `const`.
 - **`match`** is a keyword only before a name, a text or a number on the same line. So a table made on the spot goes in a `local` first.
 - **`|>`** binds more tightly than comparisons, and less than `..` and arithmetic: `a + b |> f == c` is `f(a + b) == c`. On its right stands one function or call, with what follows it, such as `?` or a method. It can start a line.
 - **`do ... end` in a case** works only where the `match` stands as a statement.
@@ -953,10 +954,41 @@ end
 
 - Every line of a `route` that a request can get to is an operation, except those that only answer with HTML, CSS or Datastar's texts, or that read an HTML form.
 - Its answers are those that the line can give, followed through functions, with their statuses and the types given to `json`. An error counts with the answer of the `match` case that handles it.
-- Its parameters are those of the path, and what it reads from `req.query`, `req.headers` and `cookie`, or takes as the form of a `GET`. Its body is the record whose `fromJson` reads `req.body`.
+- Its parameters are those of the path, and what it reads from `req.query`, `req.headers` and cookies, or takes as the form of a `GET`. Its body is the record whose `fromJson` reads `req.body`.
 - Rules on fields become limits. A comment right above a line or a record becomes its text.
 - `about` can have a `title`, `version`, `description` and `url`.
 - A type that is `unknown`, and two routes that OpenAPI can't tell apart, are warnings.
+
+### Cookies
+
+```joon
+import { Request, Response, text } from "luajoon.server"
+
+enum Theme { Dark, Light }
+
+cookie theme: Theme = Dark with { days = 365 }
+
+fn switch(req: Request): Response
+  local other = match theme:get(req) { Dark => Light, Light => Dark }
+  return theme:set(text(200, "switched"), other)
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/", query = {}, headers = { cookie = "theme=Blue" }, body = "" }
+  print(theme:get(req) == Dark) --> true
+  print((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*")) --> theme=light
+end
+```
+
+- `cookie theme: Theme = Dark` at the top level declares a cookie, which is called `theme` in the browser too. `export` and `import { theme } from "settings"` work as for functions. Two modules can't declare the same name.
+- **It holds** a text, a number, a boolean, a date or time, a choice of texts, a `newtype`, a record that `derives Text`, or an enum whose cases have no fields, by the text of the case, as in JSON: `light`, or what follows `as`.
+- **`theme:get(req)`** gives what the browser sent. If there is nothing, or nothing that fits the type, it gives the default, which is worked out each time.
+- **Without a default**, the type is optional, as in `cookie voter: string?`, and `get` gives nil.
+- **`theme:set(page, Light)`** gives a copy of the response with the cookie, and `theme:clear(page)` one that makes the browser forget it, as `set` with nil does. A statement that drops the copy is an error. `get` still gives the old value for the same request.
+- **`with { days = 365 }`**, or `seconds`, says how long the browser keeps it, 400 days at most. Without it, that is until the browser is closed.
+- Any text can go in: what a cookie can't hold is written as `%20` and the like, and `get` turns it back.
+- A visitor can change a cookie to anything else that fits its type. It is for settings, or for a random token, not for who may do what.
+- As a value, `theme` is a `Cookie<Theme>` of `luajoon.web`.
 
 ### CSS
 

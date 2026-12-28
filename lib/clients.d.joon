@@ -233,6 +233,16 @@ extern module "luajoon.web"
   -- Scripts can't read the cookie, and other sites can't send it with a form.
   fn setCookie(response: Response, name: string, value: string, options: CookieOptions?): Response
   fn clearCookie(response: Response, name: string): Response
+  -- What `cookie theme: Theme = Dark with { days = 365 }` makes of `theme`: a cookie of that name
+  -- which holds only what fits its type.
+  record Cookie<T> {
+    -- What the visitor's browser sent, or the default if there is nothing, or nothing that fits.
+    fn get(request: Request): T,
+    -- The response with the cookie, for `return`. `get` gives the new value from the next request on.
+    fn set(response: Response, value: T): Response,
+    -- The response that makes the browser forget it, so that the default counts again.
+    fn clear(response: Response): Response,
+  }
   -- Sends the browser to another page, also after a form.
   pure fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can

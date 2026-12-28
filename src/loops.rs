@@ -553,6 +553,7 @@ impl<'a> Walk<'a> {
                 let within = self.within.clone();
                 self.apart(within, |w| w.body(def));
             }
+            ExprKind::Cookie(c) => c.start.iter().for_each(|e| self.expr(e)),
             ExprKind::Layers(all) => all.iter().for_each(|e| self.expr(e)),
         }
     }

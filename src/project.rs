@@ -379,6 +379,7 @@ fn load<'a>(entry: &Path, read: Reader<'a>) -> Result<Loader<'a>, Vec<Message>> 
         return Err(l.rendered());
     }
     l.check_pages();
+    l.check_cookies();
     if !l.problems.is_empty() {
         return Err(l.rendered());
     }
@@ -752,6 +753,27 @@ impl<'a> Loader<'a> {
                 }
             }
             self.sheets.push((path, file, styles.sheet.clone()));
+        }
+    }
+
+    /// All pages of a site share their cookies, so one name can't stand for two things.
+    fn check_cookies(&mut self) {
+        let mut known: HashMap<String, String> = HashMap::new();
+        let mut twice = Vec::new();
+        for u in &self.units {
+            for name in u.ast.stats.iter().filter_map(|top| Some(&top.cookie()?.name)) {
+                let Some(other) = known.get(&name.s).filter(|other| **other != u.name) else {
+                    known.insert(name.s.clone(), u.name.clone());
+                    continue;
+                };
+                let msg = format!("`{other}` has a cookie `{}` too, and a site has only one of each name", name.s);
+                let how =
+                    format!("import it, as in `import {{ {} }} from \"{other}\"`, or choose another name", name.s);
+                twice.push((u.source.clone(), Diag::new(name.span, msg).note(how)));
+            }
+        }
+        for (source, d) in twice {
+            self.report(&source, vec![d]);
         }
     }
 

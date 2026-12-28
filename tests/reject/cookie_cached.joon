@@ -1,0 +1,8 @@
+-- A cookie depends on the visitor.
+import { Request } from "luajoon.server"
+
+cookie theme: string = "dark"
+
+cached fn shown(sent: string): string
+  return theme:get(Request { method = "GET", path = "/", query = {}, headers = { cookie = sent }, body = "" }) --! can't be `cached`, because it uses `theme`
+end

@@ -1519,6 +1519,37 @@ end
   after `?` their types and rules.
 - Lines that answer with HTML are left out.
 
+### Cookies
+
+```joon
+import { Request, Response, text } from "luajoon.server"
+
+enum Theme { Dark, Light }
+
+cookie theme: Theme = Dark with { days = 365 }
+
+fn switch(req: Request): Response
+  local other = match theme:get(req) { Dark => Light, Light => Dark }
+  return theme:set(text(200, "switched"), other)
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/", query = {}, headers = { cookie = "theme=Blue" }, body = "" }
+  print(theme:get(req) == Dark) --> true
+  print((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*")) --> theme=light
+end
+```
+
+- A cookie holds a text, a number, a boolean, a date, a choice of texts, a record that `derives Text`, or an enum
+  without fields. What a visitor made up, and doesn't fit, counts as no cookie: `get` gives the default.
+- Without a default, write `cookie voter: string? with { days = 30 }`; `get` gives nil then.
+- `set` and `clear` give a new response, so return that one.
+- Without `with`, the cookie is gone when the browser is closed.
+- A visitor can still turn their own `Dark` into `Light`, so never keep there who is an admin. For a login, keep a
+  `randomToken()` of `luajoon.auth` in the cookie, and its `digest` in the database.
+- `cookie(req, "name")` and `setCookie(page, "name", text)` of `luajoon.web` do the same with plain text, for a name that is
+  only known while the program runs, or that isn't a name in LuaJoon.
+
 ### In the browser
 
 A `signal` is a variable of the page. In braces, Datastar's attributes hold LuaJoon that uses

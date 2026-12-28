@@ -52,6 +52,7 @@ details; add to it when you make another choice.
 | `luajoon dev`: saving a file refreshes the browser, which also shows compile errors | Done |
 | Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
+| Cookies with a type (`cookie theme: Theme = Dark with { days = 365 }`, then `theme:get(req)` and `theme:set(page, Light)`) | Done |
 | Safe without asking: `Secure` cookies over https, and changes from other websites refused, except from those that a route names (`from "https://pay.example.com"`) | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
@@ -84,6 +85,7 @@ src/check/lists.rs                methods of lists and iterators, which lib/list
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/check/cached.rs               what a `cached` function may use; runtime/luajoon/cached.lua keeps the answers
 src/loops.rs                      warns of questions to a database that a loop asks one by one
+src/check/cookies.rs              what a `cookie` can hold; `web.typed` in runtime/luajoon/web.lua reads and writes it
 src/check/samples.rs              what `forAll` has to make up; runtime/luajoon/samples.lua does, and makes it smaller
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/emit/fuse.rs                  writes chains of list and iterator methods as one loop

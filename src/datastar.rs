@@ -38,6 +38,8 @@ pub enum By {
     Form,
     Link,
     Redirect,
+    /// `site:url("/votes")`, which can go into any of the others but the first two.
+    Url,
 }
 
 /// `@post('/votes/{id}')`, `post("/votes")`, `<form method="post" action="/votes/{id}">`, `<a href="/votes">`
@@ -802,6 +804,7 @@ impl Program {
                 (By::Form, None) => format!("{there}, but a form can only send GET and POST"),
                 (By::Link, Some(_)) => format!("{there}, which takes a `<form method=\"{action}\">`, not a link"),
                 (By::Redirect, _) => format!("{there}, but after a redirect, a browser sends GET"),
+                (By::Url, _) => format!("{there}, but links and forms can only send GET and POST"),
                 (By::Link, None) => format!("{there}, but a link can only send GET"),
             }));
         }

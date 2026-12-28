@@ -54,6 +54,7 @@ details; add to it when you make another choice.
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Cookies with a type (`cookie theme: Theme = Dark with { days = 365 }`, then `theme:get(req)` and `theme:set(page, Light)`) | Done |
 | Safe without asking: `Secure` cookies over https, and changes from other websites refused, except from those that a route names (`from "https://pay.example.com"`) | Done |
+| Subdomains (`local site = newSite(...)`, `site:subdomain(req)`), with a cookie that they share (`with { domain = site }`) and forms between them (`from site`) | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |

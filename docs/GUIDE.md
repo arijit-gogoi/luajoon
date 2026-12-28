@@ -1455,7 +1455,7 @@ end
   and `route` answer 403. For a page that has to, such as a payment company's that sends the visitor back
   with a form, name the website: `POST "/paid" (sent: Paid) from "https://pay.example.com" => ...`. For several, write
   `from { "https://a.example", "https://b.example" }`, or `from paySites` with a list at the top of a
-  module. There is no way to allow all. The log names a website that was refused, unless it hides its name. Such a request comes without the
+  module. For your own subdomains, write [`from site`](#subdomains). There is no way to allow all. The log names a website that was refused, unless it hides its name. Such a request comes without the
   app's cookies, and any program can send it, so check its signature. Messages from another company's
   server (webhooks) aren't from a browser, so they need nothing, except a check of the signature too.
 - **Cookies** of `setCookie` can't be read by scripts, and `serve` sends them only over https if the visitor came that way.
@@ -1549,6 +1549,53 @@ end
   `randomToken()` of `luajoon.auth` in the cookie, and its `digest` in the database.
 - `cookie(req, "name")` and `setCookie(page, "name", text)` of `luajoon.web` do the same with plain text, for a name that is
   only known while the program runs, or that isn't a name in LuaJoon.
+- Subdomains get a cookie only with [`domain = site`](#subdomains).
+
+### Subdomains
+
+For a site where `ann.writers.example` is Ann's page, make a `Site` at the top level of a module. Its address
+comes from outside, since it is another one on your computer:
+
+```joon
+import { Request, Response, text } from "luajoon.server"
+import { newSite, redirect } from "luajoon.web"
+
+export local site = newSite(os.getenv("SITE_URL") or "http://writers.localhost:8080")
+
+-- One login for all subdomains.
+cookie session: string? with { days = 90, domain = site }
+
+fn answer(req: Request): Response
+  local writer = site:subdomain(req)
+  if writer then return ofWriter(req, writer) end
+  return route req {
+    GET "/" => text(200, "All writers"),
+    -- The pages of the writers send this too.
+    POST "/logout" from site => session:clear(redirect(site:url("/"))),
+  }
+end
+
+fn ofWriter(req: Request, writer: string): Response
+  return route req { GET "/:slug" => text(200, `{slug} by {writer}`) }
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/tea", query = {}, headers = { host = "ann.writers.localhost:8080" }, body = "" }
+  print(answer(req).body) --> tea by ann
+  print(site:url("/tea", "ann")) --> http://ann.writers.localhost:8080/tea
+end
+```
+
+- With `luajoon dev`, open http://writers.localhost:8080. Browsers take every name that ends in `.localhost` to your own computer.
+  It needs a name before `.localhost`, because browsers don't let `ann.localhost` and `localhost` share a login.
+- `site:subdomain(req)` is nil at the site itself. It is what the visitor typed, so look it up before you trust it.
+- Links to another subdomain need `site:url("/tea", "ann")`. The compiler checks its path against the routes, but it doesn't
+  know which subdomain answers which of them.
+- A form that one subdomain sends to another needs `from site` on its line. If those pages have a `Referrer-Policy`, it
+  has to be `strict-origin-when-cross-origin`, and a `Content-Security-Policy` needs the other address in `form-action`.
+- `site:includes(next)` says whether a whole address that a visitor sent, as in `/login?next=...`, stays on the site.
+- Every subdomain gets the shared cookies, so never point one at a server of someone else.
+- Online, all subdomains need to reach the server: a DNS entry for `*.writers.example`, and a certificate for it.
 
 ### In the browser
 

@@ -1,8 +1,9 @@
 -- For tests/sites, which asks as other websites and as a server with https would.
 
 import { Request, Response, serve, text } from "luajoon.server"
-import { setCookie } from "luajoon.web"
+import { newSite, setCookie } from "luajoon.web"
 
+local site = newSite("https://writers.example")
 local bank = "https://bank.example.com"
 
 fn paid(req: Request): Response
@@ -10,6 +11,8 @@ fn paid(req: Request): Response
     POST "/paid/:id(integer)" from { "https://pay.example.com", bank } => text(200, `paid {id}`),
     POST "/paid/:rest" => text(200, rest),
     PUT "/paid/:id" => text(200, id),
+    POST "/ours" from site => text(200, "ours"),
+    GET "/who" => text(200, site:subdomain(req) or "nobody"),
   }
 end
 

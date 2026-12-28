@@ -19,6 +19,7 @@ cookie settings: Settings = Settings { size = 1 } --! can say so with `derives T
 cookie names: string[] = {} --! write a `cookie` for each thing to keep
 cookie place: Place = Home --! `Shop` has fields
 cookie token: Secret? --! the visitor can read a cookie
+cookie shared: string? with { domain = "example.com" } --! make one at the top level with `newSite`
 cookie anything: unknown = 1 --! can't hold `unknown`
 
 fn wrong(req: Request): Response

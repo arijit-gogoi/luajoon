@@ -11,18 +11,39 @@ use crate::types::*;
 const WEB: &str = "luajoon.web";
 
 impl Checker<'_> {
-    /// `Cookie` of `luajoon.web`.
-    fn cookie_record(&self) -> Option<u32> {
-        match self.modules.get(WEB)?.types.get("Cookie")? {
+    fn web_record(&self, name: &str) -> Option<u32> {
+        match self.modules.get(WEB)?.types.get(name)? {
             TypeDef::Record(id) => Some(*id),
             _ => None,
         }
+    }
+
+    /// `Cookie` of `luajoon.web`.
+    fn cookie_record(&self) -> Option<u32> {
+        self.web_record("Cookie")
+    }
+
+    /// Whether this is a `Site` of `luajoon.web`.
+    pub(super) fn is_site(&self, t: &Ty) -> bool {
+        matches!(self.shallow(t), Ty::Rec(id, _) if Some(id) == self.web_record("Site"))
     }
 
     pub(super) fn cookie(&mut self, e: &Expr, decl: &CookieDecl) -> Ty {
         let ty = self.resolve(&decl.ty);
         if let Some(start) = &decl.start {
             self.expect(start, &ty);
+        }
+        if let Some(domain) = &decl.domain {
+            let got = self.check(domain, None);
+            if got != Ty::Bad && !self.is_site(&got) {
+                let msg = format!(
+                    "`domain` takes the site whose subdomains share the cookie, found `{}`",
+                    self.world.show(&got)
+                );
+                self.report(Diag::new(domain.span, msg).note(
+                    "make one at the top level with `newSite` of `luajoon.web`, as in `local site = newSite(\"https://example.com\")`",
+                ));
+            }
         }
         let shown = self.world.show(&ty);
         let (kind, ty) = match self.cookie_kind(&ty.non_nil()) {

@@ -233,6 +233,24 @@ extern module "luajoon.web"
   -- Scripts can't read the cookie, and other sites can't send it with a form.
   fn setCookie(response: Response, name: string, value: string, options: CookieOptions?): Response
   fn clearCookie(response: Response, name: string): Response
+  -- A site whose subdomains belong to it too, such as `vulcan.example.com` at `https://example.com`.
+  record Site {
+    -- Its name, such as `example.com`.
+    read domain: string,
+    -- The part in front, such as "vulcan", or nil at the site itself. Also nil at a name that
+    -- isn't the site's, which the log mentions.
+    fn subdomain(request: Request): string?,
+    -- A whole address, such as `https://vulcan.example.com/tea` for `site:url("/tea", "vulcan")`. Without a
+    -- subdomain it is on the site itself. A subdomain with anything but a-z, 0-9 and `-` crashes.
+    fn url(path: string, subdomain: string?): string,
+    -- Whether a whole address leads to the site or one of its subdomains, for one that a visitor sent.
+    fn includes(url: string): boolean,
+  }
+  -- Make one at the top level, as in `local site = newSite(os.getenv("SITE_URL") or "http://example.localhost:8080")`.
+  -- Names that end in `.localhost` lead to your own computer. With an address that can't be
+  -- right, every request fails, and the log says why. A route takes forms from all of its subdomains with `from site`, and
+  -- `cookie session: string? with { domain = site }` is a cookie that they share.
+  pure fn newSite(address: string): Site
   -- What `cookie theme: Theme = Dark with { days = 365 }` makes of `theme`: a cookie of that name
   -- which holds only what fits its type.
   record Cookie<T> {
@@ -247,7 +265,7 @@ extern module "luajoon.web"
   pure fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can
   -- change something. `serve` and `route` refuse those already, so this is only for a route
-  -- with `from` that wants to know.
+  -- with `from` that wants to know. A subdomain counts as another site.
   fn sameSite(request: Request): boolean
 end
 

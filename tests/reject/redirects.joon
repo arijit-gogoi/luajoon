@@ -1,5 +1,7 @@
 import { Request, Response, text } from "luajoon.server"
-import { redirect } from "luajoon.web"
+import { newSite, redirect } from "luajoon.web"
+
+local site = newSite("https://notes.example")
 
 fn answer(req: Request): Response
   return route req {
@@ -7,6 +9,7 @@ fn answer(req: Request): Response
     GET "/new" => text(200, "new"),
     GET "/notes/:id(integer)" => text(200, `note {id}`),
     POST "/logout" => text(200, "bye"),
+    PUT "/notes" => text(200, "put"),
   }
 end
 
@@ -24,6 +27,10 @@ fn good(id: number, address: string, new: boolean): Response[]
     redirect(address .. "/x"),
     redirect("https://example.com/x"),
     redirect("//example.com/x"),
+    redirect(site:url("/new", "ann")),
+    redirect(site:url(`/notes/{id}`)),
+    redirect(site:url(address)),
+    text(200, site:url("/logout")),
   }
 end
 
@@ -34,6 +41,8 @@ fn bad(id: number, new: boolean): Response[]
     redirect("/note/" .. id .. "?old=1"), --! no route takes `/note/{}`
     redirect(new and "/new" or "/old"), --! no route takes `/old`
     redirect("/logout"), --! there is `POST "/logout"`, but after a redirect, a browser sends GET
+    redirect(site:url("/nwe", "ann")), --! no route takes `/nwe`
+    text(200, site:url("/notes")), --! there is `PUT "/notes"`, but links and forms can only send GET and POST
   }
 end
 

@@ -289,7 +289,7 @@ impl Scan {
                 self.visit_expr(message);
             }
             ExprKind::Fn(f) | ExprKind::Layer(_, f) => self.visit_fn(f),
-            ExprKind::Cookie(c) => c.start.iter().for_each(|e| self.visit_expr(e)),
+            ExprKind::Cookie(c) => c.start.iter().chain(&c.domain).for_each(|e| self.visit_expr(e)),
             ExprKind::Layers(all) => all.iter().for_each(|e| self.visit_expr(e)),
         }
     }

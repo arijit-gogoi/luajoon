@@ -163,13 +163,25 @@ impl Checker<'_> {
         let ours = self.modules.get(WEB).and_then(|m| m.places.get("redirect"));
         let imported = self.find_var(name).is_some_and(|v| matches!(self.vars[v].kind, VarKind::Import))
             && self.places.get(name).is_some_and(|(module, at)| module == WEB && Some(at) == ours);
-        if self.muted > 0 || !imported {
+        if imported {
+            self.leads(By::Redirect, Some("GET"), address);
+        }
+    }
+
+    /// The same for `site:url("/notes", "ann")`, which can end up in a link, a form or a redirect.
+    pub(super) fn urls(&mut self, base: &Ty, name: &Name, args: &[Expr]) {
+        if let ("url", Some(path), true) = (name.s.as_str(), args.first(), self.is_site(base)) {
+            self.leads(By::Url, None, path);
+        }
+    }
+
+    fn leads(&mut self, by: By, method: Option<&str>, address: &Expr) {
+        if self.muted > 0 {
             return;
         }
         let mut found = Vec::new();
         addresses(address, &mut found);
-        let asks = found.iter().filter_map(|(text, at)| ask(By::Redirect, Some("GET"), text, *at));
-        self.notes.datastar.asks.extend(asks);
+        self.notes.datastar.asks.extend(found.iter().filter_map(|(text, at)| ask(by, method, text, *at)));
     }
 }
 

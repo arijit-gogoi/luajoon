@@ -1047,7 +1047,12 @@ impl Emitter<'_> {
                     None => self.put("nil"),
                 }
                 let seconds = decl.seconds.map_or("nil".to_string(), |s| s.to_string());
-                self.put(&format!(", {seconds})"));
+                self.put(&format!(", {seconds}"));
+                if let Some(domain) = &decl.domain {
+                    self.put(", ");
+                    self.expr(domain);
+                }
+                self.put(")");
             }
             ExprKind::Html(parts) => self.html(parts),
             ExprKind::Route(req, arms) => {

@@ -110,6 +110,8 @@ function web.setCookie(response, name, value, options)
     error("a cookie can't hold spaces, quotes, commas or semicolons", 0)
   end
   local text = name .. "=" .. value .. "; Path=/; HttpOnly; SameSite=Lax"
+  -- Only `typed` gives this. Without it, the cookie is for the one name that set it.
+  if options.domain then text = text .. "; Domain=" .. options.domain end
   if options.seconds then text = text .. "; Max-Age=" .. ("%d"):format(options.seconds) end
   if options.secure then text = text .. "; Secure" end
   -- A response has one value for each header. server.lua takes this one apart.
@@ -124,9 +126,12 @@ function web.clearCookie(response, name) return web.setCookie(response, name, ""
 ---@param kind any what it can hold; see derive.lua
 ---@param start (fun(): any)? gives the default, a new one each time
 ---@param seconds integer? how long the browser keeps it
-function web.typed(name, kind, start, seconds)
+---@param site table? the `Site` whose subdomains share it
+function web.typed(name, kind, start, seconds, site)
   local derive = require("luajoon.derive")
-  local options = { seconds = seconds }
+  local options = { seconds = seconds, domain = site and site.domain }
+  -- A browser forgets only the cookie of the same domain.
+  local gone = { seconds = 0, domain = options.domain }
   local cookie = {}
 
   function cookie.get(_, request)
@@ -140,10 +145,10 @@ function web.typed(name, kind, start, seconds)
     return value
   end
 
-  function cookie.clear(_, response) return web.clearCookie(response, name) end
+  function cookie.clear(_, response) return web.setCookie(response, name, "", gone) end
 
   function cookie.set(_, response, value)
-    if value == nil then return web.clearCookie(response, name) end
+    if value == nil then return cookie:clear(response) end
     -- What a cookie can't hold, and `%` itself, are written as in an address.
     local text = derive.toText(kind, value):gsub("[^%w!#$&'()*+./:<=>?@%[%]^_`{|}~-]", function(c)
       return ("%%%02X"):format(c:byte())
@@ -152,6 +157,76 @@ function web.typed(name, kind, start, seconds)
   end
 
   return cookie
+end
+
+---Why this can't be the address of a site with subdomains, or nil and its parts.
+local function problemOf(address)
+  local scheme, name, port = address:lower():match("^(https?)://([^/:?#]+)(:?%d*)/*$")
+  if not scheme or port == ":" then return "write only where it is, as in `https://example.com`" end
+  if name:find("[\128-\255]") then return "write the name as browsers send it, which starts with `xn--`" end
+  if name == "localhost" or name:find("^[%d.]+$") then
+    return "browsers don't let subdomains of `" .. name .. "` share a login; on your own computer, take a name before "
+      .. "`.localhost`, as in `http://example.localhost" .. port .. "`, which needs no setup"
+  end
+  if not name:find("^[%w_-]+%.[%w_.-]*[%w_-]$") or name:find("..", 1, true) then
+    return "`" .. name .. "` isn't a name such as `example.com`"
+  end
+  if scheme == "http" and not name:find("%.localhost$") then return "write `https://`; `http://` is only for names that end in `.localhost`" end
+  if port == (scheme == "http" and ":80" or ":443") then port = "" end
+  return nil, scheme, name, port
+end
+
+local strangers, left = {}, 5
+
+---Tell the log that the site has another name than the program thinks, since then nothing fits.
+local function strange(host, domain)
+  if left == 0 or strangers[host] or host == "" then return end
+  local fiber = require("luajoon.effect").currentFiber()
+  if not (fiber and (rawget(_G, "ngx") or require("luajoon.host") and fiber.scheduler.id)) then return end
+  strangers[host], left = true, left - 1
+  require("luajoon.log").logWarning("a request came to `" .. host .. "`, but the site is at `" .. domain
+    .. "`. If both are yours, `newSite` got the wrong address")
+end
+
+function web.newSite(address)
+  local problem, scheme, domain, port = problemOf(address)
+  if problem then error("`" .. address .. "` can't be the address of a site: " .. problem, 0) end
+  local place, ending = domain .. port, "." .. domain
+  local site = { domain = domain }
+
+  function site.subdomain(_, request)
+    local host = (request.headers.host or ""):lower():gsub(":%d*$", ""):gsub("%.$", "")
+    if host == domain then return nil end
+    local name = host:sub(-#ending) == ending and host:sub(1, -#ending - 1) or ""
+    if name ~= "" then return name end
+    strange(host, domain)
+    return nil
+  end
+
+  function site.url(_, path, subdomain)
+    if not path:find("^/") or path:find("[%z\1-\31]") then
+      error("the path of an address begins with `/` and has no line breaks", 0)
+    end
+    if subdomain == nil then return scheme .. "://" .. place .. path end
+    local name = subdomain:lower()
+    -- Anything else could lead to another website.
+    if #name > 63 or not name:find("^[%w_-]+$") then
+      error("a subdomain has only letters from a to z, digits and `-`, and at most 63 of them", 0)
+    end
+    return scheme .. "://" .. name .. "." .. place .. path
+  end
+
+  function site.includes(_, url)
+    -- Browsers read `\` as `/`, and leave out line breaks.
+    if url:find("[%z\1-\32\\\127]") then return false end
+    local from, name = url:match("^(%a+)://([^/?#]*)")
+    if not from or from:lower() ~= scheme then return false end
+    name = name:lower()
+    if name == place then return true end
+    return name:sub(-#place - 1) == "." .. place and name:sub(1, -#place - 2):find("^[%w_.-]+$") ~= nil
+  end
+
+  return site
 end
 
 function web.redirect(path)

@@ -1112,6 +1112,27 @@ return route req {
   a slash. `Request.rawPath` has it; tests can leave it out.
 - `route` is a word only before a name, as in `route req {`.
 
+### Forms in a line
+
+```
+POST "/posts" (new: NewPost) => save(new)?,
+```
+
+- The idea is from Rust's Axum, where a handler's parameters say what it takes. Here it is in the
+  line, next to the path's values. As in Axum, `GET` reads the address, and others the body.
+- **A wrong form is an error, `FormError`, and not an answer that LuaJoon makes up.** Axum answers
+  by itself, with a plain text. A site wants a page of its own there, and an API its own JSON, and
+  both already answer their errors in one `match`. The compiler says so if that is missing.
+- It has no `?`, because the line isn't a call: that it takes a form is what can fail.
+- **Showing the page again** needs the text that was typed and the page to show, which only that
+  line knows. It calls `NewPost.fromForm(form(req))` in a `match`, as before. A type for "right or
+  wrong" would be a second way to handle an error.
+- Rules that need more than the form, such as a name that is taken, come after it, and have
+  the whole record to show again.
+- `luajoon openapi` sees the same as with `fromForm` in the line, and answers for `FormError` from
+  the `match` that handles it.
+- A body with JSON isn't read this way. It would need a word for which of the two a record is from.
+
 ## Clients from OpenAPI
 
 `import { getPet, Pet, Pets, connectPets } from "pets"` uses `pets.openapi.json` if

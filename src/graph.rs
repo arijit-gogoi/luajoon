@@ -484,7 +484,11 @@ impl Graph {
         let file = shown_path(Path::new(&source.path));
         let inside = |span: &Span| span.start <= at.start && at.start < span.end;
         // The innermost ones start last.
-        let route = facts.routes.iter().filter(|r| inside(&r.body)).max_by_key(|r| r.body.start);
+        let route = facts
+            .routes
+            .iter()
+            .filter(|r| inside(&r.body) || r.form.as_ref().is_some_and(inside))
+            .max_by_key(|r| r.body.start);
         let gives = facts.gives.iter().filter(|g| inside(&g.body)).max_by_key(|g| g.body.start);
         let gives = gives.and_then(|g| places.get(&(g.member.0.clone(), g.member.1.start))).cloned();
         let sets = facts.gives.iter().any(|g| g.name == at);

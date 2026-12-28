@@ -1012,8 +1012,7 @@ impl Emitter<'_> {
                     if i > 0 {
                         self.put(", ");
                     }
-                    let segments = arm.route.iter().flat_map(|r| &r.segments);
-                    let names: Vec<&Name> = segments.filter_map(Segment::name).collect();
+                    let names: Vec<&Name> = arm.names().collect();
                     let list: Vec<&str> = names.iter().map(|n| n.s.as_str()).collect();
                     self.space(arm.body.span);
                     self.put(&format!("function({}) return ", list.join(", ")));
@@ -1023,7 +1022,16 @@ impl Emitter<'_> {
                     self.close_frame();
                     self.put(" end");
                 }
-                self.put(" })");
+                self.put(" }");
+                let mut before = ", { ";
+                for (i, arm) in arms.iter().enumerate() {
+                    if let Some(form) = &arm.form {
+                        self.put(&format!("{before}[{}] = ", i + 1));
+                        self.expr(&form.read);
+                        before = ", ";
+                    }
+                }
+                self.put(if before == ", " { " })" } else { ")" });
             }
             ExprKind::Layers(all) => {
                 self.runtime("layers");

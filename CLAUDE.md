@@ -25,7 +25,7 @@ details; add to it when you make another choice.
 | Checked Postgres (`database Blog from postgres "migrations"`) | Done |
 | Migrations like sqlx's, for both (`luajoon migrate`, `luajoon database`) | Done |
 | HTML in code (`<p>{text}</p>`) | Done |
-| Typed routes (`route req { GET "/notes/:id" => ... }`) | Done |
+| Typed routes (`route req { GET "/notes/:id" => ... }`), also with forms (`POST "/notes" (new: NewNote) => ...`) | Done |
 | Clients from OpenAPI files (`import { getPet } from "pets"`) | Done |
 | The program's own API as OpenAPI (`luajoon openapi`, `openapi()`) | Done |
 | Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`) | Done |

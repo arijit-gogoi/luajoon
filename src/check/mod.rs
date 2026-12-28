@@ -274,13 +274,15 @@ struct Origin {
     span: Span,
     /// The function called, or `None` for `fail`, `as` and so on.
     callee: Option<String>,
+    /// Whether a line of a `route` reads a form here.
+    form: bool,
     /// A message says already that nothing deals with the errors.
     reported: bool,
 }
 
 impl Origin {
     fn new(span: Span, callee: Option<String>) -> Origin {
-        Origin { span, callee, reported: false }
+        Origin { span, callee, form: false, reported: false }
     }
 }
 
@@ -827,6 +829,10 @@ impl<'a> Checker<'a> {
             if let Some(c) = &o.callee {
                 d = d.note(format!(
                     "the call to `{c}` can fail with `{e}`; handle it with `match`, or add `fails {e}` to the signature"
+                ));
+            } else if o.form {
+                d = d.note(format!(
+                    "a form that is filled in wrongly fails with `{e}`; add `fails {e}` to the signature, and answer it with `match` where {name} is called"
                 ));
             } else if self.is_cast_error(*id) {
                 d = d.note("`as` fails if the value doesn't fit; handle it with `match`, or add `fails CastError` to the signature");

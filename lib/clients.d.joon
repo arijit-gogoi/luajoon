@@ -219,8 +219,9 @@ extern module "luajoon.web"
   error FormError { message: string, problems: Problem[] }
   record Forms<T> { fromForm: fn(sent: {[string]: string}): T fails FormError }
   -- For `record Signup derives Form { name: string, born: Date }`, used as
-  -- `Signup.fromForm(form(req))`. An empty field is nil, or missing if it has to be there,
-  -- except that a `string` can be empty. A checkbox is a boolean.
+  -- `Signup.fromForm(form(req))`, or in a line of a `route`, as in
+  -- `POST "/signup" (new: Signup) => ...`. An empty field is nil, or missing if it has to
+  -- be there, except that a `string` can be empty. A checkbox is a boolean.
   fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
   fn cookie(request: Request, name: string): string?
   record CookieOptions {

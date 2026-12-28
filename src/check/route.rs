@@ -2,7 +2,8 @@
 
 use std::cmp::Ordering;
 
-use super::{Checker, RouteFact, TypeDef, VarKind};
+use super::attempt::Handling;
+use super::{Checker, Origin, RouteFact, TypeDef, VarKind};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::types::*;
@@ -60,6 +61,13 @@ fn is_number(t: &str) -> bool {
     [whole, part].iter().all(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())) && t.len() <= 16
 }
 
+/// Whether this is a function such as `fn(sent: {[string]: string}): NewPost`.
+fn reads_form(t: &Ty) -> bool {
+    let Ty::Fn(f) = t else { return false };
+    let text = |t: &Ty| *t == Ty::Str;
+    f.rets.len() == 1 && matches!(f.params.as_slice(), [Ty::Map(k, v)] if text(k) && text(v))
+}
+
 impl Checker<'_> {
     pub(super) fn route(&mut self, e: &Expr, req: &Expr, arms: &[RouteArm], want: Option<&Ty>) -> Ty {
         let library = |name: &str| match self.modules.get("luajoon.server").and_then(|m| m.types.get(name)) {
@@ -90,6 +98,7 @@ impl Checker<'_> {
             for a in arms {
                 let route = a.route.as_ref();
                 self.facts.routes.push(RouteFact {
+                    form: a.form.as_ref().map(|f| f.read.span),
                     method: route.map(|r| r.method.clone()),
                     path: route.map_or(String::new(), |r| r.path.clone()),
                     at: route.map_or(a.body.span, |r| r.path_span),
@@ -113,6 +122,10 @@ impl Checker<'_> {
                     self.add_var(name, ty, VarKind::Local, None);
                 }
             }
+            if let Some(form) = &arm.form {
+                let ty = self.route_form(form);
+                self.add_var(&form.name, ty, VarKind::Local, None);
+            }
             let rets = self.check_multi(&arm.body, want);
             self.scopes.pop();
             after = self.merge_states(after, self.state.clone());
@@ -131,6 +144,38 @@ impl Checker<'_> {
                 Ty::Bad
             }
         }
+    }
+
+    /// The record that a line gets its form as. That it can be wrong is an error like that of
+    /// a call, which leaves the `route`.
+    fn route_form(&mut self, form: &RouteForm) -> Ty {
+        let ExprKind::Field(base, _) = &form.read.kind else { return Ty::Bad };
+        let ExprKind::Name(name) = &base.kind else { return Ty::Bad };
+        let known = match self.types.get(name) {
+            Some(TypeDef::Record(id)) => {
+                self.world.records[*id as usize].statics.iter().any(|(n, t)| n == "fromForm" && reads_form(t))
+            }
+            Some(_) => false,
+            None => {
+                self.resolve(&Type {
+                    kind: TypeKind::Name(Name { s: name.clone(), span: base.span }, Vec::new()),
+                    span: base.span,
+                });
+                return Ty::Bad;
+            }
+        };
+        if !known {
+            let d = Diag::new(base.span, format!("`{name}` can't be read from a form"));
+            self.report(d.note(format!(
+                "that takes `record {name} derives Form {{ ... }}`, with `import {{ Form }} from \"luajoon.web\"`"
+            )));
+            return Ty::Bad;
+        }
+        let Ty::Fn(read) = self.check(&form.read, None) else { return Ty::Bad };
+        self.handled.insert(form.read.id, Handling::Pass);
+        self.ran(form.read.id, &read.eff, Origin { form: true, ..Origin::new(form.read.span, None) });
+        self.failures.remove(&form.read.id);
+        read.rets.first().cloned().unwrap_or(Ty::Bad)
     }
 
     fn check_clashes(&mut self, arms: &[RouteArm]) {

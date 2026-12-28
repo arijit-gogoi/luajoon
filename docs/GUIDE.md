@@ -820,7 +820,8 @@ end
 ```
 
 - The same works with `Row`, with `Config`, and with `Form` from `luajoon.web`, which reads
-  what a page's form sent: `Signup.fromForm(form(req))` fails with a `FormError`.
+  what a page's form sent: `Signup.fromForm(form(req))` fails with a `FormError`. A line of a
+  `route` can do that for you, see [Web apps](#web-apps).
 - Use a `Date` for what is on a calendar, such as when an invoice is due, and a `Time` for
   when something happened. Which day a `Time` is on depends on the zone, so `toDate`,
   `format` and `today` take one. `luajoon doc luajoon.time` has everything.
@@ -1158,6 +1159,11 @@ end
   the program, and so must the form's method, and `redirect("/notes/" .. id)`. For something else on
   the same site, such as a file that another server gives, write `href={"/other"}`, or put the
   address in a variable for `redirect(other)`.
+- `POST "/notes" (new: NewNote) => add(new)?` reads a form into a `record NewNote derives Form`
+  before the line runs. After `GET` it reads what follows `?` in the address. A wrong form fails
+  with `FormError`, which the function passes on (`fails FormError`) for one `match` to answer. To show the page
+  again with what was typed, leave `(new: NewNote)` out, and in the line's function
+  use `match NewNote.fromForm(sent) { Ok new => ..., FormError e => ... }` with `local sent = form(req)`.
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
@@ -1206,8 +1212,8 @@ end
 
 - A comment right above a line of the `route` or above a record goes into the description.
 - Answer with records. The compiler warns where a type is `unknown`, which says nothing.
-- `Search.fromForm(req.query)`, with `record Search derives Form`, gives the parameters after
-  `?` their types and rules.
+- `GET "/notes" (search: Search) => ...`, with `record Search derives Form`, gives the parameters
+  after `?` their types and rules.
 - Lines that answer with HTML are left out.
 
 ## Databases

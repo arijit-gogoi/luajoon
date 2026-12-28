@@ -68,7 +68,11 @@ end
 
 local unpack = unpack or table.unpack
 
-function route.run(request, routes, bodies)
+---@param request table
+---@param routes string
+---@param bodies function[] what each line does with the values in its path
+---@param forms table<integer, function>? what reads the form that a line takes, as `fromForm` does
+function route.run(request, routes, bodies, forms)
   local all = parsed[routes] or parse(routes)
   local plain = not request.rawPath
   local parts = split(request.rawPath or request.path)
@@ -80,6 +84,11 @@ function route.run(request, routes, bodies)
       local values = match(one, parts, plain)
       if values then
         log.nameRequest(request.method .. " " .. one.path)
+        local read = forms and forms[one.at]
+        if read then
+          -- A form that asks with GET puts its fields into the address.
+          values[#values + 1] = read(method == "GET" and request.query or require("luajoon.web").form(request))
+        end
         return (bodies[one.at](unpack(values)))
       end
     elseif not all.rest and not others[one.method] and match(one, parts, plain) then

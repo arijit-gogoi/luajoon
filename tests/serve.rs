@@ -142,7 +142,9 @@ fn serves_requests() {
     app.expect("GET", "/page?name=%3Cb%3E", "", 200, "<p>Hi &lt;b&gt;</p>");
     app.expect("GET", "/tags/a%2Fb%3F?x=/y", "", 200, "\r\n\r\ntag a/b?");
     app.expect("GET", "/tags/12", "", 200, "\r\n\r\n12");
-    app.expect("DELETE", "/tags/12", "", 405, "Allow: GET\r\n");
+    app.expect("POST", "/tags/12", "name=a+%26+b", 200, "\r\n\r\n12 a & b");
+    app.expect("POST", "/tags/12", "other=1", 400, "`name` is missing");
+    app.expect("DELETE", "/tags/12", "", 405, "Allow: GET, POST\r\n");
     app.expect("GET", "/tags/", "", 404, "not found");
     app.expect("GET", "/clock", "", 200, "\r\n\r\n2026-12-25 03:01 true");
     app.expect("GET", "/empty", "", 204, "X-Kind: none\r\n");

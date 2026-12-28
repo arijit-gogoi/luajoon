@@ -6,8 +6,7 @@ import { Request, Response } from "luajoon.server"
 import { Scope } from "luajoon.std"
 
 -- Asking other servers, in `luajoon serve` and in OpenResty.
--- Stability: unstable
-extern module "luajoon.http"
+unstable extern module "luajoon.http"
   -- There was no answer, or not a complete one. An answer such as 404 or 500 is
   -- not an error.
   error HttpError { url: string, message: string }
@@ -23,15 +22,13 @@ extern module "luajoon.http"
 end
 
 -- What the code made from an OpenAPI description uses.
--- Stability: unstable
-extern module "luajoon.client"
+unstable extern module "luajoon.client"
   fn address(template: string, values: unknown[], query: unknown[][]): string
   fn headerList(list: unknown[][]): {[string]: string}
 end
 
 -- Redis, in `luajoon serve` and in OpenResty.
--- Stability: unstable
-extern module "luajoon.redis"
+unstable extern module "luajoon.redis"
   error RedisError { message: string }
   record Options {
     -- 127.0.0.1 and 6379 unless given.
@@ -63,8 +60,7 @@ end
 -- systems have. In nginx, statements run on threads if nginx.conf has
 -- `thread_pool luajoon threads=8;` at the top. Otherwise nothing else in the
 -- process runs until a statement is done.
--- Stability: unstable
-extern module "luajoon.sqlite"
+unstable extern module "luajoon.sqlite"
   error SqliteError { message: string }
   service Sqlite
     -- Runs one statement and gives its rows, by the names of the columns. Each `?`
@@ -97,8 +93,7 @@ end
 
 -- Postgres, only in `luajoon serve`, `run` and `test`. The connections to a database are
 -- shared by everything in the process, and made when they are needed.
--- Stability: unstable
-extern module "luajoon.postgres"
+unstable extern module "luajoon.postgres"
   -- `code` is Postgres's own, such as "23505" when a row with the same key is there. For
   -- what a rule of the tables refused, `constraint` is its name, such as "users_email_key".
   -- Without a code, the server couldn't be reached or gave no answer.
@@ -140,8 +135,7 @@ end
 
 -- Memory that requests share, in `luajoon serve` and in OpenResty, there also between
 -- nginx's workers. It lasts until the server stops, and is much faster than Redis.
--- Stability: unstable
-extern module "luajoon.shared"
+unstable extern module "luajoon.shared"
   -- There is no room, even after dropping what was used least recently.
   error SharedFull { dictionary: string }
   record Dictionary {
@@ -173,8 +167,7 @@ end
 -- `lua_shared_dict luajoon_limits 10m;`. In tests and programs without a server, they
 -- work too. The counts are gone when the server stops, so what must last longer, such as
 -- "3 articles a month", belongs in a database.
--- Stability: unstable
-extern module "luajoon.limits"
+unstable extern module "luajoon.limits"
   -- `seconds` is how long to wait, a whole number, as for the header `Retry-After`.
   error TooMany { limit: string, seconds: integer }
   record Limit {
@@ -211,8 +204,7 @@ extern module "luajoon.limits"
 end
 
 -- What web pages need besides HTML.
--- Stability: unstable
-extern module "luajoon.web"
+unstable extern module "luajoon.web"
   -- The fields that a page's form sent. For one sent more than once, the first.
   fn form(request: Request): {[string]: string}
   -- `problems` has the name of each wrong field and what is wrong with it, to show there.
@@ -273,8 +265,7 @@ end
 -- OpenResty needs the library libargon2 for passwords (on Debian and Ubuntu, the package
 -- `libargon2-1`), and works them out on threads if nginx.conf has
 -- `thread_pool luajoon threads=8;` at the top. LuaJIT by itself also needs OpenSSL.
--- Stability: unstable
-extern module "luajoon.auth"
+unstable extern module "luajoon.auth"
   -- What to keep instead of the password: an Argon2id hash in the usual format, about 100
   -- letters long. Slow on purpose, and it takes 19 MB of memory for a moment.
   fn hashPassword(password: string): string requires Fiber

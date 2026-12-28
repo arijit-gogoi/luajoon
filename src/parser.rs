@@ -19,6 +19,9 @@ type Res<T> = Result<T, Diag>;
 /// Expressions nested deeper than this are rejected, as Lua does.
 const MAX_DEPTH: u32 = 190;
 
+/// Whether later versions keep something as it is, said before what a declaration file declares.
+pub const STABILITY: [&str; 3] = ["stable", "unstable", "deprecated"];
+
 /// How many answers a cached function keeps unless it says so.
 const MAX_ANSWERS: u64 = 1000;
 
@@ -313,6 +316,7 @@ impl Parser<'_> {
                     || self.at_signal()
                     || self.at_cookie()
                     || matches!(w.as_str(), "import" | "extern")
+                    || self.at_stability()
             }
             _ => false,
         };
@@ -459,6 +463,17 @@ impl Parser<'_> {
             if self.is_kw("end") {
                 return Err(Diag::new(self.span(), "this `end` closes nothing"));
             }
+            if self.at_stability() {
+                if !declarations {
+                    let word = self.source(self.span());
+                    let d = format!("`{word}` belongs in a declaration file, named like `lib.d.joon`");
+                    return Err(Diag::new(self.span(), d));
+                }
+                self.bump();
+            }
+            if self.is_word("extern") && matches!(self.ahead(1), Tok::Name(w) if STABILITY.contains(&w.as_str())) {
+                return Err(self.disordered("extern module"));
+            }
             if self.is_word("extern") && matches!(self.ahead(1), Tok::Name(n) if n == "module") {
                 if !declarations {
                     return Err(Diag::new(
@@ -527,6 +542,18 @@ impl Parser<'_> {
         let at =
             |n: usize| matches!(self.ahead(n), Tok::Name(w) if word(w)) && matches!(self.ahead(n + 1), Tok::Name(_));
         at(0) || self.is_word("opaque") && at(1)
+    }
+
+    /// `stable`, `unstable` or `deprecated`, before something that is declared. A value can be called so too.
+    fn at_stability(&self) -> bool {
+        matches!(self.tok(), Tok::Name(w) if STABILITY.contains(&w.as_str()))
+            && matches!(self.ahead(1), Tok::Kw("fn" | "function" | "export" | "local") | Tok::Name(_))
+    }
+
+    /// For `pure stable fn`, where the second word belongs in front.
+    fn disordered(&self, rest: &str) -> Diag {
+        let word = self.source(self.after(1).span);
+        Diag::new(self.span(), format!("write `{word} {rest}`, in this order"))
     }
 
     /// `const` starts a statement only when a name follows.
@@ -677,8 +704,17 @@ impl Parser<'_> {
         let (module, span) = self.string("the module name")?;
         let mut e = Extern { module, span, types: Vec::new(), members: Vec::new(), pure: Vec::new() };
         while !self.is_kw("end") {
+            // Only `luajoon doc` uses this so far, and reads it from the text.
+            if self.at_stability() {
+                self.bump();
+            }
             // A value can be called `pure` too.
             if self.is_word("pure") && matches!(self.ahead(1), Tok::Kw("fn") | Tok::Name(_)) {
+                if matches!(self.ahead(1), Tok::Name(w) if STABILITY.contains(&w.as_str()))
+                    && !matches!(self.ahead(2), Tok::Op(":"))
+                {
+                    return Err(self.disordered("pure"));
+                }
                 self.bump();
                 let Some(member) = self.member()? else { return self.unexpected("a function after `pure`") };
                 e.pure.push(member.0.span);

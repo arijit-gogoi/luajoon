@@ -1,9 +1,10 @@
 //! `luajoon doc`: what the modules that come with LuaJoon offer. It shows the
 //! declarations in `lib/` as they are written, with their comments.
 //!
-//! A comment such as `-- Stability: unstable` says whether later versions keep something
-//! as it is. The one above a module counts for all of it, except for what has its own.
+//! A word such as `unstable` says whether later versions keep something as it is. The one
+//! before a module counts for all of it, except for what has its own.
 
+use crate::parser::STABILITY;
 use crate::project::{
     BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, FILES_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LISTS_LIB, LUA_LIB, MAIL_LIB,
     OBSERVE_LIB, POSTGRES_JOBS_LIB, PUBSUB_LIB, SAMPLES_LIB, SCHEDULE_LIB, STD_LIB, TEST_CLOCK_LIB, TIME_LIB,
@@ -14,6 +15,7 @@ pub const GUIDE: &str = include_str!("../docs/GUIDE.md");
 
 struct Module {
     name: &'static str,
+    stability: Option<&'static str>,
     /// The lines above the module.
     about: Vec<&'static str>,
     /// Its members with their comments.
@@ -22,33 +24,40 @@ struct Module {
 
 struct Member {
     name: &'static str,
+    /// Its own, if it has one.
+    stability: Option<&'static str>,
+    /// Its comments and its declaration, without the word for its stability.
     lines: Vec<&'static str>,
 }
 
-/// What `-- Stability: ...` can say.
-#[cfg(test)]
-const LEVELS: [&str; 3] = ["stable", "unstable", "deprecated"];
-
-fn stability(lines: &[&'static str]) -> Option<&'static str> {
-    lines.iter().find_map(|l| l.strip_prefix("-- Stability: "))
+/// `unstable` and `fn live()` of `unstable fn live()`.
+fn split(line: &'static str) -> (Option<&'static str>, &'static str) {
+    match line.split_once(' ') {
+        Some((word, rest)) if STABILITY.contains(&word) => (Some(word), rest),
+        _ => (None, line),
+    }
 }
 
 impl Module {
     fn stability(&self) -> &'static str {
-        stability(&self.about).expect("tested below")
+        self.stability.expect("tested below")
     }
 }
 
 impl Member {
-    /// Its declaration, with its own stability if it is found without its module.
+    /// Its declaration with its comments, and with a word for its stability if there is one.
+    fn show(&self, stability: Option<&str>) -> String {
+        let declared = self.lines.iter().position(|l| !comment(l));
+        let line = |(i, l): (usize, &&str)| match stability {
+            Some(word) if Some(i) == declared => format!("{word} {l}"),
+            _ => l.to_string(),
+        };
+        self.lines.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    /// For when it is found without its module.
     fn alone(&self, module: &Module) -> String {
-        let label = format!("-- Stability: {}", module.stability());
-        let mut lines: Vec<&str> = self.lines.clone();
-        if stability(&self.lines).is_none() {
-            let declared = lines.iter().position(|l| !comment(l)).unwrap_or(0);
-            lines.insert(declared, &label);
-        }
-        lines.join("\n")
+        self.show(Some(self.stability.unwrap_or(module.stability())))
     }
 }
 
@@ -82,9 +91,10 @@ fn modules() -> Vec<Module> {
         let mut above: Vec<&'static str> = Vec::new();
         let mut inside = false;
         for line in file.lines() {
-            if let Some(rest) = line.strip_prefix("extern module \"") {
+            let (stability, bare) = split(line);
+            if let Some(rest) = bare.strip_prefix("extern module \"") {
                 let name = rest.split('"').next().unwrap_or(rest);
-                out.push(Module { name, about: std::mem::take(&mut above), members: Vec::new() });
+                out.push(Module { name, stability, about: std::mem::take(&mut above), members: Vec::new() });
                 inside = true;
             } else if line == "end" {
                 inside = false;
@@ -97,6 +107,7 @@ fn modules() -> Vec<Module> {
                 if comment(text) && !text.starts_with(' ') {
                     above.push(text);
                 } else if first {
+                    let (stability, text) = split(text);
                     let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
                     let mut word = words.next().unwrap_or("");
                     if text.starts_with("opaque record ") || text.starts_with("pure ") {
@@ -109,7 +120,7 @@ fn modules() -> Vec<Module> {
                     let name = if named { words.next().unwrap_or("") } else { word };
                     let mut lines = std::mem::take(&mut above);
                     lines.push(text);
-                    m.members.push(Member { name, lines });
+                    m.members.push(Member { name, stability, lines });
                 } else if let Some(member) = m.members.last_mut() {
                     member.lines.append(&mut above);
                     member.lines.push(text);
@@ -137,7 +148,7 @@ fn heading(module: &str) -> String {
 pub fn list() -> String {
     let mut out = String::new();
     for m in modules() {
-        let named = |member: &Member| match stability(&member.lines) {
+        let named = |member: &Member| match member.stability {
             Some(own) => format!("{} ({own})", member.name),
             None => member.name.to_string(),
         };
@@ -155,8 +166,10 @@ pub fn find(name: &str) -> Option<String> {
     let all = modules();
     if let Some(m) = all.iter().find(|m| m.name == name) {
         let about: String = m.about.iter().map(|l| format!("{l}\n")).collect();
-        let members: Vec<String> = m.members.iter().map(|m| m.lines.join("\n")).collect();
-        return Some(format!("{about}{}\n\n{}\n", heading(m.name), members.join("\n")));
+        let members: Vec<String> = m.members.iter().map(|m| m.show(m.stability)).collect();
+        let except = if m.members.iter().any(|m| m.stability.is_some()) { ", except what says otherwise" } else { "" };
+        let stability = format!("Everything here is {}{except}.", m.stability());
+        return Some(format!("{about}{}\n{stability}\n\n{}\n", heading(m.name), members.join("\n")));
     }
     // `string.find` names both.
     let (module, member) = match name.rsplit_once('.') {
@@ -189,31 +202,26 @@ mod tests {
         assert!(find("nothing").is_none());
         // Every line of the declarations belongs to something.
         for m in modules() {
-            assert!(LEVELS.contains(&stability(&m.about).unwrap_or("none")), "{} needs `-- Stability: ...`", m.name);
-            for own in m.members.iter().filter_map(|m| stability(&m.lines)) {
-                assert!(LEVELS.contains(&own), "{}: {own}", m.name);
-            }
+            assert!(m.stability.is_some(), "{} needs a word such as `unstable` before `extern module`", m.name);
             assert!(!m.members.is_empty() && m.members.iter().all(|m| !m.name.is_empty()), "{}", m.name);
         }
     }
 
     #[test]
     fn says_how_stable_everything_is() {
-        let label = |name: &str| {
-            let text = find(name).expect("a name");
-            text.lines().find_map(|l| l.strip_prefix("-- Stability: ").map(str::to_string)).expect("a label")
-        };
         // Nothing is stable yet.
-        assert_eq!(label("luajoon.std"), "unstable");
-        assert_eq!(label("retry"), "unstable");
+        assert!(find("luajoon.std").is_some_and(|t| t.contains("\nEverything here is unstable.\n")));
+        assert!(find("retry").is_some_and(|t| t.contains("\nunstable fn retry<")));
+        assert!(find("string.find").is_some_and(|t| t.contains("\nunstable pure fn find(")));
         assert!(list().contains("luajoon.std, unstable: args,"));
-        // A name can have a label of its own.
-        let member = |lines| Member { name: "a", lines };
-        let own = member(vec!["-- Stability: stable", "a: number"]);
-        let other = member(vec!["-- About b.", "b: number"]);
-        let module = Module { name: "m", about: vec!["-- Stability: unstable"], members: Vec::new() };
-        assert_eq!(own.alone(&module), "-- Stability: stable\na: number");
-        assert_eq!(other.alone(&module), "-- About b.\n-- Stability: unstable\nb: number");
+        // A name can have a word of its own.
+        assert_eq!(split("stable opaque record A {"), (Some("stable"), "opaque record A {"));
+        assert_eq!(split("stable: boolean"), (None, "stable: boolean"));
+        let own = Member { name: "a", stability: Some("stable"), lines: vec!["a: number"] };
+        let other = Member { name: "b", stability: None, lines: vec!["-- About b.", "b: number"] };
+        let module = Module { name: "m", stability: Some("unstable"), about: Vec::new(), members: Vec::new() };
+        assert_eq!(own.alone(&module), "stable a: number");
+        assert_eq!(other.alone(&module), "-- About b.\nunstable b: number");
     }
 
     /// What is stable stays as `tests/stable.txt` has it. Without that file, nothing is yet. After adding something, or
@@ -225,7 +233,7 @@ mod tests {
         let mut now = Vec::new();
         for m in modules() {
             for one in &m.members {
-                if stability(&one.lines).unwrap_or(m.stability()) != "unstable" {
+                if one.stability.unwrap_or(m.stability()) != "unstable" {
                     let code: Vec<&str> = one.lines.iter().copied().filter(|l| !comment(l)).collect();
                     now.push(format!("{}.{}", m.name, code.join("\n")));
                 }

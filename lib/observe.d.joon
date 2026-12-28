@@ -9,8 +9,7 @@ import { DeriveError, Shape } from "luajoon.derive"
 --                  does the same. A file such as traces.jsonl gets them in the format of
 --                  OpenTelemetry.
 -- Secrets are left out of both.
--- Stability: unstable
-extern module "luajoon.log"
+unstable extern module "luajoon.log"
   -- `fields` are values that belong to the message, as in
   -- `logInfo("saved", { id = note.id })`. Put them there instead of in the text.
   fn logDebug(message: string, fields: {[string]: unknown}?)
@@ -40,8 +39,7 @@ end
 -- Labels are for a few kinds of things. Never use what a visitor chooses, or a name or number of one
 -- person or page: after 1000 different ones, the rest is counted together.
 -- In OpenResty nothing shows the counts.
--- Stability: unstable
-extern module "luajoon.metrics"
+unstable extern module "luajoon.metrics"
   -- Only goes up. What it is called ends with `_total`, which is added to `name`.
   record Counter {
     -- Adds 1 unless `by` says otherwise.
@@ -80,8 +78,7 @@ end
 --     region as "AWS_REGION": string?,
 --   }
 --   local settings = Settings.fromEnv() expect "the settings"
--- Stability: unstable
-extern module "luajoon.config"
+unstable extern module "luajoon.config"
   -- Names every setting that is missing or wrong.
   error ConfigError { message: string }
   -- Text that shows as `<secret>` wherever it is printed, logged or put in JSON.

@@ -8,8 +8,7 @@ import { Time, Zone } from "luajoon.time"
 --
 --   growing(500):capped(30000):within(300000)   -- 0.5 s, 1 s, 2 s, ... for at most 5 minutes
 --   daily(zone("Asia/Kolkata"), 2)              -- every night at 2
--- Stability: unstable
-extern module "luajoon.schedule"
+unstable extern module "luajoon.schedule"
   record Schedule {
     -- At most this many times.
     fn times(n: number): Schedule,

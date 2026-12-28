@@ -22,8 +22,7 @@ import { Request, Response } from "luajoon.server"
 --   GET "/pictures/:name" => sendFile(req, name, { forever = true })?
 --
 --   provide openFiles(settings.filesUrl): Files in serve(answer) end
--- Stability: unstable
-extern module "luajoon.files"
+unstable extern module "luajoon.files"
   -- Why a form can't be taken. `status` is the one to answer with, such as 413 for too much, and
   -- `message` says it to the visitor.
   error UploadError { status: integer, message: string }

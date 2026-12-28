@@ -13,8 +13,7 @@ import { Postgres, PostgresError } from "luajoon.postgres"
 --
 -- A job that is added inside `Blog.transaction` then exists only if that succeeds. The
 -- tables `luajoon_jobs` and `luajoon_schedules` are made when they are first needed.
--- Stability: unstable
-extern module "luajoon.postgres_jobs"
+unstable extern module "luajoon.postgres_jobs"
   record Jobs<T> {
     -- Gives the job's number, or nil if there is one with this key.
     fn add(job: T, options: AddOptions?): integer? fails PostgresError requires Postgres & Fiber,

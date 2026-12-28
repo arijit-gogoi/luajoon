@@ -1,8 +1,7 @@
 -- The parts of Lua's standard library that LuaJoon programs can use without an
 -- import. Only what works the same on LuaJIT 2.1 and Lua 5.4 is listed.
 
--- Stability: unstable
-extern module "_G"
+unstable extern module "_G"
   fn print(...unknown)
   pure fn type(value: unknown): string
   pure fn tostring(value: unknown): string
@@ -14,8 +13,7 @@ extern module "_G"
   pure fn pcall<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
 end
 
--- Stability: unstable
-extern module "string"
+unstable extern module "string"
   pure fn byte(s: string, i: number?): integer?
   pure fn char(...number): string
   pure fn find(s: string, pattern: string, init: number?, plain: boolean?): (integer?, integer?)
@@ -31,8 +29,7 @@ extern module "string"
   pure fn upper(s: string): string
 end
 
--- Stability: unstable
-extern module "table"
+unstable extern module "table"
   pure fn concat(xs: read string[], sep: string?, i: number?, j: number?): string
   -- `table.insert(xs, position, value)` works too, and moves the rest up.
   pure fn insert<T>(xs: T[], value: T)
@@ -41,8 +38,7 @@ extern module "table"
   pure fn sort<T>(xs: T[], less: (fn(T, T): boolean)?)
 end
 
--- Stability: unstable
-extern module "math"
+unstable extern module "math"
   pure fn abs(x: number): number
   pure fn ceil(x: number): integer
   pure fn cos(x: number): number
@@ -61,8 +57,7 @@ extern module "math"
   pure fn tan(x: number): number
 end
 
--- Stability: unstable
-extern module "os"
+unstable extern module "os"
   fn clock(): number
   fn date(format: string?, time: number?): string
   fn exit(code: number?): never
@@ -73,8 +68,7 @@ extern module "os"
   fn tmpname(): string
 end
 
--- Stability: unstable
-extern module "io"
+unstable extern module "io"
   record File {
     read: fn(self: File, format: string?): string?,
     write: fn(self: File, ...string),

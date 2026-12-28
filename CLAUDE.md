@@ -59,7 +59,7 @@ details; add to it when you make another choice.
 | Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
-| A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
+| How stable everything in `lib/` is (`unstable extern module`, `stable fn`), shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |
 | One question to a database for many who ask for one thing each (`batched` in `luajoon.std`), and a warning for loops that ask one by one | Done |
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
@@ -180,8 +180,8 @@ and not skip, when nginx is missing.
 - Follow `docs/DESIGN-fibers.md`. Change the document before deviating in code.
 - Whatever writes to a log, or shows an error, passes it through `secret.hide`. A client
   for another server is a `log.step`, whose name and fields never hold values.
-- Everything in `lib/` is stable, unstable or deprecated: `-- Stability: ...` above the
-  module, or above one name in it. New things start as unstable. Nothing is stable
+- Everything in `lib/` is stable, unstable or deprecated: `unstable extern module "..."`,
+  or `stable fn ...` before one name in it. New things start as unstable. Nothing is stable
   yet. What becomes so also goes in `tests/stable.txt`, and a test fails when it changes.
 - In `lib/`, `pure fn` marks what only depends on its arguments and does nothing else, so that a `cached` function can
   use it. Leave it out if you aren't sure.

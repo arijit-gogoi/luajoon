@@ -1,0 +1,157 @@
+import { ran, pause, report } from "counter"
+import { loud, Post } from "posts"
+import { date, Date } from "luajoon.time"
+import { Html, render } from "luajoon.html"
+import { forEach } from "luajoon.std"
+import { JsonError } from "luajoon.json"
+
+error Empty { }
+record Trip derives Json { to: string, stops: string[], days: {[string]: number} }
+record Fixed { read name: string, read tags: read string[] }
+enum Shape { Dot, Box { size: number } }
+record Note { title: string, tags: string[] }
+newtype UserId = string
+
+cached fn add(a: number, b: number = 1): number
+  ran("add")
+  return a + b
+end
+
+-- The ones that were used longest ago go first.
+cached fn double(n: number): number with { max = 2 }
+  ran("double" .. n)
+  return n * 2
+end
+
+cached fn plan(trip: Trip): Trip
+  ran("plan")
+  table.insert(trip.stops, "home")
+  return trip
+end
+
+cached fn fixed(name: string): Fixed
+  ran("fixed")
+  return Fixed { name = name, tags = { name } }
+end
+
+cached fn split(name: string?): (string?, boolean, number?)
+  ran("split")
+  if name == nil then return nil, false, nil end
+  return name:upper(), true, #name
+end
+
+cached fn first(text: string): string fails Empty
+  ran("first")
+  if text == "" then fail Empty {} end
+  return text:sub(1, 1)
+end
+
+cached fn read(text: string): Trip fails JsonError
+  ran("read")
+  return Trip.fromJson(text)?
+end
+
+cached fn fib(n: number): number
+  ran("fib")
+  if n < 2 then return n end
+  return fib(n - 1) + fib(n - 2)
+end
+
+cached fn area(shape: Shape, id: UserId, flags: {[string]: boolean}): number
+  ran("area")
+  return match shape { Dot => 0, Box { size } => size * size }
+end
+
+cached fn page(post: Post, on: Date): Html
+  ran("page")
+  return <p title={post.title}>{loud(post.title)} {on:format("%d.%m.")}</p>
+end
+
+cached fn Note:words(...more: string): string[]
+  ran("words")
+  local out = { self.title }
+  for _, word in ipairs(more) do table.insert(out, word) end
+  return out
+end
+
+cached fn Note.untitled(tags: read string[]): Note
+  ran("untitled")
+  return Note { title = "Untitled", tags = { tags[1] or "none" } }
+end
+
+cached fn slowly(n: number): number requires Fiber
+  ran("slowly")
+  pause()
+  return n
+end
+
+-- Worked out by the compiler, which can call them too.
+fn total(n: number): number
+  return fib2(n)
+end
+cached fn fib2(n: number): number
+  if n < 2 then return n end
+  return fib2(n - 1) + fib2(n - 2)
+end
+const early = total(30)
+
+fn show(trip: Trip): string return trip.to .. ": " .. table.concat(trip.stops, " ") end
+
+fn main()
+  print(add(1, 2), add(1, 2), add(2, 1), add(1), add(1), report()) --> 3	3	3	2	2	add add add
+  print(double(1), double(2), double(1), double(3), double(1), double(2)) --> 2	4	2	6	2	4
+  print(report()) --> double1 double2 double3 double2
+  print(early) --> 832040
+
+  -- What it is given and what it gives are copies, so nobody can change what is kept.
+  local trip = Trip { to = "Goa", stops = { "Pune" }, days = { mon = 1, tue = 2 } }
+  local planned = plan(trip)
+  print(show(trip), show(planned), show(plan(trip)), report()) --> Goa: Pune	Goa: Pune home	Goa: Pune home	plan
+  table.insert(planned.stops, "oops")
+  print(show(plan(trip)), report()) --> Goa: Pune home	none
+  -- Any change in an argument makes it another call, however deep it is.
+  trip.days["tue"] = 3
+  print(show(plan(trip)), report()) --> Goa: Pune home	plan
+  trip.days["tue"] = 2
+  print(show(plan(trip)), report()) --> Goa: Pune home	none
+  -- Nobody can change this one, so all get the same.
+  print(fixed("a") == fixed("a"), plan(trip) == plan(trip), report()) --> true	false	fixed
+
+  local up, found, size = split("ari")
+  print(up, found, size, split("ari")) --> ARI	true	3	ARI	true	3
+  print(split(nil)) --> nil	false	nil
+  print(split(nil)) --> nil	false	nil
+  print(report()) --> split split
+
+  -- A failure isn't kept.
+  for _, text in ipairs({ "", "", "b", "b" }) do
+    print(match first(text) { Ok s => s, Empty => "nothing" })
+  end
+  --> nothing
+  --> nothing
+  --> b
+  --> b
+  print(report()) --> first first first
+  local json = "{\"to\":\"Leh\",\"stops\":[],\"days\":{}}"
+  print(match read(json) { Ok t => t.to, JsonError => "?" }, match read(json) { Ok t => t.to, JsonError => "?" }) --> Leh	Leh
+  print(report()) --> read
+
+  print(fib(20), report()) --> 6765	fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib
+
+  local id = UserId("1")
+  print(area(Dot, id, {}), area(Box { size = 2 }, id, {}), area(Box { size = 2 }, id, {}), report()) --> 0	4	4	area area
+  print(area(Dot, id, { a = true }), area(Dot, id, { b = true }), area(Dot, id, { a = false }), report()) --> 0	0	0	area area area
+
+  local post = Post { title = "hi", tags = {} }
+  local day = date(2026, 12, 28)
+  print(render(page(post, day))) --> <p title="hi">HI! 28.12.</p>
+  print(render(page(post, day)), report()) --> <p title="hi">HI! 28.12.</p>	page loud
+  print(render(page(post, day:addDays(1))), loud("hi"), report()) --> <p title="hi">HI! 29.12.</p>	HI!	page
+  local note = Note { title = "hi", tags = {} }
+  print(#note:words("a", "b"), #note:words("a", "b"), #note:words("ab"), #note:words(), report()) --> 3	3	2	1	words words words
+  print(Note.untitled({ "x" }).tags[1], Note.untitled({ "x" }).tags[1], report()) --> x	x	untitled
+
+  -- Those who ask for the same answer meanwhile wait for the first.
+  local all = forEach({ 1, 1, 2, 1 }, slowly)
+  print(all[1], all[2], all[3], all[4], report()) --> 1	1	2	1	slowly slowly
+end

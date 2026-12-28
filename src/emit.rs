@@ -645,8 +645,15 @@ impl Emitter<'_> {
                     self.put("local ");
                     self.local(&name.s, name.span);
                 }
-                self.put(&format!("function {}", name.s.replace(':', ".")));
+                let lua = name.s.replace(':', ".");
+                self.put(&format!("function {lua}"));
                 self.function(def);
+                if let Some(cached) = &def.cached {
+                    self.put(&format!("; {lua} = "));
+                    self.runtime("cached");
+                    let (shared, waits) = self.notes.cached.get(&def.span.start).copied().unwrap_or_default();
+                    self.put(&format!("{lua}, {}, {shared}, {waits})", cached.max));
+                }
             }
             StatKind::Provide(given, body) => {
                 if Scan::block(body).returns {

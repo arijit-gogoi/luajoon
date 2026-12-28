@@ -271,6 +271,9 @@ impl Checker<'_> {
         if let Some((_, t)) = members.iter().find(|(n, _)| *n == name.s) {
             self.find_type_at(&Name { s: union.to_string(), span: base.span });
             self.mark_field(name, t);
+            if self.muted == 0 {
+                self.facts.made.push((name.span, t.clone()));
+            }
             return Some(t.clone());
         }
         self.complete_fields(&name.s, &members);
@@ -447,7 +450,12 @@ impl Checker<'_> {
             self.find_type_at(&Name { s: decl.name.clone(), span: base.span });
             match decl.places.get(&name.s) {
                 Some(at) => self.mark(name, super::What::Function(t.clone()), Some((decl.module.clone(), *at))),
-                None => self.mark_field(name, t),
+                None => {
+                    self.mark_field(name, t);
+                    if let (0, Holder::Record(id)) = (self.muted, id) {
+                        self.facts.made.push((name.span, Ty::Rec(id, Vec::new())));
+                    }
+                }
             }
             return Some(if self.use_member(id, &name.s, name.span) { t.clone() } else { Ty::Bad });
         }

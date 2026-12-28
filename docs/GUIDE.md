@@ -721,6 +721,48 @@ end
   must agree on, such as counters, logins and jobs, use `luajoon.shared`. If it must
   outlast the server or be seen by other servers, use Redis or a database.
 
+## Functions that keep their answers
+
+A `cached` function runs once for the same arguments. After that, it gives the answer that it
+kept:
+
+```joon
+record Post { title: string, tags: string[] }
+
+const small: read string[] = { "a", "of", "the" }
+
+cached fn heading(post: Post, width: number): string with { max = 500 }
+  local words = post.title:upper()
+  for word in small do words = words:gsub(" " .. word:upper() .. " ", " " .. word .. " ") end
+  return words:sub(1, width)
+end
+
+fn main()
+  local post = Post { title = "the end of the road", tags = {} }
+  print(heading(post, 100)) --> THE END of the ROAD
+  print(heading(post, 100)) --> THE END of the ROAD
+  post.title = "a new road"
+  print(heading(post, 100)) --> A NEW ROAD
+end
+```
+
+- **Nothing has to be named or cleared.** All that it is given decides which answer fits, also what is
+  deep inside a record. If any of it changes, the function runs again.
+- **The compiler refuses one that depends on more:** a service, the clock, random numbers, a variable that
+  can change, or a function that uses one of these, also in another module. Get such a thing outside, and
+  pass it as an argument. Printing and logging are refused too, since they would only happen the first time.
+- It can read a `const` whose type is `read` all the way in, and a `local` with a text, a number or a boolean that nothing assigns to.
+- It takes and gives data: texts, numbers, lists, maps, records, enums, dates and `Html`. What it gives is
+  a copy, so changing it doesn't change what is kept.
+- It keeps 1000 answers, or `max`, and drops the ones that were used longest ago. The arguments stay in memory too, so
+  choose a smaller `max` for long texts. Failures aren't kept.
+- **Functions in Lua and Rust** have to say that they only depend on what they are given: `pure fn draw(...)` in
+  the `.d.joon` file, or `/// luajoon: pure` above the function in Rust. `luajoon doc` shows
+  which ones of the library are `pure`.
+- Each processor core keeps its own answers. In OpenResty, put the function in an imported module, because the first
+  file starts anew for each request.
+- For what goes out of date, such as rows of a database, use a `newCache` with a time limit.
+
 ## Limits that all visitors share
 
 ```joon
@@ -968,6 +1010,8 @@ end
 - A function holds up all other requests of its core until it returns. With the line
   `/// luajoon: slow` above it, it runs on a thread and `requires Fiber`. Use that from about
   a millisecond on. Interrupting it doesn't stop the Rust.
+- With the line `/// luajoon: pure`, a `cached` function can call it. Write that only if the result
+  depends on nothing but the arguments. A function can have both lines.
 - A call takes about 0.1 microseconds and copies its values, so give Rust a whole list and
   not one item at a time.
 - A panic is a bug like `error("...")`: it ends the request, and not the server.

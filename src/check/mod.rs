@@ -7,6 +7,7 @@
 
 mod admin;
 mod attempt;
+mod cached;
 mod cast;
 mod consts;
 mod cover;
@@ -39,6 +40,7 @@ pub use self::rules::is_rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+pub use cached::Nature;
 pub use facts::{Facts, Found, GiveFact, Mark, QueryFact, RouteFact, What, PLACEHOLDER};
 
 use self::attempt::{Failures, Handling};
@@ -98,6 +100,9 @@ pub struct Notes {
     pub gives: HashMap<ExprId, Vec<String>>,
     /// The order in which to build a group, by the id of its first expression.
     pub order: HashMap<ExprId, Vec<usize>>,
+    /// For each cached function, by its start: whether nobody can change its answers, and
+    /// whether it may wait.
+    pub cached: HashMap<u32, (bool, bool)>,
     /// Functions used before the line that defines them.
     pub forward: BTreeSet<String>,
     /// Imported names that exist at runtime.
@@ -378,6 +383,8 @@ pub struct Checker<'a> {
     assigned: HashSet<String>,
     /// The same for each module-level statement.
     assigned_in: Vec<HashSet<String>>,
+    /// Variables that something assigns to.
+    changed: HashSet<usize>,
     exported_fns: HashSet<Span>,
     state: State,
     /// Fields inside maps, which any key may change.
@@ -473,6 +480,8 @@ pub fn check_externs(world: &mut World, modules: &Modules, ast: &Module) -> (Vec
             if info.values.insert(name.s.clone(), t).is_some() {
                 c.error(name.span, format!("`{}` is declared twice", name.s));
             }
+            let pure = ext.pure.contains(&name.span);
+            c.note_declared(name, pure);
         }
         if out.iter().any(|(m, _)| *m == ext.module) {
             c.error(ext.span, format!("module `{}` is declared twice", ext.module));
@@ -498,6 +507,7 @@ impl<'a> Checker<'a> {
             scopes: vec![HashMap::new()],
             assigned: HashSet::new(),
             assigned_in: Vec::new(),
+            changed: HashSet::new(),
             exported_fns: HashSet::new(),
             state: State::start(),
             map_fields: HashSet::new(),
@@ -672,6 +682,8 @@ impl<'a> Checker<'a> {
         self.check_rules(ast);
         self.check_texts(ast);
         self.finish_shapes();
+        self.note_natures(ast);
+        self.check_cached(stats);
         self.plan_consts(ast);
 
         let mut info = ModuleInfo { types: self.own_types(&ast.types), ..ModuleInfo::default() };

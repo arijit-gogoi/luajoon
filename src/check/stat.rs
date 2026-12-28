@@ -368,6 +368,7 @@ impl Checker<'_> {
                     self.error(e.span, format!("`{n}` can't be assigned to, because it is a function or an import"));
                     return Ty::Bad;
                 }
+                self.changed.insert(id);
                 self.vars[id].ty.clone()
             }
             ExprKind::Field(base, name) => {

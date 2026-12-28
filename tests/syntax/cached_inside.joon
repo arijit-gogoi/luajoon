@@ -1,0 +1,3 @@
+fn main()
+  cached fn f(x: number): number return x end --! a `cached` function belongs at the top level of a module
+end

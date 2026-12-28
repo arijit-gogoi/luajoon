@@ -335,6 +335,19 @@ const squares = table_of_squares(1000)
 If `config.json` is missing or wrong, the program doesn't compile. The code runs in a
 sandbox: it can read files next to your program, and nothing else.
 
+## Functions that keep their answers
+
+`cached` keeps what a function gives, and uses it again for the same arguments:
+
+```
+cached fn heading(post: Post): Html with { max = 500 }
+  return <h1>{post.title}</h1>
+end
+```
+
+If anything in `post` changes, the function runs again. One that depends on more than its
+arguments, such as a database, the clock or a variable that can change, doesn't compile.
+
 ## Your own derives
 
 `derives` also takes a function. It gets a description of the record, and returns

@@ -1,0 +1,115 @@
+-- A `cached` function may only depend on what it is given.
+import { now, today, zone, Time } from "luajoon.time"
+import { newSet, Set, newCache, Cache } from "luajoon.collections"
+import { Secret } from "luajoon.config"
+import { logInfo } from "luajoon.log"
+import { decode, JsonError } from "luajoon.json"
+import { CastError } from "luajoon.std"
+
+service Db
+  fn get(): number
+end
+
+fn makeCounter(): fn(): number
+  local n = 0
+  return fn()
+    n += 1
+    return n
+  end
+end
+
+interface Named { name: string }
+record User derives Json { name: string, age: number with { check = plausible } }
+record Money { amount: number }
+record Pair<T> { a: T, b: T }
+record Handler { run: fn(): number }
+
+local rate = 2
+local started = os.time()
+local colors: read string[] = { "red" }
+const names = { "Ari" }
+const pairOf: Pair<number> = Pair { a = 1, b = 2 }
+local twice = fn(n: number) => n * rate
+local counter = makeCounter()
+local handler = Handler { run = fn() => 1 }
+
+fn plausible(age: number): string?
+  if age > os.time() then return "is too old" end
+  return nil
+end
+
+fn Money:__add(other: Money): Money
+  return Money { amount = self.amount + other.amount * rate }
+end
+
+fn Money:name(): string return "money " .. rate end
+interface Titled { fn name(): string }
+fn title(x: Titled): string return x:name() end
+
+fn faster() rate = 3 end
+fn viaDb(): number requires Db return Db.get() end
+fn ago(): number return now():seconds() end
+fn age(from: number): number return ago() - from end
+
+-- What it is given, and what it gives
+cached fn a1(f: fn(): number): number return f() end --! a cached function can't take a `fn(): number`, because a function can't be compared with another one
+cached fn a2(x: unknown): number return 1 end --! an `unknown` can be anything
+cached fn a3(x: Named): number return 1 end --! any record could be behind the interface `Named`
+cached fn a4(x: Set<string>): number return 1 end --! a `Set` holds more than the compiler can see
+cached fn a5(x: {[string]: Handler[]}): number return 1 end --! a function can't be compared with another one
+cached fn a6(x: Secret?): number return 1 end --! a `Secret` shouldn't stay in memory like this
+cached fn a7(...x: unknown): number return 1 end --! an `unknown` can be anything
+cached fn a8<T>(x: T): number return 1 end --! a cached function can't have type parameters, such as `T`
+cached fn a9(): Set<string> return newSet({ "a" }) end --! the answer `Set<string>` can't be kept
+cached fn a10(): (number, fn(): number) return 1, fn() => 2 end --! the answer `fn(): number` can't be kept
+cached fn a11(x: number) end --! `a11` can't be `cached`, because it returns nothing
+cached fn Handler:go(): number return self.run() end --! a cached function can't take a `Handler`
+
+-- Services
+cached fn b1(): number requires Db return Db.get() end --! `b1` can't be `cached`, because it needs the service `Db`
+cached fn b2() --! `b2` can't be `cached`, because it needs the service `Db`
+  return viaDb()
+end
+
+-- The clock, chance, and what would only happen once
+cached fn c1(): Time return now() end --! `c1` can't be `cached`, because it calls `now`, which reads the clock
+cached fn c2(x: number): number return math.random(1, 6) * x end --! it calls `random`, which is random
+cached fn c3(x: number): number return age(x) end --! because `ago`, which it uses, calls `now`, which reads the clock
+cached fn c4(xs: read number[]): number[]
+  return xs:map(fn(x) => x + os.clock()) --! it calls `clock`, which reads the clock
+end
+cached fn c5(x: number): number
+  print(x) --! it calls `print`, which would only happen the first time
+  logInfo("x") --! it calls `logInfo`, which would only happen the first time
+  return x
+end
+cached fn c6(): string return os.getenv("HOME") or "" end --! it depends on `getenv`, which isn't `pure`
+cached fn c7(xs: number[]): number[] return xs:map(chance) end --! because `chance`, which it uses, calls `random`
+fn size(cache: Cache<string, number>): number return cache:size() end
+fn chance(x: number): number return x * math.random() end
+cached fn c8(): number return size(newCache(1, 1)) end --! it depends on `newCache`, which isn't `pure`
+
+-- Variables
+cached fn d1(x: number): number return x * rate end --! it reads `rate`, which can change
+cached fn d2(x: number): number return x + started end
+cached fn d3(): string return colors[1] or "" end --! it reads the table `colors`, which can change
+cached fn d4(): string return names[1] or "" end --! it reads the table `names`, which can change
+cached fn d5(): number return pairOf.a end --! it reads the table `pairOf`, which can change
+cached fn d6(x: number): number return twice(x) end --! because `twice`, which it uses, reads `rate`, which can change
+cached fn d7(): number return counter() end --! it uses `counter`, which can hold something that changes
+cached fn d8(): number return handler.run() end --! it uses `handler`, which can hold something that changes
+cached fn d9(): number
+  rate += 1 --! it reads `rate`, which can change
+  return 1
+end
+
+-- What runs without being called by name
+cached fn e1(a: Money, b: Money): Money return a + b end --! because `Money.__add`, which it uses, reads `rate`, which can change
+cached fn e2(text: string): User fails CastError | JsonError
+  return (decode(text)? as User)? --! because `plausible`, which it uses, calls `time`, which reads the clock
+end
+
+cached fn e3(x: Money): string return title(x) end --! because `Money.name`, which it uses, reads `rate`, which can change
+cached fn e4(x: number = os.time()): number return x end --! it calls `time`, which reads the clock
+
+cached fn main() faster() end --! `main` can't be `cached`

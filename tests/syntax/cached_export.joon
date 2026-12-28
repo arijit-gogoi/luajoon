@@ -1,0 +1,1 @@
+cached export fn f(x: number): number return x end --! write `export cached fn`, in this order

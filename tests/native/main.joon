@@ -5,7 +5,13 @@ import {
   Bad, check, count, depth, Empty, first_word, head, huge, largest, Missing, moved, nothing, numbers, panics, Point,
   reversed, shout, sorted, total, Tree, wrapped,
 } from "native.kinds"
-import { doze, Late } from "native.slow"
+import { doze, drawn, Late, times_drawn } from "native.slow"
+import { forEach } from "luajoon.std"
+
+-- Rust says that `drawn` is pure.
+cached fn card(text: string): string requires Fiber with { max = 10 }
+  return drawn(text)
+end
 
 fn bug(body: fn())
   local _, problem = pcall(body)
@@ -36,6 +42,8 @@ fn main()
   --> missing
   --> 7	x
   nothing()
+  print(card("a"), card("b"), card("a"), times_drawn()) --> [a]	[b]	[a]	2
+  print(table.concat(forEach({ "c", "c", "c" }, card), " "), times_drawn()) --> [c] [c] [c]	3
   print(match doze(5, "done") { Ok v => v, Late => "late" }) --> done after 5
   print(match doze(401, "") { Ok v => v, Late e => "late by " .. e.ms }) --> late by 401
   -- Mistakes that the types can't rule out.

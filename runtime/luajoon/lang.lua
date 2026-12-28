@@ -190,6 +190,9 @@ function rt.styles(_, ...) require("luajoon.styles").add(...) end
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 
+---What a `cached fn` becomes; see cached.lua.
+function rt.cached(f, max, shared, waits) return require("luajoon.cached")(f, max, shared, waits) end
+
 ---A date or time that was worked out while compiling.
 function rt.moment(text) return require("luajoon.time").moment(text) end
 

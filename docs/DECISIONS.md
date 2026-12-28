@@ -1365,6 +1365,36 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
 - `tests/modules/api` reads its own description with `import ... from "own"` and asks itself
   through that client, so the two directions fit each other.
 
+## Cached functions
+
+`cached fn card(title: string): Picture with { max = 500 }` keeps its answers.
+
+- **The compiler checks that it is right to keep them.** With a cache by hand, a program that forgets
+  a part of the key shows an old answer, and nothing points at the mistake. Here the key is
+  everything that the function is given, and a function that depends on anything else is an error.
+- **It is a word before `fn`**, and not a function such as `cached(500, fn ...)`, because the check needs
+  the whole function in view, and a wrapper could be given any function value.
+- **What is checked:** every name that the function uses, then everything that those use, across modules. So
+  mentioning `now` is as bad as calling it, which also covers functions that are passed on. Methods, operators, checks on fields that `as`
+  and `fromJson` run, own derives, and the records behind an interface count as well.
+- **`pure` is opt-in for Lua and Rust**, where the compiler sees nothing. A function without it is refused, and the
+  message says where to write it. The library's own have it where it is true. It also covers the methods of
+  what a function returns: a `Set` changes, but only for whoever has it, while a `Cache` reads the clock, so `newCache` isn't `pure`.
+- **Printing and logging are refused**, though they don't change the answer, because they would only happen
+  the first time. So would a change to an argument, but that can't be seen from outside either way:
+  the function gets copies.
+- **Copies on the way in and out**, so that `cached` never changes what a program does. A list that is `read`
+  can still be changed by whoever has it under another type, which is why only a type that is `read` all the way
+  in, records included, is shared. Html and dates never change.
+- **A variable that holds a table must be a `const`**, also if its type is `read`: a `local` may be another name for a
+  list that changes. The value of a `const` is written into the program, so no other name for it exists.
+- **The key is a text with everything in it**, not a hash, so two calls can't get each other's answer. That keeps
+  the arguments in memory. A record is compared by what it holds, unlike in a `Cache` or a map.
+- **1000 answers unless it says so.** Without a limit, a visitor who tries many addresses could fill the memory. There is no
+  time limit: an answer that goes out of date depends on something besides the arguments.
+- **Not everything is seen:** `toText` of a record that `encode` or `json` writes is trusted to only look at the record.
+- Lua code can pass what the types don't allow, such as a function. Then the function runs, and nothing is kept.
+
 ## Functions in Rust
 
 - **Importing `"native.pdf"` reads `native/src/pdf.rs`**, as importing an API's description

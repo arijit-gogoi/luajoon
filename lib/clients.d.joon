@@ -19,7 +19,7 @@ extern module "luajoon.http"
   -- answers like any other. For a deadline, put it inside `timeout`.
   fn fetch(url: string, options: Options?): Answer fails HttpError requires Fiber
   -- Makes any text fit in an address, as in `"/search?q=" .. escape(words)`.
-  fn escape(text: string): string
+  pure fn escape(text: string): string
 end
 
 -- What the code made from an OpenAPI description uses.
@@ -222,7 +222,7 @@ extern module "luajoon.web"
   -- `Signup.fromForm(form(req))`, or in a line of a `route`, as in
   -- `POST "/signup" (new: Signup) => ...`. An empty field is nil, or missing if it has to
   -- be there, except that a `string` can be empty. A checkbox is a boolean.
-  fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
+  pure fn Form<T>(shape: Shape<T>): Forms<T> fails DeriveError
   fn cookie(request: Request, name: string): string?
   record CookieOptions {
     -- How long the browser keeps it. Otherwise until the browser is closed.
@@ -234,7 +234,7 @@ extern module "luajoon.web"
   fn setCookie(response: Response, name: string, value: string, options: CookieOptions?): Response
   fn clearCookie(response: Response, name: string): Response
   -- Sends the browser to another page, also after a form.
-  fn redirect(path: string): Response
+  pure fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can
   -- change something. An app with cookies should refuse those.
   fn sameSite(request: Request): boolean
@@ -255,5 +255,5 @@ extern module "luajoon.auth"
   -- 64 letters and digits that nobody can guess.
   fn randomToken(): string
   -- SHA-256, as 64 letters and digits. For tokens, never for passwords.
-  fn digest(text: string): string
+  pure fn digest(text: string): string
 end

@@ -322,6 +322,57 @@ fn reports_import_problems() {
     assert!(old.contains("write a function here as `fn x(...)`"), "{old}");
 }
 
+/// A cached function may only use what never changes, also in other modules.
+#[test]
+fn follows_cached_functions_into_other_modules() {
+    let source = |p: &Path| match p.to_str() {
+        Some("main.joon") => Some(
+            "import { page, tag, count, tax, Labeled } from \"site\"\n\
+             import { stamp } from \"clock\"\n\
+             cached fn a(t: string): string return page(t) end\n\
+             cached fn b(t: string): string return tag(t) end\n\
+             cached fn c(n: number): number return n + count end\n\
+             cached fn d(n: number): number return n * tax end\n\
+             cached fn e(t: string): string return stamp(t) end\n\
+             cached fn f(): string return Labeled.label end\n\
+             fn main() end\n"
+                .to_string(),
+        ),
+        Some("site.joon") => Some(
+            "import { stamp } from \"clock\"\n\
+             import { Label } from \"labels\"\n\
+             record Labeled derives Label { x: number }\n\
+             export local count = 0\n\
+             export local tax = 0.18\n\
+             export fn grow() count += 1 end\n\
+             fn footer(): string return stamp(\"x\") end\n\
+             export fn page(t: string): string return t .. footer() end\n\
+             export fn tag(t: string): string return \"#\" .. t:lower() end\n"
+                .to_string(),
+        ),
+        Some("labels.joon") => Some(
+            "import { Shape } from \"luajoon.derive\"\n\
+             record Labels { label: string }\n\
+             export fn Label<T>(shape: Shape<T>): Labels return Labels { label = shape.name .. os.time() } end\n"
+                .to_string(),
+        ),
+        Some("clock.d.joon") => Some("extern module \"clock\"\n  fn stamp(t: string): string\nend\n".to_string()),
+        _ => None,
+    };
+    let errors = compile(Path::new("main.joon"), &source).err().expect("these depend on more").join("\n");
+    for wanted in [
+        "main.joon:3:39: error: `a` can't be `cached`, because `footer`, which it uses, depends on `stamp`",
+        "note: it gets there through `page`, `footer`",
+        "write `pure fn stamp` where `extern module \"clock\"` declares it",
+        "main.joon:5:43: error: `c` can't be `cached`, because it reads `count`, which can change",
+        "main.joon:7:39: error: `e` can't be `cached`, because it depends on `stamp`, and the compiler can't see what that does",
+        "main.joon:8:38: error: `f` can't be `cached`, because `Label`, which it uses, calls `time`, which reads the clock",
+    ] {
+        assert!(errors.contains(wanted), "{wanted}\n\n{errors}");
+    }
+    assert_eq!(errors.matches(": error: ").count(), 4, "{errors}");
+}
+
 #[test]
 fn reports_schema_problems() {
     let run = |sql: &'static str| {

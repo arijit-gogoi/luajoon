@@ -31,6 +31,7 @@ details; add to it when you make another choice.
 | The program's own API as OpenAPI (`luajoon openapi`, `openapi()`) | Done |
 | Functions in Rust (`import { render } from "native.pdf"`), and one program with everything (`build --program`) | Done |
 | Values worked out while compiling (`const table = build()`) | Done |
+| Functions that keep their answers (`cached fn card(title: string): Html`), checked to depend on nothing else | Done |
 | Own derives (`derives Form`, where `Form` is a function) | Done |
 | Checked CSS (`styles Card from "card.css"`) | Done |
 | Enums, with fields and methods in their cases, choices of texts, and `match` | Done |
@@ -74,6 +75,7 @@ src/check/                        types and effects; mod.rs explains the passes,
 src/check/attempt.rs              calls that can fail, and `?`, `match` and `expect` after them
 src/check/lists.rs                methods of lists and iterators, which lib/lists.d.joon declares
 src/check/cast.rs                 what `x as T` checks, and types it refuses
+src/check/cached.rs               what a `cached` function may use; runtime/luajoon/cached.lua keeps the answers
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/emit/fuse.rs                  writes chains of list and iterator methods as one loop
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres
@@ -167,4 +169,6 @@ and not skip, when nginx is missing.
 - Everything in `lib/` is stable, unstable or deprecated: `-- Stability: ...` above the
   module, or above one name in it. New things start as unstable. Nothing is stable
   yet. What becomes so also goes in `tests/stable.txt`, and a test fails when it changes.
+- In `lib/`, `pure fn` marks what only depends on its arguments and does nothing else, so that a `cached` function can
+  use it. Leave it out if you aren't sure.
 - Annotate public functions with LuaLS `---@` types.

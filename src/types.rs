@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ast::GenericKind;
-use crate::check::Probe;
+use crate::check::{Nature, Probe};
 use crate::diag::Span;
 use crate::sql::Schema;
 
@@ -337,6 +337,11 @@ pub struct World {
     pub rules: HashMap<(u32, String), Rules>,
     /// Type parameters that a running function has to be told; see src/check/sent.rs.
     pub shaped: Set,
+    /// What the functions and variables of each module are for a cached function; by where
+    /// they are defined.
+    pub natures: HashMap<(String, Span), Nature>,
+    /// The functions that run when a table or text becomes a record.
+    pub converters: HashMap<u32, Vec<(String, Span)>>,
     /// Set while the compiler finds out what a change would do.
     pub probe: Option<Probe>,
 }

@@ -23,13 +23,16 @@ use crate::desks::{Desk, Turn};
 use crate::direct;
 use crate::mails::Mails;
 use crate::permits::Caps;
+use crate::pictures::{self, Picture};
 use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
+use crate::topics::{Next, Subscriber, Topics};
+use crate::uploads::{self, Form, Upload};
 use crate::value::Plain;
-use crate::web::{Answer, Content, Request};
-use crate::Program;
+use crate::web::{Answer, Content, Incoming, Request};
+use crate::{disk, Program};
 
 /// Events to take at a time, before fibers go on.
 const MAX_EVENTS: usize = 256;
@@ -46,8 +49,15 @@ pub enum Done {
     Rows(Rows),
     /// Postgres has given a connection, which has this number from now on.
     Lease(u64),
+    /// What someone has subscribed to.
+    Subscribed(Subscriber),
     /// Postgres doesn't want to, or can't be reached.
     Refused(Refusal),
+    /// A form with files, for the request with this number.
+    Form(u64, Form),
+    /// The visitor's form can't be taken.
+    Unfit(uploads::Refusal),
+    Picture(Picture),
 }
 
 pub enum Event {
@@ -153,12 +163,18 @@ pub struct Host {
     /// Tells what works with Postgres to stop, which then still takes a moment.
     stops: RefCell<Numbered<oneshot::Sender<()>>>,
     answers: RefCell<Numbered<Answering>>,
+    /// Forms with files that no program has asked for yet, by request.
+    incoming: RefCell<Numbered<Incoming>>,
+    /// The files that requests have received. Lua doesn't know how large they are, so they go with
+    /// the request, and not when Lua collects its garbage.
+    uploads: RefCell<Numbered<Vec<Upload>>>,
     pool: Arc<Pool>,
     databases: Arc<Pools>,
     queues: RefCell<Numbered<Waiting>>,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     caps: Arc<Caps>,
+    topics: Arc<Topics>,
     since: Instant,
     /// When SQLite began with a statement; see direct.rs.
     pub statement: Cell<Option<Instant>>,
@@ -242,6 +258,10 @@ impl Host {
     /// Forget a request. A stream that isn't `whole` closes the connection.
     pub fn finish(&self, id: u64, whole: bool) {
         self.desk.forget(id);
+        self.incoming.borrow_mut().remove(&id);
+        for upload in self.uploads.borrow_mut().remove(&id).into_iter().flatten() {
+            upload.clear();
+        }
         if let Some(Answering::Streaming(_, finished)) = self.answers.borrow_mut().remove(&id) {
             finished.store(whole, Ordering::Release);
         }
@@ -379,6 +399,36 @@ impl UserData for Memory {
     }
 }
 
+/// What someone in this Lua has subscribed to, until it is closed or garbage.
+struct Subscription(Option<Subscriber>, Rc<Host>);
+
+impl UserData for Subscription {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        // The next message, or nil and whether some were lost.
+        methods.add_method("take", |lua, s, ()| {
+            Ok(match s.0.as_ref().map_or(Next::Lost, Subscriber::take) {
+                Next::Message(text) => (Some(lua.create_string(&*text)?), false),
+                Next::Nothing => (None, false),
+                Next::Lost => (None, true),
+            })
+        });
+        // Gives a number, like all that takes time. Done when there may be something to take.
+        methods.add_method("wait", |_, s, ()| {
+            let ready = s.0.as_ref().map(Subscriber::ready);
+            Ok(s.1.start(async move {
+                if let Some(ready) = ready {
+                    ready.await;
+                }
+                Done::Nothing
+            }))
+        });
+        methods.add_method_mut("close", |_, s, ()| {
+            s.0 = None;
+            Ok(())
+        });
+    }
+}
+
 /// A database on a Postgres server.
 struct Database {
     host: Rc<Host>,
@@ -437,6 +487,16 @@ impl UserData for Database {
             d.host.desk.give(lease, clean);
             Ok(())
         });
+        // Gives a subscription to a channel, once Postgres would tell of its messages.
+        methods.add_method("listen", |_, d, channel: LuaString| {
+            let (pool, channel) = (d.pool.clone(), channel.as_bytes().to_vec());
+            Ok(d.host.start(async move {
+                match pool.listen(&channel).await {
+                    Ok(subscriber) => Done::Subscribed(subscriber),
+                    Err(why) => Done::Refused(why),
+                }
+            }))
+        });
         methods.add_method("stop", |_, d, id: u64| {
             if let Some(stop) = d.host.stops.borrow_mut().remove(&id) {
                 let _ = stop.send(());
@@ -444,6 +504,39 @@ impl UserData for Database {
             Ok(())
         });
     }
+}
+
+/// What `luajoon.files` needs.
+fn add_files(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
+    // Receive the form of a request, which can have so many bytes and files. Nil if there is none,
+    // or if it has been received before.
+    let h = host.clone();
+    let receive = move |_: &Lua, (request, size, files): (u64, u64, usize)| {
+        let incoming = h.incoming.borrow_mut().remove(&request);
+        Ok(incoming.map(|form| h.start(uploads::receive(form, request, size, files))))
+    };
+    module.set("receive", lua.create_function(receive)?)?;
+    // The same for a form that is a text already, as in tests.
+    let h = host.clone();
+    let parse = move |_: &Lua, (body, kind, size, files): (LuaString, String, u64, usize)| {
+        Ok(h.start(uploads::parse(body.as_bytes().to_vec(), kind, size, files)))
+    };
+    module.set("parseForm", lua.create_function(parse)?)?;
+    module.set("upload", lua.create_function(|_, content: LuaString| Ok(Upload::new(&content.as_bytes())))?)?;
+    let h = host.clone();
+    let shrink = move |_: &Lua, (upload, longest): (mlua::UserDataRef<Upload>, u32)| {
+        Ok(h.start(pictures::shrink(upload.content()?, longest)))
+    };
+    module.set("shrink", lua.create_function(shrink)?)?;
+    let h = host.clone();
+    let save = move |_: &Lua, (path, content): (String, LuaString)| {
+        Ok(h.start(disk::save(path.into(), content.as_bytes().to_vec())))
+    };
+    module.set("save", lua.create_function(save)?)?;
+    let h = host.clone();
+    module.set("load", lua.create_function(move |_, path: String| Ok(h.start(disk::load(path.into()))))?)?;
+    let h = host.clone();
+    module.set("remove", lua.create_function(move |_, path: String| Ok(h.start(disk::remove(path.into()))))?)
 }
 
 /// The module `luajoon.host`, which programs have only in this server.
@@ -492,6 +585,16 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let h = host.clone();
     let dictionary = move |_: &Lua, name: String| Ok(Memory(h.shared.dictionary(name), h.clone()));
     module.set("dictionary", lua.create_function(dictionary)?)?;
+    let h = host.clone();
+    let publish = move |_: &Lua, (channel, text): (LuaString, LuaString)| {
+        h.topics.publish(&channel.as_bytes(), &text.as_bytes());
+        Ok(())
+    };
+    module.set("publish", lua.create_function(publish)?)?;
+    let h = host.clone();
+    let subscribe =
+        move |_: &Lua, channel: LuaString| Ok(Subscription(h.topics.subscribe(&channel.as_bytes()), h.clone()));
+    module.set("subscribe", lua.create_function(subscribe)?)?;
     // A database by its address, how many connections it can have, and how many seconds to wait for
     // one. Or nil, and what is wrong with the address.
     let h = host.clone();
@@ -547,6 +650,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
         Ok(())
     };
     module.set("log", lua.create_function(log)?)?;
+    add_files(lua, &module, host)?;
     Ok(module)
 }
 
@@ -586,6 +690,7 @@ pub struct Common {
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     caps: Arc<Caps>,
+    topics: Arc<Topics>,
     pool: Arc<Pool>,
     databases: Arc<Pools>,
     memory: usize,
@@ -619,6 +724,7 @@ impl Common {
             runtime: runtime.clone(),
             shared: Arc::new(Shared::new(shared)),
             caps: Arc::default(),
+            topics: Arc::default(),
             pool: Arc::default(),
             databases: Arc::default(),
             memory,
@@ -630,7 +736,8 @@ impl Common {
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments, mails } = common;
+        let Common { program, runtime, threads, shared, caps, topics, pool, databases, memory, arguments, mails } =
+            common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite.
         let lua = unsafe { Lua::unsafe_new() };
@@ -666,12 +773,15 @@ impl Engine {
             tasks: RefCell::default(),
             stops: RefCell::default(),
             answers: RefCell::default(),
+            incoming: RefCell::default(),
+            uploads: RefCell::default(),
             pool,
             databases,
             queues: RefCell::default(),
             threads,
             shared,
             caps,
+            topics,
             since: Instant::now(),
             statement: Cell::new(None),
             status: Cell::new(0),
@@ -716,6 +826,9 @@ impl Engine {
     fn begin(&self, r: Request) -> mlua::Result<()> {
         let request = self.without_limit(|| direct::request_table(&self.lua, &r))?;
         self.host.answers.borrow_mut().insert(r.id, Answering::Waiting(r.answer));
+        if let Some(incoming) = r.incoming {
+            self.host.incoming.borrow_mut().insert(r.id, incoming);
+        }
         self.request.call((r.id, request, &self.program))
     }
 
@@ -765,7 +878,22 @@ impl Engine {
                 values.push_back(Value::Table(self.without_limit(|| rows.table(lua))?));
                 values.push_back(Value::Number(rows.changed as f64));
             }
+            Done::Form(request, form) => {
+                let (table, uploads) = self.without_limit(|| form.table(lua))?;
+                self.host.uploads.borrow_mut().entry(request).or_default().extend(uploads);
+                values.push_back(Value::Table(table));
+            }
+            Done::Unfit(uploads::Refusal(status, why)) => {
+                values.push_back(Value::Nil);
+                values.push_back(why.into_lua(lua)?);
+                values.push_back(Value::Number(status.into()));
+            }
+            Done::Picture(picture) => values.push_back(Value::Table(self.without_limit(|| picture.table(lua))?)),
             Done::Lease(number) => values.push_back(Value::Number(number as f64)),
+            Done::Subscribed(subscriber) => {
+                let subscription = Subscription(Some(subscriber), self.host.clone());
+                values.push_back(Value::UserData(lua.create_userdata(subscription)?));
+            }
             Done::Refused(why) => {
                 values.push_back(Value::Nil);
                 for text in [Some(why.message), why.code, why.constraint] {

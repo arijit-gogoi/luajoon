@@ -1,0 +1,33 @@
+-- Messages for all who listen, for tests/openresty.rs and tests/serve.rs, which run several Luas.
+
+import { newTopic, Topic } from "luajoon.pubsub"
+import { Request, Response, serve, stream, text } from "luajoon.server"
+import { scoped } from "luajoon.std"
+import { worker } from "native"
+
+local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
+
+fn listen(key: string): Response requires Fiber
+  return stream(200, "text/plain", fn(send)
+    scoped(fn()
+      local new = words:subscribe(key)
+      send("ready " .. worker() .. "\n")
+      for word in new do
+        send(word .. "\n")
+        if word == "end" then return end
+      end
+      send("lost\n")
+    end)
+  end)
+end
+
+fn handle(req: Request): Response requires Fiber
+  local key = req.query.key or ""
+  if req.path == "/listen" then return listen(key) end
+  words:publish(key, req.query.word or "")
+  return text(200, "said")
+end
+
+fn main()
+  serve(handle)
+end

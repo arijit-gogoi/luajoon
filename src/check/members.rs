@@ -515,7 +515,11 @@ impl Checker<'_> {
         let why = |s: String| Err(Mismatch::Why(s));
         let (from, to) = (self.world.records[*from as usize].clone(), self.world.records[*to as usize].clone());
         let (of, into) = (&from.name, &to.name);
-        let fields = self.fields_of(a);
+        let mut fields = self.fields_of(a);
+        if from.opaque {
+            // Behind an interface, nothing would tell other modules what they can't change.
+            fields.iter_mut().for_each(|(_, t)| *t = t.read_all());
+        }
         for (name, want) in self.fields_of(b) {
             let Some((_, have)) = fields.iter().find(|(n, _)| *n == name) else {
                 let method = from.method(&name).is_some();
@@ -527,7 +531,7 @@ impl Checker<'_> {
                     let (have, want) = (self.world.show(have), self.world.show(&self.apply(&want)));
                     return why(format!("`{name}` is `{have}` in `{of}`, and `{into}` needs `{want}`"));
                 }
-            } else if from.reads(&name) {
+            } else if from.reads(&name) || from.opaque {
                 return why(format!("`{name}` can't be changed in `{of}`; write `read {name}` in `{into}`"));
             } else if self.same(have, &want).is_err() {
                 let (have, want) = (self.world.show(have), self.world.show(&self.apply(&want)));

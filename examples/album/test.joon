@@ -1,0 +1,44 @@
+-- The whole album without a server, with files in memory.
+
+import { handle } from "app"
+import { Files, newFormRequest, newMemoryFiles, newUpload, Upload } from "luajoon.files"
+import { Request, Response } from "luajoon.server"
+import { SqliteError } from "luajoon.sqlite"
+import { Db } from "store"
+
+-- The smallest picture there is: a GIF of one pixel.
+local dot = "GIF89a\1\0\1\0\128\0\0\255\0\0\0\0\0,\0\0\0\0\1\0\1\0\0\2\2D\1\0;"
+
+fn get(path: string): Response requires Db & Files & Fiber
+  return handle(Request { method = "GET", path = path, query = {}, headers = {}, body = "" })
+end
+
+fn send(files: Upload[]): Response requires Db & Files & Fiber
+  return handle(newFormRequest("/pictures", { title = "A <dot>" }, files))
+end
+
+fn problem(res: Response): string
+  return res.status .. " " .. (res.body:match("role=\"alert\">([^<]*)") or "")
+end
+
+fn test() requires Db & Files & Fiber
+  print(send({ newUpload("pictures", "a.gif", dot), newUpload("pictures", "b.gif", dot) }).status) --> 303
+  local home = get("/").body
+  local address = home:match("src=\"(/pictures/[^\"]*)\"") or ""
+  print(home:match("alt=\"([^\"]*)\""), #address) --> A &lt;dot&gt;	78
+  local picture = get(address)
+  print(picture.status, picture.headers["Content-Type"], picture.body:sub(2, 4)) --> 200	image/png	PNG
+
+  print(problem(send({}))) --> 400 Choose a picture first.
+  print(problem(send({ newUpload("pictures", "a.jpg", "<script>") })))
+  --> 422 Sorry, this isn&#39;t a JPEG, PNG, WebP or GIF picture.
+
+  print(handle(Request { method = "POST", path = "/pictures/2/delete", query = {}, headers = {}, body = "" }).status) --> 303
+  print(get(address).status) --> 404
+end
+
+fn run() fails SqliteError requires Fiber
+  provide newMemoryFiles(): Files, layer Db => Db.open(":memory:")? in test() end
+end
+
+fn main() run() expect "the database" end

@@ -105,6 +105,7 @@ come from `args()` in `luajoon.std`.
 | `switch`, `case x if x > 3` | `match n { 0 => ..., _ if n > 3 => ..., _ => ... }` |
 | `f(g(x), a)`, read from the inside | also `x \|> g \|> f(a)` |
 | branded types, `struct UserId(String)` | `newtype UserId = string`, and `UserId(text)` makes one |
+| private constructors, `pub opaque type` | `opaque record Email { text: string }`; only its own module can make one |
 | `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
 | `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
@@ -298,6 +299,10 @@ end
   give the list its type where you make it, as in `welcome({ ann })`.
 - `read T[]` and `read {[K]: V}` can't be changed through that name. Every list fits
   `read T[]`, so it is the best type for a parameter that is only looked at.
+- `opaque record Email { text: string }` can only be made and changed in its own module. Others
+  can read its fields. Use it for what has been checked, or proves something: give it one
+  function that makes it, such as `Email.new`. The only thing it can derive is `Text`, whose
+  `fromText` checks it in JSON, forms and rows too.
 - Operators are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`,
   `__lt`, `__le`, `__unm` and `__len`. The record comes first: `v * 2`, not `2 * v`.
   Without `__eq`, `==` asks whether both are the same table.
@@ -765,6 +770,56 @@ end
 - `luajoon serve` also limits how much one address can ask, before any LuaJoon runs. If
   Caddy or nginx is in front, start it with `--proxy 127.0.0.1`.
 
+## Telling everyone who is listening
+
+A `Topic` passes a message to all who have subscribed at that moment, whichever processor core
+they are on. That is how a page that is open shows a new comment at once:
+
+```joon
+import { newTopic, Topic } from "luajoon.pubsub"
+import { scoped } from "luajoon.std"
+
+record Comment derives Json { id: number, text: string }
+
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+
+fn main()
+  scoped(fn()                                      -- listens until this ends
+    local new = comments:subscribe("7")            -- the key: here, the number of a post
+    comments:publish("7", Comment { id = 1, text = "Nice!" })
+    comments:publish("8", Comment { id = 2, text = "On another post" })
+    comments:publish("7", Comment { id = 3, text = "I agree" })
+    for comment in new:take(2) do print(comment.text) end
+    --> Nice!
+    --> I agree
+  end)
+end
+```
+
+In a page made with `live`, subscribe first and load after that, so that nothing falls in between:
+
+```
+live(fn(page)
+  while true do                                    -- starts again if messages were lost
+    scoped(fn()
+      local new = comments:subscribe(tostring(post))
+      page.patch(list(Comments.of(post)))
+      for _ in new do page.patch(list(Comments.of(post))) end
+    end)
+  end
+end)
+```
+
+- Nothing is kept. Save a comment in the database first, and then publish it.
+- What is published between `subscribe` and loading is in both, so adding each message to what is
+  there can show one twice. Show the whole again, as above, or compare the ids.
+- The loop ends if messages were lost, because the visitor was 1000 messages or 1 MB behind.
+- **Several servers** need a topic from `luajoon.postgres_pubsub`, which has the same names, with
+  `layer Postgres => Blog.postgres()`. Published inside `Blog.transaction`, a message goes out only if
+  that succeeds. The loop then also ends when the connection to Postgres is lost, and `subscribe`
+  fails until it is back, so `sleep` before you try again.
+- For work that has to be done, and only once, use [jobs](#regular-work-and-lasting-jobs).
+
 ## Data from outside
 
 ```joon
@@ -1169,8 +1224,8 @@ end
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
-  checks such addresses against the routes, and every `$signal`. `examples/poll` is a
-  whole app.
+  checks such addresses against the routes, and every `$signal`. To hear of changes that others make,
+  use [a topic](#telling-everyone-who-is-listening). `examples/poll` is a whole app.
 - SQL is checked against your tables, see [Databases](#databases).
 - `styles Card from "card.css"` makes `Card.title` out of `.title`.
 - In the compiler's repository, `examples/bookmarks` is a whole app with logins, and
@@ -1374,6 +1429,46 @@ end
 - For a newsletter, add one job for each reader, with `unsubscribe = "/unsubscribe/" .. token`. Mail
   programs show a button for it, which sends a `POST` there without a login.
 - Mail programs know little CSS. Write it as `style="..."`, not with `styles`.
+
+## Files and pictures
+
+`receive` takes a form with files, `shrink` makes a picture ready for a page, and `Files` keeps it:
+
+```
+import { randomToken } from "luajoon.auth"
+import { Files, FilesError, PictureError, receive, sendFile, shrink, UploadError } from "luajoon.files"
+
+<form method="post" action="/pictures" enctype="multipart/form-data">
+  <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"><button>Send</button>
+</form>
+
+fn add(req: Request): Response fails UploadError | PictureError | FilesError requires Files & Fiber
+  local sent = receive(req, { size = 20 * 1024 * 1024 })?    -- check the login before this
+  local file = sent:file("picture")
+  if file == nil then return text(400, "Choose a picture.") end
+  local picture = shrink(file, 1600)?                        -- no side longer than 1600 pixels
+  local name = `{randomToken()}.{picture.ending}`
+  Files.save(name, picture.content)?                         -- and keep `name` in the database
+  return redirect("/pictures/" .. name)
+end
+
+GET "/pictures/:name" => sendFile(req, name, { forever = true })?,
+
+provide openFiles(settings.filesUrl): Files in serve(answer) end      -- filesUrl: Secret?
+```
+
+- `FILES_URL` is `file:uploads` for a directory, or the address of a bucket online that speaks S3, such as
+  `https://key:secret@account.r2.cloudflarestorage.com/bucket`. Without one, `luajoon dev` uses `uploads`.
+- Nothing of the form is taken before `receive`, so refuse strangers first. `sent.fields` has the texts, for
+  `NewPost.fromForm(sent.fields)`. `form(req)` and `POST "/x" (new: X)` can't read such a form.
+- Answer an `UploadError` with its `status`. Its `message` and that of a `PictureError` are for the visitor.
+- Always `shrink` a visitor's picture: that also proves that it is one, turns it the right way up and removes the place
+  where it was taken. Never save under `file.name`, which can be anything.
+- `forever` is for names that nobody can guess and that are never used again. Leave it out for what only some may see,
+  and check that in the route.
+- In a test, `newFormRequest("/pictures", {}, { newUpload("picture", "a.gif", bytes) })` is what a browser sends,
+  and `newMemoryFiles()` stands in for `Files`. `examples/album` is a whole app.
+- Uploads are held in memory, so this is for pictures and documents, not for videos. It doesn't work in OpenResty.
 
 ## In another project
 

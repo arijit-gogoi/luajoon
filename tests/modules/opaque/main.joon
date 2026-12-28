@@ -1,0 +1,45 @@
+import { AdminPass, askAdmin, BadEmail, Box, box, Email, Range } from "values"
+import { JsonError } from "luajoon.json"
+
+record Signup derives Json { email: Email, others: Email[] }
+interface Texty { read text: string }
+
+const first = Email.new("First@example.com") expect "it has an @"
+
+fn clean(pass: AdminPass, email: Email): string return "cleaned for " .. email.text end
+fn show(it: Texty): string return it.text end
+fn sum(all: read number[]): number return all:fold(0, fn(a, n) => a + n) end
+fn open(b: Box<number>): number return b.value end
+
+fn main()
+  print(first.text) --> first@example.com
+  match Email.new("nobody") { Ok => nil, BadEmail e => print("bad: " .. e.text) } --> bad: nobody
+  local email = Email.new("Ann+news@Example.com") expect "it has an @"
+  print(email.text, show(email), email:withoutTag().text)
+  --> ann+news@example.com	ann+news@example.com	ann@example.com
+  print(match email { Email { text } => text }) --> ann+news@example.com
+
+  local pass = askAdmin("ann")
+  if pass then print(clean(pass, email)) end --> cleaned for ann+news@example.com
+  print(askAdmin("bob") == nil) --> true
+
+  local range = Range.new(5, 2)
+  range:see(9)
+  range:see(1)
+  print(range.from, range.to, sum(range.seen), #range.seen) --> 1	9	10	2
+  for n in range.seen do print(n) end
+  --> 9
+  --> 1
+  print(open(box(3))) --> 3
+
+  -- From outside, `fromText` makes them.
+  local signup = Signup.fromJson('{"email":"A@b.c","others":["D@e.f"]}') expect "it fits"
+  print(signup.email.text, signup.others[1] == nil, Signup.toJson(signup))
+  --> a@b.c	false	{"email":"a@b.c","others":["d@e.f"]}
+  match Signup.fromJson('{"email":{"text":"x"},"others":["x"]}') { Ok => nil, JsonError e => print(e.message) }
+  --> `email` must be text, but is an object; `others[1]` must be a valid Email
+
+  -- It is only a word of the language before `record`.
+  local opaque = 1
+  print(opaque) --> 1
+end

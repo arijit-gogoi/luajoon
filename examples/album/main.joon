@@ -1,0 +1,25 @@
+-- A picture album. `luajoon serve main.joon` runs `main` for every request.
+
+import { handle } from "app"
+import { Config, Secret } from "luajoon.config"
+import { Files, openFiles } from "luajoon.files"
+import { serve } from "luajoon.server"
+import { SqliteError } from "luajoon.sqlite"
+import { Db } from "store"
+
+record Settings derives Config {
+  -- FILES_URL: where the pictures go, such as "file:data/pictures" or the address of a bucket.
+  filesUrl: Secret?,
+  -- ALBUM_DB
+  albumDb: string with { default = "album.db" },
+}
+
+fn main()
+  run(Settings.fromEnv() expect "the settings") expect "the database"
+end
+
+fn run(settings: Settings) fails SqliteError requires Fiber
+  provide openFiles(settings.filesUrl): Files, layer Db => Db.open(settings.albumDb)? in
+    serve(handle)
+  end
+end

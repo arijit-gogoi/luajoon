@@ -5,7 +5,7 @@ import { live, Page, script, signals } from "luajoon.datastar"
 import { JsonError } from "luajoon.json"
 import { html, json, Request, Response, stylesheet, text } from "luajoon.server"
 import { SharedFull } from "luajoon.shared"
-import { acquireRelease, scoped, sleep } from "luajoon.std"
+import { acquireRelease, Scope, scoped } from "luajoon.std"
 import { cookie, sameSite, setCookie } from "luajoon.web"
 import { layout, results } from "page"
 import { mostOptions, Poll } from "poll"
@@ -22,21 +22,27 @@ fn index(req: Request): Response requires Poll
   return setCookie(page, "voter", randomToken(), { seconds = 86400 * 30 })
 end
 
--- Sends the results whenever they change, for as long as the page is open. It looks
--- ten times a second, because nginx's workers can't wake each other.
+-- Sends the results whenever they change, for as long as the page is open.
 fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
   scoped(fn()
     acquireRelease(fn() Poll.arrive()? end, fn(_) Poll.leave() end)?
-    local seen = ""
-    while true do
-      local version = Poll.version()
-      if version ~= seen then
-        seen = version
-        page.patch(results(Poll.options(), Poll.watching(), Poll.choice(voter)))
-      end
-      sleep(100)
-    end
+    -- A page that is too slow for all the changes starts again.
+    while true do scoped(fn() showChanges(page, voter) end) end
   end)?
+end
+
+fn showChanges(page: Page, voter: string) requires Poll & Scope & Fiber
+  local changes = Poll.changes()
+  local seen = ""
+  fn show() requires Poll & Fiber
+    local version = Poll.version()
+    -- After many votes at once, the page has them all from the first time.
+    if version == seen then return end
+    seen = version
+    page.patch(results(Poll.options(), Poll.watching(), Poll.choice(voter)))
+  end
+  show()
+  for _ in changes do show() end
 end
 
 fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll

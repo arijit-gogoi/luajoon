@@ -95,6 +95,27 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   Lua finds those itself, by a metatable or a field. Such a record can't be made from a
   table. A field such as `has: fn(self: Set<T>, value: T): boolean` still works too.
 
+## Opaque records
+
+- **`opaque record`, as in Gleam**, but other modules can read the fields. What matters is who
+  can make one. Reading does no harm, and in Gleam it takes a function for each field.
+- **Not private fields, as in Rust.** They have the same effect only as long as nobody opens the
+  last one to read it, and a record without fields would need one just for that.
+- The compiler refuses it everywhere that another module could make one: a table, a copy, `as`,
+  rows and derives. `as` also looks inside other records, and refuses one that derives `Text`,
+  because it takes a table with the right fields.
+- **It can derive only `Text`.** `fromJson`, `fromRow` and `fromForm` would be functions that anyone
+  can call. `fromText` is written by the module itself. `toJson` alone would be safe, but `json` of
+  `luajoon.server` writes one already.
+- Lists and maps in its fields are `read` for others, all the way in, or `table.insert(trip.stops, x)`
+  would change it. A plain record in a field isn't, as with `read` fields.
+- An interface can't take its fields as ones to assign, not even in its own module, because
+  whoever gets the interface doesn't see what is behind it.
+- The running program knows nothing of this. Lua behind a `.d.joon` file, and the function of
+  an own derive, get values as `unknown` and are trusted: `make` takes any table with the fields
+  of an opaque record.
+- Enums and newtypes can't be opaque. A field of an opaque record can hold either.
+
 ## Interfaces
 
 - `interface Named { read name: string, fn show(): string }` is met by every record, or
@@ -391,7 +412,8 @@ as the fallback: every program must run on both.
 - **Requests that other servers could read differently are refused:** an address with a broken
   `%`, no or a broken `Host`, and an encoding of the body other than `chunked`. `TRACE` and
   `CONNECT` are refused too. nginx refuses the same.
-- **Limits:** a request's body can be 1 MB and its headers 32 KB. All bodies together can be
+- **Limits:** a request's body can be 1 MB and its headers 32 KB. A form with files can be as large as the
+  program says; see [Files](#files). All bodies together can be
   256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
   receives nothing for a minute is disconnected. The server asks the system for up to 65536
   connections, since many systems allow 1024 otherwise.
@@ -553,6 +575,47 @@ page of the app.
 - **Limits:** no attachments, no addresses outside of ASCII, and no signature (DKIM), which the mail
   server or the company adds.
 
+## Files
+
+- **The program asks for a form with files** (`receive`), and until then the server takes nothing of it. So
+  the program can look first at who sends it, and each route has its own limit. Everything else is still read
+  before the program begins, with 1 MB as the limit, since nearly all requests are small.
+- That is also why `form(req)` and a form in a line of a `route` don't read such forms: both come before any check of
+  who sends it. They stop with an error that names `receive`. The compiler refuses `<input type="file">`
+  in a form that could only send the file's name.
+- **A refused form is still taken, but thrown away**, up to 64 MB and for 30 seconds. Browsers show an
+  answer only after they have sent everything, and otherwise say that the connection broke.
+- **Files stay in Rust's memory**, not in Lua's, and count towards the 256 MB for all bodies. They go when the request
+  ends, since Lua doesn't know how large they are and would keep them for long. Files on the disk
+  would allow videos, but would have to be cleaned up after a crash, and nothing needs them yet.
+- `multer` reads the forms, as in most Rust web servers. There is no second reader in Lua, so this needs
+  `luajoon serve`, `run` or `test`, like Postgres.
+- **`shrink` always writes a picture anew**, also a small one. What comes out has no Exif, and can't be a page or a
+  program that also looks like a picture. The description of the colours stays, since photos from
+  many phones would be pale without it, but only up to 16 KB.
+- It gives JPEG for photos. For anything else it gives PNG if that is smaller or if one can see through it, because
+  drawings and screenshots are sharper that way. WebP would be smaller, but several mail
+  programs don't show it, and pictures of a post also go into mails.
+- **At most two pictures at once**, and none with more than 100 million pixels. A file of a few
+  KB can claim to have more. A photo from a phone takes about 0.1 seconds.
+- HEIC, the format of iPhones, isn't read, since that would need a library in C. iPhones convert
+  photos themselves if `accept` doesn't name it. This hasn't been tried on one.
+- **`Files` has three functions with texts**, so a test or another storage can stand in for it. Listing is left out: what
+  there is belongs in the database.
+- **One address decides where files go,** as for mail: `file:`, or `https:` with the key for S3. No company's own library
+  is needed. The requests are signed in Lua (`bucket.lua`), tested with AWS's own example and tried against a real server
+  (versitygw), but not yet with a company's.
+- A name can only have letters, digits, `-`, `_`, `.` and `/`, and no part can begin with a dot. So it means the
+  same on a disk, in a bucket and in an address, and can't lead out of the directory. Saving under
+  another is a mistake in the program; loading or deleting one, whose name can come from a visitor, finds nothing.
+- On a disk, a file is written under another name first and then renamed, so nobody sees half of one.
+- The storage gets three tries, with 0.2 and 1 second in between, since saving the same twice does no harm.
+- **`sendFile` goes through the app**, also for a bucket, so that the app decides who sees what and pages have the same
+  addresses everywhere. With `forever`, each browser asks only once. It shows only pictures, PDF and plain text: an HTML or SVG file
+  from a visitor could act for whoever opens it.
+- **Limits:** no parts of a file (`Range`), which players of long videos need, and no addresses that let a browser send
+  directly to the storage.
+
 ## Logs and traces
 
 `luajoon.log` takes `withSpan`, `annotateCurrentSpan` and the log functions from Effect.
@@ -615,7 +678,39 @@ page of the app.
 - A missing dictionary, or using a queue as a text, is a bug and so a defect.
 - **`receive`**, in nginx, looks at the queue again after 1 ms, then less and less often, up
   to every 50 ms, because nginx can't wake one worker from another. Each value
-  reaches one receiver; there is no way to reach all workers at once.
+  reaches one receiver. `luajoon.pubsub` reaches all who listen.
+
+## Messages for all who listen
+
+`luajoon.pubsub` is Phoenix's `PubSub`: a topic and a key, and everyone who has subscribed gets each
+message.
+
+- **`Topic` is a type of the library and not a keyword.** The compiler already refuses a wrong message
+  because of the type. A keyword would only add that two topics can't have the same name.
+- **`write` and `read`, like `newJobs`**, because those who listen are in other Luas, or in another
+  program. Each gets a copy.
+- Phoenix has one text for topic and key, such as "comments:7". Here the key is apart, so that the type
+  belongs to all of them.
+- **A subscription is an iterator in a `Scope`.** So a visitor who leaves stops listening, and it needs
+  nothing new in a loop. It listens from `subscribe` on, and not from the first look, or what comes while
+  the page loads would be lost.
+- **Nobody waits for a slow listener**, and memory has a limit: whoever is 1000 messages or 1 MB behind
+  loses them all, and the loop ends. Leaving out some in silence would show a page that is wrong. Phoenix
+  has no limit. A message that can't be read, such as from a newer version of the program, counts as lost too.
+- In `luajoon serve`, subscriptions are in Rust (`server/src/topics.rs`), which wakes the Luas. All who listen
+  share the text of a message until they take it.
+- In nginx, which can't wake one worker from another, messages are in a shared dictionary for 30 seconds,
+  each with a number, and who listens looks ten times a second.
+- **Postgres has a module of its own**, `luajoon.postgres_pubsub`, for the same reasons as with jobs. It uses
+  `NOTIFY`, so a message belongs to its transaction and needs no other server.
+- Every server has one connection that listens, from the first `subscribe` on, and hears all
+  topics. Listening to each channel by itself would need a statement for every page that opens.
+- If it is lost, all loops end, since nobody knows what was missed. The next `subscribe` connects again.
+  It is asked every 30 seconds whether it is alive.
+- `NOTIFY` takes less than 8000 bytes, so longer messages go in several parts. Those of a transaction come one after the
+  other. Postgres also leaves out a text that a transaction has sent before, so each message has a number.
+- **Limits:** Postgres lets only one transaction with `NOTIFY` commit at a time, so for thousands of messages in a second
+  this isn't the way. There is no list of who is there, as Phoenix's `Presence` has.
 
 ## Limits
 

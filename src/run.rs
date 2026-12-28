@@ -131,12 +131,15 @@ fn needs_server(modules: &[Output]) -> bool {
 }
 
 /// Whether to use the server's Lua: if a program needs it, if it has passwords or tokens, which
-/// need libraries of the system on another Lua, or if it has mail, for the connections.
+/// need libraries of the system on another Lua, or if it has mail or files, for the
+/// connections, the pictures and the disk.
 fn runs_here(modules: &[Output], lua: Option<&str>) -> Result<bool, String> {
     if needs_server(modules) {
         return no_server(lua).map_or(Ok(true), Err);
     }
-    let better = |m: &Output| ["\"luajoon.auth\"", "\"luajoon.mail\""].iter().any(|name| m.lua.contains(name));
+    let better = |m: &Output| {
+        ["\"luajoon.auth\"", "\"luajoon.files\"", "\"luajoon.mail\""].iter().any(|name| m.lua.contains(name))
+    };
     Ok(cfg!(feature = "serve") && lua.is_none() && modules.iter().any(better))
 }
 

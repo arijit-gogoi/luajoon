@@ -187,6 +187,18 @@ function postgres.open(url, options)
     transaction = function(body)
       return log.step("transaction", function() return run(turns.within(db, body, act)) end)
     end,
+    -- For postgres_pubsub.lua: what comes on this channel from now on, for pubsub.lua's `source`.
+    listen = function(channel)
+      local result = run(Effect.withFiber(function(fiber)
+        return Effect.async(function(resume)
+          local id = db.address:listen(channel)
+          fiber.scheduler:expect(id, function(...) resume(Effect.succeed({ ... })) end)
+          return function() fiber.scheduler:forget(id) end
+        end)
+      end))
+      if not result[1] then return run(fail(result[2], result[3], result[4])) end
+      return result[1]
+    end,
     -- Everything in `body` uses the same connection, such as for a lock that belongs to it.
     session = function(body) return run(turns.within(db, body, hold)) end,
   }

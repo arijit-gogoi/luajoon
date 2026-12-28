@@ -8,7 +8,7 @@ mod admin;
 #[path = "mail/mod.rs"]
 mod mail;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -499,6 +499,42 @@ fn lets_workers_communicate() {
     assert_eq!(part(0).len(), 40, "every value arrives once: {answers:?}");
     assert!(part(1).len() > 1, "only one worker answered: {answers:?}");
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
+}
+
+/// The same as in tests/serve.rs, through the memory that the workers share.
+#[test]
+fn tells_all_who_listen() {
+    let app = App::start_with("pubsub", "tests/openresty/pubsub.joon", |conf, _| {
+        conf.replace("events {}", "worker_processes 4;\nevents {}")
+            .replace("http {\n", "http {\nlua_shared_dict luajoon_pubsub 1m;\n")
+            .replacen(";\n    # Stop", " reuseport;\n    # Stop", 1)
+    });
+    let Some(app) = app else { return };
+    let listen = |key: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", app.port)).expect("connect");
+        write!(s, "GET /listen?key={key} HTTP/1.0\r\nHost: x\r\n\r\n").expect("send");
+        let mut lines = BufReader::new(s).lines().map(|l| l.expect("a line"));
+        let ready = lines.find_map(|l| Some(l.strip_prefix("ready ")?.to_string()));
+        (ready.expect("someone who listens"), lines)
+    };
+    let all: Vec<_> = (0..20).map(|_| listen("a")).collect();
+    let (_, mut other) = listen("b");
+    for i in 0..30 {
+        app.expect("GET", &format!("/say?key=a&word=a{i}"), "", 200, "said");
+    }
+    for key in ["a", "b"] {
+        app.expect("GET", &format!("/say?key={key}&word=end"), "", 200, "said");
+    }
+    assert_eq!(other.next().as_deref(), Some("end"));
+    let wanted = (0..30).map(|i| format!("a{i}")).chain(["end".to_string()]).collect::<Vec<_>>();
+    let mut workers = std::collections::HashSet::new();
+    for (worker, lines) in all {
+        workers.insert(worker);
+        assert_eq!(lines.collect::<Vec<_>>(), wanted);
+    }
+    assert!(workers.len() > 1, "only one worker had visitors");
+    let log = app.log();
+    assert!(!log.contains("[error]"), "{log}");
 }
 
 #[test]

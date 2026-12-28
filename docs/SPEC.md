@@ -109,7 +109,7 @@ module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" 
 import    = "import" "{" list(Name) "}" "from" String
 decl      = record | enum | interface | error | service | alias | newtype | const | database | styles
 
-record    = "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
+record    = [ "opaque" ] "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 enum      = "enum" Name [ generics ] [ derives ] [ "with" "{" "tag" "=" String "}" ] "{" list(variant) "}"
 variant   = Name [ "as" String ] [ "{" [ list(field) ] "}" ]
 interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
@@ -324,6 +324,31 @@ end
 - `...user` comes first and only once. What follows takes the place of what it copies, also in `read` fields, and `age = nil` leaves a field empty.
 - It works on a record, a case of an enum or an error, not on a list, a map or an enum. Use `match` to see which case an enum is.
 - The copy isn't deep: a list in it is the same list. Only the fields that the type declares are copied.
+
+### Opaque records
+
+```joon
+error BadEmail { text: string }
+
+opaque record Email { text: string }
+
+fn Email.new(text: string): Email fails BadEmail
+  if not text:find("@", 1, true) then fail BadEmail { text = text } end
+  return Email { text = text:lower() }
+end
+
+fn main()
+  match Email.new("Ann@Example.com") { Ok e => print(e.text), BadEmail => nil } --> ann@example.com
+  match Email.new("nobody") { Ok => nil, BadEmail e => print("not " .. e.text) } --> not nobody
+end
+```
+
+- **Only the module that declares it** can make one or change its fields. In that module it is a record like any other.
+- **Other modules** can hold one, pass it on, call its methods and read its fields, also in a `match`. They see a list or map in a field, and those inside it, as `read`. A plain record in a field can still be changed.
+- **The other ways to make one** are closed to them too: `{ ...email, text = "x" }`, `x as Email`, also inside another type, and the rows of a query.
+- **`derives Text`** is the only derive it can have, since that calls `Email.fromText`. So JSON, forms, settings and rows can hold an `Email`, and it is checked there as well.
+- As an interface, its fields count as `read`.
+- Only a record can be opaque. An enum or a list goes in one of its fields.
 
 ### Operators
 

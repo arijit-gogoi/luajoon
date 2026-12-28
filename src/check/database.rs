@@ -278,6 +278,10 @@ impl Checker<'_> {
     /// Check that rows can be used as a record. Adds what to convert to `columns`.
     fn row_as(&mut self, t: &Ty, rows: &[(String, Value)], schema: &Schema, at: Span, columns: &mut Vec<String>) -> Ty {
         let Ty::Rec(id, args) = t else { return Ty::Bad };
+        if self.is_sealed(*id) {
+            self.sealed(at, *id);
+            return t.clone();
+        }
         let decl = self.world.records[*id as usize].clone();
         let types = Subst::for_generics(&decl.generics, args);
         for (name, field) in &decl.fields {

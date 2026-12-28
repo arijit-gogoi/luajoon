@@ -36,6 +36,7 @@ details; add to it when you make another choice.
 | Enums, with fields and methods in their cases, choices of texts, and `match` | Done |
 | `match` that looks into fields, with conditions, numbers and booleans | Done |
 | Copies with changes (`User { ...user, age = 3 }`), pipes (`x \|> f(a)`), `newtype UserId = string` | Done |
+| Opaque records, which only their own module can make (`opaque record Email { ... }`) | Done |
 | Methods, interfaces, operators, `read` fields and lists | Done |
 | Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
@@ -55,7 +56,9 @@ details; add to it when you make another choice.
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs` in SQLite, `luajoon.postgres_jobs`), background work in `luajoon serve` | Done |
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
+| Messages for all who listen (`luajoon.pubsub`), also between servers (`luajoon.postgres_pubsub`) | Done |
 | Mail (`luajoon.mail`): written like a page, by SMTP, to a file, or shown by `luajoon dev` | Done |
+| Files (`luajoon.files`): forms with files, pictures made smaller, and storage on disk or S3 | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -97,7 +100,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; markdown/ uses a Rust library
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; album/ takes and keeps pictures; markdown/ uses a Rust library
 ```
 
 ## Commands

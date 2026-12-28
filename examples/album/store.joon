@@ -1,0 +1,30 @@
+-- What the album has. A picture is in two places: its file in `Files`, and what one says about it
+-- in the database. The file goes first and comes last, so that no page shows a picture without one.
+
+import { randomToken } from "luajoon.auth"
+import { Files, FilesError, PictureError, shrink, Upload } from "luajoon.files"
+import { SqliteError } from "luajoon.sqlite"
+
+export database Db from "schema.sql"
+
+record Picture { id: number, name: string, title: string, width: number, height: number }
+
+export fn all(): Picture[] fails SqliteError requires Db & Fiber
+  return Db.query("SELECT id, name, title, width, height FROM pictures ORDER BY id DESC")?
+end
+
+export fn add(file: Upload, title: string) fails PictureError | FilesError | SqliteError requires Db & Files & Fiber
+  local picture = shrink(file, 1200)?
+  -- Nobody can guess the name, and it is never used again.
+  local name = `{randomToken()}.{picture.ending}`
+  Files.save(name, picture.content)?
+  Db.execute(
+    "INSERT INTO pictures (name, title, width, height) VALUES (?, ?, ?, ?)",
+    name, title, picture.width, picture.height
+  )?
+end
+
+export fn remove(id: number) fails FilesError | SqliteError requires Db & Files & Fiber
+  local gone = Db.first("DELETE FROM pictures WHERE id = ? RETURNING name", id)?
+  if gone then Files.delete(gone.name)? end
+end

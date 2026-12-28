@@ -202,6 +202,7 @@ fn describes_what_is_under_the_cursor() {
     );
     has(e.at("hover", &main("local b = B|ox { width = 1, height = 2 }")), &["record Box {", "A box with sides."]);
     // A check narrows the type.
+    has(e.at("hover", "opaque record Em|ail { text: string }\n"), &["opaque record Email { text: string }"]);
     has(e.at("hover", "fn f(s: string?)\n  if s then print(|s) end\nend\n"), &["s: string\\n"]);
     has(e.at("hover", &main("local n = (\"a\"):up|per()")), &["fn upper(string): string"]);
     has(e.at("hover", &main("Log.li|ne(\"x\")")), &["fn line(string)", "Writes one line."]);

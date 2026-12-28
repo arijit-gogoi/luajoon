@@ -386,7 +386,12 @@ pub(crate) fn describe(world: &World, name: &str, what: &What) -> String {
         What::Type(TypeDef::Record(id)) => {
             let decl = &world.records[*id as usize];
             let Some(case) = &decl.case else {
-                return declaration(world, if decl.interface { "interface" } else { "record" }, decl);
+                let word = match decl {
+                    Decl { interface: true, .. } => "interface",
+                    Decl { opaque: true, .. } => "opaque record",
+                    _ => "record",
+                };
+                return declaration(world, word, decl);
             };
             let of = &world.enums[case.of as usize].decl;
             let own = |(n, _): &(String, FnTy)| of.method(n).is_none();

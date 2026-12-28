@@ -111,6 +111,21 @@ fn needs_no_libraries_for_passwords() {
     assert!(text(&other.stdout).contains("OpenSSL's crypto library isn't installed"), "{}", text(&other.stdout));
 }
 
+/// Its test needs the pictures of the server, but none.
+#[cfg(feature = "serve")]
+#[test]
+fn album_example() {
+    let out = luajoon(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/album"), &["test"]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    let main = "import { newUpload } from \"luajoon.files\"\nfn main() newUpload(\"a\", \"b\", \"c\") end\n";
+    let out = luajoon(&dir("files-elsewhere", &[("main.joon", main)]), &["run", "--lua", "luajit", "main.joon"]);
+    assert!(
+        text(&out.stderr).contains("works in `luajoon serve`, `run` and `test`, but not here"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
 #[test]
 fn runs_tests() {
     let good = "fn main()\n  print(1) --> 1\n  print(\"<!-- a -->\")\n  --> <!-- a -->\nend\n";

@@ -16,6 +16,7 @@ use crate::lexer::unquote;
 use crate::types::*;
 
 const SERVER: &str = "luajoon.server";
+const FILES: &str = "luajoon.files";
 const WEB: &str = "luajoon.web";
 const DATASTAR: &str = "luajoon.datastar";
 
@@ -648,6 +649,10 @@ impl<'a> Walk<'a> {
                     }
                 }
                 answer(vec![Some(200)], Content::Description);
+            }
+            (FILES, "sendFile") => {
+                answer(vec![Some(200)], Content::Other(None));
+                answer(vec![Some(404)], Content::Other(Some("text/plain".into())));
             }
             (WEB, "redirect") => answer(vec![Some(303)], Content::Nothing),
             (WEB, "cookie") => out.cookies.extend(text(1)),

@@ -1,0 +1,78 @@
+-- What the album answers.
+
+import { Files, FilesError, PictureError, receive, sendFile, UploadError } from "luajoon.files"
+import { each, Html } from "luajoon.html"
+import { html, Request, Response, stylesheet, stylesheetUrl, text } from "luajoon.server"
+import { SqliteError } from "luajoon.sqlite"
+import { redirect, sameSite } from "luajoon.web"
+import { add, all, Db, remove } from "store"
+
+styles Css from "album.css"
+
+fn page(problem: string?): Html fails SqliteError requires Db & Fiber
+  local pictures = all()?
+  return <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Album</title>
+      <link rel="stylesheet" href={stylesheetUrl("/album.css")}>
+    </head>
+    <body>
+      <h1>Album</h1>
+      <form class={Css.add} method="post" action="/pictures" enctype="multipart/form-data">
+        <input type="file" name="pictures" accept="image/jpeg,image/png,image/webp,image/gif" multiple required aria-label="Pictures">
+        <input name="title" placeholder="Title" aria-label="Title">
+        <button>Add</button>
+      </form>
+      {problem and <p class={Css.problem} role="alert">{problem}</p>}
+      <main class={Css.pictures}>
+        {each(pictures, fn(p) => <figure>
+          <img src="/pictures/{p.name}" width={p.width} height={p.height} alt={p.title} loading="lazy">
+          <figcaption>
+            {p.title}
+            <form method="post" action="/pictures/{p.id}/delete"><button>Delete</button></form>
+          </figcaption>
+        </figure>)}
+      </main>
+    </body>
+  </html>
+end
+
+fn addAll(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError requires Db & Files & Fiber
+  local sent = receive(req, { size = 100 * 1024 * 1024, files = 20 })?
+  if #sent.files == 0 then return html(400, page("Choose a picture first.")?) end
+  -- One after the other, since each takes a while of the processor.
+  for file in sent.files do add(file, sent.fields.title or "")? end
+  return redirect("/")
+end
+
+fn delete(id: number): Response fails FilesError | SqliteError requires Db & Files & Fiber
+  remove(id)?
+  return redirect("/")
+end
+
+fn answer(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError requires Db & Files & Fiber
+  return route req {
+    GET "/" => html(200, page()?),
+    GET "/album.css" => stylesheet(),
+    GET "/pictures/:name" => sendFile(req, name, { forever = true })?,
+    POST "/pictures" => addAll(req)?,
+    POST "/pictures/:id(number)/delete" => delete(id)?,
+  }
+end
+
+fn failed(status: number, problem: string): Response requires Db & Fiber
+  return match page(problem) { Ok shown => html(status, shown), SqliteError e => text(500, e.message) }
+end
+
+export fn handle(req: Request): Response requires Db & Files & Fiber
+  if not sameSite(req) then return text(403, "This came from another site.") end
+  return match answer(req) {
+    Ok res => res,
+    UploadError e => failed(e.status, `Sorry, {e.message}.`),
+    PictureError e => failed(422, `Sorry, {e.message}.`),
+    FilesError e => failed(500, `Sorry, {e.message}.`),
+    SqliteError e => text(500, e.message),
+  }
+end

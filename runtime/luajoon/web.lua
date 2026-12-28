@@ -11,6 +11,10 @@ local function decode(text)
 end
 
 function web.form(request)
+  local kind = request.headers["content-type"]
+  if kind and kind:lower():find("multipart/form-data", 1, true) == 1 then
+    error("this form can have files, so `receive` of `luajoon.files` reads it, not `form` or a line of a `route`", 0)
+  end
   local out = {}
   for name, value in request.body:gmatch("([^&=]+)=?([^&]*)") do
     name = decode(name)

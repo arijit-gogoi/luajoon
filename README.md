@@ -138,6 +138,8 @@ is a link shortener with a JSON API that keeps its links in Redis, its
 `nginx.conf`, and tests that run without either.
 
 `Mailer` sends mail that is written like a page, and `luajoon dev` shows it in the browser.
+`receive` takes files from a form, `shrink` checks a picture, makes it smaller and removes where it was taken, and
+`Files` keeps it in a directory or in any storage online that speaks S3. [examples/album](examples/album) shows all three.
 `fetch` asks other servers, and Redis and SQLite are services, so tests can
 replace them:
 
@@ -188,6 +190,18 @@ local payments = newCap("payments", 10)
 
 logins.take(email)                                  -- fails with `TooMany`
 local receipt = payments.run(fn() => charge(order)) -- waits for a place
+```
+
+A topic of `luajoon.pubsub` tells everyone who is listening, such as all who have a post open, and
+`luajoon.postgres_pubsub` does the same between several servers:
+
+```
+import { newTopic, Topic } from "luajoon.pubsub"
+
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+
+comments:publish(tostring(post.id), comment)
+for comment in comments:subscribe(tostring(post.id)) do show(comment) end
 ```
 
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.

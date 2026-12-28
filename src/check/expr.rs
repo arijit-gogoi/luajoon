@@ -9,7 +9,7 @@ use super::relate::Mismatch;
 use super::rules::NO_FN;
 use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, UnitTest, VarKind, What, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
-use crate::diag::{Diag, Span};
+use crate::diag::{with_article, Diag, Span};
 use crate::lexer::unquote;
 use crate::scan::Scan;
 use crate::types::*;
@@ -522,7 +522,14 @@ impl Checker<'_> {
             Ty::Rec(id, args) => {
                 let decl = &self.world.records[*id as usize];
                 match decl.field(&name.s) {
-                    Some(f) => Subst::for_generics(&decl.generics, args).ty(f),
+                    Some(f) => {
+                        let f = Subst::for_generics(&decl.generics, args).ty(f);
+                        if self.is_sealed(*id) {
+                            f.read_all()
+                        } else {
+                            f
+                        }
+                    }
                     None if decl.method(&name.s).is_some() => {
                         let shown = describe(base).replace("this function", "x");
                         let d = Diag::new(name.span, format!("`{}` is a method of `{}`", name.s, decl.name));
@@ -701,6 +708,13 @@ impl Checker<'_> {
                 self.report(d.note("`secret(text)` makes one, and `derives Config` reads one from the environment"));
                 t.clone()
             }
+            Some(t @ Ty::Rec(id, _)) if self.is_sealed(*id) => {
+                for item in items {
+                    self.check(item.value(), None);
+                }
+                self.sealed(e.span, *id);
+                t.clone()
+            }
             Some(t @ Ty::Rec(id, _)) if self.is_closed(*id) => {
                 for item in items {
                     self.check(item.value(), None);
@@ -710,16 +724,7 @@ impl Checker<'_> {
                 self.report(d.note(if decl.interface {
                     "it has methods, so make a record that has them".to_string()
                 } else {
-                    let gives =
-                        |t: &Ty| matches!(t, Ty::Fn(f) if matches!(f.rets.as_slice(), [Ty::Rec(r, _)] if r == id));
-                    let values = self.modules.get(&decl.module).map(|m| &m.values);
-                    let mut from: Vec<&String> =
-                        values.into_iter().flatten().filter(|(_, t)| gives(t)).map(|(n, _)| n).collect();
-                    from.sort();
-                    match from.first() {
-                        Some(f) => format!("`{f}` in `{}` gives one", decl.module),
-                        None => format!("only `{}` can make one", decl.module),
-                    }
+                    self.maker(*id).unwrap_or_else(|| format!("only `{}` can make one", decl.module))
                 }));
                 t.clone()
             }
@@ -816,6 +821,11 @@ impl Checker<'_> {
         }
         let special = |id: &u32| self.is_html(*id) || self.is_secret(*id) || self.is_closed(*id);
         if let Ty::Rec(id, _) = &to {
+            if self.is_sealed(*id) {
+                rest(self);
+                self.sealed(e.span, *id);
+                return to;
+            }
             if special(id) {
                 rest(self);
                 let msg = format!("a `{}` can't be copied", self.world.show(&to));
@@ -903,6 +913,37 @@ impl Checker<'_> {
             }
             None => value.array(),
         }
+    }
+
+    /// Whether this is an opaque record of another module.
+    pub(super) fn is_sealed(&self, record: u32) -> bool {
+        let decl = &self.world.records[record as usize];
+        decl.opaque && decl.module != self.module
+    }
+
+    /// Report something that would make an opaque record outside its module.
+    pub(super) fn sealed(&mut self, span: Span, record: u32) {
+        let decl = &self.world.records[record as usize];
+        let msg = format!("only `{}` can make {}, which is opaque", decl.module, with_article(&decl.name));
+        let d = Diag::new(span, msg);
+        self.report(match self.maker(record) {
+            Some(hint) => d.note(hint),
+            None => d,
+        });
+    }
+
+    /// A function that gives this record to other modules, for a hint.
+    fn maker(&self, record: u32) -> Option<String> {
+        let decl = &self.world.records[record as usize];
+        let is = |t: &Ty| matches!(t.non_nil(), Ty::Rec(r, _) if r == record);
+        // One that takes a record needs one already.
+        let makes = |t: &Ty| matches!(t, Ty::Fn(f) if f.rets.len() == 1 && is(&f.rets[0]) && !f.params.iter().any(is));
+        if let Some((name, _)) = decl.statics.iter().find(|(_, t)| makes(t)) {
+            return Some(format!("`{}.{name}` gives one", decl.name));
+        }
+        let values = self.modules.get(&decl.module).map(|m| &m.values);
+        let name = values.into_iter().flatten().filter(|(_, t)| makes(t)).map(|(n, _)| n).min()?;
+        Some(format!("`{name}` in `{}` gives one", decl.module))
     }
 
     /// Whether a table that is written out can't be this record, because it lacks
@@ -1016,6 +1057,9 @@ impl Checker<'_> {
             }
         };
         self.table(e, items, Some(&t));
+        if matches!(&t, Ty::Rec(id, _) if self.is_sealed(*id)) && self.is_open(&t) {
+            return Ty::Bad;
+        }
         if let (true, Some(w)) = (self.is_open(&t), want) {
             let _ = self.sub(&t, w); // the caller reports a mismatch
         }

@@ -1,0 +1,16 @@
+-- With Postgres, telling others can fail, and needs a database.
+import { newTopic, Topic } from "luajoon.postgres_pubsub"
+import { Postgres, PostgresError } from "luajoon.postgres"
+import { scoped } from "luajoon.std"
+
+local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
+
+fn tell() requires Postgres
+  words:publish("a", "b") --! can fail with `PostgresError`
+end
+
+fn hear() fails PostgresError
+  scoped(fn() --! needs the service `Postgres`
+    for word in words:subscribe("a")? do print(word) end
+  end)?
+end

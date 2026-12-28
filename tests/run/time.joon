@@ -4,6 +4,7 @@ import { date, Date, findZone, fromSeconds, now, parseDate, parseLocal, parseTim
 import { encode } from "luajoon.json"
 import { Html, render } from "luajoon.html"
 import { capture, logInfo } from "luajoon.log"
+import { printed } from "luajoon.testing"
 
 const FOUNDED = date(2020, 2, 29)
 
@@ -11,55 +12,77 @@ fn due(day: Date): Html return <time datetime={day}><a href="/on/{day}">{day}</a
 
 fn main()
   local day = date(2026, 1, 31)
-  print(day, day:text(), day.year, day.month, day.day, day.weekday) --> 2026-01-31	2026-01-31	2026	1	31	6
-  print(day:addDays(30), day:addMonths(1), day:addMonths(-11), day:addMonths(13)) --> 2026-03-02	2026-02-28	2025-02-28	2027-02-28
-  print(day:startOfMonth(), date(2028, 2, 3):endOfMonth(), day:daysUntil(date(2026, 12, 24))) --> 2026-01-01	2028-02-29	327
-  print(day:format("%A, %e %B %Y (%a %b %d.%m.%y) 100%%")) --> Saturday, 31 January 2026 (Sat Jan 31.01.26) 100%
-  print(FOUNDED, FOUNDED:addMonths(12)) --> 2020-02-29	2021-02-28
+  assert(tostring(day) == "2026-01-31")
+  assert(day:text() == "2026-01-31")
+  assert(day.year == 2026)
+  assert(day.month == 1)
+  assert(day.day == 31)
+  assert(day.weekday == 6)
+  assert(tostring(day:addDays(30)) == "2026-03-02")
+  assert(tostring(day:addMonths(1)) == "2026-02-28")
+  assert(tostring(day:addMonths(-11)) == "2025-02-28")
+  assert(tostring(day:addMonths(13)) == "2027-02-28")
+  assert(tostring(day:startOfMonth()) == "2026-01-01")
+  assert(tostring(date(2028, 2, 3):endOfMonth()) == "2028-02-29")
+  assert(day:daysUntil(date(2026, 12, 24)) == 327)
+  assert(day:format("%A, %e %B %Y (%a %b %d.%m.%y) 100%%") == "Saturday, 31 January 2026 (Sat Jan 31.01.26) 100%")
+  assert(tostring(FOUNDED) == "2020-02-29" and tostring(FOUNDED:addMonths(12)) == "2021-02-28")
 
   -- Equal days are equal, also as keys.
-  print(day == date(2026, 1, 31), day ~= date(2026, 2, 1), day < date(2026, 2, 1), day >= FOUNDED) --> true	true	true	true
+  assert(day == date(2026, 1, 31) and day ~= date(2026, 2, 1) and day < date(2026, 2, 1) and day >= FOUNDED)
   local sales: {[Date]: number} = {}
   sales[day] = 5
-  print(sales[date(2026, 1, 30):addDays(1)]) --> 5
+  assert(sales[date(2026, 1, 30):addDays(1)] == 5)
 
-  for _, text in ipairs({ "2026-12-24", "2024-02-29", "2026-02-29", "2026-13-01", "2026-1-1", "24.12.2026", "0000-01-01", "" }) do
-    print(parseDate(text))
-  end
-  --> 2026-12-24
-  --> 2024-02-29
-  --> nil
-  --> nil
-  --> nil
-  --> nil
-  --> nil
-  --> nil
-  print(pcall(fn() => date(2026, 2, 30))) --> false	there is no day 2026-2-30
+  assert(printed(fn()
+    for _, text in ipairs({ "2026-12-24", "2024-02-29", "2026-02-29", "2026-13-01", "2026-1-1", "24.12.2026", "0000-01-01", "" }) do
+      print(parseDate(text))
+    end
+  end) == "2026-12-24\n2024-02-29\nnil\nnil\nnil\nnil\nnil\nnil\n")
+  assert(printed(fn() print(pcall(fn() => date(2026, 2, 30))) end) == "false\tthere is no day 2026-2-30\n")
 
   local india, york = zone("Asia/Kolkata"), zone("America/New_York")
   local paid = parseTime("2026-12-24T21:31:52Z")
   if not paid then return end
-  print(paid, paid:seconds(), paid:toDate(utc), paid:toDate(india)) --> 2026-12-24T21:31:52.000Z	1798147912	2026-12-24	2026-12-25
-  print(paid:format("%F %T %z", india), paid:format("%l:%M %p", york)) --> 2026-12-25 03:01:52 +05:30	4:31 PM
+  assert(tostring(paid) == "2026-12-24T21:31:52.000Z")
+  assert(paid:seconds() == 1798147912)
+  assert(tostring(paid:toDate(utc)) == "2026-12-24")
+  assert(tostring(paid:toDate(india)) == "2026-12-25")
+  assert(paid:format("%F %T %z", india) == "2026-12-25 03:01:52 +05:30")
+  assert(paid:format("%l:%M %p", york) == "4:31 PM")
   local clock = paid:inZone(york)
-  print(clock.date, clock.hour, clock.minute, clock.second, clock.offset / 3600 == -5, york.name) --> 2026-12-24	16	31	52	true	America/New_York
-  print(parseTime("2026-12-24T21:31:52.1234+05:30"), parseTime("2026-12-24T21:31:52"), parseTime("2026-12-24T25:00:00Z")) --> 2026-12-24T16:01:52.123Z	nil	nil
-  print(paid:addSeconds(0.5), paid:secondsUntil(paid:addSeconds(90)), paid < paid:addSeconds(1), fromSeconds(1798147912) == paid)
-  --> 2026-12-24T21:31:52.500Z	90	true	true
+  assert(tostring(clock.date) == "2026-12-24")
+  assert(clock.hour == 16)
+  assert(clock.minute == 31)
+  assert(clock.second == 52)
+  assert(clock.offset / 3600 == -5)
+  assert(york.name == "America/New_York")
+  assert(tostring(parseTime("2026-12-24T21:31:52.1234+05:30")) == "2026-12-24T16:01:52.123Z")
+  assert(parseTime("2026-12-24T21:31:52") == nil)
+  assert(parseTime("2026-12-24T25:00:00Z") == nil)
+  assert(tostring(paid:addSeconds(0.5)) == "2026-12-24T21:31:52.500Z")
+  assert(paid:secondsUntil(paid:addSeconds(90)) == 90)
+  assert(paid < paid:addSeconds(1))
+  assert(fromSeconds(1798147912) == paid)
 
   -- Midnight there, and clocks that change.
-  print(date(2026, 12, 25):at(india), date(2026, 12, 25):at(zone("+05:30"), 9, 30)) --> 2026-12-24T18:30:00.000Z	2026-12-25T04:00:00.000Z
-  print(date(2026, 3, 8):at(york, 2, 30), date(2026, 11, 1):at(york, 1, 30)) --> 2026-03-08T07:30:00.000Z	2026-11-01T05:30:00.000Z
-  print(york:offset(date(2050, 7, 1):at(utc)) / 3600 == -4) --> true
-  print(parseLocal("2026-12-25T09:30", india), parseLocal("2026-12-25", india)) --> 2026-12-25T04:00:00.000Z	nil
-  print(findZone("Mars/Olympus"), findZone("../etc/passwd"), findZone("+25:00")) --> nil	nil	nil
-  print(pcall(fn() => zone("Asia/Kolkatta"))) --> false	there is no time zone `Asia/Kolkatta` (a name looks like Asia/Kolkata, and an offset like +05:30)
-  print(pcall(fn() => day:format("%H"))) --> false	a date has no time of day, so `%H` can't be in its format
+  assert(tostring(date(2026, 12, 25):at(india)) == "2026-12-24T18:30:00.000Z")
+  assert(tostring(date(2026, 12, 25):at(zone("+05:30"), 9, 30)) == "2026-12-25T04:00:00.000Z")
+  assert(tostring(date(2026, 3, 8):at(york, 2, 30)) == "2026-03-08T07:30:00.000Z")
+  assert(tostring(date(2026, 11, 1):at(york, 1, 30)) == "2026-11-01T05:30:00.000Z")
+  assert(york:offset(date(2050, 7, 1):at(utc)) / 3600 == -4)
+  assert(tostring(parseLocal("2026-12-25T09:30", india)) == "2026-12-25T04:00:00.000Z")
+  assert(parseLocal("2026-12-25", india) == nil)
+  assert(findZone("Mars/Olympus") == nil and findZone("../etc/passwd") == nil and findZone("+25:00") == nil)
+  assert(printed(fn() print(pcall(fn() => zone("Asia/Kolkatta"))) end) == [[
+false	there is no time zone `Asia/Kolkatta` (a name looks like Asia/Kolkata, and an offset like +05:30)
+]])
+  assert(printed(fn() print(pcall(fn() => day:format("%H"))) end) == "false\ta date has no time of day, so `%H` can't be in its format\n")
 
   -- Where they are shown or sent.
   local mixed: {[string]: unknown} = { day = day, at = paid }
-  print(encode(mixed)) --> {"at":"2026-12-24T21:31:52.000Z","day":"2026-01-31"}
-  print(render(due(day))) --> <time datetime="2026-01-31"><a href="/on/2026-01-31">2026-01-31</a></time>
-  print(capture(fn() => logInfo("sent", { on = day }))) --> info: sent  on=2026-01-31
-  print(now() > paid:addSeconds(-86400), today(utc) >= date(2026, 1, 1)) --> true	true
+  assert(encode(mixed) == '{"at":"2026-12-24T21:31:52.000Z","day":"2026-01-31"}')
+  assert(render(due(day)) == '<time datetime="2026-01-31"><a href="/on/2026-01-31">2026-01-31</a></time>')
+  assert(capture(fn() => logInfo("sent", { on = day })) == "info: sent  on=2026-01-31")
+  assert(now() > paid:addSeconds(-86400) and today(utc) >= date(2026, 1, 1))
 end

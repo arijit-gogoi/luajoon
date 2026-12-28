@@ -3,6 +3,7 @@
 import { Cache, newCache, newOrderedMap, newPriorityQueue, newQueue, newSet, OrderedMap, Queue, Set } from "luajoon.collections"
 import { encode } from "luajoon.json"
 import { all, sleep, start, scoped } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 record Job { name: string, due: number }
 record User { id: number, name: string }
@@ -14,30 +15,29 @@ end
 
 fn sets()
   local seen: Set<string> = newSet()
-  print(seen:add("b"), seen:add("a"), seen:add("b"), seen:size()) --> true	true	false	2
-  print(seen:has("a"), seen:remove("a"), seen:remove("a"), seen:has("a")) --> true	true	false	false
+  assert(seen:add("b") and seen:add("a") and not seen:add("b") and seen:size() == 2)
+  assert(seen:has("a") and seen:remove("a") and not seen:remove("a") and not seen:has("a"))
   local small = newSet({ 3, 1, 2 })
   local even = newSet({ 2, 4 })
-  print(encode(small:union(even)), encode(small:intersection(even)), encode(small:difference(even))) --> [3,1,2,4]	[2]	[3,1]
-  print(newSet({ 1 }):isSubsetOf(small), even:isSubsetOf(small)) --> true	false
+  assert(encode(small:union(even)) == "[3,1,2,4]")
+  assert(encode(small:intersection(even)) == "[2]")
+  assert(encode(small:difference(even)) == "[3,1]")
+  assert(newSet({ 1 }):isSubsetOf(small) and not even:isSubsetOf(small))
   local sum = 0
   for n in small:each() do sum = sum + n end
-  print(sum, small) --> 6	Set(3)
-  print(table.concat(unique({ "x", "y", "x" }), " ")) --> x y
+  assert(sum == 6 and tostring(small) == "Set(3)")
+  assert(table.concat(unique({ "x", "y", "x" }), " ") == "x y")
 end
 
 fn maps()
   local ages: OrderedMap<string, number> = newOrderedMap()
   for _, name in ipairs({ "Zoe", "Ann", "Mia" }) do ages:set(name, #name) end
   ages:set("Zoe", 40)
-  for name, age in ages:each() do print(name .. " " .. age) end
-  --> Zoe 40
-  --> Ann 3
-  --> Mia 3
+  assert(printed(fn() for name, age in ages:each() do print(name .. " " .. age) end end) == "Zoe 40\nAnn 3\nMia 3\n")
   local ann = ages:get("Ann")
-  if ann ~= nil then print(ann + 1) end --> 4
-  print(ages:get("Bob"), ages:has("Bob"), ages:remove("Ann")) --> nil	false	true
-  print(table.concat(ages:keys(), " "), #ages:values(), encode(ages)) --> Zoe Mia	2	{"Zoe":40,"Mia":3}
+  if ann ~= nil then assert(ann + 1 == 4) end
+  assert(ages:get("Bob") == nil and not ages:has("Bob") and ages:remove("Ann"))
+  assert(table.concat(ages:keys(), " ") == "Zoe Mia" and #ages:values() == 2 and encode(ages) == '{"Zoe":40,"Mia":3}')
 end
 
 fn queues() requires Fiber
@@ -47,9 +47,9 @@ fn queues() requires Fiber
   jobs:push({ name = "also soon", due = 1 })
   local names: string[] = {}
   for _, job in ipairs(jobs:toList()) do table.insert(names, job.name) end
-  print(table.concat(names, ", ")) --> soon, also soon, late
+  assert(table.concat(names, ", ") == "soon, also soon, late")
   local job = jobs:pop()
-  print(job and job.name or "none", jobs:size()) --> soon	2
+  assert((job and job.name or "none") == "soon" and jobs:size() == 2)
 
   -- Two fibers share a queue.
   local work: Queue<number> = newQueue({ 1, 2, 3 })
@@ -68,7 +68,7 @@ fn queues() requires Fiber
     a()
     b()
   end)
-  print(#done, work:peek(), work:size()) --> 3	nil	0
+  assert(#done == 3 and work:peek() == nil and work:size() == 0)
 end
 
 fn caches() requires Fiber
@@ -81,22 +81,13 @@ fn caches() requires Fiber
     users:set(id, user)
     return user
   end
-  find(1)
-  find(2)
-  find(1)
-  find(3)
-  find(1)
-  find(2)
-  --> load 1
-  --> load 2
-  --> load 3
-  --> load 2
-  print(users:size(), users:has(3)) --> 2	false
+  assert(printed(fn() for id in { 1, 2, 1, 3, 1, 2 } do find(id) end end) == "load 1\nload 2\nload 3\nload 2\n")
+  assert(users:size() == 2 and not users:has(3))
   local codes: Cache<string, number> = newCache(10, 3600)
   codes:set("a", 1)
   codes:set("b", 2, 0.01)
   sleep(1100) -- plain Lua's clock counts whole seconds
-  print(codes:get("a"), codes:get("b"), codes:size()) --> 1	nil	1
+  assert(codes:get("a") == 1 and codes:get("b") == nil and codes:size() == 1)
 
   -- Three ask at the same time, and one asks the database.
   local names: Cache<number, string> = newCache(10)
@@ -112,14 +103,9 @@ fn caches() requires Fiber
     local ask = fn() => nameOf(id)?
     print(table.concat(match all({ ask, ask, ask }) { Ok v => v, Missing e => { "no " .. e.id } }, ", "))
   end
-  show(1)
-  show(1)
-  show(10)
-  --> ask for 1
-  --> name 1, name 1, name 1
-  --> name 1, name 1, name 1
-  --> ask for 10
-  --> no 10
+  assert(printed(fn() show(1) end) == "ask for 1\nname 1, name 1, name 1\n")
+  assert(printed(fn() show(1) end) == "name 1, name 1, name 1\n")
+  assert(printed(fn() show(10) end) == "ask for 10\nno 10\n")
 end
 
 fn main()

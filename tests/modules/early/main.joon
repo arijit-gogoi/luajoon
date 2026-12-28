@@ -3,6 +3,7 @@
 import { readFile } from "luajoon.fs"
 import { Html, render } from "luajoon.html"
 import { split, Word } from "words"
+import { printed } from "luajoon.testing"
 
 record Config derives Json { name: string, limit: number, tags: string[] }
 
@@ -35,16 +36,15 @@ const page: Html = <p class="x">{config.name} & more</p>
 const bytes = string.char(0, 1, 200, 10) .. "é"
 
 fn main()
-  print(config.name, config.limit, config.tags[2])  --> bookmarks	25	joon
-  print(#table10, table10[10], total)               --> 10	100	385
-  for _, w in ipairs(words) do
-    print(w.text, w.size)
-  end
-  --> some	4
-  --> words	5
-  --> here	4
-  print(byName["a b"], byName["end"], byName.plain, byName["quote\""]) --> 1	2	3	4
-  print(odd[1], odd[2], odd[3], odd[4] == 3, odd[5] == math.huge)      --> 0.25	1e+300	-0.5	true	true
-  print(nothing, render(page))                      --> nil	<p class="x">bookmarks &amp; more</p>
-  print(#bytes, bytes:byte(3))                      --> 6	200
+  assert(config.name == "bookmarks" and config.limit == 25 and config.tags[2] == "joon")
+  assert(#table10 == 10 and table10[10] == 100 and total == 385)
+  assert(printed(fn()
+    for _, w in ipairs(words) do
+      print(w.text, w.size)
+    end
+  end) == "some\t4\nwords\t5\nhere\t4\n")
+  assert(byName["a b"] == 1 and byName["end"] == 2 and byName.plain == 3 and byName["quote\""] == 4)
+  assert(odd[1] == 0.25 and tostring(odd[2]) == "1e+300" and odd[3] == -0.5 and odd[4] == 3 and odd[5] == math.huge)
+  assert(nothing == nil and render(page) == '<p class="x">bookmarks &amp; more</p>')
+  assert(#bytes == 6 and bytes:byte(3) == 200)
 end

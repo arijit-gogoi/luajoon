@@ -20,32 +20,30 @@ end
 fn main()
   local path = os.tmpname()
   provide { path = path }: Config in
-    io.write(match roundTrip() { Ok v => v, FsError e => "failed: " .. e.message .. "\n" })
-    --> one
-    --> two
+    assert((match roundTrip() { Ok v => v, FsError e => e.message }) == "one\ntwo\n")
     local big = ("0123456789"):rep(20000)
     match save(big) { Ok => nil, FsError => nil }
-    print((match readFile(path) { Ok v => v, FsError => "" }) == big) --> true
+    assert((match readFile(path) { Ok v => v, FsError => "" }) == big)
     match save("") { Ok => nil, FsError => nil }
-    print(#(match readFile(path) { Ok v => v, FsError => "x" })) --> 0
+    assert(#(match readFile(path) { Ok v => v, FsError => "x" }) == 0)
   end
   os.remove(path)
   local missing = match readFile("/no/such/file") { Ok v => v, FsError e => "no " .. e.path }
-  print(missing) --> no /no/such/file
-  print((match readFile("/") { Ok v => v, FsError => "a directory" })) --> a directory
+  assert(missing == "no /no/such/file")
+  assert((match readFile("/") { Ok v => v, FsError => "a directory" }) == "a directory")
 
   local greeting = async(fn(resume: fn(string))
     resume("hello")
     resume("ignored")
   end)
-  print(greeting) --> hello
+  assert(greeting == "hello")
   async(fn(resume: fn()) resume() end)
 
   local canceled = false
   local r = match timeout(5, fn() => async(fn(resume: fn(string)) => fn() canceled = true end)) { Ok v => v, Timeout => "gave up" }
-  print(r, canceled) --> gave up	true
+  assert(r == "gave up" and canceled)
 
   -- A fiber that never rests doesn't keep the timer from firing.
-  print(match timeout(5, busy) { Ok v => v, Timeout => "stopped" }) --> stopped
-  print(table.concat(all({ fn() => "x", fn() => "y" }))) --> xy
+  assert((match timeout(5, busy) { Ok v => v, Timeout => "stopped" }) == "stopped")
+  assert(table.concat(all({ fn() => "x", fn() => "y" })) == "xy")
 end

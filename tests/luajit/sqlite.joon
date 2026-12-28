@@ -24,44 +24,44 @@ end
 
 fn basics() fails SqliteError requires Sqlite
   Sqlite.script("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, age REAL); -- a comment; here\n CREATE TABLE pets (owner REFERENCES people);;")?
-  print(Sqlite.execute("INSERT INTO people (name, age) VALUES (?, ?), (?, ?)", { "Ada", 36.5, "it's; \0 é" })?) --> 2
-  print(encode(Sqlite.query("SELECT id, name, age FROM people WHERE id = ?;", { 1 })?)) --> [{"age":36.5,"id":1,"name":"Ada"}]
-  print(encode(Sqlite.query("SELECT id, age, length(CAST(name AS BLOB)) AS size FROM people WHERE id = 2 -- last")?)) --> [{"id":2,"size":10}]
-  print(encode(Sqlite.query("SELECT ? AS a, ? AS b, ? AS c, ? AS d, typeof(?) AS e", { true, false, 4503599627370497, 1e300, 5 })?)) --> [{"a":1,"b":0,"c":4503599627370497,"d":1e+300,"e":"integer"}]
-  print(encode(Sqlite.query("SELECT 1 WHERE 0")?)) --> []
-  print(Sqlite.execute("UPDATE people SET age = 1")?) --> 2
-  print(Sqlite.execute("CREATE TABLE other (x)")?) --> 0
-  print(Sqlite.execute("DELETE FROM people WHERE id = 2")?) --> 1
+  assert(Sqlite.execute("INSERT INTO people (name, age) VALUES (?, ?), (?, ?)", { "Ada", 36.5, "it's; \0 é" })? == 2)
+  assert(encode(Sqlite.query("SELECT id, name, age FROM people WHERE id = ?;", { 1 })?) == '[{"age":36.5,"id":1,"name":"Ada"}]')
+  assert(encode(Sqlite.query("SELECT id, age, length(CAST(name AS BLOB)) AS size FROM people WHERE id = 2 -- last")?) == '[{"id":2,"size":10}]')
+  assert(encode(Sqlite.query("SELECT ? AS a, ? AS b, ? AS c, ? AS d, typeof(?) AS e", { true, false, 4503599627370497, 1e300, 5 })?) == '[{"a":1,"b":0,"c":4503599627370497,"d":1e+300,"e":"integer"}]')
+  assert(encode(Sqlite.query("SELECT 1 WHERE 0")?) == "[]")
+  assert(Sqlite.execute("UPDATE people SET age = 1")? == 2)
+  assert(Sqlite.execute("CREATE TABLE other (x)")? == 0)
+  assert(Sqlite.execute("DELETE FROM people WHERE id = 2")? == 1)
 
-  print(problem("SELEC 1")) --> near "SELEC": syntax error
-  print(problem("SELECT ?", { 1, 2 })) --> there are more values than places for them in the statement
-  print(problem("SELECT 1; SELECT 2")) --> only `script` can run more than one statement
-  print(problem("-- nothing")) --> there is no statement
-  print(problem("INSERT INTO pets VALUES (99)")) --> FOREIGN KEY constraint failed
+  assert(problem("SELEC 1") == 'near "SELEC": syntax error')
+  assert(problem("SELECT ?", { 1, 2 }) == "there are more values than places for them in the statement")
+  assert(problem("SELECT 1; SELECT 2") == "only `script` can run more than one statement")
+  assert(problem("-- nothing") == "there is no statement")
+  assert(problem("INSERT INTO pets VALUES (99)") == "FOREIGN KEY constraint failed")
   -- The same statement works again after it failed.
-  print(problem("INSERT INTO people (id) VALUES (?)", { 1 })) --> UNIQUE constraint failed: people.id
-  print(problem("INSERT INTO people (id, name) VALUES (?, 'Bo')", { 2 })) --> []
+  assert(problem("INSERT INTO people (id) VALUES (?)", { 1 }) == "UNIQUE constraint failed: people.id")
+  assert(problem("INSERT INTO people (id, name) VALUES (?, 'Bo')", { 2 }) == "[]")
 end
 
 -- A statement that ran before sees what has changed since.
 fn changes() fails SqliteError requires Sqlite
   Sqlite.script("CREATE TABLE grows (a); INSERT INTO grows VALUES (1)")?
-  print(encode(Sqlite.query("SELECT * FROM grows")?)) --> [{"a":1}]
+  assert(encode(Sqlite.query("SELECT * FROM grows")?) == '[{"a":1}]')
   Sqlite.script("ALTER TABLE grows ADD COLUMN b DEFAULT 2")?
-  print(encode(Sqlite.query("SELECT * FROM grows")?)) --> [{"a":1,"b":2}]
+  assert(encode(Sqlite.query("SELECT * FROM grows")?) == '[{"a":1,"b":2}]')
 end
 
 fn transactions() fails SqliteError requires Sqlite
-  print(Sqlite.transaction(fn()
+  assert(Sqlite.transaction(fn()
     add("Cy")?
     return "done"
-  end)?) --> done
+  end)? == "done")
   match Sqlite.transaction(fn()
     add("lost")?
-    print(names()?) --> Ada Bo Cy lost
+    assert(names()? == "Ada Bo Cy lost")
     fail Stop {}
-  end) { Ok => nil, Stop => print("stopped"), SqliteError e => fail e } --> stopped
-  print(names()?) --> Ada Bo Cy
+  end) { Ok => error("it was kept"), Stop => nil, SqliteError e => fail e }
+  assert(names()? == "Ada Bo Cy")
 
   -- One inside another takes back only its own part.
   Sqlite.transaction(fn()
@@ -72,16 +72,16 @@ fn transactions() fails SqliteError requires Sqlite
     end) { Ok => nil, Stop => nil, SqliteError e => fail e }
     Sqlite.transaction(fn() add("Ed")? end)?
   end)?
-  print(names()?) --> Ada Bo Cy Di Ed
+  assert(names()? == "Ada Bo Cy Di Ed")
 
   -- A deadline takes everything back.
-  match timeout(20, fn()
+  assert((match timeout(20, fn()
     Sqlite.transaction(fn()
       add("lost")?
       sleep(5000)
     end)?
-  end) { Ok => nil, Timeout => print("late"), SqliteError e => fail e } --> late
-  print(names()?) --> Ada Bo Cy Di Ed
+  end) { Ok => nil, Timeout => "late", SqliteError e => fail e }) == "late")
+  assert(names()? == "Ada Bo Cy Di Ed")
 
   -- Fibers of the transaction take part in it, and others wait.
   scoped(fn()
@@ -96,7 +96,7 @@ fn transactions() fails SqliteError requires Sqlite
       end)?
     end)
     sleep(15)
-    print(names()?) --> Ada Bo Cy Di Ed
+    assert(names()? == "Ada Bo Cy Di Ed")
     inside()?
   end)?
   forEach({ 1, 2, 3, 4 }, fn(n)
@@ -106,7 +106,7 @@ fn transactions() fails SqliteError requires Sqlite
       Sqlite.execute("UPDATE people SET age = ? WHERE id = 1", { (row and asNumber(row.age) or 0) + 1 })?
     end)?
   end)?
-  print(encode(Sqlite.query("SELECT age FROM people WHERE id = 1")?)) --> [{"age":5}]
+  assert(encode(Sqlite.query("SELECT age FROM people WHERE id = 1")?) == '[{"age":5}]')
 end
 
 fn all() fails SqliteError requires Fiber
@@ -120,6 +120,6 @@ fn all() fails SqliteError requires Fiber
 end
 
 fn main()
-  match all() { Ok => nil, SqliteError e => print("failed: " .. e.message) }
-  match scoped(fn() open("/none/x.db")? end) { Ok => nil, SqliteError e => print(e.message) } --> can't open /none/x.db: unable to open database file
+  all() expect "SQLite"
+  assert((match scoped(fn() open("/none/x.db")? end) { Ok => nil, SqliteError e => e.message }) == "can't open /none/x.db: unable to open database file")
 end

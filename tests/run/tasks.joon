@@ -1,4 +1,5 @@
 import { retry, scoped, sleep, start, timeout, Scope, Timeout } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error Busy { try: number }
 error Broken {}
@@ -71,41 +72,28 @@ end
 
 fn main()
   provide { line = print }: Log in
-    print(match retry(2, failing(2)) { Ok v => v, Busy => "gave up" })
-    --> try 1
-    --> try 2
-    --> try 3
-    --> done
-    print(match retry(1, failing(9), fn(attempt) => attempt * 2) { Ok v => v, Busy e => "gave up after " .. e.try })
-    --> try 1
-    --> try 2
-    --> gave up after 2
+    assert(printed(fn() print(match retry(2, failing(2)) { Ok v => v, Busy => "gave up" }) end) == "try 1\ntry 2\ntry 3\ndone\n")
+    assert(printed(fn() print(match retry(1, failing(9), fn(attempt) => attempt * 2) { Ok v => v, Busy e => "gave up after " .. e.try }) end) == "try 1\ntry 2\ngave up after 2\n")
     -- The type of `e` is worked out from the function that can fail.
-    print(match retryIf(5, fn(e) => e.try < 2, failing(9)) { Ok v => v, Busy e => "stopped at " .. e.try })
-    --> try 1
-    --> try 2
-    --> stopped at 2
-    print(match timeout(60000, together) { Ok v => v, Timeout => "stuck" })
-    --> both started
-    --> start a
-    --> start b
-    --> end b
-    --> start after b
-    --> end after b
-    --> end a
-    --> a, after b, a
-    scoped(fn()
-      start(fn() => job("long", 60000))
-      sleep(2)
-    end)
-    --> start long
-    print("stopped") --> stopped
+    assert(printed(fn() print(match retryIf(5, fn(e) => e.try < 2, failing(9)) { Ok v => v, Busy e => "stopped at " .. e.try }) end) == "try 1\ntry 2\nstopped at 2\n")
+    assert(printed(fn() print(match timeout(60000, together) { Ok v => v, Timeout => "stuck" }) end) == [[
+both started
+start a
+start b
+end b
+start after b
+end after b
+end a
+a, after b, a
+]])
+    assert(printed(fn()
+      scoped(fn()
+        start(fn() => job("long", 60000))
+        sleep(2)
+      end)
+    end) == "start long\n")
   end
-  print(match failsLater() { Ok v => v, Broken => "broken" }) --> broken
-  print(quietly(fn() fail Busy { try = 7 } end))
-  --> busy 7
-  --> ok
-  print(quietly(fn() fail Broken {} end))
-  --> other
-  --> ok
+  assert((match failsLater() { Ok v => v, Broken => "broken" }) == "broken")
+  assert(printed(fn() print(quietly(fn() fail Busy { try = 7 } end)) end) == "busy 7\nok\n")
+  assert(printed(fn() print(quietly(fn() fail Broken {} end)) end) == "other\nok\n")
 end

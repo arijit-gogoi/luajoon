@@ -2,6 +2,7 @@
 
 import { Html, render } from "luajoon.html"
 import { sleep } from "luajoon.std"
+import { printed } from "luajoon.testing"
 enum Link { Page { title: string }, Video { title: string, minutes: number }, Broken }
 type Size = "s" | "l"
 
@@ -76,16 +77,17 @@ fn neg(l: Link): string
 end
 
 fn main()
-  print(both, start == Broken, slow(Page { title = "z" }), slow(Video { title = "", minutes = 9 }))
-  --> 3	false	z!	long
-  print(value())
-  --> outervouter2
-  assign(Page { title = "q" }, {})
-  --> q	1	3
-  --> q1
-  --> q2
-  print(render(html(Page { title = "<b>" })))
-  --> <p class="p">&lt;b&gt;</p>
-  print(opt(nil), opt(Page { title = "1" }), opt(Video { title = "1", minutes = 2 }), opt(Broken), neg(Page { title = "n" }), neg(Broken))
-  --> nil	P1	V2	B	n	broken
+  assert(both == 3)
+  assert(start ~= Broken)
+  assert(slow(Page { title = "z" }) == "z!")
+  assert(slow(Video { title = "", minutes = 9 }) == "long")
+  assert(value() == "outervouter2")
+  assert(printed(fn() assign(Page { title = "q" }, {}) end) == "q\t1\t3\nq1\nq2\n")
+  assert(render(html(Page { title = "<b>" })) == '<p class="p">&lt;b&gt;</p>')
+  assert(tostring(opt(nil)) == "nil")
+  assert(opt(Page { title = "1" }) == "P1")
+  assert(opt(Video { title = "1", minutes = 2 }) == "V2")
+  assert(opt(Broken) == "B")
+  assert(neg(Page { title = "n" }) == "n")
+  assert(neg(Broken) == "broken")
 end

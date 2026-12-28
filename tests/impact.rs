@@ -267,8 +267,11 @@ fn follows_methods_and_operators() {
     assert_eq!(shown, ask(&dir, &["impact", "Square:grow"]));
     // Through an enum, and where a record becomes an interface.
     let shown = ask(&dir, &["impact", "Square:area"]);
-    assert!(shown.contains("main  for _, s in ipairs(some()) do print(s:area(), show(s)) end"), "{shown}");
-    assert!(shown.contains("main  print(total(square(2), square(1)), total())"), "{shown}");
+    assert!(
+        shown.contains("main  assert(printed(fn() for _, s in ipairs(some()) do print(s:area(), show(s)) end end)"),
+        "{shown}"
+    );
+    assert!(shown.contains("main  assert(total(square(2), square(1)) == 5 and total() == 0)"), "{shown}");
     let shown = ask(&dir, &["impact", "Square:__add"]);
     assert!(shown.contains("main  sum += square(4)"), "{shown}");
     let shown = ask(&dir, &["impact", "Square.unit"]);

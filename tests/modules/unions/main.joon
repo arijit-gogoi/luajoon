@@ -2,6 +2,7 @@
 
 import { JsonError } from "luajoon.json"
 import { Link, Page, Shelf, Status, Video, first } from "links"
+import { printed } from "luajoon.testing"
 
 type Any derives Json = Link | Audio
 enum Sound derives Json { Audio { title: string }, Silence }
@@ -17,21 +18,22 @@ end
 fn main()
   local page = Page { title = "a", status = "done" }
   local video: Link = Video { title = "b", minutes = 2 }
-  print(show(first({ page, video })), show(first({ video })), show(first({}))) --> a done	b 2	none
-  print(Link.toJson(video)) --> {"kind":"video","title":"b","minutes":2}
-  print(Board.toJson({ links = { page }, status = "unread" })) --> {"links":[{"kind":"page","title":"a","status":"done"}],"status":"unread"}
-  match Any.fromJson('{"kind":"x"}') { Ok => nil, JsonError e => print(e.message) } --> `kind` must be one of "page", "video", "audio", but is "x"
+  assert(show(first({ page, video })) == "a done" and show(first({ video })) == "b 2" and show(first({})) == "none")
+  assert(Link.toJson(video) == '{"kind":"video","title":"b","minutes":2}')
+  assert(Board.toJson({ links = { page }, status = "unread" }) == '{"links":[{"kind":"page","title":"a","status":"done"}],"status":"unread"}')
+  assert((match Any.fromJson('{"kind":"x"}') { Ok => nil, JsonError e => e.message }) == '`kind` must be one of "page", "video", "audio", but is "x"')
   -- `Any` has cases of both, so the program looks which one it is.
   local all: Any[] = { page, video, Audio { title = "c" } }
-  for any in all do print(any:show()) end
-  --> a done
-  --> b 2
-  --> c
-  print((match video { Page => 1, Video => 2 }), Silence:show(), page:show(), Link.show(page)) --> 2	...	a done	a done
-  print(Page.about()) --> title:string status:choice(done/unread)
-  print(Shelf.about()) --> name:string first:enum(kind 2) counts:map(a number)
-  print(Page.try("done", "page"), Page.try("old", "page")) --> ok	status: `status` must be one of "done", "unread", but is "old"
-  print(Shelf.try("done", "page")) --> ok
-  print(Shelf.try("done", "audio")) --> first: `first.kind` must be one of "page", "video", but is "audio"
-  print(Shelf.try("old", "page")) --> first: `first.status` must be one of "done", "unread", but is "old"
+  assert(printed(fn() for any in all do print(any:show()) end end) == "a done\nb 2\nc\n")
+  assert((match video { Page => 1, Video => 2 }) == 2)
+  assert(Silence:show() == "...")
+  assert(page:show() == "a done")
+  assert(Link.show(page) == "a done")
+  assert(Page.about() == "title:string status:choice(done/unread)")
+  assert(Shelf.about() == "name:string first:enum(kind 2) counts:map(a number)")
+  assert(Page.try("done", "page") == "ok")
+  assert(Page.try("old", "page") == 'status: `status` must be one of "done", "unread", but is "old"')
+  assert(Shelf.try("done", "page") == "ok")
+  assert(Shelf.try("done", "audio") == 'first: `first.kind` must be one of "page", "video", but is "audio"')
+  assert(Shelf.try("old", "page") == 'first: `first.status` must be one of "done", "unread", but is "old"')
 end

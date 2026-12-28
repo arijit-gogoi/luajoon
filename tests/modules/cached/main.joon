@@ -4,6 +4,7 @@ import { date, Date } from "luajoon.time"
 import { Html, render } from "luajoon.html"
 import { forEach } from "luajoon.std"
 import { JsonError } from "luajoon.json"
+import { printed } from "luajoon.testing"
 
 error Empty { }
 record Trip derives Json { to: string, stops: string[], days: {[string]: number} }
@@ -98,60 +99,85 @@ const early = total(30)
 fn show(trip: Trip): string return trip.to .. ": " .. table.concat(trip.stops, " ") end
 
 fn main()
-  print(add(1, 2), add(1, 2), add(2, 1), add(1), add(1), report()) --> 3	3	3	2	2	add add add
-  print(double(1), double(2), double(1), double(3), double(1), double(2)) --> 2	4	2	6	2	4
-  print(report()) --> double1 double2 double3 double2
-  print(early) --> 832040
+  assert(add(1, 2) == 3)
+  assert(add(1, 2) == 3)
+  assert(add(2, 1) == 3)
+  assert(add(1) == 2)
+  assert(add(1) == 2)
+  assert(report() == "add add add")
+  assert(double(1) == 2)
+  assert(double(2) == 4)
+  assert(double(1) == 2)
+  assert(double(3) == 6)
+  assert(double(1) == 2)
+  assert(double(2) == 4)
+  assert(report() == "double1 double2 double3 double2")
+  assert(early == 832040)
 
   -- What it is given and what it gives are copies, so nobody can change what is kept.
   local trip = Trip { to = "Goa", stops = { "Pune" }, days = { mon = 1, tue = 2 } }
   local planned = plan(trip)
-  print(show(trip), show(planned), show(plan(trip)), report()) --> Goa: Pune	Goa: Pune home	Goa: Pune home	plan
+  assert(show(trip) == "Goa: Pune")
+  assert(show(planned) == "Goa: Pune home")
+  assert(show(plan(trip)) == "Goa: Pune home")
+  assert(report() == "plan")
   table.insert(planned.stops, "oops")
-  print(show(plan(trip)), report()) --> Goa: Pune home	none
+  assert(show(plan(trip)) == "Goa: Pune home" and report() == "none")
   -- Any change in an argument makes it another call, however deep it is.
   trip.days["tue"] = 3
-  print(show(plan(trip)), report()) --> Goa: Pune home	plan
+  assert(show(plan(trip)) == "Goa: Pune home" and report() == "plan")
   trip.days["tue"] = 2
-  print(show(plan(trip)), report()) --> Goa: Pune home	none
+  assert(show(plan(trip)) == "Goa: Pune home" and report() == "none")
   -- Nobody can change this one, so all get the same.
-  print(fixed("a") == fixed("a"), plan(trip) == plan(trip), report()) --> true	false	fixed
+  assert(fixed("a") == fixed("a") and plan(trip) ~= plan(trip) and report() == "fixed")
 
   local up, found, size = split("ari")
-  print(up, found, size, split("ari")) --> ARI	true	3	ARI	true	3
-  print(split(nil)) --> nil	false	nil
-  print(split(nil)) --> nil	false	nil
-  print(report()) --> split split
+  assert(printed(fn() print(up, found, size, split("ari")) end) == "ARI\ttrue\t3\tARI\ttrue\t3\n")
+  assert(printed(fn() print(split(nil)) end) == "nil\tfalse\tnil\n")
+  assert(printed(fn() print(split(nil)) end) == "nil\tfalse\tnil\n")
+  assert(report() == "split split")
 
   -- A failure isn't kept.
-  for _, text in ipairs({ "", "", "b", "b" }) do
-    print(match first(text) { Ok s => s, Empty => "nothing" })
-  end
-  --> nothing
-  --> nothing
-  --> b
-  --> b
-  print(report()) --> first first first
+  assert(printed(fn()
+    for _, text in ipairs({ "", "", "b", "b" }) do
+      print(match first(text) { Ok s => s, Empty => "nothing" })
+    end
+  end) == "nothing\nnothing\nb\nb\n")
+  assert(report() == "first first first")
   local json = "{\"to\":\"Leh\",\"stops\":[],\"days\":{}}"
-  print(match read(json) { Ok t => t.to, JsonError => "?" }, match read(json) { Ok t => t.to, JsonError => "?" }) --> Leh	Leh
-  print(report()) --> read
+  assert((match read(json) { Ok t => t.to, JsonError => "?" }) == "Leh")
+  assert((match read(json) { Ok t => t.to, JsonError => "?" }) == "Leh")
+  assert(report() == "read")
 
-  print(fib(20), report()) --> 6765	fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib
+  assert(fib(20) == 6765)
+  assert(report() == "fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib fib")
 
   local id = UserId("1")
-  print(area(Dot, id, {}), area(Box { size = 2 }, id, {}), area(Box { size = 2 }, id, {}), report()) --> 0	4	4	area area
-  print(area(Dot, id, { a = true }), area(Dot, id, { b = true }), area(Dot, id, { a = false }), report()) --> 0	0	0	area area area
+  assert(area(Dot, id, {}) == 0)
+  assert(area(Box { size = 2 }, id, {}) == 4)
+  assert(area(Box { size = 2 }, id, {}) == 4)
+  assert(report() == "area area")
+  assert(area(Dot, id, { a = true }) == 0)
+  assert(area(Dot, id, { b = true }) == 0)
+  assert(area(Dot, id, { a = false }) == 0)
+  assert(report() == "area area area")
 
   local post = Post { title = "hi", tags = {} }
   local day = date(2026, 12, 28)
-  print(render(page(post, day))) --> <p title="hi">HI! 28.12.</p>
-  print(render(page(post, day)), report()) --> <p title="hi">HI! 28.12.</p>	page loud
-  print(render(page(post, day:addDays(1))), loud("hi"), report()) --> <p title="hi">HI! 29.12.</p>	HI!	page
+  assert(render(page(post, day)) == '<p title="hi">HI! 28.12.</p>')
+  assert(render(page(post, day)) == '<p title="hi">HI! 28.12.</p>' and report() == "page loud")
+  assert(render(page(post, day:addDays(1))) == '<p title="hi">HI! 29.12.</p>')
+  assert(loud("hi") == "HI!")
+  assert(report() == "page")
   local note = Note { title = "hi", tags = {} }
-  print(#note:words("a", "b"), #note:words("a", "b"), #note:words("ab"), #note:words(), report()) --> 3	3	2	1	words words words
-  print(Note.untitled({ "x" }).tags[1], Note.untitled({ "x" }).tags[1], report()) --> x	x	untitled
+  assert(#note:words("a", "b") == 3)
+  assert(#note:words("a", "b") == 3)
+  assert(#note:words("ab") == 2)
+  assert(#note:words() == 1)
+  assert(report() == "words words words")
+  assert(Note.untitled({ "x" }).tags[1] == "x" and Note.untitled({ "x" }).tags[1] == "x" and report() == "untitled")
 
   -- Those who ask for the same answer meanwhile wait for the first.
   local all = forEach({ 1, 1, 2, 1 }, slowly)
-  print(all[1], all[2], all[3], all[4], report()) --> 1	1	2	1	slowly slowly
+  assert(all[1] == 1 and all[2] == 1 and all[3] == 2 and all[4] == 1 and report() == "slowly slowly")
 end

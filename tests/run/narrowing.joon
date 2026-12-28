@@ -1,3 +1,5 @@
+import { printed } from "luajoon.testing"
+
 record User { name: string, boss: User? }
 
 error Missing {}
@@ -128,18 +130,21 @@ fn fields()
   local ann = User { name = "Ann" }
   local bob = User { name = "Bob", boss = ann }
   local cy = User { name = "Cy", boss = bob }
-  print(bossOf(ann), bossOf(bob), top(ann), top(bob), top(cy)) --> -	Ann	no boss	Ann	Ann
+  assert(bossOf(ann) == "-")
+  assert(bossOf(bob) == "Ann")
+  assert(top(ann) == "no boss")
+  assert(top(bob) == "Ann")
+  assert(top(cy) == "Ann")
   local card = Card { status = "open", tags = {}, done = fn(s) => s .. "!" }
-  print(about(card), count(card), tag(card), tag(card)) --> empty	8	red	red red1 red2 red
-  print(state(card), state(card), called(card)) --> done	none	x!
+  assert(about(card) == "empty" and count(card) == 8 and tag(card) == "red" and tag(card) == "red red1 red2 red")
+  assert(state(card) == "done" and state(card) == "none" and called(card) == "x!")
   card.link = Page { title = "Lua" }
-  print(about(card))
-  --> LUA
-  --> nothing
-  print(state(card)) --> page
+  assert(printed(fn() print(about(card)) end) == "LUA\nnothing\n")
+  assert(state(card) == "page")
   card.link = Video { title = "V", minutes = 3 }
-  print(about(card), state(card)) --> 3	VV
-  print(match needed(ann) { Ok v => v, Missing => "missing" }, match needed(bob) { Ok v => v, Missing => "missing" }) --> missing	Ann
+  assert(about(card) == "3" and state(card) == "VV")
+  assert((match needed(ann) { Ok v => v, Missing => "missing" }) == "missing")
+  assert((match needed(bob) { Ok v => v, Missing => "missing" }) == "Ann")
 end
 
 -- Entries -----------------------------------------------------------------------
@@ -170,9 +175,9 @@ fn entries()
   add(groups, "a", ann)
   add(groups, "a", bob)
   addAll(groups, { ann, bob, ann })
-  if groups["a"] then print(table.concat(groups["a"], " "), #groups.a) end --> Ann ANN Bob BOB	4
-  if groups.Ann and groups.Bob then print(#groups.Ann, #groups.Bob) end --> 2	1
-  print(firstOf({ ann, bob }, 2), firstOf({ ann }, 5), firstOf({}, 1)) --> BobAnn	Ann	nobody
+  if groups["a"] then assert(table.concat(groups["a"], " ") == "Ann ANN Bob BOB" and #groups.a == 4) end
+  if groups.Ann and groups.Bob then assert(#groups.Ann == 2 and #groups.Bob == 1) end
+  assert(firstOf({ ann, bob }, 2) == "BobAnn" and firstOf({ ann }, 5) == "Ann" and firstOf({}, 1) == "nobody")
 end
 
 -- Only assignments in the same function matter to a check on a local.
@@ -191,11 +196,11 @@ fn main()
   entries()
   local ann = User { name = "Ann" }
   local bob = User { name = "Bob", boss = ann }
-  print(inside(other(ann))(), inside(ann)()) --> 	Ann
-  print(name(nil), name(ann)) --> none	Ann
-  print(both(ann, bob), both(ann, nil)) --> AnnBob	one
-  print(orElse(nil), orElse(bob)) --> nobody	Bob
-  print(closure(bob), reassigned(nil), climb(bob)) --> Bob	new	Ann
-  print(match required(nil) { Ok v => v, Missing => "missing" }) --> missing
-  print(match required(bob) { Ok v => v, Missing => "missing" }) --> BobBob
+  assert(inside(other(ann))() == "" and inside(ann)() == "Ann")
+  assert(name(nil) == "none" and name(ann) == "Ann")
+  assert(both(ann, bob) == "AnnBob" and both(ann, nil) == "one")
+  assert(orElse(nil) == "nobody" and orElse(bob) == "Bob")
+  assert(closure(bob) == "Bob" and reassigned(nil) == "new" and climb(bob) == "Ann")
+  assert((match required(nil) { Ok v => v, Missing => "missing" }) == "missing")
+  assert((match required(bob) { Ok v => v, Missing => "missing" }) == "BobBob")
 end

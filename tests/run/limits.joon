@@ -16,16 +16,16 @@ fn logIn(name: string, password: string) fails TooMany | Wrong
 end
 
 fn try(name: string, password: string)
-  match logIn(name, password) { Ok => nil, TooMany e => print(`{e.limit}: wait {e.seconds}`), Wrong => print("wrong") }
+  return match logIn(name, password) { Ok => "in", TooMany e => `{e.limit}: wait {e.seconds}`, Wrong => "wrong" }
 end
 
 fn main()
-  try("ari", "x") --> wrong
-  try("ari", "right")
-  try("ari", "x") --> wrong
-  try("ari", "x") --> wrong
-  try("ari", "right") --> login: wait 60
-  print(logins.left("ari"), logins.left("eve")) --> 0	2
+  assert(try("ari", "x") == "wrong")
+  assert(try("ari", "right") == "in")
+  assert(try("ari", "x") == "wrong")
+  assert(try("ari", "x") == "wrong")
+  assert(try("ari", "right") == "login: wait 60")
+  assert(logins.left("ari") == 0 and logins.left("eve") == 2)
 
   local open, most = 0, 0
   fn pay(): string requires Fiber
@@ -37,10 +37,10 @@ fn main()
       return "paid"
     end)
   end
-  print(table.concat(all({ pay, pay, pay, pay }), " "), most) --> paid paid paid paid	2
+  assert(table.concat(all({ pay, pay, pay, pay }), " ") == "paid paid paid paid" and most == 2)
 
-  print(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { Ok v => v, Busy b => b.cap }))) --> payments
+  assert(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { Ok v => v, Busy b => b.cap })) == "payments")
 
   local req = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
-  print(visitor(req)) --> unknown
+  assert(visitor(req) == "unknown")
 end

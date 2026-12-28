@@ -35,7 +35,7 @@ fn send(method: string, path: string, voter: string?, body: string): Response re
   return handle(Request { method = method, path = path, query = {}, headers = headers, body = body })
 end
 
-fn show(res: Response) print(res.status .. " " .. (res.body:gsub("\n$", ""))) end
+fn show(res: Response): string return res.status .. " " .. (res.body:gsub("\n$", "")) end
 
 -- What a page shows: each option with its votes, `*` for the visitor's own, and the
 -- line below them.
@@ -49,54 +49,69 @@ fn summary(html: string): string
   return table.concat(out, ", ") .. " | " .. (html:match('poll__about">(.-)</p>') or "")
 end
 
-fn main()
-  provide pollIn(inTable(), { "Tea", "Coffee" }): Poll in
-    local first = send("GET", "/", nil, "")
-    print(summary(first.body)) --> Tea 0, Coffee 0 | 0 votes, 0 people looking now
-    print((first.headers["Set-Cookie"] or ""):match("^voter=%w+; Path=/; HttpOnly") ~= nil) --> true
-    print(send("GET", "/", "ann", "").headers["Set-Cookie"]) --> nil
-    print(send("POST", "/votes/1", nil, "").status) --> 400
+-- A new poll about drinks.
+fn drinks(): Poll requires Fiber return pollIn(inTable(), { "Tea", "Coffee" }) end
 
-    -- One open page, while others vote.
+test "a visitor is known by a cookie, and only then can vote"
+  provide drinks(): Poll in
+    local first = send("GET", "/", nil, "")
+    assert(summary(first.body) == "Tea 0, Coffee 0 | 0 votes, 0 people looking now")
+    assert((first.headers["Set-Cookie"] or ""):match("^voter=%w+; Path=/; HttpOnly") ~= nil)
+    assert(send("GET", "/", "ann", "").headers["Set-Cookie"] == nil)
+    assert(send("POST", "/votes/1", nil, "").status == 400)
+  end
+end
+
+test "an open page follows the votes of others"
+  provide drinks(): Poll in
     local live = send("GET", "/live", "ann", "").stream
+    assert(live ~= nil)
+    local seen: string[] = {}
+    fn did(res: Response) table.insert(seen, tostring(res.status)) end
     local acts = {
-      fn() print(send("POST", "/votes/1", "ann", "").status) end,
-      fn() print(send("POST", "/votes/2", "ann", "").status) end,
-      fn() print(send("POST", "/votes/2", "bob", "").status) end,
+      fn() did(send("POST", "/votes/1", "ann", "")) end,
+      fn() did(send("POST", "/votes/2", "ann", "")) end,
+      fn() did(send("POST", "/votes/2", "bob", "")) end,
       -- Neither of these changes anything, so nothing is sent.
-      fn() print(send("POST", "/votes/2", "bob", "").status) end,
-      fn() print(send("POST", "/votes/9", "bob", "").status) end,
-      fn() print(send("POST", "/options", "bob", '{"suggestion":" Hot  <milk> ","problem":""}').body) end,
+      fn() did(send("POST", "/votes/2", "bob", "")) end,
+      fn() did(send("POST", "/votes/9", "bob", "")) end,
+      fn() did(send("POST", "/options", "bob", '{"suggestion":" Hot  <milk> ","problem":""}')) end,
     }
-    match timeout(3000, fn()
-      if live == nil then return end
+    local ended = match timeout(3000, fn()
       forEach({ 1, 2 }, fn(which)
-        if which == 1 then live(fn(event) print(summary(event)) end) end
+        if which == 1 then live(fn(event) table.insert(seen, summary(event)) end) end
         for act in acts do
           sleep(300)
           act()
         end
         sleep(60000)
       end)
-    end) { Ok => nil, Timeout => print("left") }
-    --> Tea 0, Coffee 0 | 0 votes, 1 person looking now
-    --> 204
-    --> Tea 1*, Coffee 0 | 1 vote, 1 person looking now
-    --> 204
-    --> Tea 0, Coffee 1* | 1 vote, 1 person looking now
-    --> 204
-    --> Tea 0, Coffee 2* | 2 votes, 1 person looking now
-    --> 204
-    --> 204
-    --> {"problem":"","suggestion":""}
-    --> Tea 0, Coffee 2*, Hot &lt;milk&gt; 0 | 2 votes, 1 person looking now
-    --> left
-    print(Poll.watching()) --> 0
+    end) { Ok => nil, Timeout => "left" }
+    assert(ended == "left" and Poll.watching() == 0)
+    assert(table.concat(seen, "\n") == [[
+Tea 0, Coffee 0 | 0 votes, 1 person looking now
+204
+Tea 1*, Coffee 0 | 1 vote, 1 person looking now
+204
+Tea 0, Coffee 1* | 1 vote, 1 person looking now
+204
+Tea 0, Coffee 2* | 2 votes, 1 person looking now
+204
+204
+200
+Tea 0, Coffee 2*, Hot &lt;milk&gt; 0 | 2 votes, 1 person looking now]])
+  end
+end
 
-    fn suggest(body: string) show(send("POST", "/options", "bob", body)) end
-    suggest('{"suggestion":"TEA","problem":""}') --> 200 {"problem":"That one is there already.","suggestion":"TEA"}
-    suggest('{"suggestion":"  ","problem":""}') --> 200 {"problem":"Write something first.","suggestion":"  "}
-    suggest('{}') --> 400 `suggestion` is missing; `problem` is missing
-    print(send("GET", "/nothing", nil, "").status) --> 404
+test "only new options can be suggested"
+  provide drinks(): Poll in
+    fn suggest(body: string): string requires Poll & Fiber
+      return show(send("POST", "/options", "bob", body))
+    end
+    assert(suggest('{"suggestion":" Hot  <milk> ","problem":""}') == '200 {"problem":"","suggestion":""}')
+    assert(suggest('{"suggestion":"TEA","problem":""}') == '200 {"problem":"That one is there already.","suggestion":"TEA"}')
+    assert(suggest('{"suggestion":"  ","problem":""}') == '200 {"problem":"Write something first.","suggestion":"  "}')
+    assert(suggest('{}') == "400 `suggestion` is missing; `problem` is missing")
+    assert(send("GET", "/nothing", nil, "").status == 404)
   end
 end

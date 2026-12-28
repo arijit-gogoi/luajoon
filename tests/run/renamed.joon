@@ -7,7 +7,7 @@ record Repo derives Json, Row { url as "html_url": string, kind as "@type": stri
 
 fn main()
   local repo = match Repo.fromJson('{"html_url":"x","@type":"y","stars":1,"url":2}') { Ok v => v, JsonError e => Repo { url = e.message, stars = 0 } }
-  print(repo.url, repo.kind, Repo.toJson(repo)) --> x	y	{"html_url":"x","@type":"y","stars":1}
-  print(match Repo.fromJson('{"url":"x","stars":1}') { Ok r => r.url, JsonError e => e.message }) --> `html_url` is missing
-  print(match Repo.fromRow({ html_url = "z", stars = 3 }) { Ok r => r.url, SqliteError e => e.message }) --> z
+  assert(repo.url == "x" and repo.kind == "y" and Repo.toJson(repo) == '{"html_url":"x","@type":"y","stars":1}')
+  assert((match Repo.fromJson('{"url":"x","stars":1}') { Ok r => r.url, JsonError e => e.message }) == "`html_url` is missing")
+  assert((match Repo.fromRow({ html_url = "z", stars = 3 }) { Ok r => r.url, SqliteError e => e.message }) == "z")
 end

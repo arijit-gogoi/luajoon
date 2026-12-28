@@ -16,11 +16,9 @@ end
 
 fn main()
   provide { next = fn() => 2 }: Numbers in
-    match bench("fails", fn() => check(1)?) { Ok => nil, Broken e => print(e.why) }
+    match bench("fails", fn() => check(1)?) { Ok => nil, Broken e => assert(e.why == "too large") }
   end
-  --> too large
   -- The names tell the results apart.
   local _, problem = pcall(fn() bench("fails", fn() => 1) end)
-  print(tostring(problem):match("two .*"))
-  --> two benchmarks are called `fails`
+  assert(tostring(problem):match("two .*") == "two benchmarks are called `fails`")
 end

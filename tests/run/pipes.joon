@@ -1,5 +1,6 @@
 -- `x |> f(a)` is `f(x, a)`.
 import { CastError } from "luajoon.std"
+import { printed } from "luajoon.testing"
 newtype Name = string
 error Missing { key: string }
 record User { name: string }
@@ -29,37 +30,39 @@ fn both(key: string): string fails Missing
 end
 
 fn main()
-  "  a b " |> trim |> surround("<", ">") |> print --> <ab>
-  print("x" |> string.upper, "ab" |> string.rep(3)) --> X	ababab
+  assert(printed(fn() "  a b " |> trim |> surround("<", ">") |> print end) == "<ab>\n")
+  assert(("x" |> string.upper) == "X" and ("ab" |> string.rep(3)) == "ababab")
   local out = "  many lines  "
     |> trim
     |> surround("(", ")")
     |> string.upper
     |> (fn(text) => text .. "!")
-  print(out) --> (MANYLINES)!
+  assert(out == "(MANYLINES)!")
 
   -- It binds more tightly than comparisons, and less than the other operators.
-  print(1 + 2 |> double, 1 |> double == 2, "a" .. "b" |> trim, -1 |> double) --> 6	true	ab	-2
-  print(2 |> double |> add(3), 4 |> add(1 |> double)) --> 7	6
+  assert((1 + 2 |> double) == 6 and 1 |> double == 2 and ("a" .. "b" |> trim) == "ab" and (-1 |> double) == -2)
+  assert((2 |> double |> add(3)) == 7 and (4 |> add(1 |> double)) == 6)
 
   local ada = User { name = "Ada" }
-  print("Bo" |> ada:greet()) --> Ada greets Bo
-  print("Mix" |> (pick(true)), "Mix" |> (pick(false))) --> MIX	mix
+  assert(("Bo" |> ada:greet()) == "Ada greets Bo")
+  assert(("Mix" |> (pick(true))) == "MIX" and ("Mix" |> (pick(false))) == "mix")
   -- Whatever follows the first call goes on with what it gives.
-  print({ 3, 9, 4 } |> largest(2):map(fn(n) => tostring(n + 1)) |> table.concat(" ")) --> 10 5
+  assert(({ 3, 9, 4 } |> largest(2):map(fn(n) => tostring(n + 1)) |> table.concat(" ")) == "10 5")
 
-  print(match " Cy " |> both { Ok s => s, Missing => "none" }) --> CyCyCy
-  print(match " " |> both { Ok s => s, Missing => "none" }) --> none
-  match "Di" |> load {
-    Ok user => print(user.name),
-    Missing { key } => print("no", key),
-  } --> Di
+  assert((match " Cy " |> both { Ok s => s, Missing => "none" }) == "CyCyCy")
+  assert((match " " |> both { Ok s => s, Missing => "none" }) == "none")
+  assert(printed(fn()
+    match "Di" |> load {
+      Ok user => print(user.name),
+      Missing { key } => print("no", key),
+    }
+  end) == "Di\n")
   local eve = "Eve" |> load expect "a name was given"
-  print(eve.name) --> Eve
-  print(5 |> (fn(n) => n + 1), 5 |> (fn(n: number): number return n - 1 end)) --> 6	4
-  print("Flo" |> Name |> surround("*")) --> *Flo*
+  assert(eve.name == "Eve")
+  assert((5 |> (fn(n) => n + 1)) == 6 and (5 |> (fn(n: number): number return n - 1 end)) == 4)
+  assert(("Flo" |> Name |> surround("*")) == "*Flo*")
 
   provide { note = fn(text, level) => print(level, text) }: Log in
-    "done" |> Log.note(3) --> 3	done
+    assert(printed(fn() "done" |> Log.note(3) end) == "3\tdone\n")
   end
 end

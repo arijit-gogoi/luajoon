@@ -14,6 +14,6 @@ fn main()
   fn from(path: string, origin: string): integer
     return answer(Request { method = "POST", path = path, query = {}, headers = { origin = origin }, body = "" }).status
   end
-  print(from("/paid", "https://bank.example.com"), from("/paid", "https://evil.example")) --> 200	403
-  print(from("/ours", "https://ann.ours.example"), from("/paid", "https://ann.ours.example")) --> 200	403
+  assert(from("/paid", "https://bank.example.com") == 200 and from("/paid", "https://evil.example") == 403)
+  assert(from("/ours", "https://ann.ours.example") == 200 and from("/paid", "https://ann.ours.example") == 403)
 end

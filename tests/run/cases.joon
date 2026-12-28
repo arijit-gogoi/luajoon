@@ -17,29 +17,29 @@ end
 
 fn main()
   -- The case for A fails with B, and an outer match takes it.
-  print(match other() { Ok v => v, B => "outer" }) --> outer
+  assert((match other() { Ok v => v, B => "outer" }) == "outer")
 
   -- A case that fails with A isn't handled by its own match.
-  print(match again() { Ok v => v, A e => e.from }) --> handler
+  assert((match again() { Ok v => v, A e => e.from }) == "handler")
 
   -- A failure inside an inner provide sees the outer service in its handler.
   provide { get = fn() => "outer service" }: S in
-    print(match inner() { Ok v => v, A => S.get() }) --> outer service
+    assert((match inner() { Ok v => v, A => S.get() }) == "outer service")
     provide { get = fn() => "inner service" }: S in
-      print(S.get()) --> inner service
+      assert(S.get() == "inner service")
     end
-    print(S.get()) --> outer service
+    assert(S.get() == "outer service")
   end
 
   -- pcall doesn't swallow a failure, but still catches defects.
   local r = match throughPcall() { Ok v => v, A => "passed through" }
-  print(r) --> passed through
+  assert(r == "passed through")
   local ok = pcall(fn() error("defect") end)
-  print(ok) --> false
+  assert(not ok)
 
-  print(match nest(10000) { Ok v => v, _ => "deep" }) --> deep
-  print(match pick(1) { Ok v => v, B => "b", A e => "a" .. e.from }) --> a
-  print(match pick(1) { Ok v => v, _ => "any" }) --> any
+  assert((match nest(10000) { Ok v => v, _ => "deep" }) == "deep")
+  assert((match pick(1) { Ok v => v, B => "b", A e => "a" .. e.from }) == "a")
+  assert((match pick(1) { Ok v => v, _ => "any" }) == "any")
 end
 
 fn inner(): string fails A

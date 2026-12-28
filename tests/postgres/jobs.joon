@@ -8,6 +8,7 @@ import { Postgres, PostgresError } from "luajoon.postgres"
 import { Jobs, newJobs, runDue, work } from "luajoon.postgres_jobs"
 import { args, forEach, sleep, timeout, Timeout } from "luajoon.std"
 import { now, utc } from "luajoon.time"
+import { printed } from "luajoon.testing"
 
 database Blog from postgres "migrations"
 
@@ -43,21 +44,19 @@ fn together() fails PostgresError requires Blog & Postgres & Fiber
     mails:add(Digest { page = 1 })?
     fail Stop {}
   end) { Ok => nil, _ => nil }
-  print(mails:waiting()?) --> 0
+  assert(mails:waiting()? == 0)
   Blog.transaction(fn()
     Blog.execute("INSERT INTO users (email) VALUES (?)", "b")?
     mails:add(Digest { page = 1 })?
   end)?
-  print(mails:waiting()?) --> 1
+  assert(mails:waiting()? == 1)
 end
 
 fn all(url: string) fails PostgresError requires Fiber
   provide layer Blog => Blog.open(url)?, layer Postgres => Blog.postgres() in
     -- The tables are made here, and stay although the transaction is undone.
     together()?
-    print(runDue(mails, send)?)
-    --> digest 1
-    --> 1
+    assert(printed(fn() print(runDue(mails, send)?) end)? == "digest 1\n1\n")
     Postgres.execute("TRUNCATE luajoon_jobs RESTART IDENTITY")?
     basics()?
     failures()?
@@ -68,66 +67,58 @@ fn all(url: string) fails PostgresError requires Fiber
 end
 
 fn basics() fails PostgresError requires Postgres & Fiber
-  print(mails:waiting()?, runDue(mails, send)?) --> 0	0
-  print(mails:add(Welcome { to = "Ann" })?) --> 1
+  assert(mails:waiting()? == 0 and runDue(mails, send)? == 0)
+  assert(mails:add(Welcome { to = "Ann" })? == 1)
   others:add(Digest { page = 9 })?
   mails:add(Digest { page = 2 }, { key = "digest" })?
-  print(mails:add(Digest { page = 3 }, { key = "digest" })?) --> nil
+  assert(mails:add(Digest { page = 3 }, { key = "digest" })? == nil)
   mails:add(Welcome { to = "later" }, { at = now():addSeconds(3600) })?
-  print(mails:waiting()?, others:waiting()?) --> 3	1
-  print(runDue(mails, send)?)
-  --> welcome Ann
-  --> digest 2
-  --> 2
-  print(mails:waiting()?) --> 1
+  assert(mails:waiting()? == 3 and others:waiting()? == 1)
+  assert(printed(fn() print(runDue(mails, send)?) end)? == "welcome Ann\ndigest 2\n2\n")
+  assert(mails:waiting()? == 1)
   -- A key is free again after its job is done.
   local id = mails:add(Digest { page = 3 }, { key = "digest" })? or 0
-  print(mails:remove(id)?, mails:remove(id)?) --> true	false
+  assert(mails:remove(id)? and not mails:remove(id)?)
 end
 
 fn failures() fails PostgresError requires Postgres & Fiber
   local twice: WorkOptions<Mail> = { retries = pause(0):times(1) }
   local id = mails:add(Welcome { to = "" })? or 0
-  print(capture(fn() print(runDue(mails, send, twice)?) end)?)
-  --> 2
-  --> job mails  attempt=1 id=7  FAILED Refused why="no address"
-  --> warning: a job failed and will be tried again  attempt=1 id=7 jobs=mails problem="FAILED Refused why=\"no address\"" seconds=0
-  --> job mails  attempt=2 id=7  FAILED Refused why="no address"
-  --> error: a job has failed for the last time  attempts=2 id=7 jobs=mails problem="FAILED Refused why=\"no address\""
-  print(problems(mails)?) --> 2 {"kind":"welcome","to":""} FAILED Refused why="no address"
-  print(mails:retry(id)?, mails:retry(id)?) --> true	false
-  print(runDue(mails, fn(_: Mail) print("now it works") end)?)
-  --> now it works
-  --> 1
+  assert(printed(fn() print(capture(fn() print(runDue(mails, send, twice)?) end)?) end)? == [[
+2
+job mails  attempt=1 id=7  FAILED Refused why="no address"
+warning: a job failed and will be tried again  attempt=1 id=7 jobs=mails problem="FAILED Refused why=\"no address\"" seconds=0
+job mails  attempt=2 id=7  FAILED Refused why="no address"
+error: a job has failed for the last time  attempts=2 id=7 jobs=mails problem="FAILED Refused why=\"no address\""
+]])
+  assert(problems(mails)? == '2 {"kind":"welcome","to":""} FAILED Refused why="no address"')
+  assert(mails:retry(id)? and not mails:retry(id)?)
+  assert(printed(fn() print(runDue(mails, fn(_: Mail) print("now it works") end)?) end)? == "now it works\n1\n")
   -- A crash counts as a failure, and the others go on.
   mails:add(Welcome { to = "bug" })?
   mails:add(Welcome { to = "Bo" })?
-  quietly(fn() print(runDue(mails, send, { retries = pause(0):times(0) })?) end)?
-  --> welcome Bo
-  --> 2
-  print(problems(mails)?:match("CRASHED.*a bug") ~= nil) --> true
+  assert(printed(fn() print(quietly(fn() => runDue(mails, send, { retries = pause(0):times(0) })?)?) end)? == "welcome Bo\n2\n")
+  assert(problems(mails)?:match("CRASHED.*a bug") ~= nil)
   -- What an older version of the program wrote.
   sleep(1100) -- without luv, the clock has only seconds
   Postgres.execute("UPDATE luajoon_jobs SET body = '{\"kind\":\"old\"}', due = 0 WHERE failed IS NULL AND queue = 'mails'")?
-  quietly(fn() print(runDue(mails, send)?) end)? --> 1
+  assert(quietly(fn() => runDue(mails, send)?)? == 1)
   local last = mails:failed(1)?[1]
-  print(last and last.problem:match("^can't be read: `kind` must be one of")) --> can't be read: `kind` must be one of
+  assert((last and last.problem:match("^can't be read: `kind` must be one of")) == "can't be read: `kind` must be one of")
 end
 
 fn regular() fails PostgresError requires Postgres & Fiber
   local options: WorkOptions<Mail> = { regular = { { name = "digest", when = every(3600000), job = Digest { page = 1 } } } }
-  print(runDue(mails, send, options)?) --> 0
+  assert(runDue(mails, send, options)? == 0)
   -- Three were missed, and one makes up for them.
   Postgres.execute("UPDATE luajoon_schedules SET next = next - 4 * 3600000")?
-  print(runDue(mails, send, options)?, runDue(mails, send, options)?)
-  --> digest 1
-  --> 1	0
+  assert(printed(fn() print(runDue(mails, send, options)?, runDue(mails, send, options)?) end)? == "digest 1\n1\t0\n")
   local row = Postgres.query("SELECT next > ? AS later, next < ? AS soon FROM luajoon_schedules", { now():seconds() * 1000, now():seconds() * 1000 + 3600001 })?[1]
-  if row then print(row.later, row.soon) end --> true	true
+  assert(row ~= nil and row.later and row.soon)
   -- With another schedule, the old time doesn't count.
   Postgres.execute("UPDATE luajoon_schedules SET next = 0")?
   options.regular = { { name = "digest", when = daily(utc, 2), job = Digest { page = 1 } } }
-  print(runDue(mails, send, options)?) --> 0
+  assert(runDue(mails, send, options)? == 0)
 end
 
 fn working() fails PostgresError requires Postgres & Fiber
@@ -140,23 +131,25 @@ fn working() fails PostgresError requires Postgres & Fiber
     running -= 1
     done += 1
   end, { limit = 2 }) end) { Ok => nil, Timeout => nil }
-  print(most, done, others:waiting()?) --> 2	6	0
+  assert(most == 2 and done == 6 and others:waiting()? == 0)
   -- A job that is stopped starts again, and this doesn't count as an attempt.
   others:add(Digest { page = 1 })?
   match timeout(100, fn() work(others, fn(_: Mail) sleep(5000) end) end) { Ok => nil, Timeout => nil }
   local row = Postgres.query("SELECT attempts FROM luajoon_jobs WHERE queue = 'others'")?[1]
-  print(row and row.attempts) --> 0
-  print(runDue(others, fn(_: Mail) sleep(1) end)?) --> 1
+  assert((row and row.attempts) == 0)
+  assert(runDue(others, fn(_: Mail) sleep(1) end)? == 1)
   -- One whose program was killed.
   others:add(Digest { page = 1 })?
   Postgres.execute("UPDATE luajoon_jobs SET attempts = 1, runs = 1, problem = 'the program stopped while it ran' WHERE queue = 'others'")?
-  quietly(fn() print(runDue(others, send, { retries = pause(0):times(0) })?) end)? --> 1
-  print(problems(others)?) --> 1 {"kind":"digest","page":1} the program stopped while it ran
+  assert(quietly(fn() => runDue(others, send, { retries = pause(0):times(0) })?)? == 1)
+  assert(problems(others)? == '1 {"kind":"digest","page":1} the program stopped while it ran')
 end
 
 -- Keeps the log out of the test's output.
-fn quietly<fails e, requires r>(body: fn() fails e requires r) fails e requires r & Fiber
-  capture(body)?
+fn quietly<T, fails e, requires r>(body: fn(): T fails e requires r): T? fails e requires r & Fiber
+  local result: T? = nil
+  capture(fn() result = body()? end)?
+  return result
 end
 
 -- Many take jobs at the same time, and each job is done once.
@@ -168,7 +161,7 @@ fn shared() fails PostgresError requires Postgres & Fiber
     match mail { Digest d => table.insert(pages, d.page), _ => nil }
   end)?)?
   table.sort(pages)
-  print(#pages, pages[1], pages[12], (counts[1] or 12) < 12) --> 12	1	12	true
+  assert(#pages == 12 and pages[1] == 1 and pages[12] == 12 and (counts[1] or 12) < 12)
 end
 
 fn main()

@@ -55,35 +55,35 @@ end
 
 fn main()
   local user = User.new(1, "Ann")
-  print(user:greet("Hi")) --> Hi Ann
+  assert(user:greet("Hi") == "Hi Ann")
   match user:rename("Bob") { Ok => nil, Empty => nil }
-  print(user:greet("Hello")) --> Hello Bob
-  match user:rename("") { Ok => nil, Empty => print("empty") } --> empty
+  assert(user:greet("Hello") == "Hello Bob")
+  assert((match user:rename("") { Ok => nil, Empty => "empty" }) == "empty")
   user.nick = "Bo"
-  print(user:copy():greet("Hey")) --> Hey Bo
+  assert(user:copy():greet("Hey") == "Hey Bo")
   local User = "hidden"
-  print(user:shown(), User) --> Bo	hidden
+  assert(user:shown() == "Bo" and User == "hidden")
   local list = { user }
-  print(list[1] and list[1]:shown()) --> Bo
+  assert((list[1] and list[1]:shown()) == "Bo")
 
   local box = Box.of(4)
-  print(box:get() + 1, box:map(fn(n) => "n" .. n):get()) --> 5	n4
-  print(total({ Circle { radius = 1 }, Square { side = 2 } })) --> 7
+  assert(box:get() + 1 == 5 and box:map(fn(n) => "n" .. n):get() == "n4")
+  assert(total({ Circle { radius = 1 }, Square { side = 2 } }) == 7)
   local shape: Shape = Square { side = 1 }
-  print(shape:grow(2):area()) --> 9
+  assert(shape:grow(2):area() == 9)
   -- As a value, a method takes its record first.
   local area = Circle.area
-  print(area(Circle { radius = 2 })) --> 12
+  assert(area(Circle { radius = 2 }) == 12)
 
   local counter: Counter = { n = 0, add = fn(self, by)
     self.n = self.n + by
     return self.n
   end }
   counter:add(2)
-  print(counter:add(3)) --> 5
+  assert(counter:add(3) == 5)
 
   local note = match Note.fromJson('{"title":"milk","done":true}') { Ok v => v, _ => Note.empty() }
-  print(note:line()) --> [x] MILK
-  print(Note.toJson(note)) --> {"title":"milk","done":true}
-  print(early) --> At compile time, Early
+  assert(note:line() == "[x] MILK")
+  assert(Note.toJson(note) == '{"title":"milk","done":true}')
+  assert(early == "At compile time, Early")
 end

@@ -45,55 +45,51 @@ fn send(path: string, origin: string): integer
 end
 
 fn main()
-  print(site.domain, here.domain) --> writers.com	writers.localhost
-  print(get("writers.com", "/")) --> 200 <a href="https://vulcan.writers.com/tea">Tea</a>
-  print(get("vulcan.writers.com", "/")) --> 200 the page of vulcan
-  print(get("Vulcan.Writers.com.:443", "/tea")) --> 200 tea by vulcan
-  print(get("a.b.writers.com", "/")) --> 200 the page of a.b
+  assert(site.domain == "writers.com" and here.domain == "writers.localhost")
+  assert(get("writers.com", "/") == '200 <a href="https://vulcan.writers.com/tea">Tea</a>')
+  assert(get("vulcan.writers.com", "/") == "200 the page of vulcan")
+  assert(get("Vulcan.Writers.com.:443", "/tea") == "200 tea by vulcan")
+  assert(get("a.b.writers.com", "/") == "200 the page of a.b")
   -- Names that only look like it.
   for host in { "evilwriters.com", "vulcan.writers.com.evil.example", ".writers.com", "" } do
-    print(get(host, "/tea")) --> 404 not found
-    --> 404 not found
-    --> 404 not found
-    --> 404 not found
+    assert(get(host, "/tea") == "404 not found", host)
   end
 
-  print(here:url("/"), here:url("/a?b=1", "Vulcan")) --> http://writers.localhost:8080/	http://vulcan.writers.localhost:8080/a?b=1
+  assert(here:url("/") == "http://writers.localhost:8080/")
+  assert(here:url("/a?b=1", "Vulcan") == "http://vulcan.writers.localhost:8080/a?b=1")
 
   -- One cookie for all of them, which is also forgotten everywhere.
   local page = text(200, "hi")
-  print(session:set(page, "t").headers["Set-Cookie"])
-  --> session=t; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=7776000
-  print(session:clear(page).headers["Set-Cookie"])
-  --> session=; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=0
-  print(session:set(page, nil).headers["Set-Cookie"])
-  --> session=; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=0
-  print(draft:set(page, "d").headers["Set-Cookie"])
-  --> draft=d; Path=/; HttpOnly; SameSite=Lax; Domain=writers.localhost
+  assert(session:set(page, "t").headers["Set-Cookie"] == "session=t; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=7776000")
+  assert(session:clear(page).headers["Set-Cookie"] == "session=; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=0")
+  assert(session:set(page, nil).headers["Set-Cookie"] == "session=; Path=/; HttpOnly; SameSite=Lax; Domain=writers.com; Max-Age=0")
+  assert(draft:set(page, "d").headers["Set-Cookie"] == "draft=d; Path=/; HttpOnly; SameSite=Lax; Domain=writers.localhost")
 
-  print(send("/login", "https://vulcan.writers.com"), send("/logout", "https://vulcan.writers.com")) --> 303	303
-  print(send("/login", "https://writers.com"), send("/logout", pay), send("/login", pay)) --> 303	303	403
+  assert(send("/login", "https://vulcan.writers.com") == 303 and send("/logout", "https://vulcan.writers.com") == 303)
+  assert(send("/login", "https://writers.com") == 303 and send("/logout", pay) == 303 and send("/login", pay) == 403)
   -- Only where it says so.
-  print(send("/closed", "https://vulcan.writers.com")) --> 403
+  assert(send("/closed", "https://vulcan.writers.com") == 403)
   -- Not over http, where anyone in between could be the sender, and not at another port.
-  print(send("/login", "http://vulcan.writers.com"), send("/login", "https://vulcan.writers.com:8443")) --> 403	403
-  print(send("/login", "https://evilwriters.com"), send("/login", "https://writers.com.evil.example"), send("/login", "null")) --> 403	403	403
+  assert(send("/login", "http://vulcan.writers.com") == 403)
+  assert(send("/login", "https://vulcan.writers.com:8443") == 403)
+  assert(send("/login", "https://evilwriters.com") == 403)
+  assert(send("/login", "https://writers.com.evil.example") == 403)
+  assert(send("/login", "null") == 403)
 
   for url in { "https://writers.com", "https://vulcan.writers.com/tea?a#b", "HTTPS://Vulcan.writers.com/" } do
-    print(site:includes(url)) --> true
-    --> true
-    --> true
+    assert(site:includes(url), url)
   end
   local wrong = {
     "/tea", "//writers.com/", "javascript:alert(1)", "http://writers.com/", "https://evil.example/https://writers.com/",
     "https://evil.example\\.writers.com/", "https://writers.com@evil.example/", "https://a@writers.com/", "https://evil.example#.writers.com",
     "https://evil.example?.writers.com", "https://writers.com:8443/", "https://writers.com\n.evil.example/", "https://.writers.com/", " https://writers.com/",
   }
-  print(#wrong, #wrong:filter(fn(url) => site:includes(url))) --> 14	0
+  for url in wrong do assert(not site:includes(url), url) end
 
   for bad in { "writers.com", "http://localhost:8080", "https://127.0.0.1", "http://writers.com", "https://writers", "https://writers.com/x" } do
-    if pcall(fn() => newSite(bad)) then print("took", bad) end
+    assert(not pcall(fn() => newSite(bad)), bad)
   end
   -- Nobody's name can lead to another website.
-  print(pcall(fn() => site:url("/", "evil.example/"))) --> false	a subdomain has only letters from a to z, digits and `-`, and at most 63 of them
+  local fine, why = pcall(fn() => site:url("/", "evil.example/"))
+  assert(not fine and why == "a subdomain has only letters from a to z, digits and `-`, and at most 63 of them")
 end

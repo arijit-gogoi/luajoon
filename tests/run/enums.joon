@@ -1,6 +1,7 @@
 -- Enums: one place for the cases of a type, each a type of its own, and methods of the
 -- enum, which every case has.
 import { JsonError } from "luajoon.json"
+import { printed } from "luajoon.testing"
 
 enum Order derives Json, Row {
   Paid { total: number, note: string? },
@@ -114,29 +115,37 @@ end
 
 fn main()
   local orders: Order[] = { Paid { total = 5 }, Refunded { reason = "broken", total = 2 }, Unpaid }
-  for order in orders do
-    print(order:label(), order:loud(), Order.toJson(order), compare(order))
-  end
-  --> Paid 5	10!	{"kind":"paid","total":5}	5
-  --> broken	BROKEN	{"kind":"refunded","total":2,"reason":"broken"}	2
-  --> Not paid	UNPAID	{"kind":"unpaid"}	unpaid
-  print(Order.parse(""):label(), Order.parse("abc"):label(), Order.label(Unpaid)) --> Not paid	Paid 3	Not paid
-  print((Paid { total = 4 }):double(), (Paid { total = 4 }):label()) --> 8	Paid 4
-  print(None:getOr(3), (Some { value = 2 }):map(fn(n) => n + 1):getOr(0)) --> 3	3
-  print(pick(true):label(), pick(false):label(), compare(nil)) --> Paid 1	Not paid	nil
-  print(show(Unpaid), show(pick(true)), quiet(Unpaid), quiet(Small)) --> Not paid	Paid 1	unpaid	small
-  print(total(Refunded { total = 9, reason = "late" })) --> 9
+  assert(printed(fn()
+    for order in orders do
+      print(order:label(), order:loud(), Order.toJson(order), compare(order))
+    end
+  end) == [[
+Paid 5	10!	{"kind":"paid","total":5}	5
+broken	BROKEN	{"kind":"refunded","total":2,"reason":"broken"}	2
+Not paid	UNPAID	{"kind":"unpaid"}	unpaid
+]])
+  assert(Order.parse(""):label() == "Not paid")
+  assert(Order.parse("abc"):label() == "Paid 3")
+  assert(Order.label(Unpaid) == "Not paid")
+  assert((Paid { total = 4 }):double() == 8 and (Paid { total = 4 }):label() == "Paid 4")
+  assert(None:getOr(3) == 3 and (Some { value = 2 }):map(fn(n) => n + 1):getOr(0) == 3)
+  assert(pick(true):label() == "Paid 1" and pick(false):label() == "Not paid" and tostring(compare(nil)) == "nil")
+  assert(show(Unpaid) == "Not paid")
+  assert(show(pick(true)) == "Paid 1")
+  assert(quiet(Unpaid) == "unpaid")
+  assert(quiet(Small) == "small")
+  assert(total(Refunded { total = 9, reason = "late" }) == 9)
 
   -- Different cases beside each other make the enum.
   local mixed = { Paid { total = 1 }, Unpaid }
-  print(table.concat(mixed:map(Order.label), ", ")) --> Paid 1, Not paid
+  assert(table.concat(mixed:map(Order.label), ", ") == "Paid 1, Not paid")
 
   local paid = Paid { total = 1, note = "first" }
   local more = Paid { ...paid, total = 2 }
-  print(more.total, more.note, more:label()) --> 2	first	Paid 2
+  assert(more.total == 2 and more.note == "first" and more:label() == "Paid 2")
 
   local both = Small + Large { by = 4 }
-  print(both:number(), both == Large { by = 5 }, both == Small, Small ~= Large { by = 1 }) --> 5	true	false	false
+  assert(both:number() == 5 and both == Large { by = 5 } and both ~= Small and Small == Large { by = 1 })
 
   local parcel = Parcel {
     id = 1,
@@ -144,23 +153,26 @@ fn main()
     events = { Sent { to = "ari", order = Paid { total = 1 } }, Lost },
   }
   local json = Parcel.toJson(parcel)
-  print(json) --> {"id":1,"order":{"kind":"unpaid"},"events":[{"@type":"mail.sent","to":"ari","order":{"kind":"paid","total":1}},{"@type":"mail.lost"}]}
+  assert(json == '{"id":1,"order":{"kind":"unpaid"},"events":[{"@type":"mail.sent","to":"ari","order":{"kind":"paid","total":1}},{"@type":"mail.lost"}]}')
   local back = match Parcel.fromJson(json) { Ok p => p, JsonError e => parcel }
-  print(back.order == Unpaid, back.order:label(), back.events[2] == Lost) --> true	Not paid	true
-  print(match back.events[1] { Sent { to, order = Paid { total } } => `{to} {total}`, _ => "other" }) --> ari 1
+  assert(back.order == Unpaid and back.order:label() == "Not paid" and back.events[2] == Lost)
+  assert((match back.events[1] { Sent { to, order = Paid { total } } => `{to} {total}`, _ => "other" }) == "ari 1")
 
-  for text in { '{"kind":"paid","total":7}', '{"kind":"pad"}', '{"total":7}', '{"kind":"paid"}' } do
-    match Order.fromJson(text) { Ok order => print(order:label()), JsonError e => print(e.message) }
-  end
-  --> Paid 7
-  --> `kind` must be one of "paid", "refunded", "unpaid", but is "pad"
-  --> `kind` is missing
-  --> `total` is missing
-  match Order.fromRow({ kind = "refunded", total = 3, reason = "late" }) {
-    Ok order => print(order:label()),
-    _ e => print("bad row"),
-  } --> late
+  assert(printed(fn()
+    for text in { '{"kind":"paid","total":7}', '{"kind":"pad"}', '{"total":7}', '{"kind":"paid"}' } do
+      match Order.fromJson(text) { Ok order => print(order:label()), JsonError e => print(e.message) }
+    end
+  end) == [[
+Paid 7
+`kind` must be one of "paid", "refunded", "unpaid", but is "pad"
+`kind` is missing
+`total` is missing
+]])
+  assert((match Order.fromRow({ kind = "refunded", total = 3, reason = "late" }) {
+    Ok order => order:label(),
+    _ e => "bad row",
+  }) == "late")
 
   local tree = Branch { left = Leaf { value = 1 }, right = Branch { left = Leaf { value = 2 }, right = Leaf { value = 3 } } }
-  print(tree:sum()) --> 6
+  assert(tree:sum() == 6)
 end

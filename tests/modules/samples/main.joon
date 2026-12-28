@@ -42,16 +42,18 @@ fn size(tree: Tree): integer
   return match tree { Node { left, right } => 1 + size(left) + size(right), _ => 1 }
 end
 
--- Prints what a failed test says, without the line and the seed.
-fn shows(test: fn() requires Limit & Fiber) requires Limit & Fiber
+-- What a failed test says, without the line and the seed.
+fn shows(test: fn() requires Limit & Fiber): string requires Limit & Fiber
   local fine, why = pcall(test)
-  if fine then return print("fine") end
+  if fine then return "fine" end
+  local out: string[] = {}
   for line in tostring(why):gmatch("[^\n]+") do
     if line:find("^  ") or line:find("^it ") or line:find("the second time") then
-      print((line:gsub("^  ", ""):gsub("stopped: .*: ", "stopped: ")))
+      table.insert(out, (line:gsub("^  ", ""):gsub("stopped: .-:%d+: ", "stopped: ")))
     end
-    if line:find("made up") or line:find("make this up") then print((line:gsub("^[^`]*", ""))) end
+    if line:find("made up") or line:find("make this up") then table.insert(out, (line:gsub("^[^`]*", ""))) end
   end
+  return table.concat(out, "\n")
 end
 
 fn sorts(xs: number[]): boolean
@@ -70,92 +72,74 @@ end
 
 fn tests() requires Limit & Fiber
   -- What it makes up fits the rules, and comes back from JSON.
-  shows(fn() forAll(fn(user: User) => #User.problems(user) == 0) end) --> fine
-  shows(fn() forAll(fn(user: User): boolean fails JsonError
+  assert(shows(fn() forAll(fn(user: User) => #User.problems(user) == 0) end) == "fine")
+  assert(shows(fn() forAll(fn(user: User): boolean fails JsonError
     local back = User.fromJson(User.toJson(user))?
     return back.name == user.name and back.born == user.born and back.seen == user.seen and back.id == user.id
-  end) end) --> fine
-  shows(fn() forAll(fn(letter: Letter) => letter.to.text:find("^%w+@[ab]%.org$") ~= nil) end) --> fine
+  end) end) == "fine")
+  assert(shows(fn() forAll(fn(letter: Letter) => letter.to.text:find("^%w+@[ab]%.org$") ~= nil) end) == "fine")
 
-  shows(fn() forAll(fn(user: User) => user.age < 18) end)
-  --> user = User { id = UserId(""), name = "a", age = 18, code = "AA-0", site = "http://a.aa", key = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", even = "aa", state = "done", born = date(2000, 1, 1), seen = parseTime("2000-01-01T00:00:00.000Z"), tags = { "" }, scores = {} }
-  --> it gave false
-  shows(fn() forAll(fn(tree: Tree) => size(tree) < 3) end)
-  --> tree = Node { left = Empty, right = Empty }
-  --> it gave false
-  shows(fn() forAll(fn(letter: Letter) => #letter.copies == 0) end)
-  --> letter = Letter { to = Email.sample("a", "a"), copies = { Email.sample("a", "a") } }
-  --> it gave false
-  shows(fn() forAll(fn(pair: Pair<boolean>) => not (pair.a and pair.b)) end)
-  --> pair = Pair { a = true, b = true }
-  --> it gave false
-  shows(fn() forAll(fn(login: Login) => login.more == nil) end)
-  --> login = Login { password = secret(""), more = false }
-  --> it gave false
+  assert(shows(fn() forAll(fn(user: User) => user.age < 18) end) == [[
+user = User { id = UserId(""), name = "a", age = 18, code = "AA-0", site = "http://a.aa", key = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", even = "aa", state = "done", born = date(2000, 1, 1), seen = parseTime("2000-01-01T00:00:00.000Z"), tags = { "" }, scores = {} }
+it gave false]])
+  assert(shows(fn() forAll(fn(tree: Tree) => size(tree) < 3) end) == "tree = Node { left = Empty, right = Empty }\nit gave false")
+  assert(shows(fn() forAll(fn(letter: Letter) => #letter.copies == 0) end) == [[
+letter = Letter { to = Email.sample("a", "a"), copies = { Email.sample("a", "a") } }
+it gave false]])
+  assert(shows(fn() forAll(fn(pair: Pair<boolean>) => not (pair.a and pair.b)) end) == "pair = Pair { a = true, b = true }\nit gave false")
+  assert(shows(fn() forAll(fn(login: Login) => login.more == nil) end) == "login = Login { password = secret(\"\"), more = false }\nit gave false")
 
   -- Several values, and a function that has a name.
-  shows(fn() forAll(fn(age: number, limit: number) => age < 10 or limit < 20) end)
-  --> age = 10
-  --> limit = 20
-  --> it gave false
-  shows(fn() forAll(fn(id: OrderId, by: {[integer]: integer}) => id % 1 == 0 and by[0] == nil) end)
-  --> id = OrderId(0)
-  --> by = { [0] = 0 }
-  --> it gave false
-  shows(fn() forAll(fn(n: integer) => n < 100) end)
-  --> n = 100
-  --> it gave false
-  shows(fn() forAll(sorts) end) --> fine
-  shows(fn() forAll(fn(xs: string[]): boolean
+  assert(shows(fn() forAll(fn(age: number, limit: number) => age < 10 or limit < 20) end) == "age = 10\nlimit = 20\nit gave false")
+  assert(shows(fn() forAll(fn(id: OrderId, by: {[integer]: integer}) => id % 1 == 0 and by[0] == nil) end) == "id = OrderId(0)\nby = { [0] = 0 }\nit gave false")
+  assert(shows(fn() forAll(fn(n: integer) => n < 100) end) == "n = 100\nit gave false")
+  assert(shows(fn() forAll(sorts) end) == "fine")
+  assert(shows(fn() forAll(fn(xs: string[]): boolean
     local seen: {[string]: boolean} = {}
     for x in xs do
       if seen[x] then return false end
       seen[x] = true
     end
     return true
-  end) end)
-  --> xs = { "", "" }
-  --> it gave false
+  end) end) == "xs = { \"\", \"\" }\nit gave false")
 
   -- A failure and a defect count too, and services come from outside.
-  shows(fn() forAll(refuses) end)
-  --> names = { "", "", "", "" }
-  --> it failed with main/Refused { why = too many }
-  shows(fn() forAll(fn(text: string): boolean
+  assert(shows(fn() forAll(refuses) end) == [[
+names = { "", "", "", "" }
+it failed with main/Refused { why = too many }]])
+  assert(shows(fn() forAll(fn(text: string): boolean
     assert(text == "", "no text")
     return true
-  end) end)
-  --> text = "a"
-  --> it stopped: no text
+  end) end) == [[
+text = "a"
+it stopped: no text: this isn't true: text == ""
+left: "a"
+right: ""]])
 
   -- The function can change what it is given, and the message still has all of it.
-  shows(fn() forAll(fn(xs: string[]): boolean
+  assert(shows(fn() forAll(fn(xs: string[]): boolean
     local first = table.remove(xs, 1)
     return first == nil
-  end) end)
-  --> xs = { "" }
-  --> it gave false
+  end) end) == "xs = { \"\" }\nit gave false")
 
   local count = 0
-  shows(fn() forAll(fn(x: number): boolean
+  assert(shows(fn() forAll(fn(x: number): boolean
     count += 1
     return count ~= 1
-  end) end)
-  --> x = 0
-  --> it gave false
-  --> the second time, the same values gave something else, so more than these decides it
+  end) end) == [[
+x = 0
+it gave false
+the second time, the same values gave something else, so more than these decides it]])
   count = 0
   forAll(fn(x: boolean): boolean
     count += 1
     return true
   end, 30)
-  print(count) --> 30
+  assert(count == 30)
 
-  shows(fn() forAll(fn(rare: Rare) => true) end)
-  --> `forAll` made up 201 values, and none fits the rules. The problem is the field `text` of `Rare`; write a function `Rare.sample` that makes one that fits
-  shows(fn() forAll(fn(loop: Loop) => true) end)
-  --> `forAll` can't make this up, because `Loop` always contains another one
-  shows(fn() forAll(fn(loop: Loop?, all: Loop[]) => loop == nil and #all == 0) end) --> fine
+  assert(shows(fn() forAll(fn(rare: Rare) => true) end) == "`forAll` made up 201 values, and none fits the rules. The problem is the field `text` of `Rare`; write a function `Rare.sample` that makes one that fits")
+  assert(shows(fn() forAll(fn(loop: Loop) => true) end) == "`forAll` can't make this up, because `Loop` always contains another one")
+  assert(shows(fn() forAll(fn(loop: Loop?, all: Loop[]) => loop == nil and #all == 0) end) == "fine")
 end
 
 fn main()

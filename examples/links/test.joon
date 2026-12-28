@@ -38,20 +38,31 @@ fn send(method: string, path: string, body: string): string requires Links & Web
   return res.status .. " " .. (res.headers.Location or res.body)
 end
 
-fn main()
+test "a link is made, followed and counted"
   provide memoryLinks(): Links, { reachable = pretend }: Web in
-    print(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}')) --> 201 {"code":"lua","url":"https://lua.org","visits":0}
-    print(send("GET", "/lua", "")) --> 302 https://lua.org
-    print(send("GET", "/links", "")) --> 200 [{"code":"lua","url":"https://lua.org","visits":1}]
-    print(send("POST", "/links", '{"url":"https://gone.org"}')) --> 201 {"code":"mzmqja","url":"https://gone.org","visits":0}
-    print(send("POST", "/links", '{"url":"https://slow.org","code":"slow"}')) --> 201 {"code":"slow","url":"https://slow.org","visits":0}
-    print(send("GET", "/check", "")) --> 200 [{"code":"lua","status":"up"},{"code":"mzmqja","status":"down"},{"code":"slow","status":"down"}]
+    assert(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}') == '201 {"code":"lua","url":"https://lua.org","visits":0}')
+    assert(send("GET", "/lua", "") == "302 https://lua.org")
+    assert(send("GET", "/links", "") == '200 [{"code":"lua","url":"https://lua.org","visits":1}]')
+  end
+end
 
-    print(send("POST", "/links", '{"url":"https://other.org","code":"lua"}')) --> 409 {"error":"`lua` is taken"}
-    print(send("POST", "/links", '{"url":"https://other.org","code":"check"}')) --> 409 {"error":"`check` is taken"}
-    print(send("POST", "/links", '{"url":5}')) --> 400 {"error":"`url` must be a string, but is a number"}
-    print(send("POST", "/links", '{"url"}')) --> 400 {"error":"expected `:` at character 7"}
-    print(send("GET", "/nope", "")) --> 404 {"error":"there is no link `nope`"}
-    print(send("DELETE", "/lua", "")) --> 404 {"error":"there is no DELETE /lua"}
+test "a check says which links are down"
+  provide memoryLinks(): Links, { reachable = pretend }: Web in
+    assert(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}'):find("201") == 1)
+    assert(send("POST", "/links", '{"url":"https://gone.org"}') == '201 {"code":"mzmqja","url":"https://gone.org","visits":0}')
+    assert(send("POST", "/links", '{"url":"https://slow.org","code":"slow"}') == '201 {"code":"slow","url":"https://slow.org","visits":0}')
+    assert(send("GET", "/check", "") == '200 [{"code":"lua","status":"up"},{"code":"mzmqja","status":"down"},{"code":"slow","status":"down"}]')
+  end
+end
+
+test "what can't be a link is refused"
+  provide memoryLinks(): Links, { reachable = pretend }: Web in
+    assert(send("POST", "/links", '{"url":"https://lua.org","code":"lua"}'):find("201") == 1)
+    assert(send("POST", "/links", '{"url":"https://other.org","code":"lua"}') == '409 {"error":"`lua` is taken"}')
+    assert(send("POST", "/links", '{"url":"https://other.org","code":"check"}') == '409 {"error":"`check` is taken"}')
+    assert(send("POST", "/links", '{"url":5}') == '400 {"error":"`url` must be a string, but is a number"}')
+    assert(send("POST", "/links", '{"url"}') == '400 {"error":"expected `:` at character 7"}')
+    assert(send("GET", "/nope", "") == '404 {"error":"there is no link `nope`"}')
+    assert(send("DELETE", "/lua", "") == '404 {"error":"there is no DELETE /lua"}')
   end
 end

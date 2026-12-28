@@ -16,8 +16,7 @@ fn tried(text: string): string requires Fiber
 end
 
 fn main()
-  print(setting.key, setting.short) --> a	b
-  print(wrong) --> `key` doesn't pass `isKey`; `short` is too long
-  match Person.fromJson('{"name":"A","nick":"Annabel"}') { Ok => nil, JsonError e => print(e.message) }
-  --> `name` doesn't pass `isLong`; `nick` is too long
+  assert(setting.key == "a" and setting.short == "b")
+  assert(wrong == "`key` doesn't pass `isKey`; `short` is too long")
+  assert((match Person.fromJson('{"name":"A","nick":"Annabel"}') { Ok => nil, JsonError e => e.message }) == "`name` doesn't pass `isLong`; `nick` is too long")
 end

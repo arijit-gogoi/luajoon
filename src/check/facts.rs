@@ -231,8 +231,8 @@ impl Checker<'_> {
             return;
         }
         let ids: Vec<usize> = self.scopes.iter().rev().flat_map(|s| s.values().copied()).collect();
-        // The functions of a record aren't variables.
-        for id in ids.into_iter().filter(|id| !self.vars[*id].name.contains([':', '.'])).collect::<Vec<_>>() {
+        // The functions of a record and tests aren't variables.
+        for id in ids.into_iter().filter(|id| !self.vars[*id].name.contains([':', '.', ' '])).collect::<Vec<_>>() {
             let (name, ty) = (self.vars[id].name.clone(), self.var_ty(id));
             self.offer_all(vec![(name, ty)], value);
         }

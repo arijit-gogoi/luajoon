@@ -1782,9 +1782,30 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
   what it is called here (`xs.length` is `#xs`). `src/check/hints.rs` has the lists.
 - **`luajoon run`** compiles to one file in the system's temporary directory, which
   removes itself when it starts. Traces name the `.joon` files.
-- **`luajoon test`** needs no syntax and no library: a test is a program, and comments
-  such as `--> 42` say what it prints, as in the compiler's own tests. It stops a test
-  after 60 seconds.
+- **`assert` and `test "name" ... end`** are how tests are written. Before, a test was a program whose
+  comments said what it prints. A comment looks as if it did nothing, a wrong one was easy to miss, and
+  what a function returns had to be printed first.
+  - `assert` is Lua's own name, so there is no second one to learn, and it shows the values since the compiler
+    writes the code around it. Libraries need `assertEquals` and the like for that.
+  - It isn't only for tests. A defect in a running program says more this way too.
+  - `a and b` is split, since `assert(user ~= nil and user.age == 3)` is the usual way to look into
+    something that may be nil. A message that is worked out isn't split, as it would be worked out for each part.
+  - Two tables aren't compared by what they hold. `==` in `assert` would then mean something else than elsewhere.
+    The message says when that is what went wrong.
+  - Tests have names in quotes, not names of functions, since a sentence says better what should be true.
+    `test` is no keyword, so functions can still have that name.
+  - They run one after the other in one program. A fiber for each at once would be faster, but tests share what
+    the file has at its top.
+  - A file has a `main` or tests. With both, it would be unclear which of them `luajoon run` starts.
+    Benchmarks and small checks keep using `main`.
+  - Tests in modules next to the code, as in Rust, were left out: they would have to be removed from the program.
+    So far, an imported file's tests are only checked.
+  - `printed` is a function of the library, for what a program prints. It goes by fiber, so it
+    doesn't mix up what others print meanwhile. `io.write` isn't caught.
+  - The compiler's own tests are programs that `assert` too, and `tests/watch.lua` fails them if one of their
+    asserts never ran, which a list of expected lines would have noticed. Only programs that
+    must not compile still say so in comments (`--!`, and `--~` for warnings): nothing in them can run.
+- **`luajoon test`** stops a file after 60 seconds.
 - **`forAll`** of `luajoon.samples` makes up data, as `Arbitrary` and `it.prop` do in Effect.
   - It is a function in an ordinary test, so there is nothing new in the syntax. Its types say
     what to make up; `src/check/samples.rs` describes them, in the way that `json` has.

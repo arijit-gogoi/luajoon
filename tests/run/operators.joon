@@ -31,22 +31,22 @@ fn Money:__le(other: Money): boolean return self.cents <= other.cents end
 
 fn main()
   local a, b = vec(1, 2), vec(3, 4)
-  print((a + b):text(), (b - a):text(), (a * 3 + b):text()) --> (4, 6)	(2, 2)	(6, 10)
-  print((-a):text(), #a) --> (-1, -2)	2
-  print(a == vec(1, 2), a ~= vec(1, 2), a == b, a ~= b) --> true	false	false	true
-  print(a < b, a > b, not (a == b)) --> true	false	true
+  assert((a + b):text() == "(4, 6)" and (b - a):text() == "(2, 2)" and (a * 3 + b):text() == "(6, 10)")
+  assert((-a):text() == "(-1, -2)" and #a == 2)
+  assert(a == vec(1, 2) and a == vec(1, 2) and a ~= b and a ~= b)
+  assert(a < b and not (a > b) and not (a == b))
   local none: Vec? = nil
-  print(none == a, a ~= none, none == nil, a == nil) --> false	true	true	false
+  assert(none ~= a and a ~= none and none == nil and a ~= nil)
   a += b
-  print(a .. "!") --> (4, 6)!
+  assert(a .. "!" == "(4, 6)!")
   local half = match vec(3, 5) / 2 { Ok v => v, Negative => a }
-  print(half:text()) --> (1.5, 2.5)
+  assert(half:text() == "(1.5, 2.5)")
   local lost = match a / -1 { Ok v => v, Negative => vec(0, 0) }
-  print(lost:text()) --> (0, 0)
-  print(#(Bag { items = { "a" } } + "b").items) --> 2
+  assert(lost:text() == "(0, 0)")
+  assert(#(Bag { items = { "a" } } + "b").items == 2)
   local m, k = Money { cents = 1 }, Money { cents = 2 }
-  print(m <= k, m >= k) --> true	false
+  assert(m <= k and not (m >= k))
   -- Without `__eq`, two records are equal if they are the same table.
   local same = Money { cents = 1 }
-  print(m == m, m == same) --> true	false
+  assert(m == m and m ~= same)
 end

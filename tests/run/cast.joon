@@ -35,9 +35,9 @@ end
 -- A table in code needs a type, and this gives it one.
 fn raw(value: {[string]: unknown}): unknown return value end
 
--- Prints what is wrong, if anything.
-fn why(body: fn() fails CastError)
-  match body() { Ok => nil, CastError e => print(e.message) }
+-- What it gives, or what is wrong.
+fn why(body: fn(): unknown fails CastError)
+  return match body() { Ok value => tostring(value), CastError e => e.message }
 end
 
 -- Works while compiling too, with the rules and the functions that check.
@@ -50,74 +50,74 @@ const refused = match decode("{\"name\": \"Early\", \"pairs\": 3}")? as User { O
 fn two(): (unknown, unknown) return "one", "two" end
 
 fn main()
-  print(first.name, refused) --> Early	no
+  assert(first.name == "Early" and refused == "no")
 
   local ann = match load(raw({ name = "Ann", age = 30, extra = true })) { Ok v => v, CastError e => User { name = e.message } }
-  print(ann.name, ann.age) --> Ann	30
-  print(User.toJson(ann)) --> {"full_name":"Ann","age":30}
-  why(fn() load("Ann")? end) --> this must be an object, but is a string
-  why(fn() load(nil)? end) --> this must be an object, but is nil
-  why(fn() load(raw({ age = 200, pairs = 3 }))? end) --> `name` is missing; `age` must be at most 150, but is 200; `pairs` must be even
+  assert(ann.name == "Ann" and ann.age == 30)
+  assert(User.toJson(ann) == '{"full_name":"Ann","age":30}')
+  assert(why(fn() => load("Ann")?) == "this must be an object, but is a string")
+  assert(why(fn() => load(nil)?) == "this must be an object, but is nil")
+  assert(why(fn() => load(raw({ age = 200, pairs = 3 }))?) == "`name` is missing; `age` must be at most 150, but is 200; `pairs` must be even")
   local path = match load(raw({ name = "" })) { Ok user => user.name, CastError e => tostring(#e.problems) .. " in " .. (e.problems[1] or Problem { path = "", message = "" }).path }
-  print(path) --> 1 in name
+  assert(path == "1 in name")
 
   -- The result is a copy, so changing the original doesn't make the type wrong.
   local source: {[string]: unknown} = { name = "Bo" }
   local all: unknown = source
   local bo = match load(all) { Ok v => v, CastError => ann }
   source.name = 5
-  print(bo.name) --> Bo
+  assert(bo.name == "Bo")
 
   -- Simple types, choices and several results of a call.
   local value: unknown = match two() as string { Ok text => text, CastError => "?" }
-  print(value) --> one
-  why(fn() print((value as "one" | "two")?) end) --> one
-  why(fn() print((value as "two" | "three")?) end) --> this must be one of "three", "two", but is "one"
-  why(fn() print((value as number)?) end) --> this must be a number, but is a string
-  why(fn() print((value as number?)? or 0) end) --> this must be a number, but is a string
+  assert(value == "one")
+  assert(why(fn() => (value as "one" | "two")?) == "one")
+  assert(why(fn() => (value as "two" | "three")?) == 'this must be one of "three", "two", but is "one"')
+  assert(why(fn() => (value as number)?) == "this must be a number, but is a string")
+  assert(why(fn() => (value as number?)? or 0) == "this must be a number, but is a string")
   local none: unknown = nil
-  why(fn() print((none as number?)? or 0) end) --> 0
+  assert(why(fn() => (none as number?)? or 0) == "0")
 
   -- Lists and maps.
   local list = match decode("[1, null]") { Ok v => v, JsonError => nil }
-  why(fn() print(#(list as (number?)[])?) end) --> 1
+  assert(why(fn() => #(list as (number?)[])?) == "1")
   local numbers: {[number]: number} = { [1] = 1, [3] = 3 }
   local gap: unknown = numbers
-  why(fn() print(#(gap as number[])?) end) --> `[2]` is missing
+  assert(why(fn() => #(gap as number[])?) == "`[2]` is missing")
   local named = raw({ a = 1 })
-  why(fn() print(#(named as number[])?) end) --> this must be a list, but is an object
-  why(fn() print((named as {[string]: number})?.a) end) --> 1
-  why(fn() print((named as {["b" | "c"]: number})?.b) end) --> this can't have the name "a", only one of "b", "c"
-  why(fn() print((named as {[number]: number})?[1]) end) --> this can't have a string as a name, only a number
-  why(fn() print((gap as {[number]: number})?[3]) end) --> 3
-  why(fn() print((gap as {[string]: number})?.x) end) --> this can't have a number as a name, only a string
+  assert(why(fn() => #(named as number[])?) == "this must be a list, but is an object")
+  assert(why(fn() => (named as {[string]: number})?.a) == "1")
+  assert(why(fn() => (named as {["b" | "c"]: number})?.b) == "this can't have the name \"a\", only one of \"b\", \"c\"")
+  assert(why(fn() => (named as {[number]: number})?[1]) == "this can't have a string as a name, only a number")
+  assert(why(fn() => (gap as {[number]: number})?[3]) == "3")
+  assert(why(fn() => (gap as {[string]: number})?.x) == "this can't have a number as a name, only a string")
 
   -- Records that derive nothing, also with type parameters or methods.
   local tags: string[] = { "a", "b" }
   local boxed = raw({ value = "x", tags = tags })
-  why(fn() print((boxed as Box<string>)?:size()) end) --> 2
-  why(fn() print((boxed as Box<number>)?:size()) end) --> `value` must be a number, but is a string
+  assert(why(fn() => (boxed as Box<string>)?:size()) == "2")
+  assert(why(fn() => (boxed as Box<number>)?:size()) == "`value` must be a number, but is a string")
 
   -- A record that contains itself, and a value that does.
   local loop: {[string]: unknown} = { label = "a", children = raw({}) }
   loop.next = loop
   local ring: unknown = loop
-  why(fn()
+  assert(why(fn()
     local node = (ring as Node)?
-    print(node.next == node, node.label) --> true	a
-  end)
+    return `{tostring(node.next == node)} {node.label}`
+  end) == "true a")
   loop.children = list
-  why(fn() print((ring as Node)?.label) end) --> `children[1]` must be an object, but is a number; `children[2]` is missing
+  assert(why(fn() => (ring as Node)?.label) == "`children[1]` must be an object, but is a number; `children[2]` is missing")
 
   -- Unions, and types that are text outside.
   local video = raw({ kind = "video", owner = raw({ name = "Cy", age = 151 }) })
-  why(fn() print((video as Link)? == Gone) end) --> `owner.age` must be at most 150, but is 151
-  why(fn() print((named as Link)? == Gone) end) --> `kind` is missing
-  why(fn() print((raw({ kind = "gone" }) as Link)? == Gone) end) --> true
-  why(fn() print((video as Page)?.title) end) --> `kind` must be "page", but is "video"; `title` is missing
+  assert(why(fn() => (video as Link)? == Gone) == "`owner.age` must be at most 150, but is 151")
+  assert(why(fn() => (named as Link)? == Gone) == "`kind` is missing")
+  assert(why(fn() => (raw({ kind = "gone" }) as Link)? == Gone))
+  assert(why(fn() => (video as Page)?.title) == '`kind` must be "page", but is "video"; `title` is missing')
   local day = date(2026, 12, 24)
   local bill = raw({ due = day, total = Money { cents = 5 } })
-  why(fn() print((bill as Bill)?.total.cents) end) --> 5
+  assert(why(fn() => (bill as Bill)?.total.cents) == "5")
   local wrong = raw({ due = "2026-12-24", total = raw({ cents = -5 }), key = "abc" })
-  why(fn() print((wrong as Bill)?.total.cents) end) --> `due` must be a date, but is a string; `total.cents` must be at least 0, but is -5; `key` must be a secret
+  assert(why(fn() => (wrong as Bill)?.total.cents) == "`due` must be a date, but is a string; `total.cents` must be at least 0, but is -5; `key` must be a secret")
 end

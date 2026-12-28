@@ -105,9 +105,10 @@ Two mistakes the compiler must reject:
 The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and `list(x)` is `x { "," x } [ "," ]`.
 
 ```
-module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] cached | [ "export" ] "local" ... | stat }
+module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] cached | [ "export" ] "local" ... | test | stat }
 import    = "import" "{" list([ "$" ] Name) "}" "from" String
 decl      = record | enum | interface | error | service | alias | newtype | const | database | styles | signal | cookie
+test      = "test" String block "end"
 
 record    = [ "opaque" ] "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 enum      = "enum" Name [ generics ] [ derives ] [ "with" "{" "tag" "=" String "}" ] "{" list(variant) "}"
@@ -212,7 +213,7 @@ declaration file = { import } { "extern" "module" String { decl | [ "pure" ] nam
 - `import { x } from "db.users"` reads `db/users.joon`, or else `db/users.d.joon`, relative to the program's first file. Modules can't import each other in a cycle.
 - Functions and variables need `export` to be imported. Types, errors and services don't.
 - `"native.pdf"` stands for the Rust file `native/src/pdf.rs`, and `"pets"` also for an API's description in `pets.openapi.json`. See [Other sources of modules](#other-sources-of-modules).
-- A program starts at `fn main()`, which takes and returns nothing. In a web app it runs once for each request.
+- A program starts at `fn main()`, which takes and returns nothing. In a web app it runs once for each request. A file with [tests](#tests) has those instead.
 - Code outside functions can't fail, use a service or wait.
 - Functions can call functions defined further down in the same module. Variables, and code outside functions, see only what is above them. Inside a function, everything is seen only from its definition on.
 - `string`, `table`, `math`, `os`, `io` and Lua's basic functions need no import. Only what is the same on both targets is there.
@@ -263,7 +264,7 @@ fn sum(votes: read integer[]): integer
 end
 
 fn main()
-  print(pages(21, 10), sum({ 2, 3 }), parseInteger("12"), parseInteger("1.5")) --> 3	5	12	nil
+  assert(pages(21, 10) == 3 and sum({ 2, 3 }) == 5 and parseInteger("12") == 12 and parseInteger("1.5") == nil)
 end
 ```
 
@@ -284,7 +285,7 @@ fn greet(id: UserId): string return "Hello " .. id end
 
 fn main()
   local order = Order { id = OrderId("o1"), by = UserId("u7") }
-  print(greet(order.by), order.id:upper()) --> Hello u7	O1
+  assert(greet(order.by) == "Hello u7" and order.id:upper() == "O1")
   -- `greet(order.id)` and `greet("u7")` don't compile.
 end
 ```
@@ -326,9 +327,9 @@ end
 fn Box<T>:get(): T return self.value end
 
 fn main()
-  print(User.new("Ann"):greet()) --> Hello Ann
+  assert(User.new("Ann"):greet() == "Hello Ann")
   local box = Box { value = 3 }
-  print(box:get()) --> 3
+  assert(box:get() == 3)
 end
 ```
 
@@ -349,7 +350,7 @@ end
 fn main()
   local ann = User { id = 1, name = "Ann", age = 30 }
   local older = birthday(ann)
-  print(ann.age, older.age, older.name) --> 30	31	Ann
+  assert(ann.age == 30 and older.age == 31 and older.name == "Ann")
 end
 ```
 
@@ -370,8 +371,8 @@ fn Email.new(text: string): Email fails BadEmail
 end
 
 fn main()
-  match Email.new("Ann@Example.com") { Ok e => print(e.text), BadEmail => nil } --> ann@example.com
-  match Email.new("nobody") { Ok => nil, BadEmail e => print("not " .. e.text) } --> not nobody
+  assert((match Email.new("Ann@Example.com") { Ok e => e.text, BadEmail => nil }) == "ann@example.com")
+  assert((match Email.new("nobody") { Ok => nil, BadEmail e => "not " .. e.text }) == "not nobody")
 end
 ```
 
@@ -416,7 +417,7 @@ cached fn area(width: number, height: number): number with { max = 500 }
 end
 
 fn main()
-  print(area(2, 3), area(2, 3)) --> 6	6
+  assert(area(2, 3) == 6 and area(2, 3) == 6)
 end
 ```
 
@@ -438,13 +439,12 @@ fn trim(text: string): string return (text:gsub("^%s+", "")) end
 fn surround(text: string, with: string): string return with .. text .. with end
 
 fn main()
-  "  hello"
+  local loud = "  hello"
     |> trim
     |> surround("*")
     |> string.upper
-    |> print
-  --> *HELLO*
-  print(3 |> (fn(n) => n * 2)) --> 6
+  assert(loud == "*HELLO*")
+  assert((3 |> (fn(n) => n * 2)) == 6)
 end
 ```
 
@@ -470,11 +470,11 @@ fn main()
     :filter(fn(p) => p.score > 1)
     :sortBy(fn(p) => p.score)
     :map(fn(p) => p.title)
-  print(table.concat(best, ", ")) --> Rust, Lua
+  assert(table.concat(best, ", ") == "Rust, Lua")
 
   -- One item at a time, only until there are two.
   local tags = posts:iter():flatMap(fn(p) => p.tags):take(2):toList()
-  print(table.concat(tags, ", ")) --> language, animals
+  assert(table.concat(tags, ", ") == "language, animals")
 end
 ```
 
@@ -525,11 +525,8 @@ fn main()
     Video { title = "Rust", minutes = 90 },
     Missing,
   }
-  for link in links do print(link:label()) end
-  --> Lua
-  --> Rust (90 min)
-  --> nothing here
-  print((Video { title = "Zig", minutes = 90 }):hours()) --> 1.5
+  assert(table.concat(links:map(fn(link) => link:label()), "; ") == "Lua; Rust (90 min); nothing here")
+  assert((Video { title = "Zig", minutes = 90 }):hours() == 1.5)
 end
 ```
 
@@ -571,10 +568,10 @@ end
 
 fn main()
   local home = Home { city = "Goa" }
-  print(plan(Order { total = 2000, express = true, to = home })) --> free, for 2000
-  print(plan(Order { total = 20, express = false, to = home })) --> by bike
-  print(plan(Order { total = 20, express = false, to = Shop { name = "Ink", open = true } })) --> by post, for 20
-  print(size(2), size(-1), size(7)) --> few	less than none	many
+  assert(plan(Order { total = 2000, express = true, to = home }) == "free, for 2000")
+  assert(plan(Order { total = 20, express = false, to = home }) == "by bike")
+  assert(plan(Order { total = 20, express = false, to = Shop { name = "Ink", open = true } }) == "by post, for 20")
+  assert(size(2) == "few" and size(-1) == "less than none" and size(7) == "many")
 end
 ```
 
@@ -612,9 +609,9 @@ fn show(id: string): string requires Fiber
 end
 
 fn main()
-  print(show("a"), show("zz"), show("")) --> Ann, 30	no zz	refused
+  assert(show("a") == "Ann, 30" and show("zz") == "no zz" and show("") == "refused")
   -- Stop the program.
-  print(greet("a") expect "Ann is there") --> Hello Ann
+  assert((greet("a") expect "Ann is there") == "Hello Ann")
 end
 ```
 
@@ -688,7 +685,7 @@ end
 
 fn run() fails Refused requires Fiber
   provide database?, { get = fn(key) => key }: Config in
-    print(show("ann")) --> ann@db
+    assert(show("ann") == "ann@db")
   end
 end
 
@@ -739,8 +736,7 @@ record Signup derives Json {
 }
 
 fn main()
-  match Signup.fromJson('{"name":"","age":200}') { Ok => nil, JsonError e => print(e.message) }
-  --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200
+  assert((match Signup.fromJson('{"name":"","age":200}') { Ok => nil, JsonError e => e.message }) == "`name` must have at least 1 character, but has none; `age` must be at most 150, but is 200")
 end
 ```
 
@@ -774,7 +770,6 @@ end
 
 fn main()
   forAll(fn(code: Code, count: number) => code.text:rep(3):upper() == code.text:rep(3))
-  print("fine") --> fine
 end
 ```
 
@@ -794,6 +789,52 @@ end
 - The value must be data or HTML, not a function.
 - The code runs in a sandbox: it can read text files in the program's directory, but can't write, use the network or run for long.
 
+## Tests
+
+```joon
+import { printed } from "luajoon.testing"
+
+record Order { total: number, by: string? }
+
+fn cheapest(orders: Order[]): Order?
+  return orders:sortBy(fn(order) => order.total)[1]
+end
+
+test "the cheapest order comes first"
+  local first = cheapest({ Order { total = 9 }, Order { total = 4, by = "Ann" } })
+  assert(first ~= nil and first.total == 4)
+  assert(first.by == "Ann", "who ordered it")
+end
+
+test "nothing is the cheapest of nothing"
+  assert(cheapest({}) == nil)
+end
+
+test "a list is printed line by line"
+  assert(printed(fn() for n in { 1, 2 } do print("no.", n) end end) == "no.\t1\nno.\t2\n")
+end
+```
+
+- **`test "name" ... end`** stands at the top level of a file. Only `luajoon test` runs it, and only in the files that it was given: tests in an imported module are checked, but don't run.
+- **Order:** tests run one after the other, from the top. If one fails, the others still run. What stands outside of tests runs once, before the first.
+- **What is left to handle:** a test must have no errors left, and no services except `Fiber`, like `main`. A file can't have both.
+- **`luajoon test`** runs every `test.joon` and `something_test.joon`. With `main` instead of tests, the program fails if it stops with a defect. A file may take 60 seconds.
+- **`test`** is only a keyword before a string on the same line, so it can still be the name of a function.
+- **`printed(f)`** of `luajoon.testing` gives what `f` prints with `print`, also in the fibers that it starts.
+
+`assert(condition, message?)` works everywhere, not only in tests. When the condition isn't true, that is a defect, and the message has the code and its values:
+
+```
+shop_test.joon:11: who ordered it: this isn't true: first.by == "Ann"
+  left: "Bob"
+  right: "Ann"
+```
+
+- **`a and b`** is looked at in parts, and the message has the first that isn't true. If the message is anything but a written text, the condition stays in one piece.
+- **What follows** knows that the condition holds: after `assert(x ~= nil)`, `x` can't be nil.
+- **Values** are written on one line, cut if they are long, and without [secrets](#types). Of texts with several lines, the first line that differs is shown.
+- **`==`** asks whether two tables are the same one, unless the record has `__eq`. The message says so if both hold the same.
+
 ## Web forms of the language
 
 These need `luajoon serve` or OpenResty only where they answer requests. Tests can use them anywhere.
@@ -811,8 +852,7 @@ fn list(names: string[], note: string?): Html
 end
 
 fn main()
-  print(render(list({ "a<b" }, nil)))
-  --> <section class="names"><ul><li><a href="/people/a%3Cb">a&lt;b</a></li></ul></section>
+  assert(render(list({ "a<b" }, nil)) == '<section class="names"><ul><li><a href="/people/a%3Cb">a&lt;b</a></li></ul></section>')
 end
 ```
 
@@ -843,7 +883,7 @@ fn counter(step: integer): Html
 end
 
 fn main()
-  print(render(counter(5)):match("Add %d")) --> Add 5
+  assert(render(counter(5)):match("Add %d") == "Add 5")
 end
 ```
 
@@ -874,7 +914,7 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/notes/7", query = {}, headers = {}, body = "" }
-  print(answer(req).body) --> note 8
+  assert(answer(req).body == "note 8")
 end
 ```
 
@@ -920,8 +960,8 @@ end
 
 fn main()
   local req = Request { method = "POST", path = "/posts", query = {}, headers = {}, body = "title=Tea" }
-  print(answer(req).body) --> Tea
-  print(answer(Request { ...req, body = "title=" }).body) --> `title` must have at least 1 character, but has none
+  assert(answer(req).body == "Tea")
+  assert(answer(Request { ...req, body = "title=" }).body == "`title` must have at least 1 character, but has none")
 end
 ```
 
@@ -947,7 +987,7 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/openapi.json", query = {}, headers = {}, body = "" }
-  print(answer(req).body:match('"/notes/{id}"')) --> "/notes/{id}"
+  assert(answer(req).body:match('"/notes/{id}"') == '"/notes/{id}"')
 end
 ```
 
@@ -976,8 +1016,8 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/", query = {}, headers = { cookie = "theme=Blue" }, body = "" }
-  print(theme:get(req) == Dark) --> true
-  print((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*")) --> theme=light
+  assert(theme:get(req) == Dark)
+  assert((switch(req).headers["Set-Cookie"] or ""):match("^[^;]*") == "theme=light")
 end
 ```
 
@@ -1017,8 +1057,8 @@ end
 
 fn main()
   local req = Request { method = "GET", path = "/", query = {}, headers = { host = "ann.writers.example" }, body = "" }
-  print(answer(req).body) --> The page of ann
-  print(site:url("/", "ann")) --> https://ann.writers.example/
+  assert(answer(req).body == "The page of ann")
+  assert(site:url("/", "ann") == "https://ann.writers.example/")
 end
 ```
 
@@ -1062,7 +1102,7 @@ end
 fn run() fails SqliteError requires Fiber
   provide layer Notes => Notes.open(":memory:")? in
     Notes.execute("INSERT INTO notes (title) VALUES (?)", "milk")?
-    print(table.concat(titles()?, ", ")) --> milk
+    assert(table.concat(titles()?, ", ") == "milk")
   end
 end
 
@@ -1188,6 +1228,9 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `Card.title` | `"card__title"` |
 | `<p data-text={$count + n}/>` | `rt.html("<p" .. rt.browserAttribute("data-text", "2db0...", 1, n) .. "></p>")`, and the JavaScript in `rt.browser(...)` on the first line |
 | `const n = f()` | `local n = 42` |
+| `assert(a == b)` | `rt.compared("==", "a == b", nil, a, b)` |
+| `assert(not a)`, `assert(a)` | `rt.refuted("not a", a)`, `rt.holds("a", a)` |
+| `test "name" ... end` in the first file | `rt.test("name", function() ... end)`, and `rt.runTests()` at the end |
 | `fn main()` in the first file | the function, then `rt.main(main)` |
 
 - **Line numbers:** every statement is written on its source line, so Lua's own messages point to the right place.
@@ -1208,6 +1251,8 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.provide(id, impl, body)` | Runs `body` with the service added. The one before returns afterwards, also after a failure. |
 | `rt.layer`, `rt.layers`, `rt.provideAll` | Make a layer, join several, and run a body with what they give, releasing it afterwards |
 | `rt.main(fn)` | Runs `fn` as a fiber. If it stops with a defect, the program exits with status 1. |
+| `rt.compared(op, code, f, a, b, message)`, `rt.refuted`, `rt.holds` | Stop with the code and its values if it isn't true. `f` compares instead of `op`, as for `__eq`. |
+| `rt.test(name, f)`, `rt.runTests()` | Add a test, and run them all. The program exits with status 1 if one fails. |
 | `rt.cases(enum, cases)` | Gives the cases the methods of their enum |
 | `rt.is(value, tag, text)` | Whether a value that may be nil is this case |
 | `rt.view`, `rt.viewUnion` | Let a record or an enum find its methods, where it becomes an interface |
@@ -1228,7 +1273,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `check`, `build` | Report every error, and write Lua. `--strict` makes warnings errors, and `--json` prints for programs. |
 | `build --program` | Make one program of a web app, with its server |
 | `run`, `serve` | Run a program, or a web app |
-| `test`, `bench` | Run tests, which say what they print in `-->` comments, and measurements. `test --seed` makes up the same data again. |
+| `test`, `bench` | Run [tests](#tests), and measurements. `test --seed` makes up the same data again. |
 | `doc`, `guide` | Show what the library offers, and how to write LuaJoon |
 | `impact`, `map` | Show what a change would reach, and what a program consists of |
 | `client`, `lsp` | Show what an API's description gives, and serve an editor |

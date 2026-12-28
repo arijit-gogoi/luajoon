@@ -2,6 +2,7 @@
 
 import { Request, text } from "luajoon.server"
 import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
+import { printed } from "luajoon.testing"
 
 fn request(method: string, headers: {[string]: string}, body: string): Request
   return Request { method = method, path = "/", query = {}, headers = headers, body = body }
@@ -9,35 +10,43 @@ end
 
 fn main()
   local sent = form(request("POST", {}, "a=1&b=x+y%26z&a=2&empty=&bare&%C3%A9=%3D"))
-  print(sent.a, sent.b, sent.empty == "", sent.bare == "", sent["é"], sent.c) --> 1	x y&z	true	true	=	nil
+  assert(sent.a == "1")
+  assert(sent.b == "x y&z")
+  assert(sent.empty == "")
+  assert(sent.bare == "")
+  assert(sent["é"] == "=")
+  assert(sent.c == nil)
 
   local r = request("GET", { cookie = "a=1; session=ab=c; xsession=2" }, "")
-  print(cookie(r, "session"), cookie(r, "a"), cookie(r, "b")) --> ab=c	1	nil
+  assert(cookie(r, "session") == "ab=c" and cookie(r, "a") == "1" and cookie(r, "b") == nil)
   -- The name also stands where no cookie begins.
   local odd = request("GET", { cookie = "a=b=x; c=1 b=2;b=3;d=" }, "")
-  print(cookie(odd, "b"), cookie(odd, "a"), cookie(odd, "d") == "", cookie(odd, "a=b")) --> 3	b=x	true	nil
+  assert(cookie(odd, "b") == "3")
+  assert(cookie(odd, "a") == "b=x")
+  assert(cookie(odd, "d") == "")
+  assert(cookie(odd, "a=b") == nil)
 
   local page = text(200, "hi")
   local one = setCookie(page, "session", "abc", { seconds = 60, secure = true })
-  print(one.headers["Set-Cookie"]) --> session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure
-  print(page.headers["Set-Cookie"], one.body, one.status) --> nil	hi	200
-  print(clearCookie(one, "old").headers["Set-Cookie"])
-  --> session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure
-  --> old=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
-  print(pcall(fn() => setCookie(page, "a", "b; Secure"))) --> false	a cookie can't hold spaces, quotes, commas or semicolons
-  print(pcall(fn() => redirect("/a\r\nX: y"))) --> false	an address can't have a line break
-  print(redirect("/login").status, redirect("/login").headers.Location) --> 303	/login
+  assert(one.headers["Set-Cookie"] == "session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure")
+  assert(page.headers["Set-Cookie"] == nil and one.body == "hi" and one.status == 200)
+  assert(clearCookie(one, "old").headers["Set-Cookie"] == [[
+session=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure
+old=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0]])
+  assert(printed(fn() print(pcall(fn() => setCookie(page, "a", "b; Secure"))) end) == "false\ta cookie can't hold spaces, quotes, commas or semicolons\n")
+  assert(printed(fn() print(pcall(fn() => redirect("/a\r\nX: y"))) end) == "false\tan address can't have a line break\n")
+  assert(redirect("/login").status == 303 and redirect("/login").headers.Location == "/login")
 
-  fn allowed(method: string, headers: {[string]: string})
-    print(sameSite(request(method, headers, "")))
+  fn allowed(method: string, headers: {[string]: string}): boolean
+    return sameSite(request(method, headers, ""))
   end
-  allowed("GET", { ["sec-fetch-site"] = "cross-site" }) --> true
-  allowed("QUERY", { ["sec-fetch-site"] = "cross-site" }) --> true
-  allowed("POST", { ["sec-fetch-site"] = "cross-site" }) --> false
-  allowed("POST", { ["sec-fetch-site"] = "same-site" }) --> false
-  allowed("POST", { ["sec-fetch-site"] = "same-origin" }) --> true
-  allowed("POST", { origin = "http://app.example:8080", host = "app.example:8080" }) --> true
-  allowed("POST", { origin = "http://evil.example", host = "app.example" }) --> false
-  allowed("POST", { origin = "null", host = "app.example" }) --> false
-  allowed("DELETE", {}) --> true
+  assert(allowed("GET", { ["sec-fetch-site"] = "cross-site" }))
+  assert(allowed("QUERY", { ["sec-fetch-site"] = "cross-site" }))
+  assert(not allowed("POST", { ["sec-fetch-site"] = "cross-site" }))
+  assert(not allowed("POST", { ["sec-fetch-site"] = "same-site" }))
+  assert(allowed("POST", { ["sec-fetch-site"] = "same-origin" }))
+  assert(allowed("POST", { origin = "http://app.example:8080", host = "app.example:8080" }))
+  assert(not allowed("POST", { origin = "http://evil.example", host = "app.example" }))
+  assert(not allowed("POST", { origin = "null", host = "app.example" }))
+  assert(allowed("DELETE", {}))
 end

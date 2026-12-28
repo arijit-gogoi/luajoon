@@ -126,13 +126,11 @@ fn works_with_postgres() {
     });
 }
 
+/// They check themselves, and print nothing.
 fn runs_a_program(name: &str, url: &str) {
-    let source = std::fs::read_to_string(here().join(name)).expect("the program");
-    let expected: Vec<&str> = source.lines().filter_map(|l| Some(l.split_once("--> ")?.1.trim_end())).collect();
     let url = format!("{url}?sslmode=disable");
     let out = luajoon(&here(), &["run", name, &url]).output().expect("luajoon");
-    assert_eq!(text(&out).lines().collect::<Vec<_>>(), expected);
-    assert!(out.status.success());
+    assert!(out.status.success() && text(&out).is_empty(), "{name}: {}", text(&out));
 }
 
 /// Only one of them runs the migrations, and the others wait for it.

@@ -29,19 +29,19 @@ fn retries() fails PostgresError requires Postgres & TestClock
     mails:add(Mail { to = "Ann" })?
     -- After 10 s, 30 s and 90 s.
     advance(MINUTE)
-    print(tries, mails:waiting()?) --> 3	1
+    assert(tries == 3 and mails:waiting()? == 1)
     advance(2 * MINUTE)
-    print(tries, mails:waiting()?) --> 4	0
+    assert(tries == 4 and mails:waiting()? == 0)
   end)?
 end
 
 -- Statements take no time at all, so the time limit can't come first.
 fn waits() fails PostgresError requires Postgres
-  match timeout(1, fn() Postgres.query("SELECT pg_sleep(0.05)")? end) {
-    Ok => print("in time"),
-    Timeout => print("too late"),
+  assert((match timeout(1, fn() Postgres.query("SELECT pg_sleep(0.05)")? end) {
+    Ok => "in time",
+    Timeout => "too late",
     PostgresError e => fail e,
-  } --> in time
+  }) == "in time")
 end
 
 -- Time passes while someone listens.
@@ -50,7 +50,6 @@ fn listens() fails PostgresError requires Postgres
     local next = news:subscribe("a")?
     start(fn() next() end)
     sleep(60 * MINUTE)
-    print("an hour later") --> an hour later
   end)?
 end
 

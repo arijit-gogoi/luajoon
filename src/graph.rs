@@ -188,8 +188,9 @@ pub fn read_all(path: &Path, read: Reader) -> Result<Graph, String> {
     let mut g = Graph::default();
     let mut files = Vec::new();
     find(path, is_source, &mut files);
-    // Files with a `main` first. What they import needs no look of its own.
-    let starts = |p: &PathBuf| read(p).is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("fn main(")));
+    // Files with a `main` or tests first. What they import needs no look of its own.
+    let begins = |l: &str| l.trim_start().starts_with("fn main(") || l.starts_with("test \"");
+    let starts = |p: &PathBuf| read(p).is_some_and(|t| t.lines().any(begins));
     let (programs, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(starts);
     for p in programs {
         g.add(entry(p.parent().unwrap_or(path), &p), read);
@@ -393,9 +394,8 @@ impl Graph {
         }
         scopes.sort_by_key(|s| s.start);
         let known = self.files.entry(file).or_default();
-        known.starts |= m.ast.stats.iter().any(|t| {
-            matches!(&t.stat.kind, StatKind::Fn(f) if f.name.as_ref().is_some_and(|n| n.s == "main") && f.params.is_empty())
-        });
+        known.starts |=
+            m.ast.stats.iter().any(|t| matches!(&t.stat.kind, StatKind::Fn(f) if f.is_start() && f.params.is_empty()));
         known.module.clone_from(&m.name);
         known.about = about_file(text);
         known.imports.extend(m.ast.imports.iter().map(|i| i.from.clone()));

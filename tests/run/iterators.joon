@@ -2,6 +2,7 @@
 
 import { newSet } from "luajoon.collections"
 import { sleep } from "luajoon.std"
+import { printed } from "luajoon.testing"
 
 error NotFound { id: number }
 
@@ -30,48 +31,37 @@ fn firstOf(all: fn(): string? fails NotFound): string fails NotFound
 end
 
 fn main()
-  print(table.concat(count():filter(fn(n) => n % 2 == 0):map(fn(n) => n * n):take(3):toList():map(fn(n) => `{n}`), " "))
-  --> 4 16 36
-  print(count():drop(4):find(fn(n) => n % 3 == 0)) --> 6
-  print(count():any(fn(n) => n > 100), count():all(fn(n) => n < 100)) --> true	false
-  print(count():take(4):fold(1, fn(a, b) => a * b)) --> 24
+  assert(table.concat(count():filter(fn(n) => n % 2 == 0):map(fn(n) => n * n):take(3):toList():map(fn(n) => `{n}`), " ") == "4 16 36")
+  assert(count():drop(4):find(fn(n) => n % 3 == 0) == 6)
+  assert(count():any(fn(n) => n > 100) and not count():all(fn(n) => n < 100))
+  assert(count():take(4):fold(1, fn(a, b) => a * b) == 24)
 
-  for word in ("The cat and the dog"):gmatch("%a+"):map(fn(w) => w:lower()):filter(fn(w) => #w == 3):drop(3) do
-    print(word)
-  end
-  --> the
-  --> dog
+  assert(printed(fn()
+    for word in ("The cat and the dog"):gmatch("%a+"):map(fn(w) => w:lower()):filter(fn(w) => #w == 3):drop(3) do
+      print(word)
+    end
+  end) == "the\ndog\n")
   local groups = ("a bb cc d"):gmatch("%a+"):groupBy(fn(w) => #w)
-  print(#(groups[1] or {}), #(groups[2] or {})) --> 2	2
-  print(newSet({ 3, 1, 2 }):each():sortBy(fn(n) => -n)[1]) --> 3
+  assert(#(groups[1] or {}) == 2 and #(groups[2] or {}) == 2)
+  assert(newSet({ 3, 1, 2 }):each():sortBy(fn(n) => -n)[1] == 3)
   local letters = ("ab cd"):gmatch("%a+"):flatMap(fn(w) => { w:sub(1, 1), w:sub(2, 2) })
-  print(table.concat(letters:toList(), "-")) --> a-b-c-d
+  assert(table.concat(letters:toList(), "-") == "a-b-c-d")
 
   -- One item at a time, and no more than are needed.
   local ids = { 1, 2, 3 }
-  print(#(ids:iter():map(load):take(2):toList() expect "two are there"))
-  --> load	1
-  --> load	2
-  --> 2
-  match users(ids) { Ok all => print(#all), NotFound e => print("no", e.id) }
-  --> load	1
-  --> load	2
-  --> load	3
-  --> no	3
-  match firstOf(ids:iter():map(load)) { Ok name => print(name), NotFound _ => print("none") }
-  --> load	1
-  --> user 1
+  assert(printed(fn() print(#(ids:iter():map(load):take(2):toList() expect "two are there")) end) == "load\t1\nload\t2\n2\n")
+  assert(printed(fn() match users(ids) { Ok all => print(#all), NotFound e => print("no", e.id) } end) == "load\t1\nload\t2\nload\t3\nno\t3\n")
+  assert(printed(fn() match firstOf(ids:iter():map(load)) { Ok name => print(name), NotFound _ => print("none") } end) == "load\t1\nuser 1\n")
 
   -- A step can wait.
-  for n in ids:iter():map(fn(n)
-    sleep(1)
-    return n + 1
-  end) do print(n) end
-  --> 2
-  --> 3
-  --> 4
+  assert(printed(fn()
+    for n in ids:iter():map(fn(n)
+      sleep(1)
+      return n + 1
+    end) do print(n) end
+  end) == "2\n3\n4\n")
 
   -- An iterator that is used up stays so.
   local two = ids:iter():take(2)
-  print(#two:toList(), #two:toList()) --> 2	0
+  assert(#two:toList() == 2 and #two:toList() == 0)
 end

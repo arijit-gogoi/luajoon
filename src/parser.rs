@@ -312,6 +312,7 @@ impl Parser<'_> {
                     || self.at_cached()
                     || self.at_signal()
                     || self.at_cookie()
+                    || self.at_test()
                     || matches!(w.as_str(), "import" | "extern")
             }
             _ => false,
@@ -489,6 +490,11 @@ impl Parser<'_> {
                 self.eat_op(";");
                 continue;
             }
+            if self.at_test() && !exported {
+                m.stats.push(TopStat { exported, early: false, stat: self.test()? });
+                self.eat_op(";");
+                continue;
+            }
             let early = self.at_const();
             if exported && !self.is_kw("fn") && !self.is_kw("local") && !early && !self.at_cached() {
                 return self.unexpected("a declaration after `export`");
@@ -543,6 +549,33 @@ impl Parser<'_> {
     fn at_cookie(&self) -> bool {
         let next = self.after(1);
         self.is_word("cookie") && matches!(next.tok, Tok::Name(_)) && next.span.line == self.span().line
+    }
+
+    /// `test` starts one only before its name on the same line.
+    fn at_test(&self) -> bool {
+        let next = self.after(1);
+        self.is_word("test") && matches!(next.tok, Tok::Str(_)) && next.span.line == self.span().line
+    }
+
+    /// `test "a deleted picture is gone" ... end`, which is a function that no code can name.
+    fn test(&mut self) -> Res<Stat> {
+        let start = self.bump();
+        let (what, span) = self.string("the name of a test")?;
+        let name = Name { s: test_name(&what), span };
+        let body = self.block()?;
+        self.close("end", start, "test")?;
+        let def = FnDef {
+            span: start,
+            name: Some(name),
+            owner: None,
+            generics: Vec::new(),
+            params: Vec::new(),
+            rest: None,
+            sig: Sig::default(),
+            cached: None,
+            body: FnBody::Block(body),
+        };
+        Ok(Stat { span: start.to(self.prev()), kind: StatKind::Fn(Box::new(def)) })
     }
 
     /// `cookie theme: Theme = Dark with { days = 365, domain = site }`, which is a variable with an object for it.
@@ -1254,6 +1287,10 @@ impl Parser<'_> {
                     let d = Diag::new(p.span(), "declarations must be at the top level of a module");
                     let lost = p.crooked.is_none() && p.indent(p.span()) == (0, true);
                     return Err(p.blame(if lost { d.note("is an `end` missing above this?") } else { d }));
+                }
+                if p.at_test() {
+                    let d = Diag::new(p.span(), "a test goes at the top level of a file, not inside something else");
+                    return Err(p.blame(d));
                 }
                 let stat = p.stat()?;
                 let owner = if let StatKind::Fn(def) = &stat.kind { def.owner.as_ref() } else { None };

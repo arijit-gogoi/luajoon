@@ -19,18 +19,20 @@ fn main()
   signups:add(2)
   signups:add(1, { plan = "paid", from = "home" })
   signups:add(1, { from = "home", plan = "paid" })
-  print(signups:value(), signups:value({ plan = "paid", from = "home" }), signups:value({ plan = "paid" })) --> 3	2	0
+  assert(signups:value() == 3)
+  assert(signups:value({ plan = "paid", from = "home" }) == 2)
+  assert(signups:value({ plan = "paid" }) == 0)
   -- The same name is the same metric, as when several modules or Luas make it.
-  print(newCounter("signups_total", "New accounts."):value()) --> 3
+  assert(newCounter("signups_total", "New accounts."):value() == 3)
 
   waiting:set(5)
   waiting:add(-2)
-  print(waiting:value()) --> 3
+  assert(waiting:value() == 3)
 
   -- It gives the result, and counts however it ends.
-  print(match resizing:measure(fn() => resize(1)?) { Ok picture => picture, Full => "full" }) --> small
-  print(match resizing:measure(fn() => resize(11)?) { Ok picture => picture, Full e => "full " .. e.size }) --> full 11
-  print(match timeout(1, fn() => resizing:measure(fn() => sleep(1000))) { Ok => "done", Timeout => "late" }) --> late
+  assert((match resizing:measure(fn() => resize(1)?) { Ok picture => picture, Full => "full" }) == "small")
+  assert((match resizing:measure(fn() => resize(11)?) { Ok picture => picture, Full e => "full " .. e.size }) == "full 11")
+  assert((match timeout(1, fn() => resizing:measure(fn() => sleep(1000))) { Ok => "done", Timeout => "late" }) == "late")
   resizing:record(12)
-  print(resizing:count()) --> 4
+  assert(resizing:count() == 4)
 end

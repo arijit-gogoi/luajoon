@@ -22,15 +22,21 @@ fn read(values: {[string]: string}): string requires Fiber
 end
 
 fn main()
-  print(read({ REDIS_PASSWORD = "hunter22" })) --> 8080 <secret> nowhere dev false
-  print(read({ REDIS_PASSWORD = "x", PORT = "1", AWS_REGION = "eu", MODE = "live", VERBOSE = "1" })) --> 1 <secret> eu live true
+  assert(read({ REDIS_PASSWORD = "hunter22" }) == "8080 <secret> nowhere dev false")
+  assert(read({ REDIS_PASSWORD = "x", PORT = "1", AWS_REGION = "eu", MODE = "live", VERBOSE = "1" }) == "1 <secret> eu live true")
   -- Everything that is wrong, at once.
-  match Settings.fromMap({ PORT = "80a", MODE = "test", REDIS_PASSWORD = "" }) { Ok => nil, ConfigError e => print(e.message) }
-  --> `PORT` must be a whole number, but is "80a"; `REDIS_PASSWORD` is missing; `MODE` must be one of "dev", "live", but is "test"
-  match Settings.fromMap({ PORT = "0", REDIS_PASSWORD = "short" }) { Ok => nil, ConfigError e => print(e.message) }
-  --> `PORT` must be at least 1, but is 0; `REDIS_PASSWORD` is too short
-  match Settings.fromEnv() { Ok => nil, ConfigError e => print(e.message) } --> `REDIS_PASSWORD` is missing
+  assert((match Settings.fromMap({ PORT = "80a", MODE = "test", REDIS_PASSWORD = "" }) { Ok => nil, ConfigError e => e.message }) == '`PORT` must be a whole number, but is "80a"; `REDIS_PASSWORD` is missing; `MODE` must be one of "dev", "live", but is "test"')
+  assert((match Settings.fromMap({ PORT = "0", REDIS_PASSWORD = "short" }) { Ok => nil, ConfigError e => e.message }) == "`PORT` must be at least 1, but is 0; `REDIS_PASSWORD` is too short")
+  assert((match Settings.fromEnv() { Ok => nil, ConfigError e => e.message }) == "`REDIS_PASSWORD` is missing")
 
   local s = secret("hunter22")
-  print(s, encode({ s }), #reveal(s), s == secret("hunter22"), s == secret("other")) --> <secret>	["<secret>"]	8	true	false
+  assert(tostring(s) == "<secret>")
+  assert(encode({ s }) == '["<secret>"]')
+  assert(#reveal(s) == 8)
+  assert(s == secret("hunter22"))
+  local _, why = pcall(fn() assert(s == secret("other")) end)
+  assert(tostring(why):find("left: <secret>\n  right: <secret>", 1, true) ~= nil)
+  local _, texts = pcall(fn() assert(reveal(s) == "other") end)
+  assert(tostring(texts):find("hunter22", 1, true) == nil)
+  assert(s ~= secret("other"))
 end

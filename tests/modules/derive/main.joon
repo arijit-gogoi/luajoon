@@ -7,6 +7,7 @@ record Post derives Json { tags: Tags }
 
 fn main()
   local post = match Post.fromJson('{"tags":[{"name":"a"}]}') { Ok v => v, JsonError => Post { tags = {} } }
-  for _, tag in ipairs(post.tags) do print(Tag.toJson(tag)) end --> {"name":"a"}
-  print(Post.toJson(Post { tags = {} })) --> {"tags":[]}
+  assert(#post.tags == 1)
+  for _, tag in ipairs(post.tags) do assert(Tag.toJson(tag) == '{"name":"a"}') end
+  assert(Post.toJson(Post { tags = {} }) == '{"tags":[]}')
 end

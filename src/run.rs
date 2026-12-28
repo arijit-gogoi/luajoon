@@ -5,6 +5,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::native::cargo;
@@ -90,7 +92,7 @@ pub(crate) fn compiled_with(
     })?;
     let mut modules = modules.0;
     if !modules.iter().any(|m| m.runs) {
-        return Err(format!("error: `{}` has no `fn main()` to run\n", entry.display()));
+        return Err(format!("error: `{}` has no `fn main()` or test to run\n", entry.display()));
     }
     let library = library(entry, &modules).and_then(|path| path.map(place).transpose());
     if let Some(path) = library.map_err(|e| format!("error: {e}\n"))? {
@@ -110,7 +112,7 @@ pub fn library(entry: &Path, modules: &[Output]) -> Result<Option<PathBuf>, Stri
 
 /// The module that says where the library is; see runtime/luajoon/native.lua.
 fn native_library(lua: String) -> Output {
-    Output { path: "luajoon/native_library.lua".into(), lua, runs: false, rust: None }
+    Output { path: "luajoon/native_library.lua".into(), lua, runs: false, tests: false, rust: None }
 }
 
 /// The same for a library with this name beside that module.
@@ -255,36 +257,23 @@ pub(crate) fn find(dir: &Path, pick: fn(&str) -> bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The lines that a program should print, from its comments like `--> 42`, with
-/// where they are.
-fn expected(source: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    for (i, line) in source.lines().enumerate() {
-        let mut from = 0;
-        while let Some(at) = line[from..].find("-->").map(|at| from + at) {
-            // In HTML, it ends a comment.
-            let html = line[from..at].contains("<!--");
-            from = at + 3;
-            let text = &line[from..];
-            if !html && (text.is_empty() || text.starts_with(' ')) {
-                out.push((i + 1, text.strip_prefix(' ').unwrap_or(text).trim_end()));
-                break;
-            }
-        }
-    }
-    out
-}
-
 /// Wait for a program, whose output goes to pipes. Gives its status and what it wrote.
 pub(crate) fn finish(mut child: Child, limit: Duration) -> Result<(ExitStatus, String, String), String> {
-    fn collect(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = from.map(|mut f| f.read_to_end(&mut bytes));
-            String::from_utf8_lossy(&bytes).to_string()
-        })
+    type Kept = Arc<Mutex<Vec<u8>>>;
+    fn collect(from: Option<impl Read + Send + 'static>) -> (JoinHandle<()>, Kept) {
+        let kept = Kept::default();
+        let into = kept.clone();
+        let reader = std::thread::spawn(move || {
+            let Some(mut from) = from else { return };
+            let mut part = [0; 8192];
+            while let Ok(n @ 1..) = from.read(&mut part) {
+                into.lock().unwrap_or_else(|e| e.into_inner()).extend(&part[..n]);
+            }
+        });
+        (reader, kept)
     }
-    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
+    let text = |kept: &Kept| String::from_utf8_lossy(&kept.lock().unwrap_or_else(|e| e.into_inner())).to_string();
+    let ((out, printed), (err, problems)) = (collect(child.stdout.take()), collect(child.stderr.take()));
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -293,16 +282,33 @@ pub(crate) fn finish(mut child: Child, limit: Duration) -> Result<(ExitStatus, S
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("it was stopped after {} seconds\n", limit.as_secs()));
+                // Something that it started may still hold the pipes, so don't wait for their end.
+                let all = text(&printed) + &text(&problems);
+                return Err(format!("{all}it was stopped after {} seconds\n", limit.as_secs()));
             }
         }
     };
-    Ok((status, out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+    let _ = (out.join(), err.join());
+    Ok((status, text(&printed), text(&problems)))
 }
 
-/// What went wrong in one test, if anything.
-fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
+/// How many tests passed and failed, by the last line of a program with tests.
+fn counts(printed: &str) -> Option<(usize, usize)> {
+    let (passed, failed) = printed.lines().last()?.strip_suffix(" failed")?.split_once(" passed, ")?;
+    Some((passed.parse().ok()?, failed.parse().ok()?))
+}
+
+/// How a file did: how many tests passed and failed, where a `main` is one, and what is wrong.
+struct Tested {
+    passed: usize,
+    failed: usize,
+    problem: Option<String>,
+}
+
+/// Run the tests of one file. Gives an error if that wasn't possible.
+fn test_one(entry: &Path, lua: Option<&str>) -> Result<Tested, String> {
     let modules = compiled(entry)?;
+    let named = modules.iter().any(|m| m.tests);
     let mut commands = Vec::new();
     let mut path = None;
     if runs_here(&modules, lua)? {
@@ -333,41 +339,21 @@ fn test_one(entry: &Path, lua: Option<&str>) -> Result<(), String> {
         return Err(no_lua(lua) + "\n");
     };
     let (status, out, err) = finish(child, LIMIT)?;
-    let printed: Vec<&str> = out.lines().map(str::trim_end).collect();
-    let source = read(entry).unwrap_or_default();
-    let expected = expected(&source);
-    let mut problem = String::new();
-    if !expected.is_empty() {
-        for i in 0..expected.len().max(printed.len()) {
-            let name = entry.display();
-            problem = match (expected.get(i), printed.get(i)) {
-                (Some((_, e)), Some(p)) if e == p => continue,
-                (Some((line, e)), Some(p)) => format!("{name}:{line}: expected: {e}\n{name}:{line}:  printed: {p}\n"),
-                (Some((line, e)), None) => {
-                    format!("{name}:{line}: expected: {e}\n{name}:{line}: nothing more was printed\n")
-                }
-                (None, Some(p)) => format!("{name}: printed more than expected: {p}\n"),
-                (None, None) => break,
-            };
-            break;
-        }
+    let counted = named.then(|| counts(&out)).flatten();
+    if status.success() {
+        return Ok(Tested { passed: counted.map_or(1, |(passed, _)| passed), failed: 0, problem: None });
     }
-    if !status.success() {
-        if problem.is_empty() {
-            // Without the comments, the output may say what went wrong.
-            problem = out.lines().map(|l| format!("{l}\n")).collect();
-        }
-        problem += &err;
+    // The last line has the numbers, which are added to those of the other files.
+    let shown = counted.map_or(out.as_str(), |_| out.trim_end().rsplit_once('\n').map_or("", |(rest, _)| rest));
+    let mut problem = format!("{}\n{err}", shown.trim_end());
+    let Some((passed, failed)) = counted else {
         problem += &match status.code() {
             Some(code) => format!("it ended with status {code}\n"),
             None => "it was killed\n".to_string(),
         };
-    }
-    if problem.is_empty() {
-        Ok(())
-    } else {
-        Err(problem)
-    }
+        return Ok(Tested { passed: 0, failed: 1, problem: Some(problem) });
+    };
+    Ok(Tested { passed, failed: failed.max(1), problem: Some(problem) })
 }
 
 /// Run the tests in some files and directories.
@@ -385,20 +371,22 @@ pub fn test(paths: &[&str], lua: Option<&str>) -> ExitCode {
         eprintln!("error: there are no files called `test.joon` or `..._test.joon` here");
         return ExitCode::from(2);
     }
-    let mut failed = 0;
+    let (mut passed, mut failed) = (0, 0);
     for file in &files {
         // Shorter, and the way that the errors name it.
         let file = file.strip_prefix(".").unwrap_or(file);
-        match test_one(file, lua) {
-            Ok(()) => println!("ok      {}", file.display()),
-            Err(problem) => {
-                failed += 1;
+        let done = test_one(file, lua).unwrap_or_else(|e| Tested { passed: 0, failed: 1, problem: Some(e) });
+        passed += done.passed;
+        failed += done.failed;
+        match done.problem {
+            None => println!("ok      {}", file.display()),
+            Some(problem) => {
                 println!("FAILED  {}", file.display());
                 problem.lines().for_each(|l| println!("{}", format!("  {l}").trim_end()));
             }
         }
     }
-    println!("{} passed, {failed} failed", files.len() - failed);
+    println!("{passed} passed, {failed} failed");
     if failed == 0 {
         ExitCode::SUCCESS
     } else {
@@ -409,13 +397,6 @@ pub fn test(paths: &[&str], lua: Option<&str>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_what_a_test_should_print() {
-        let source =
-            "print(1) --> 1\nprint(\"\") -->\nlocal a = \"<!-- x -->\"\nf() --> a  \n-- a-->b\n<!-- x --> --> c\n";
-        assert_eq!(expected(source), [(1, "1"), (2, ""), (4, "a"), (6, "c")]);
-    }
 
     #[test]
     fn quotes_any_text() {

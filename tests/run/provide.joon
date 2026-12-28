@@ -1,4 +1,7 @@
 -- What can stand before `: Service` in a `provide`.
+
+import { printed } from "luajoon.testing"
+
 error Refused {}
 service Name fn get(): string end
 service Word fn get(): string end
@@ -35,16 +38,14 @@ fn main()
   local maker = Maker { text = "made" }
   local names: {[string]: Name} = { a = named("listed") }
 
-  provide named("called"): Name in show() end --> called
-  provide maker:open(): Name in show() end --> made
-  provide maker:recipe() in show() end --> made
-  provide names.a or named("other"): Name in show() end --> listed
-  provide names["b"] or named("other"): Name in show() end --> other
-  provide (named("wrapped")): Name in show() end --> wrapped
-  provide load("expected") expect "it isn't empty": Name in show() end --> expected
-  match run() { Ok => nil, Refused => print("refused") }
-  --> tried
-  --> refused
+  assert(printed(fn() provide named("called"): Name in show() end end) == "called\n")
+  assert(printed(fn() provide maker:open(): Name in show() end end) == "made\n")
+  assert(printed(fn() provide maker:recipe() in show() end end) == "made\n")
+  assert(printed(fn() provide names.a or named("other"): Name in show() end end) == "listed\n")
+  assert(printed(fn() provide names["b"] or named("other"): Name in show() end end) == "other\n")
+  assert(printed(fn() provide (named("wrapped")): Name in show() end end) == "wrapped\n")
+  assert(printed(fn() provide load("expected") expect "it isn't empty": Name in show() end end) == "expected\n")
+  assert(printed(fn() match run() { Ok => nil, Refused => print("refused") } end) == "tried\nrefused\n")
 
   provide
     {
@@ -52,6 +53,6 @@ fn main()
     }: Name,
     { get = fn() => "second" }: Word,
   in
-    print(Name.get(), Word.get()) --> made over lines	second
+    assert(Name.get() == "made over lines" and Word.get() == "second")
   end
 end

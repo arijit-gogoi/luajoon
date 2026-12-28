@@ -1,4 +1,7 @@
 -- An interface takes every record that has what it asks for.
+
+import { printed } from "luajoon.testing"
+
 interface Named { name: string }
 interface Tagged { read id: number, read tags: read string[] }
 interface Shape { read name: string, fn area(): number, fn scaled(by: number): Shape }
@@ -67,30 +70,28 @@ fn apply(shape: Shape, f: fn(s: Shape): Shape): number return f(shape):area() en
 fn main()
   local user = User { name = "Ann", age = 3 }
   rename(user, "Bob")
-  print(show(user), show(Book { name = "B", id = 1, tags = {}, pages = 1 })) --> <Bob>	<B>
-  print(describe(Book { name = "B", id = 7, tags = { "x", "y" }, pages = 1 })) --> 7:x,y
-  print(show({ name = "plain" })) --> <plain>
+  assert(show(user) == "<Bob>" and show(Book { name = "B", id = 1, tags = {}, pages = 1 }) == "<B>")
+  assert(describe(Book { name = "B", id = 7, tags = { "x", "y" }, pages = 1 }) == "7:x,y")
+  assert(show({ name = "plain" }) == "<plain>")
 
   local circle = Circle { radius = 1 }
   local shapes: Shape[] = { circle, Square { side = 2 } }
   table.insert(shapes, Square { side = 3 })
-  print(sum(shapes)) --> 16
+  assert(sum(shapes) == 16)
   local shape: Shape = circle
-  print(shape:scaled(2):area(), shape.name) --> 12	circle
-  print(open(Box { value = 4 })) --> 5
-  print(length(Node { text = "a", next = Node { text = "b" } })) --> 2
-  for i = 0, 3 do
-    local s = pick(i)
-    print(s and s:area())
-  end
-  --> nil
-  --> 3
-  --> 25
-  --> 75
-  print(chosen(Square { side = 2 }):area()) --> 12
-  print(first({ Text {}, Text { text = "found" } })) --> found
-  print(apply(circle, fn(s) => s:scaled(3))) --> 27
+  assert(shape:scaled(2):area() == 12 and shape.name == "circle")
+  assert(open(Box { value = 4 }) == 5)
+  assert(length(Node { text = "a", next = Node { text = "b" } }) == 2)
+  assert(printed(fn()
+    for i = 0, 3 do
+      local s = pick(i)
+      print(s and s:area())
+    end
+  end) == "nil\n3\n25\n75\n")
+  assert(chosen(Square { side = 2 }):area() == 12)
+  assert(first({ Text {}, Text { text = "found" } }) == "found")
+  assert(apply(circle, fn(s) => s:scaled(3)) == 27)
   -- The record itself still works as before.
   circle.radius = 2
-  print(circle:area(), shape:area()) --> 12	12
+  assert(circle:area() == 12 and shape:area() == 12)
 end

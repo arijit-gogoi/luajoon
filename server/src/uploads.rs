@@ -220,6 +220,7 @@ mod tests {
 
     #[tokio::test]
     async fn reads_forms() {
+        let _alone = crate::web::tests::USES_HELD.lock().await;
         let parts = [
             ("name=\"title\"", "a\r\nb"),
             ("name=\"picture\"; filename=\"a \u{e9}.jpg\"\r\nContent-Type: image/jpeg", "--x\r"),
@@ -243,6 +244,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_broken_forms() {
+        let _alone = crate::web::tests::USES_HELD.lock().await;
         for body in ["", "x", "--x\r\n", "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nabc"] {
             let done = parse(body.into(), KIND.into(), 1000, 1).await;
             assert!(matches!(done, Done::Unfit(Refusal(400, _))), "{body:?}");

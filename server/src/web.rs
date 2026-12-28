@@ -627,11 +627,15 @@ pub async fn serve(listener: std::net::TcpListener, source: Source, options: &Op
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// Tests run beside each other, and all that make a [`Sent`] share [`HELD`].
+    pub static USES_HELD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn counts_the_memory_of_bodies() {
+        let _alone = USES_HELD.blocking_lock();
         let megabyte = vec![0; 1024 * 1024];
         let mut held: Vec<Sent> = Vec::new();
         let take = |held: &mut Vec<Sent>| {

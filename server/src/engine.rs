@@ -829,8 +829,11 @@ impl Engine {
         limit_memory(&lua, memory)?;
         add_modules(&lua, &program)?;
         let package: Table = lua.globals().get("package")?;
-        let dir = if program.dir.as_os_str().is_empty() { ".".into() } else { program.dir.display().to_string() };
-        package.set("path", format!("{dir}/?.lua;{dir}/?/init.lua;{}", package.get::<String>("path")?))?;
+        let near = program.dirs.iter().map(|dir| {
+            let dir = if dir.as_os_str().is_empty() { ".".into() } else { dir.display().to_string() };
+            format!("{dir}/?.lua;{dir}/?/init.lua;")
+        });
+        package.set("path", near.collect::<String>() + &package.get::<String>("path")?)?;
         // The output may go to a file, where Lua would hold it back.
         let print = |lua: &Lua, all: Variadic<Value>| {
             let tostring: Function = lua.globals().get("tostring")?;

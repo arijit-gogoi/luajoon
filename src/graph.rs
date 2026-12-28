@@ -11,6 +11,7 @@ use crate::ast::{FnBody, FnDef, StatKind, TypeDeclKind};
 use crate::check::{Effect, Facts, Probe, TypeDef, What};
 use crate::datastar::takes;
 use crate::diag::{Source, Span};
+use crate::layout::Layout;
 use crate::lsp::{comment_above, describe, signature};
 use crate::project::{survey, Reader, Survey, Surveyed};
 use crate::run::{find, is_test};
@@ -131,8 +132,7 @@ pub struct Graph {
 /// A program to look at.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    root: PathBuf,
-    module: String,
+    layout: Layout,
     path: PathBuf,
     /// The files it consists of.
     files: Vec<String>,
@@ -141,7 +141,7 @@ pub struct Entry {
 impl Entry {
     pub fn survey(&self, read: Reader, probe: Option<Probe>) -> Option<Survey> {
         let source = Source { path: shown_path(&self.path), text: read(&self.path)? };
-        Some(survey(&self.root, &self.module, source, read, probe))
+        Some(survey(self.layout.clone(), source, read, probe))
     }
 }
 
@@ -225,10 +225,10 @@ pub fn serves(path: &Path, read: Reader) -> bool {
     false
 }
 
+/// Outside of a project, `root` is where the modules are.
 fn entry(root: &Path, path: &Path) -> Entry {
-    let inside = path.strip_prefix(root).unwrap_or(path).with_extension("");
-    let parts: Vec<_> = inside.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-    Entry { root: root.to_path_buf(), module: parts.join("."), path: path.to_path_buf(), files: Vec::new() }
+    let layout = Layout::in_project(path).unwrap_or_else(|| Layout::at(root, path));
+    Entry { layout, path: path.to_path_buf(), files: Vec::new() }
 }
 
 /// A definition at the top of a file, which reaches to the next one.

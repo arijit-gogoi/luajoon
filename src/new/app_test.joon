@@ -1,0 +1,16 @@
+import { answer } from "app"
+import { Request, Response } from "luajoon.server"
+
+fn get(path: string): Response
+  return answer(Request { method = "GET", path = path, query = {}, headers = {}, body = "" })
+end
+
+test "the first page has the app's name"
+  local page = get("/")
+  assert(page.status == 200)
+  assert(page.body:find("<h1>NAME</h1>", 1, true) ~= nil)
+end
+
+test "other addresses aren't found"
+  assert(get("/nothing").status == 404)
+end

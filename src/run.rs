@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::layout::{here, Layout};
 use crate::native::cargo;
-use crate::project::{compile_messages, join, Output, Reader, RUNTIME};
+use crate::project::{compile_messages, Output, Reader, RUNTIME};
 
 /// Interpreters to look for, best first.
 const LUAS: &[&str] = &["luajit", "lua5.4", "lua54", "lua"];
@@ -41,26 +42,23 @@ pub(crate) fn named(path: &str) -> String {
 /// The whole program as one Lua file. Each module is loaded under the name of its
 /// source file, so that messages about bugs point there.
 fn bundle(entry: &Path, modules: &[Output]) -> String {
-    let dir = entry.parent().unwrap_or(Path::new(""));
     let mut out = String::from("os.remove(arg[0])\nlocal load = loadstring or load\n");
     out += "local function add(name, file, text)\n  package.preload[name] = function(...) ";
     out += "return assert(load(text, \"@\" .. file))(...) end\nend\n";
     // Lua modules of the program itself.
-    let near = if dir.as_os_str().is_empty() { ".".to_string() } else { dir.display().to_string() };
-    out += &format!("local near = {}:sub(1, -2)\n", format_args!("({})", quoted(&near)));
-    out += "package.path = near .. \"/?.lua;\" .. near .. \"/?/init.lua;\" .. package.path\n";
+    out += "local function look(near)\n  near = near:sub(1, -2)\n";
+    out += "  package.path = near .. \"/?.lua;\" .. near .. \"/?/init.lua;\" .. package.path\nend\n";
+    let layout = Layout::of(entry);
+    // What comes last is looked at first.
+    for dir in layout.roots().collect::<Vec<_>>().into_iter().rev() {
+        out += &format!("look({})\n", quoted(&here(dir).display().to_string()));
+    }
     for (path, text) in RUNTIME {
         out += &format!("add(\"{}\", \"{path}\", {})\n", named(path), quoted(text));
     }
     let mut main = String::new();
     for m in modules {
-        let file = join(dir, &m.path).with_extension("joon");
-        out += &format!(
-            "add(\"{}\", ({}):sub(1, -2), {})\n",
-            named(&m.path),
-            quoted(&file.display().to_string()),
-            quoted(&m.lua)
-        );
+        out += &format!("add(\"{}\", ({}):sub(1, -2), {})\n", named(&m.path), quoted(&m.file), quoted(&m.lua));
         if m.runs {
             main = named(&m.path);
         }
@@ -107,12 +105,13 @@ pub fn library(entry: &Path, modules: &[Output]) -> Result<Option<PathBuf>, Stri
     if rust.is_empty() {
         return Ok(None);
     }
-    cargo::library(entry.parent().unwrap_or(Path::new("")), &rust).map(Some)
+    cargo::library(&Layout::of(entry).project, &rust).map(Some)
 }
 
 /// The module that says where the library is; see runtime/luajoon/native.lua.
 fn native_library(lua: String) -> Output {
-    Output { path: "luajoon/native_library.lua".into(), lua, runs: false, tests: false, rust: None }
+    let path = "luajoon/native_library.lua".to_string();
+    Output { file: path.clone(), path, lua, runs: false, tests: false, rust: None }
 }
 
 /// The same for a library with this name beside that module.

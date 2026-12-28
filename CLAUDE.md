@@ -45,6 +45,7 @@ details; add to it when you make another choice.
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |
 | Calls that can fail: `f()?`, `match f() { Ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
 | Tests with names (`test "a post is gone" ... end`), and `assert`, which shows the values that differ | Done |
+| Projects (`src/main.joon`, `tests/`, and `native/` and `migrations/` beside them), and `luajoon new my-app` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
 | Tests that make up their own data (`forAll(fn(user: User) => ...)` of `luajoon.samples`), and show the smallest that breaks them | Done |
@@ -106,6 +107,8 @@ src/describe/                     describes the program's own API as OpenAPI; an
 src/native/                       reads Rust functions, writes the code around them and runs Cargo; mod.rs explains it
 src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `const` and own derives
 src/project.rs                    finds, checks and compiles modules
+src/layout.rs                     where a program's modules, tests, Rust and data are: in a project with `src/`, or next to each other
+src/new.rs, new/                  `luajoon new`, and the files that it writes
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
 src/serve.rs                      `luajoon serve`, which gives the program to server/
 src/attach.rs                     `build --program`: puts a program at the end of a copy of `luajoon`, which runs it
@@ -121,7 +124,7 @@ src/lsp.rs, check/facts.rs        language server, and what the checker notes fo
 lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
-tests/                            compiler tests; programs.rs explains them, watch.lua finds asserts that never ran, lsp.rs plays an editor, cli.rs and impact.rs run the command
+tests/                            compiler tests; programs.rs explains them, watch.lua finds asserts that never ran, lsp.rs plays an editor, cli.rs, project.rs and impact.rs run the command
 examples/                         users/ is the one in the spec; tasks/ is a task runner for the command line; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; album/ takes and keeps pictures; markdown/ uses a Rust library
 ```
 

@@ -7,34 +7,36 @@ use luajoon_server::{Module, Options, Program};
 
 use crate::attach;
 use crate::graph::serves;
+use crate::layout::{first_file, here, Layout, NO_PROGRAM};
 use crate::native::cargo;
-use crate::project::{join, Output, RUNTIME};
+use crate::project::{Output, RUNTIME};
 use crate::run::{compiled, find, named, read};
 
 /// What follows `serve` on the command line.
-pub struct Request<'a> {
-    pub(crate) file: &'a Path,
+pub struct Request {
+    pub(crate) file: PathBuf,
     pub(crate) options: Options,
 }
 
-impl<'a> Request<'a> {
+impl Request {
     /// Gives what is wrong with the command, if it isn't just unknown.
-    pub fn read(args: &[&'a str]) -> Result<Request<'a>, Option<String>> {
+    pub fn read(args: &[&str]) -> Result<Request, Option<String>> {
         match Options::read(args)? {
-            (options, rest) if rest.len() == 1 => Ok(Request { file: Path::new(rest[0]), options }),
+            (options, rest) if rest.len() == 1 => Ok(Request { file: PathBuf::from(rest[0]), options }),
+            (options, rest) if rest.is_empty() => {
+                first_file().map(|file| Request { file, options }).ok_or(Some(NO_PROGRAM.into()))
+            }
             _ => Err(None),
         }
     }
 }
 
 pub(crate) fn program(entry: &Path, compiled: Vec<Output>) -> Result<Program, String> {
-    let dir = entry.parent().unwrap_or(Path::new(""));
     let module = |path: &str, file: String, lua: &str| Module { name: named(path), file, lua: lua.to_string() };
     let mut modules: Vec<Module> = RUNTIME.iter().map(|(path, lua)| module(path, path.to_string(), lua)).collect();
     let mut main = None;
     for m in compiled {
-        let file = join(dir, &m.path).with_extension("joon").display().to_string();
-        let new = module(&m.path, file, &m.lua);
+        let new = module(&m.path, m.file, &m.lua);
         if m.runs {
             main = Some(new);
         } else {
@@ -42,11 +44,11 @@ pub(crate) fn program(entry: &Path, compiled: Vec<Output>) -> Result<Program, St
         }
     }
     let main = main.ok_or("error: there is no `fn main()`\n")?;
-    Ok(Program { modules, main, dir: dir.to_path_buf(), native: None })
+    Ok(Program { modules, main, dirs: Layout::of(entry).roots().cloned().collect(), native: None })
 }
 
 pub fn serve(request: &Request) -> ExitCode {
-    let program = match compiled(request.file).and_then(|all| program(request.file, all)) {
+    let program = match compiled(&request.file).and_then(|all| program(&request.file, all)) {
         Ok(program) => program,
         Err(text) => {
             eprint!("{text}");
@@ -80,14 +82,14 @@ pub fn run_lua(name: &str, lua: &str, extra: (&str, String)) -> Result<u8, Strin
     let new = |name: &str, lua: &str| Module { name: name.to_string(), file: name.to_string(), lua: lua.to_string() };
     let mut modules: Vec<Module> = RUNTIME.iter().map(|(path, lua)| new(&named(path), lua)).collect();
     modules.push(new(extra.0, &extra.1));
-    let program = Program { modules, main: new(name, lua), dir: PathBuf::new(), native: None };
+    let program = Program { modules, main: new(name, lua), dirs: Vec::new(), native: None };
     luajoon_server::run_once(program, Vec::new())
 }
 
 /// Make one file of a program in `dir`, with everything that it needs from LuaJoon, and the Lua
 /// files that it declares. Gives its path, and what the program will miss elsewhere.
 pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
-    let root = entry.parent().unwrap_or(Path::new(""));
+    let layout = Layout::of(entry);
     let web = serves(entry, &read);
     let rust: Vec<_> = modules.iter().filter_map(|m| m.rust.clone()).collect();
     let own = modules.len() - 1;
@@ -95,7 +97,7 @@ pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf,
     // Those of the program follow the runtime.
     program.modules.rotate_left(RUNTIME.len());
     let mut declared = Vec::new();
-    let near = if root.as_os_str().is_empty() { Path::new(".") } else { root };
+    let near = here(&layout.modules);
     find(near, |name| name.ends_with(".d.joon"), &mut declared);
     let (mut added, mut missing) = (Vec::new(), Vec::new());
     for file in declared {
@@ -119,7 +121,7 @@ pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf,
         let what = "It has to be on the computer, and in Lua, since libraries in C can't be used";
         missing.push(format!("note: `{name}` isn't in the program, {why}. {what}"));
     }
-    let path = attach::path(entry, dir);
+    let path = attach::path(entry, &layout, dir);
     let path = path.strip_prefix(".").map(Path::to_path_buf).unwrap_or(path);
     std::fs::create_dir_all(dir).map_err(|e| format!("can't write `{}`: {e}", dir.display()))?;
     if rust.is_empty() {
@@ -130,7 +132,7 @@ pub fn build(entry: &Path, modules: Vec<Output>, dir: &Path) -> Result<(PathBuf,
     // Before Cargo takes its minutes.
     attach::clear(&path)?;
     program.modules.extend(added);
-    let made = cargo::program(root, &program, &rust, web)?;
+    let made = cargo::program(&layout.project, &program, &rust, web)?;
     std::fs::copy(&made, &path).map_err(|e| format!("can't write `{}`: {e}", path.display()))?;
     Ok((path, missing))
 }

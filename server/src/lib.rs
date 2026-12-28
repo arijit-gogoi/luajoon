@@ -78,7 +78,7 @@ pub struct Program {
     /// program has background work.
     pub main: Module,
     /// Where to find modules that are written in Lua.
-    pub dir: PathBuf,
+    pub dirs: Vec<PathBuf>,
     /// Calls the Rust functions that are part of the program, if there are some.
     /// Otherwise the module `luajoon.native_library` says which library has them.
     pub native: Option<NativeCall>,
@@ -117,7 +117,7 @@ pub fn run(web: bool, modules: Vec<Module>, native: Option<NativeCall>) -> std::
     let mut modules = modules.into_iter();
     let Some(main) = modules.next() else { return ExitCode::FAILURE };
     let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
-    let program = Program { main, modules: modules.collect(), dir, native };
+    let program = Program { main, modules: modules.collect(), dirs: vec![dir], native };
     // Files can have names that aren't text.
     let arguments = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     let arguments: Vec<String> = arguments.collect();

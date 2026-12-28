@@ -13,6 +13,7 @@ use mlua::chunk::ChunkMode;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 
 use crate::emit::lua_string;
+use crate::layout::{here, Layout};
 use crate::lexer::KEYWORDS;
 use crate::project::{Reader, RUNTIME};
 
@@ -53,7 +54,7 @@ impl Problem {
 }
 
 pub struct Sandbox<'a> {
-    root: PathBuf,
+    layout: Layout,
     read: Reader<'a>,
     /// Modules compiled so far, as Lua.
     modules: HashMap<String, String>,
@@ -80,7 +81,7 @@ impl Limits {
     }
 }
 
-/// Where a program's file is, if it is inside the program's directory.
+/// Where a program's file is, if it is inside one of the program's directories.
 fn inside(root: &Path, path: &str) -> Option<PathBuf> {
     let path = Path::new(path);
     if path.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
@@ -88,16 +89,15 @@ fn inside(root: &Path, path: &str) -> Option<PathBuf> {
     }
     let full = root.join(path);
     // A link may lead out of it.
-    let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
-    match (root.canonicalize(), full.canonicalize()) {
+    match (here(root).canonicalize(), full.canonicalize()) {
         (Ok(root), Ok(real)) if !real.starts_with(&root) => None,
         _ => Some(full),
     }
 }
 
 impl<'a> Sandbox<'a> {
-    pub fn new(root: PathBuf, read: Reader<'a>) -> Sandbox<'a> {
-        Sandbox { root, read, modules: HashMap::new(), running: None }
+    pub fn new(layout: Layout, read: Reader<'a>) -> Sandbox<'a> {
+        Sandbox { layout, read, modules: HashMap::new(), running: None }
     }
 
     /// Let later code import a module.
@@ -114,14 +114,15 @@ impl<'a> Sandbox<'a> {
         if let Some((_, lua)) = RUNTIME.iter().find(|(p, _)| *p == path) {
             return Some((lua.to_string(), path));
         }
-        (self.read)(&inside(&self.root, &path)?).map(|lua| (lua, path))
+        self.layout.roots().find_map(|dir| (self.read)(&inside(dir, &path)?)).map(|lua| (lua, path))
     }
 
     fn file(&self, path: &str) -> Result<String, String> {
-        let Some(full) = inside(&self.root, path) else {
+        let Some(full) = inside(&self.layout.project, path) else {
             return Err("only files in the program's directory can be read while compiling".into());
         };
-        (self.read)(&full).ok_or_else(|| format!("there is no such text file in `{}`", self.root.display()))
+        let place = if self.layout.is_project() { "the directory with `src/`" } else { "the program's directory" };
+        (self.read)(&full).ok_or_else(|| format!("there is no such text file in {place}"))
     }
 
     /// Call `body` with the functions that the code needs from the compiler.

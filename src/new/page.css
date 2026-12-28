@@ -1,0 +1,10 @@
+:root {
+  color-scheme: light dark;
+}
+
+.page {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+  font: 1.125rem/1.6 system-ui, sans-serif;
+}

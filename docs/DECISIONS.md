@@ -1646,6 +1646,25 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
 - `out` and `err` are held in memory, without a limit.
 - Only the Lua in `luajoon` has it, as with files and mail. `luajoon run` and `test` choose that one by themselves.
 
+## Projects
+
+- **`src/main.joon` makes a directory a project**, and nothing else does. A file for the project would
+  repeat what the directories say. `src/` alone isn't enough, because many people keep all their
+  projects in a directory with that name.
+- **Commands look only in the current directory** for `src/main.joon`, and then for `main.joon`. Cargo also
+  looks further up, but programs open files from the current directory, so it would matter where they were started.
+- **`luajoon run add` is an error**, although it could mean an argument for `src/main.joon`: a wrong name of a file
+  would then start the program. `luajoon run -- add` is clear.
+- **All of `src/` imports from `src/`**, also when a command names a file deep inside, such as
+  `src/db/users_test.joon`. Otherwise `users.joon` could be `"users"` for its test and `"db.users"` for all others.
+- **A module in `tests/` with the name of one in `src/` is an error** where a test imports it, since a test of the wrong
+  module could pass. `src/` can't import from `tests/`: it would work in tests and not in the program.
+- **Migrations and schemas** are looked for next to the module, as before, and then beside `src/`, where
+  `luajoon migrate` makes them. So `from "migrations"` is right in every module. CSS stays next to its module.
+- **`const` reads from the project's directory**, as `readFile` does when the program is started there.
+- `build --program` names the program after the project, since `main` says nothing.
+- `luajoon new` makes only what a first page and its test need, and no git repository.
+
 ## Values worked out while compiling
 
 `const primes = sieve(1000)` runs `sieve` while compiling and writes its result into

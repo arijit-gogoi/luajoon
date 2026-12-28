@@ -1,0 +1,23 @@
+-- What the pages look like.
+
+import { Html } from "luajoon.html"
+import { stylesheetUrl } from "luajoon.server"
+
+styles Page from "page.css"
+
+export fn home(): Html
+  return <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>NAME</title>
+      <link rel="stylesheet" href={stylesheetUrl("/app.css")}>
+    </head>
+    <body>
+      <main class={Page.page}>
+        <h1>NAME</h1>
+        <p>This page is in <code>src/pages.joon</code>. Change it, and save.</p>
+      </main>
+    </body>
+  </html>
+end

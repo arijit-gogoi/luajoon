@@ -1,0 +1,65 @@
+import { Box, Email, Nobody, Signup, Tag, Trip, newTrip } from "opaque.values"
+import { Form } from "luajoon.web"
+
+interface Texty { text: string }
+interface Stops { read stops: string[] }
+record Holder { email: Email? }
+record Tree<T> { value: T, below: Tree<T>[] }
+type Mail = Email
+
+record Sent derives Json { to: Email } --! `Sent` can't derive `Json` because of `to`
+record Asked derives Form { to: Email } --! one that derives `Text` can be here
+opaque record Own derives Json, Text, Form { text: string } --! an opaque record can't derive `Json` --! an opaque record can't derive `Form`
+fn Own.fromText(text: string): Own? return nil end
+fn Own:toText(): string return self.text end
+
+database Notes from "database.sql"
+
+fn makes(email: Email, trip: Trip)
+  local a = Email { text = "x" } --! `Email.new` gives one
+  local b: Email = { text = "x" } --! only `opaque.values` can make an `Email`, which is opaque
+  local c: Email[] = { { text = "x" } } --! only `opaque.values` can make an `Email`
+  local d = Holder { email = { text = "x" } } --! only `opaque.values` can make an `Email`
+  local e = Mail { text = "x" } --! only `opaque.values` can make an `Email`
+  local f = Email { ...email, text = "x" } --! only `opaque.values` can make an `Email`
+  local g: Email = { ...email, text = "x" } --! only `opaque.values` can make an `Email`
+  local h = Nobody {} --! only `opaque.values` can make a `Nobody`
+  local i: Nobody = {} --! only `opaque.values` can make a `Nobody`
+  local j = Box { value = 1 } --! only `opaque.values` can make a `Box`
+  local k = Trip { stops = {}, days = {} } --! `newTrip` in `opaque.values` gives one
+  local l = Tag { text = "" } --! `Tag.fromText` gives one
+end
+
+fn changes(email: Email, trip: Trip)
+  email.text = "x" --! `text` can't be changed here, because `Email` is opaque
+  email.text ..= "x" --! `text` can't be changed here
+  email.nope = "x" --! `Email` has no field `nope`
+  trip.stops[1] = "x" --! this can't be changed here, because `stops` belongs to an opaque `Trip`
+  table.insert(trip.stops, "x") --! this could change the list or map
+  trip.days["a"] = { 1 } --! belongs to an opaque `Trip`
+  local day = trip.days["a"]
+  if day then day[1] = 2 end --! its type says `read`
+end
+
+fn hides(email: Email, trip: Trip)
+  local a: Texty = email --! `text` can't be changed in `Email`
+  local b: Stops = trip --! `stops` is
+  match trip { Trip { stops } => do stops[1] = "x" end } --! its type says `read`
+end
+
+fn casts(x: unknown)
+  local a = x as Email --! only `opaque.values` can make an `Email`
+  local b = x as {[string]: Tag?[]} --! only `opaque.values` can make a `Tag`
+  local c = x as Holder --! only `opaque.values` can make an `Email`
+  local d = x as Signup --! only `opaque.values` can make a `Tag`
+  local e = x as Tree<Email> --! only `opaque.values` can make an `Email`
+end
+
+fn reads(text: string)
+  local a = Email.fromJson(text) --! an opaque record can't derive it
+  local b = Tag.fromRow({}) --! `Tag` has no `fromRow`
+end
+
+fn rows(): Email[] requires Notes & Fiber
+  return Notes.query("SELECT title AS text FROM notes") expect "rows" --! only `opaque.values` can make an `Email`
+end

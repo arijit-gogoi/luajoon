@@ -1,0 +1,1 @@
+opaque enum Kind { A, B } --! only a record can be `opaque`, not an `enum`

@@ -57,6 +57,7 @@ impl Checker<'_> {
                 methods: Vec::new(),
                 interface: matches!(d.kind, TypeDeclKind::Interface(_)),
                 native: self.native,
+                opaque: d.opaque,
                 // `declare_enum` says which.
                 case: d.case.as_ref().map(|c| Variant { of: 0, tag: c.tag.clone(), text: c.text.clone() }),
             };

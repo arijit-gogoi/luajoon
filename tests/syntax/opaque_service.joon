@@ -1,0 +1,1 @@
+opaque service Db fn x() end --! only a record can be `opaque`

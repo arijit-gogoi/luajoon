@@ -1,0 +1,1 @@
+opaque newtype Slug = string --! put it in a field of one

@@ -1,0 +1,33 @@
+export error BadEmail { text: string }
+
+-- Every `Email` has been checked by `Email.new`.
+opaque record Email derives Text { text: string, checked: boolean }
+
+fn Email.new(text: string): Email fails BadEmail
+  return Email.fromText(text) or fail BadEmail { text = text }
+end
+fn Email.fromText(text: string): Email?
+  return text:find("@", 1, true) and Email { text = text:lower(), checked = true } or nil
+end
+fn Email:toText(): string return self.text end
+fn Email:withoutTag(): Email return Email { ...self, text = self.text:gsub("%+.*@", "@") } end
+
+-- Nothing to hold, but whoever has one has asked for it.
+opaque record AdminPass {}
+export fn askAdmin(name: string): AdminPass?
+  if name == "ann" then return AdminPass {} end
+  return nil
+end
+
+opaque record Range { from: number, to: number, seen: number[] }
+fn Range.new(a: number, b: number): Range
+  return Range { from = math.min(a, b), to = math.max(a, b), seen = {} }
+end
+fn Range:see(n: number)
+  self.from = math.min(self.from, n)
+  self.to = math.max(self.to, n)
+  table.insert(self.seen, n)
+end
+
+opaque record Box<T> { value: T }
+export fn box<T>(value: T): Box<T> return Box { value = value } end

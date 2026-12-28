@@ -168,7 +168,9 @@ impl Checker<'_> {
             Ty::Rec(id, args) => {
                 let decl = &self.world.records[*id as usize];
                 let s = Subst::for_generics(&decl.generics, args);
-                decl.fields.iter().map(|(n, f)| (n.clone(), s.ty(f))).collect()
+                let sealed = self.is_sealed(*id);
+                let seen = |t: Ty| if sealed { t.read_all() } else { t };
+                decl.fields.iter().map(|(n, f)| (n.clone(), seen(s.ty(f)))).collect()
             }
             Ty::Union(all) => {
                 let of = |(id, args): &(u32, Vec<Ty>)| self.fields_of(&Ty::Rec(*id, args.clone()));

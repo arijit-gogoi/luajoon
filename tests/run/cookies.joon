@@ -1,0 +1,95 @@
+-- Cookies with a type.
+
+import { Request, Response, text } from "luajoon.server"
+import { date, Date } from "luajoon.time"
+import { cookie, Cookie } from "luajoon.web"
+
+enum Theme { Dark, Light as "day" }
+newtype Token = string
+
+fn Theme:color(): string
+  return match self { Dark => "#111", Light => "#fff" }
+end
+
+record Size derives Text { width: integer, height: integer }
+
+fn Size.fromText(text: string): Size?
+  local w, h = text:match("^(%d+) x (%d+)$")
+  if w == nil or h == nil then return nil end
+  return Size { width = math.floor(tonumber(w) or 0), height = math.floor(tonumber(h) or 0) }
+end
+
+fn Size:toText(): string return `{self.width} x {self.height}` end
+
+local usual = "guest"
+
+cookie theme: Theme = Dark with { days = 365 }
+cookie language: "en" | "as" | "hi" = "en"
+cookie nick: string = usual
+cookie visits: integer = 0 with { seconds = 60, }
+cookie zoom: number = 1
+cookie quiet: boolean = false
+cookie seen: Date?
+cookie voter: Token? with { days = 30 }
+cookie size: Size = Size { width = 3, height = 2 }
+
+fn from(sent: string): Request
+  return Request { method = "GET", path = "/", query = {}, headers = { cookie = sent }, body = "" }
+end
+
+-- What the browser would send back.
+fn back(page: Response): Request
+  return from((page.headers["Set-Cookie"] or ""):match("^[^;]*") or "")
+end
+
+fn show<T>(what: Cookie<T>, sent: string): T return what:get(from(sent)) end
+
+fn main()
+  local none = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
+  local page = text(200, "hi")
+
+  print(theme:get(none) == Dark, theme:get(none):color()) --> true	#111
+  local light = theme:set(page, Light)
+  print(light.headers["Set-Cookie"]) --> theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000
+  print(page.headers["Set-Cookie"], light.body) --> nil	hi
+  print(theme:get(back(light)):color()) --> #fff
+  -- What a visitor made up, or an older version of the site has left.
+  print(show(theme, "theme=Blue") == Dark, show(theme, "theme=Light") == Dark, show(theme, "theme=") == Dark) --> true	true	true
+  print(show(theme, "a=1; theme=day") == Light) --> true
+  print(theme:clear(page).headers["Set-Cookie"]) --> theme=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+
+  print(show(language, "language=as"), show(language, "language=fr")) --> as	en
+  print(language:set(page, "hi").headers["Set-Cookie"]) --> language=hi; Path=/; HttpOnly; SameSite=Lax
+
+  -- Any text fits, whatever a cookie itself can hold.
+  local odd = "Zoë, \"100%\";\r\nX: y+z %41"
+  local named = nick:set(page, odd)
+  print(named.headers["Set-Cookie"])
+  --> nick=Zo%C3%AB%2C%20%22100%25%22%3B%0D%0AX:%20y+z%20%2541; Path=/; HttpOnly; SameSite=Lax
+  print(nick:get(back(named)) == odd, nick:get(none), show(nick, "nick=") == "") --> true	guest	true
+
+  print(show(visits, "visits=12") + 1, show(visits, "visits=1.5"), show(visits, "visits=x")) --> 13	0	0
+  print(visits:set(page, 123456789012345).headers["Set-Cookie"])
+  --> visits=123456789012345; Path=/; HttpOnly; SameSite=Lax; Max-Age=60
+  for n in { 0.1, 1 / 3, -2, 1e20, 0.00001 } do
+    if zoom:get(back(zoom:set(page, n))) ~= n then print("lost", n) end
+  end
+  print(quiet:get(back(quiet:set(page, true))), quiet:get(none)) --> true	false
+
+  print(seen:get(none), show(seen, "seen=2026-02-30"), seen:get(back(seen:set(page, date(2026, 12, 28))))) --> nil	nil	2026-12-28
+
+  print(voter:get(none), voter:get(back(voter:set(page, Token("abc"))))) --> nil	abc
+  -- Nil is no cookie.
+  print(voter:set(page, nil).headers["Set-Cookie"]) --> voter=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+
+  -- Nobody can change the default for the next visitor.
+  size:get(none).width = 9
+  print(size:get(none).width, size:get(back(size:set(page, Size { width = 40, height = 30 }))).width) --> 3	40
+
+  -- Two cookies on one page, and one that is read by its name.
+  local both = voter:set(theme:set(page, Light), Token("t"))
+  print(both.headers["Set-Cookie"])
+  --> theme=day; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000
+  --> voter=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000
+  print(cookie(back(light), "theme")) --> day
+end

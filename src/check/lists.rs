@@ -166,6 +166,11 @@ impl Checker<'_> {
             let msg = format!("`{}(...)` only gives a value, which nothing uses", describe(f));
             return self.error(e.span, msg);
         }
+        if let Some(what) = self.sets_cookie(e) {
+            let d = Diag::new(e.span, format!("nothing uses the response that `{what}` gives"));
+            return self
+                .report(d.note("it is a copy with the cookie; the old response stays without, so return this one"));
+        }
         let ExprKind::Method(_, name, _) = &e.kind else { return };
         let Some(of) = self.notes.lists.get(&e.id).copied() else { return };
         let lazy = of == "iterator" && LAZY.contains(&name.s.as_str());

@@ -63,6 +63,8 @@ pub enum ExprKind {
     Text(Vec<TextPart>),
     /// `...list`, only as the last argument of a call.
     Spread(Box<Expr>),
+    /// What `cookie theme: Theme = Dark` gives `theme`.
+    Cookie(Box<CookieDecl>),
 }
 
 impl Expr {
@@ -174,6 +176,18 @@ pub struct SignalDecl {
     pub ty: Option<Type>,
     pub start: Expr,
     pub exported: bool,
+}
+
+/// `cookie theme: Theme = Dark with { days = 365 }`
+#[derive(Clone, Debug)]
+pub struct CookieDecl {
+    /// What it is called in the browser too.
+    pub name: Name,
+    pub ty: Type,
+    /// What a visitor without it has.
+    pub start: Option<Expr>,
+    /// How long the browser keeps it. Otherwise until the browser is closed.
+    pub seconds: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -619,6 +633,18 @@ pub struct TopStat {
     /// `const x = f()`: a local whose value is worked out while compiling.
     pub early: bool,
     pub stat: Stat,
+}
+
+impl TopStat {
+    pub fn cookie(&self) -> Option<&CookieDecl> {
+        match &self.stat.kind {
+            StatKind::Local(_, values) => match values.as_slice() {
+                [Expr { kind: ExprKind::Cookie(c), .. }] => Some(c),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

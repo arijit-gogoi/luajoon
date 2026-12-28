@@ -380,6 +380,11 @@ impl Checker<'_> {
                     self.error(e.span, format!("`{n}` can't be assigned to, because it is a `const`"));
                     return Ty::Bad;
                 }
+                if self.vars[id].kind == VarKind::Cookie {
+                    let d = Diag::new(e.span, format!("`{n}` can't be assigned to, because it is a cookie"));
+                    self.report(d.note(format!("a response sets it: `return {n}:set(page, value)`")));
+                    return Ty::Bad;
+                }
                 if self.vars[id].kind != VarKind::Local {
                     self.error(e.span, format!("`{n}` can't be assigned to, because it is a function or an import"));
                     return Ty::Bad;

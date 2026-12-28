@@ -329,6 +329,19 @@ fn reports_import_problems() {
     assert!(signal("signal $z = 1\n").contains("module `a` has no `$x`"));
     let twice = signal("export signal $x = 1\nsignal $y = 2\n");
     assert!(twice.contains("has a signal `$y` too, and a page has only one of each name"), "{twice}");
+    let shared = "import { theme } from \"a\"\nimport { text } from \"luajoon.server\"\nlocal page = theme:set(text(200, \"\"), \"b\")\n";
+    let cookies = |main: &str| {
+        let files = |p: &Path| match p.to_str() {
+            Some("main.joon") => Some(main.to_string()),
+            Some("b.joon") => Some("import { theme } from \"a\"\nenum Theme { Dark }\n".to_string()),
+            Some("a.joon") => Some("export cookie theme: string = \"a\"\n".to_string()),
+            _ => None,
+        };
+        compile(Path::new("main.joon"), &files).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    assert_eq!(cookies(shared), "");
+    let twice = cookies("import { Theme } from \"b\"\ncookie theme: string = \"b\"\n");
+    assert!(twice.contains("`a` has a cookie `theme` too"), "{twice}");
     let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
     const OLD: &str = "extern module \"a\"\n  x: fn(): number\nend\n";

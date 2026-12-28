@@ -148,6 +148,7 @@ impl Checker<'_> {
             ExprKind::Fn(def) => self.lambda(e.id, def, want),
             ExprKind::Layer(name, def) => self.layer(e.id, name, def),
             ExprKind::Layers(all) => self.layers(e.id, all),
+            ExprKind::Cookie(decl) => self.cookie(e, decl),
             ExprKind::Html(parts) => self.html(parts),
             ExprKind::Route(req, arms) => self.route(e, req, arms, want),
             ExprKind::Call(..)

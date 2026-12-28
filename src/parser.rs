@@ -311,6 +311,7 @@ impl Parser<'_> {
                     || self.at_const()
                     || self.at_cached()
                     || self.at_signal()
+                    || self.at_cookie()
                     || matches!(w.as_str(), "import" | "extern")
             }
             _ => false,
@@ -482,6 +483,12 @@ impl Parser<'_> {
                 self.eat_op(";");
                 continue;
             }
+            if self.at_cookie() {
+                let stat = self.cookie()?;
+                m.stats.push(TopStat { exported, early: false, stat });
+                self.eat_op(";");
+                continue;
+            }
             let early = self.at_const();
             if exported && !self.is_kw("fn") && !self.is_kw("local") && !early && !self.at_cached() {
                 return self.unexpected("a declaration after `export`");
@@ -530,6 +537,63 @@ impl Parser<'_> {
     /// `cached` starts a statement only before a function.
     fn at_cached(&self) -> bool {
         self.is_word("cached") && matches!(self.ahead(1), Tok::Kw("fn" | "function"))
+    }
+
+    /// `cookie` starts a declaration only before a name on the same line.
+    fn at_cookie(&self) -> bool {
+        let next = self.after(1);
+        self.is_word("cookie") && matches!(next.tok, Tok::Name(_)) && next.span.line == self.span().line
+    }
+
+    /// `cookie theme: Theme = Dark with { days = 365 }`, which is a variable with an object for it.
+    fn cookie(&mut self) -> Res<Stat> {
+        let start = self.bump();
+        let name = self.name("the name of the cookie")?;
+        if !self.eat_op(":") {
+            let d = Diag::new(self.span(), "a cookie needs a type, which says what it can hold");
+            return Err(d.note(format!("as in `cookie {}: string = \"\"`, or `: Theme = Dark` with an enum", name.s)));
+        }
+        let ty = self.ty()?;
+        let default = if self.eat_op("=") { Some(self.expr()?) } else { None };
+        let seconds = if self.is_word("with") { Some(self.lifetime()?) } else { None };
+        let span = start.to(self.prev());
+        let decl = CookieDecl { name: name.clone(), ty, start: default, seconds };
+        let value = self.expr_node(span, ExprKind::Cookie(Box::new(decl)));
+        Ok(Stat { span, kind: StatKind::Local(vec![(name, None)], vec![value]) })
+    }
+
+    /// `with { days = 365 }`, after a cookie: how long it lasts, in seconds.
+    fn lifetime(&mut self) -> Res<u64> {
+        /// Browsers make anything longer this long.
+        const MOST_DAYS: u64 = 400;
+        const DAY: u64 = 24 * 60 * 60;
+        self.bump();
+        let open = self.op("{")?;
+        let name = self.field_name()?;
+        let unit = match name.s.as_str() {
+            "days" => DAY,
+            "seconds" => 1,
+            _ => {
+                let d = Diag::new(name.span, format!("a cookie has no option `{}`", name.s));
+                return Err(d.note("it only takes how long the browser keeps it: `days` or `seconds`"));
+            }
+        };
+        self.op("=")?;
+        let count = match self.tok() {
+            Tok::Num(n) => n.parse::<u64>().ok().filter(|n| *n > 0),
+            _ => None,
+        };
+        let Some(count) = count else {
+            let msg = format!("`{0}` is a whole number of at least 1, as in `with {{ {0} = 30 }}`", name.s);
+            return Err(Diag::new(self.span(), msg));
+        };
+        if count > MOST_DAYS * DAY / unit {
+            return Err(Diag::new(self.span(), format!("browsers keep a cookie for {MOST_DAYS} days at most")));
+        }
+        self.bump();
+        self.eat_op(",");
+        self.close("}", open, "list of options")?;
+        Ok(count * unit)
     }
 
     /// `with { max = 500 }`, after the signature of a cached function.
@@ -1302,6 +1366,10 @@ impl Parser<'_> {
             "signal" if matches!(next.tok, Tok::Signal(_)) => {
                 let d = Diag::new(start, "a signal is declared at the top level of a module");
                 return Err(d.note("it belongs to the whole page, however often this function runs"));
+            }
+            "cookie" if named => {
+                let d = Diag::new(start, "a cookie is declared at the top level of a module");
+                return Err(d.note("then everything that reads or sets it agrees on what it can hold"));
             }
             "cached" if matches!(next.tok, Tok::Kw("fn" | "function")) => {
                 let d = Diag::new(start, "a `cached` function belongs at the top level of a module");

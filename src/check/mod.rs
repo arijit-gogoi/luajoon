@@ -11,6 +11,7 @@ mod browser;
 mod cached;
 mod cast;
 mod consts;
+mod cookies;
 mod cover;
 mod database;
 mod datastar;
@@ -128,6 +129,8 @@ pub struct Notes {
     pub made: Vec<(String, &'static str, String)>,
     /// The type that each `x as T` checks: a word for `derive.cast`, or one of `kinds`.
     pub casts: HashMap<ExprId, CastTo>,
+    /// What each `cookie` can hold, as `derive.lua` reads it.
+    pub cookies: HashMap<ExprId, String>,
     /// What to tell each function that has to know its types; see sent.rs.
     pub shapes: HashMap<ExprId, Vec<Option<sent::Shape>>>,
     /// The starts of the functions of this module that are told.
@@ -279,6 +282,7 @@ pub struct Const {
 enum VarKind {
     Local,
     Const,
+    Cookie,
     Fn,
     Import,
 }
@@ -779,6 +783,7 @@ impl<'a> Checker<'a> {
                 let kind = match &top.stat.kind {
                     StatKind::Fn(_) => VarKind::Fn,
                     _ if top.early => VarKind::Const,
+                    _ if top.cookie().is_some() => VarKind::Cookie,
                     _ => VarKind::Local,
                 };
                 let id = self.add_var(name, Ty::Never, kind, Some(i));

@@ -741,6 +741,7 @@ fn warns_of_questions_in_loops() {
     // Where it asks, if that is elsewhere, and what to do.
     assert!(shown.contains("writers.joon:11") && shown.contains("IN (SELECT value FROM json_each(?))"), "{shown}");
     assert!(shown.contains("call it in `forEach` of `luajoon.std`"), "{shown}");
+    assert!(shown.contains("`for ... in oneByOne(list) do`") && shown.contains("`oneByOne(list):map(...)`"), "{shown}");
 }
 
 #[test]

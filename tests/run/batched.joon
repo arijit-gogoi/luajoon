@@ -1,7 +1,7 @@
 -- Many who ask for one thing each, answered by one question.
 
 import { encode } from "luajoon.json"
-import { batched, forEach, sleep } from "luajoon.std"
+import { batched, forEach, oneByOne, sleep } from "luajoon.std"
 
 record Writer { id: number, name: string }
 record Post { title: string, author: number }
@@ -64,4 +64,10 @@ fn main()
   --> shouting	2
   --> shouting	1
   --> A B C
+  -- It only tells the compiler something.
+  local words = { "d", "e" }
+  for i, word in ipairs(oneByOne(words)) do print(i, word) end
+  --> 1	d
+  --> 2	e
+  print(table.concat(oneByOne(words):map(fn(word) => word:upper()), " "), oneByOne(words) == words) --> D E	true
 end

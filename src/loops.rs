@@ -14,8 +14,8 @@ use crate::scan::Scan;
 use crate::sql::Dialect;
 use crate::types::{Ty, World};
 
-/// A comment that starts like this says that a loop is meant to ask one by one.
-const MEANT: &str = "one by one";
+/// `for post in oneByOne(posts) do` says that this is meant. It gives back what it gets.
+const MEANT: &str = "oneByOne";
 const STD: &str = "luajoon.std";
 /// These run what they get at the same time, which is what groups questions, or only prepare it.
 const TOGETHER: &[&str] = &["forEach", "all", "start", "batched"];
@@ -112,12 +112,16 @@ pub fn questions(parts: &[Part], world: &World) -> Vec<(usize, Diag)> {
 fn message(call: &InLoop, how: Option<&Asks>) -> Diag {
     let each = call.each.as_ref().map_or("item".to_string(), |n| format!("`{n}`"));
     let name = call.callee.as_ref().map_or("", |(n, _)| n);
-    let above = format!("if one by one is right here, say so with `-- {MEANT}` above the loop");
+    let meant = match call.word.as_str() {
+        "for" => format!("for ... in {MEANT}(list) do"),
+        method => format!("{MEANT}(list){method}(...)"),
+    };
+    let meant = format!("if one by one is right here, say so with `{MEANT}` of `luajoon.std`: `{meant}`");
     let (d, dialect) = match how {
         Some(Asks::Batched) => {
             let d = Diag::new(call.at, format!("`{name}` asks one question for each {each} here"));
             let why = format!("`{}` waits for each before the next, so `batched` has nothing to group", call.word);
-            return d.note(why).note("call it in `forEach` of `luajoon.std`, which asks once for all").note(above);
+            return d.note(why).note("call it in `forEach` of `luajoon.std`, which asks once for all").note(meant);
         }
         Some(Asks::Directly(dialect, place)) => {
             let d = Diag::new(call.at, format!("`{name}` asks the database again for each {each}"));
@@ -131,7 +135,7 @@ fn message(call: &InLoop, how: Option<&Asks>) -> Diag {
     };
     d.note(format!("ask once for all before the loop, as with `WHERE id {list}` and a list"))
         .note("or let `batched` make one question of many; `luajoon guide` shows it in \"One question for many\"")
-        .note(above)
+        .note(meant)
 }
 
 /// A loop around the code being looked at.
@@ -148,7 +152,6 @@ struct Walk<'a> {
     part: usize,
     p: &'a Part<'a>,
     world: &'a World,
-    lines: Vec<&'a str>,
     /// What each name in the source is, by where it starts. The last mark is right.
     marks: HashMap<u32, &'a Mark>,
     defs: HashMap<u32, Key>,
@@ -172,7 +175,6 @@ impl<'a> Walk<'a> {
             part,
             p,
             world,
-            lines: p.source.text.lines().collect(),
             marks: facts.marks.iter().map(|m| (m.span.start, m)).collect(),
             defs: defs.collect(),
             queries: facts.queries.iter().map(|q| ((q.span.start, q.span.end), changes(q))).collect(),
@@ -253,19 +255,23 @@ impl<'a> Walk<'a> {
         Some((dialect, changes))
     }
 
-    /// Whether a comment at the end of the line, or right above it, says that it is meant.
-    fn is_meant(&self, line: u32) -> bool {
-        let says = |l: &str| l.split("--").skip(1).any(|c| c.trim_start().to_lowercase().starts_with(MEANT));
-        let line = (line as usize).saturating_sub(1).min(self.lines.len());
-        let above = self.lines[..line].iter().rev().take_while(|l| l.trim_start().starts_with("--"));
-        self.lines.get(line).into_iter().chain(above).any(|l| says(l))
+    /// Whether what a loop goes over says that it is meant, also as in `oneByOne(posts):filter(f)`.
+    fn is_meant(&self, e: &Expr) -> bool {
+        match &e.called().kind {
+            ExprKind::Method(base, ..) => self.is_meant(base),
+            ExprKind::Call(f, args) => match (&f.kind, args.as_slice()) {
+                (ExprKind::Name(n), [list]) if matches!(n.as_str(), "ipairs" | "pairs") => self.is_meant(list),
+                _ => self.is_std(f, &[MEANT]),
+            },
+            _ => false,
+        }
     }
 
     /// Note something in a loop that asks, or may. `mentions` has the names in it.
     fn in_loop(&mut self, at: Span, callee: Option<(String, Key)>, dialect: Dialect, mentions: &HashSet<String>) {
         let differs = |l: &&Loop| l.differs.iter().any(|n| mentions.contains(n));
         let Some(l) = self.loops.iter().rev().find(differs) else { return };
-        if l.meant || self.is_meant(at.line) {
+        if l.meant {
             return;
         }
         let each = l.vars.iter().find(|v| mentions.contains(*v)).or(l.vars.last()).cloned();
@@ -332,7 +338,7 @@ impl<'a> Walk<'a> {
     fn each(&mut self, base: &Expr, name: &Name, args: &[Expr]) {
         for a in args {
             let word = format!(":{}", name.s);
-            let meant = self.is_meant(name.span.line);
+            let meant = self.is_meant(base);
             if let ExprKind::Fn(def) = &a.bare().kind {
                 let vars: Vec<String> = def.params.iter().map(|p| p.name.s.clone()).collect();
                 self.bind(&vars, &[base]);
@@ -404,14 +410,14 @@ impl<'a> Walk<'a> {
     }
 
     /// A `for` loop, if it may go around often and always to the end.
-    fn for_loop(&mut self, st: &Stat, vars: Vec<String>, over: &[&Expr], short: bool, body: &Block) {
+    fn for_loop(&mut self, vars: Vec<String>, over: &[&Expr], short: bool, body: &Block) {
         self.bind(&vars, over);
         let scan = Scan::block(body);
         if short || scan.returns || scan.breaks {
             return self.block(body);
         }
         let differs = vars.iter().cloned().collect();
-        self.loops.push(Loop { vars, differs, word: "for".into(), meant: self.is_meant(st.span.line) });
+        self.loops.push(Loop { vars, differs, word: "for".into(), meant: over.iter().any(|e| self.is_meant(e)) });
         self.block(body);
         self.loops.pop();
     }
@@ -458,12 +464,12 @@ impl<'a> Walk<'a> {
             StatKind::NumFor(name, bounds, body) => {
                 bounds.iter().for_each(|e| self.expr(e));
                 let short = bounds.iter().all(|e| Scan::expr(e).names.is_empty() && !e.is_call());
-                self.for_loop(st, vec![name.s.clone()], &bounds.iter().collect::<Vec<_>>(), short, body);
+                self.for_loop(vec![name.s.clone()], &bounds.iter().collect::<Vec<_>>(), short, body);
             }
             StatKind::GenFor(names, iter, body) => {
                 self.expr(iter);
                 let vars = names.iter().map(|n| n.s.clone()).collect();
-                self.for_loop(st, vars, &[iter], is_short(iter), body);
+                self.for_loop(vars, &[iter], is_short(iter), body);
             }
             StatKind::Fn(def) => {
                 let key = def.name.as_ref().map(|n| self.key(n));

@@ -205,8 +205,9 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
     out, or numbers such as `1, 3`, never get many. `while` and `repeat` often need the last answer for the next question.
   - A function that `batched` made always counts, whatever it asks, since grouping is all it is for.
   - `forEach` without `batched` doesn't count. It asks as often, but at once.
-  - `-- one by one` above the loop or at the end of its line, or of the question's, turns it off. It is a comment and no syntax,
-    because it changes nothing that the program does, and a reason can follow it.
+  - `for post in oneByOne(posts) do` turns it off. A comment for that would be code that doesn't look like it, so it is an
+    ordinary function that gives back what it gets. New syntax would be much for something this rare. It says so where
+    the loop is, and works for lists, iterators and numbers.
 - **SQLite takes a list** only in `IN (SELECT value FROM json_each(?))`, its usual way to do this. The
   compiler knows just this form, and the runtime writes the list as JSON.
 

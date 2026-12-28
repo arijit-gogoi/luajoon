@@ -620,7 +620,8 @@ end
 - **Use `forEach`, not `for` or `map`.** Those take one post after the other, so each would ask alone.
   Prepare the data with `forEach` first, and then make the page of it.
 - `luajoon check` warns of a loop that asks a database, or a `batched` function, again for each item, also through
-  other functions. If that is right, say so above the loop: `-- one by one: each needs the last one's answer`.
+  other functions. If that is right, say so in the loop:
+  `for post in oneByOne(posts) do` or `oneByOne(posts):map(f)`, with `oneByOne` of `luajoon.std`.
 - With a database, ask for a list: `WHERE id = ANY(?)` in Postgres, and in SQLite
   `WHERE id IN (SELECT value FROM json_each(?))`. The `?` is then a list, such as `number[]`.
 - For several rows per key, such as the tags of each post, end with `:groupBy(fn(row) => row.post)`.

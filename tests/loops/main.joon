@@ -3,7 +3,7 @@
 import { Cache, newCache } from "luajoon.collections"
 import { Html } from "luajoon.html"
 import { Sqlite, SqliteError } from "luajoon.sqlite"
-import { forEach, scoped, sleep } from "luajoon.std"
+import { forEach, oneByOne, scoped, sleep } from "luajoon.std"
 import { Blog, authorOf, line, nameOf, Post, save, Store, writer } from "writers"
 
 fn warned(posts: Post[], pages: integer) fails SqliteError requires Blog & Store & Sqlite & Fiber
@@ -35,6 +35,16 @@ fn warned(posts: Post[], pages: integer) fails SqliteError requires Blog & Store
   end
   print(#posts:map(fn(post) => nameOf(post.author)?)?) --~ `nameOf` asks the database again for each `post`
   print(#posts:map(line)?) --~ `line` asks the database again for each item
+end
+
+-- A comment changes nothing.
+fn commented(posts: Post[]) fails SqliteError requires Blog
+  -- one by one
+  for post in posts do print(nameOf(post.author)?) end --~ `nameOf` asks the database again for each `post`
+  -- Only the loop that says so.
+  for post in oneByOne(posts) do
+    for other in posts do print(post.id, nameOf(other.author)?) end --~ `nameOf` asks the database again for each `other`
+  end
 end
 
 fn list(posts: Post[]): Html fails SqliteError requires Blog
@@ -71,9 +81,11 @@ fn fine(posts: Post[], groups: Post[][]) fails SqliteError requires Blog & Fiber
   local cache: Cache<integer, string> = newCache(100)
   for post in posts do print(cache:load(post.author, fn() => nameOf(post.author)?)?) end
   -- Said to be meant.
-  -- one by one: the list is short
-  for post in posts do print(nameOf(post.author)?) end
-  for post in posts do print(nameOf(post.author)?) end -- one by one
+  for post in oneByOne(posts) do print(nameOf(post.author)?) end
+  for i, post in ipairs(oneByOne(posts)) do print(i, nameOf(post.author)?) end
+  for id = 1, oneByOne(#posts) do print(nameOf(id)?) end
+  print(#oneByOne(posts):map(line)?)
+  print(#oneByOne(posts):filter(fn(post) => post.id > 0):map(fn(post) => nameOf(post.author)?)?)
 end
 
 fn main()

@@ -1,4 +1,4 @@
-//! Describes a program's own API as OpenAPI 3.1, for `luajoon openapi` and `openapi()` of
+//! Describes a program's own API as OpenAPI 3.2, for `luajoon openapi` and `openapi()` of
 //! `luajoon.server`. `src/openapi.rs` goes the other way.
 //!
 //! Nobody writes any of it down. `answers.rs` finds out what each line of a `route` reads and
@@ -40,7 +40,8 @@ pub struct Description {
     pub pages: usize,
 }
 
-pub const VERSION: &str = "3.1.0";
+/// The version of OpenAPI, the first that knows `QUERY`.
+pub const VERSION: &str = "3.2.0";
 
 /// Headers that OpenAPI describes elsewhere, or that a client sends by itself.
 const ORDINARY: [&str; 16] = [
@@ -82,7 +83,7 @@ pub fn describe(parts: &[Part], world: &World, sandbox: &mut Sandbox) -> Result<
     let mut pages = 0;
     let mut secured: Option<bool> = None;
     for line in &lines {
-        if !line.json && line.found.is_page() {
+        if !line.json && line.found.is_page(line.route) {
             pages += 1;
             continue;
         }

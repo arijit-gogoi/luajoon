@@ -12,6 +12,8 @@ fn show(id: integer, other: string, maybe: string?): Html
     <b data-on:click={post("/votes/" .. id, { retry = "never", retryMaxCount = math.huge, contentType = "form" })}/>
     <b data-on:click={post("/votes/x")}/> --! no route takes `/votes/x`
     <b data-on:click={post("/vote/1")}/> --! no route takes `/vote/1`
+    <b data-on:click={query("/find")}/>
+    <b data-on:click={get("/find")}/> --! there is `QUERY "/find"`, so write `query(...)`
     <b data-on:click={delete(`/votes/{id}`)}/> --! no route takes DELETE for `/votes/{}`
   </div>
 end
@@ -20,6 +22,7 @@ fn answer(req: Request): Response
   return route req {
     GET "/" => html(200, show(1, "", nil)),
     GET "/search/:text" => html(200, show(1, "", nil)),
+    QUERY "/find" => html(200, show(1, "", nil)),
     POST "/votes/:id(integer)" => html(200, show(1, "", nil)),
   }
 end

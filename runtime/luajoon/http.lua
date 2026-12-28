@@ -8,7 +8,7 @@ local check, stop = socket.check, socket.stop
 local http = {}
 
 ---Methods that are safe to send again when an idle connection turns out closed.
-local REPEATABLE = { GET = true, HEAD = true, PUT = true, DELETE = true, OPTIONS = true }
+local REPEATABLE = { GET = true, HEAD = true, PUT = true, DELETE = true, OPTIONS = true, QUERY = true }
 ---These describe the connection, not the message, so programs neither set nor see them.
 local OWN_HEADERS = { ["connection"] = true, ["keep-alive"] = true, ["transfer-encoding"] = true }
 
@@ -44,7 +44,7 @@ local function writeRequest(at, method, options, trace)
   end
   for name in pairs(OWN_HEADERS) do headers[name] = nil end
   headers["content-length"] = nil
-  if body or method == "POST" or method == "PUT" or method == "PATCH" then
+  if body or method == "POST" or method == "PUT" or method == "PATCH" or method == "QUERY" then
     headers["content-length"] = tostring(#(body or ""))
   end
   local lines = { method .. " " .. at.target .. " HTTP/1.1" }

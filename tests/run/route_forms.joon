@@ -28,13 +28,16 @@ fn answer(req: Request): Response fails FormError requires Fiber
     POST "/blogs/:id(integer)/posts" (new: NewPost) => save(id, new),
     -- GET has its form in the address.
     GET "/posts" (search: Search) => text(200, `{search.text or "all"} {(search.page or 1) + 1}`),
+    -- QUERY only reads too, but has its form in the body.
+    QUERY "/posts" (search: Search) => text(200, `found {search.text or "all"}`),
     PUT "/posts/*path" (new: NewPost) => json(200, { path, new.title }),
     POST "/again" => change(req),
   }
 end
 
-fn try(method: string, path: string, body: string = "", query: {[string]: string}?) requires Fiber
+fn try(method: string, path: string, body: string = "", query: {[string]: string}?, kind: string?) requires Fiber
   local req = Request { method = method, path = path, query = query or {}, headers = {}, body = body }
+  if kind then req.headers["content-type"] = kind end
   local res = match answer(req) { Ok res => res, FormError e => text(400, e.message) }
   print(res.status, (res.body:gsub("\n", "")))
 end
@@ -51,6 +54,13 @@ fn main()
   try("GET", "/posts", "q=body", { q = "tea", page = "2" }) --> 200	tea 3
   try("HEAD", "/posts") --> 200	all 2
   try("GET", "/posts", "", { page = "0" }) --> 400	`page` must be at least 1, but is 0
+  try("QUERY", "/posts", "q=milk", { q = "tea" }, "application/x-www-form-urlencoded") --> 200	found milk
+  try("QUERY", "/posts", "q=milk", nil, "Application/X-WWW-Form-Urlencoded; charset=utf-8") --> 200	found milk
+  try("QUERY", "/posts", "q=milk&page=0") --> 400	`page` must be at least 1, but is 0
+  -- As a form this has no fields, and would find everything.
+  try("QUERY", "/posts", "{\"q\":\"milk\"}", nil, "application/json")
+  --> 400	the form must be sent as application/x-www-form-urlencoded, not as application/json
+  try("QUERY", "/again") --> 405	this address doesn't take QUERY
   try("PUT", "/posts/a/b", "title=x") --> 200	["a/b","x"]
   try("POST", "/again", "title=&on=x") --> 422	[x] 2 wrong
   try("POST", "/again", "title=Tea") --> 200	Tea

@@ -1,0 +1,19 @@
+-- Lines of a `route` that take a form, read by a function that can't fail.
+
+import { Request, Response, text } from "luajoon.server"
+import { redirect } from "luajoon.web"
+
+record Any { all: string }
+
+fn Any.fromForm(sent: {[string]: string}): Any
+  return Any { all = sent.all or "" }
+end
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => redirect("/any"),
+    POST "/any" (any: Any) => text(200, any.all),
+    -- The body can be something else than a form.
+    QUERY "/any" (any: Any) => text(200, any.all), --! `answer` can fail with `FormError`
+  }
+end

@@ -1449,7 +1449,8 @@ end
   the same site, such as a file that another server gives, write `href={"/other"}`, or put the
   address in a variable for `redirect(other)`.
 - `POST "/notes" (new: NewNote) => add(new)?` reads a form into a `record NewNote derives Form`
-  before the line runs. After `GET` it reads what follows `?` in the address. A wrong form fails
+  before the line runs. After `GET` it reads what follows `?` in the address. `QUERY "/search" (filters: Filters)` is for
+  a search too large for an address: it only reads, but has a body. Links and HTML forms can't send it. A wrong form fails
   with `FormError`, which the function passes on (`fails FormError`) for one `match` to answer. To show the page
   again with what was typed, leave `(new: NewNote)` out, and in the line's function
   use `match NewNote.fromForm(sent) { Ok new => ..., FormError e => ... }` with `local sent = form(req)`.
@@ -1532,7 +1533,7 @@ end
 
 - In braces it is LuaJoon, with the usual types. In quotes it is JavaScript, which the compiler
   can't check, so use quotes only for what braces can't do.
-- `data-on:submit={post("/notes")}` asks the server, and so do `get`, `put`, `patch` and `delete`. A value
+- `data-on:submit={post("/notes")}` asks the server, and so do `get`, `query`, `put`, `patch` and `delete`. A value
   goes in a text between backquotes: `` delete(`/notes/{id}`) ``. The signals go along, for `signals(req)`.
   `post("/pictures", { contentType = "form" })` sends the fields of the form instead, and its files with
   `enctype="multipart/form-data"` on the form.

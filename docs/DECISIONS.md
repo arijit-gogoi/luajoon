@@ -1416,6 +1416,12 @@ return route req {
 - `_ =>` takes everything else, and then the result can have any type. Without it,
   the runtime answers 404, or 405 with the methods that the path does take.
 - `GET` also answers `HEAD`.
+- **`QUERY`** (RFC 10008) counts as reading: `sameSite` lets it through as it does `GET`, and `fetch`
+  sends it again if a kept connection turns out closed. The RFC says that a server must refuse one that
+  doesn't say what its body is, so `serve` does, with 400. That a body doesn't fit its type only the program
+  can know, except for a form in a line, where anything else is a `FormError`. Without that, JSON would
+  be a form without fields, and a search would find everything.
+- Nothing sends `Accept-Query`, with which a server can say what bodies its `QUERY` takes. It's optional.
 - The path is split as it was sent and decoded afterwards, so `%2F` in a value isn't
   a slash. `Request.rawPath` has it; tests can leave it out.
 - `route` is a word only before a name, as in `route req {`.
@@ -1508,7 +1514,8 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
   `Bearer`. It is optional unless the operation can answer 401 or 403.
 - Pages are left out, and the command says how many. They aren't an API.
 - The warnings appear only for a program that imports `openapi`, and with the command.
-- It is 3.1, because its schemas are JSON Schema, as `jsonSchema` gives. 3.0 has its own dialect.
+- It is 3.2 for every program: the first version with a place for `QUERY`, and otherwise 3.1 with additions.
+  Tools that read only 3.1 may refuse it. The schemas are JSON Schema, as `jsonSchema` gives, which 3.0 couldn't hold.
 - The compiler writes the description into the output as a module, `luajoon.description`, so
   that nothing is worked out while serving.
 - `tests/modules/api` reads its own description with `import ... from "own"` and asks itself

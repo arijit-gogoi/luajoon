@@ -124,7 +124,7 @@ function web.redirect(path)
   return { status = 303, headers = { Location = path }, body = "" }
 end
 
-local SAFE = { GET = true, HEAD = true, OPTIONS = true }
+local SAFE = { GET = true, HEAD = true, OPTIONS = true, QUERY = true }
 
 function web.sameSite(request)
   if SAFE[request.method] then return true end

@@ -22,7 +22,7 @@ const OVERFLOW: &str = "overflow=\"true\"";
 const NO_ROUTE: &str = "none";
 /// Stands for the status of a request whose visitor left before the answer.
 const LEFT: u16 = 0;
-const METHODS: [&str; 8] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "other"];
+const METHODS: [&str; 9] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY", "other"];
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())

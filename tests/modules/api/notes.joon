@@ -35,6 +35,8 @@ enum Mark derives Json {
 record Page<T> { items: T[], next: integer? }
 record Search derives Form { text as "q": string?, size: integer? with { min = 1, max = 100 }, state: ("open" | "done")? }
 
+record Titles derives Json { titles: string[] with { max = 9 } }
+
 fn page<T>(items: T[]): Page<T>
   return Page { items = items, next = nil }
 end
@@ -71,6 +73,10 @@ export fn notes(req: Request): Response fails FormError | NotFound | Invalid | R
   return route req {
     -- Every note, a page at a time. The newest come first.
     GET "/notes" (search: Search) => list(search),
+    -- The same for a search too long for an address
+    QUERY "/notes" (search: Search) => json(200, page({ "found " .. (search.text or "all") })),
+    -- For what a form can't say
+    QUERY "/notes/titles" => json(200, read(req, Titles.fromJson)?),
     POST "/notes" => guarded(req, fn() => created(read(req, NewNote.fromJson)?))?,
     GET "/notes/:id(integer)" => json(200, find(id)?),
     DELETE "/notes/:note(integer)" => guarded(req, fn()

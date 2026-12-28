@@ -35,6 +35,7 @@ details; add to it when you make another choice.
 | Enums, with fields and methods in their cases, choices of texts, and `match` | Done |
 | `match` that looks into fields, with conditions, numbers and booleans | Done |
 | Copies with changes (`User { ...user, age = 3 }`), pipes (`x \|> f(a)`), `newtype UserId = string` | Done |
+| Opaque records, which only their own module can make (`opaque record Email { ... }`) | Done |
 | Methods, interfaces, operators, `read` fields and lists | Done |
 | Methods of lists and iterators (`posts:filter(f):map(g)`), and `for post in posts do` | Done |
 | Several results, `...args`, defaults, `+=`, `continue`, `` `Hi {name}` `` | Done |

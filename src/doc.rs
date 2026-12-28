@@ -94,7 +94,10 @@ fn modules() -> Vec<Module> {
                     above.push(text);
                 } else if first {
                     let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-                    let word = words.next().unwrap_or("");
+                    let mut word = words.next().unwrap_or("");
+                    if text.starts_with("opaque record ") {
+                        word = words.next().unwrap_or("");
+                    }
                     let named = matches!(
                         word,
                         "fn" | "record" | "enum" | "interface" | "error" | "service" | "type" | "newtype"

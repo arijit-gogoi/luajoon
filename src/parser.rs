@@ -7,7 +7,7 @@
 
 use crate::ast::*;
 use crate::datastar::Claims;
-use crate::diag::{Diag, Span};
+use crate::diag::{with_article, Diag, Span};
 use crate::lexer::{lex, lex_all, unquote, Tok, Token, JOON_ONLY};
 use crate::scan::Scan;
 use crate::sql::Dialect;
@@ -487,7 +487,9 @@ impl Parser<'_> {
                 "record" | "enum" | "interface" | "error" | "service" | "type" | "newtype" | "database" | "styles"
             )
         };
-        matches!(self.ahead(1), Tok::Name(_)) && matches!(self.tok(), Tok::Name(w) if word(w))
+        let at =
+            |n: usize| matches!(self.ahead(n), Tok::Name(w) if word(w)) && matches!(self.ahead(n + 1), Tok::Name(_));
+        at(0) || self.is_word("opaque") && at(1)
     }
 
     /// `const` starts a statement only when a name follows.
@@ -544,10 +546,26 @@ impl Parser<'_> {
     /// Words such as `record` and `type` start a declaration only when a name follows, so
     /// `error("x")` and `type(x)` are still calls. The cases of an enum are added to `cases`.
     fn type_decl(&mut self, cases: &mut Vec<TypeDecl>) -> Res<Option<TypeDecl>> {
-        let word = match self.tok() {
-            Tok::Name(w) if self.at_type_decl() => w.clone(),
-            _ => return Ok(None),
-        };
+        if !self.at_type_decl() {
+            return Ok(None);
+        }
+        // A type can be called `opaque` too.
+        let opaque = self.is_word("opaque");
+        let start = self.span();
+        if opaque {
+            self.bump();
+        }
+        let Tok::Name(word) = self.tok().clone() else { return Ok(None) };
+        if opaque && word != "record" {
+            let d =
+                Diag::new(start.to(self.span()), format!("only a record can be `opaque`, not {}", with_article(&word)));
+            return Err(match word.as_str() {
+                "enum" | "type" | "newtype" => {
+                    d.note("put it in a field of one, as in `opaque record Name { value: ... }`")
+                }
+                _ => d,
+            });
+        }
         self.bump();
         let name = self.name("a name")?;
         let open = matches!(word.as_str(), "record" | "enum" | "interface" | "type");
@@ -615,7 +633,7 @@ impl Parser<'_> {
             }
         };
         let Body { renamed, options, read, methods, .. } = body;
-        Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, case: None, kind }))
+        Ok(Some(TypeDecl { name, generics, derives, renamed, options, read, methods, case: None, opaque, kind }))
     }
 
     /// `with { tag = "type" } { Paid as "payment.paid" { total: number }, Unpaid }`. Adds the
@@ -693,6 +711,7 @@ impl Parser<'_> {
                 read: body.read,
                 methods: Vec::new(),
                 case: Some(CaseOf { tag: tag.clone(), text: text.clone() }),
+                opaque: false,
                 kind: TypeDeclKind::Record(body.fields),
             });
             names.push(name);

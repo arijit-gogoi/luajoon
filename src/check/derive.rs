@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::rules::NO_FN;
 use super::{Checker, TypeDef};
 use crate::ast::*;
-use crate::diag::Diag;
+use crate::diag::{with_article, Diag};
 use crate::emit::lua_string;
 use crate::types::*;
 
@@ -39,6 +39,12 @@ impl Checker<'_> {
         for name in &d.derives {
             if out.contains(&name.s) {
                 self.error(name.span, format!("`{}` is derived twice", name.s));
+            } else if d.opaque && name.s != "Text" {
+                let msg = format!("an opaque record can't derive `{}`", name.s);
+                self.report(Diag::new(name.span, msg).note(format!(
+                    "that could make one from outside; `derives Text` can't, because it calls `{}.fromText`",
+                    d.name.s
+                )));
             } else if name.s == "Text" && (d.case.is_some() || matches!(d.kind, TypeDeclKind::Enum(_))) {
                 let d = Diag::new(name.span, "an enum can't derive `Text`");
                 self.report(d.note("it is for a record that is one text in JSON; an enum can derive `Json`"));
@@ -147,7 +153,7 @@ impl Checker<'_> {
             return;
         }
         if let (true, Some(other)) =
-            (decl.derives("Text"), d.derives.iter().find(|n| matches!(n.s.as_str(), "Json" | "Row")))
+            (decl.derives("Text") && !decl.opaque, d.derives.iter().find(|n| matches!(n.s.as_str(), "Json" | "Row")))
         {
             let d = Diag::new(other.span, format!("a record that derives `Text` can't derive `{}` too", other.s));
             self.report(d.note("it is one text in the JSON and rows of other records"));
@@ -297,6 +303,13 @@ impl Checker<'_> {
                 let decl = &self.world.records[*id as usize];
                 if decl.derives("Json") || !KINDS.contains(&kind) && !decl.derives.is_empty() {
                     return Ok(());
+                }
+                if decl.opaque {
+                    return Err(format!(
+                        "only `{}` can make {}, which is opaque; one that derives `Text` can be here",
+                        decl.module,
+                        with_article(&decl.name)
+                    ));
                 }
                 if decl.interface || decl.native {
                     let other = "keep plain data here, and convert it";
@@ -451,7 +464,12 @@ impl Checker<'_> {
         if let Some((_, kind)) = MEMBERS.iter().find(|(n, _)| *n == name.s) {
             let d = Diag::new(name.span, format!("`{}` has no `{}`", decl.name, name.s));
             let (word, of) = self.written_as(id);
-            let note = format!("it gets one from `{word} {of} derives {kind} {{ ... }}`");
+            let note = if decl.opaque {
+                "an opaque record can't derive it; use a plain record for that, and give its fields to a function"
+                    .into()
+            } else {
+                format!("it gets one from `{word} {of} derives {kind} {{ ... }}`")
+            };
             self.report(d.note(note));
             return Some(Ty::Bad);
         }

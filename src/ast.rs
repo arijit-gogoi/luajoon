@@ -466,6 +466,8 @@ pub struct TypeDecl {
     pub methods: Vec<(Name, FnType)>,
     /// Set for a record that is a case of an enum.
     pub case: Option<CaseOf>,
+    /// `opaque record Email { ... }`: only its own module can make or change one.
+    pub opaque: bool,
     pub kind: TypeDeclKind,
 }
 

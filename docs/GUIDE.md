@@ -105,6 +105,7 @@ come from `args()` in `luajoon.std`.
 | `switch`, `case x if x > 3` | `match n { 0 => ..., _ if n > 3 => ..., _ => ... }` |
 | `f(g(x), a)`, read from the inside | also `x \|> g \|> f(a)` |
 | branded types, `struct UserId(String)` | `newtype UserId = string`, and `UserId(text)` makes one |
+| private constructors, `pub opaque type` | `opaque record Email { text: string }`; only its own module can make one |
 | `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
 | `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
@@ -298,6 +299,10 @@ end
   give the list its type where you make it, as in `welcome({ ann })`.
 - `read T[]` and `read {[K]: V}` can't be changed through that name. Every list fits
   `read T[]`, so it is the best type for a parameter that is only looked at.
+- `opaque record Email { text: string }` can only be made and changed in its own module. Others
+  can read its fields. Use it for what has been checked, or proves something: give it one
+  function that makes it, such as `Email.new`. The only thing it can derive is `Text`, whose
+  `fromText` checks it in JSON, forms and rows too.
 - Operators are `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__pow`, `__concat`, `__eq`,
   `__lt`, `__le`, `__unm` and `__len`. The record comes first: `v * 2`, not `2 * v`.
   Without `__eq`, `==` asks whether both are the same table.

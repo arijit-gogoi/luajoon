@@ -95,6 +95,27 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   Lua finds those itself, by a metatable or a field. Such a record can't be made from a
   table. A field such as `has: fn(self: Set<T>, value: T): boolean` still works too.
 
+## Opaque records
+
+- **`opaque record`, as in Gleam**, but other modules can read the fields. What matters is who
+  can make one. Reading does no harm, and in Gleam it takes a function for each field.
+- **Not private fields, as in Rust.** They have the same effect only as long as nobody opens the
+  last one to read it, and a record without fields would need one just for that.
+- The compiler refuses it everywhere that another module could make one: a table, a copy, `as`,
+  rows and derives. `as` also looks inside other records, and refuses one that derives `Text`,
+  because it takes a table with the right fields.
+- **It can derive only `Text`.** `fromJson`, `fromRow` and `fromForm` would be functions that anyone
+  can call. `fromText` is written by the module itself. `toJson` alone would be safe, but `json` of
+  `luajoon.server` writes one already.
+- Lists and maps in its fields are `read` for others, all the way in, or `table.insert(trip.stops, x)`
+  would change it. A plain record in a field isn't, as with `read` fields.
+- An interface can't take its fields as ones to assign, not even in its own module, because
+  whoever gets the interface doesn't see what is behind it.
+- The running program knows nothing of this. Lua behind a `.d.joon` file, and the function of
+  an own derive, get values as `unknown` and are trusted: `make` takes any table with the fields
+  of an opaque record.
+- Enums and newtypes can't be opaque. A field of an opaque record can hold either.
+
 ## Interfaces
 
 - `interface Named { read name: string, fn show(): string }` is met by every record, or

@@ -1,0 +1,28 @@
+-- Opaque records, for ../opaque.joon.
+import { CastError } from "luajoon.std"
+
+opaque record Email { text: string, note: string? }
+fn Email.new(text: string): Email return Email { text = text } end
+
+opaque record Tag derives Text { text: string }
+fn Tag.fromText(text: string): Tag? return #text > 0 and Tag { text = text } or nil end
+fn Tag:toText(): string return self.text end
+
+opaque record Trip { stops: string[], days: {[string]: number[]}, first: string? }
+export fn addStop(trip: Trip, stop: string): Trip return trip end
+export fn newTrip(): Trip return Trip { stops = {}, days = {} } end
+
+opaque record Nobody {}
+opaque record Box<T> { value: T }
+record Signup derives Json { tag: Tag }
+
+-- Here, all of it is allowed.
+export fn own(x: unknown): Email fails CastError
+  local email = (x as Email)?
+  email.text = "a"
+  email.text ..= "b"
+  local trip = newTrip()
+  table.insert(trip.stops, "Oslo")
+  trip.stops[1] = "Rome"
+  return Email { ...email, note = "c" }
+end

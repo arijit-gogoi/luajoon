@@ -85,6 +85,7 @@ impl Options {
             connections: (connections > 0).then_some(connections as usize),
             proxies,
             luas,
+            dev: false,
         };
         Ok((options, rest))
     }

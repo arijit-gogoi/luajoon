@@ -590,6 +590,8 @@ pub struct Common {
     memory: usize,
     /// The arguments of a program that runs once, instead of for each request.
     arguments: Option<Arc<Vec<String>>>,
+    /// Whether this is `luajoon dev`.
+    pub dev: bool,
 }
 
 /// The function for background work, in `luajoon.server`.
@@ -620,13 +622,14 @@ impl Common {
             databases: Arc::default(),
             memory,
             arguments: arguments.map(Arc::new),
+            dev: false,
         })
     }
 }
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments } = common;
+        let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments, dev } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite.
         let lua = unsafe { Lua::unsafe_new() };
@@ -674,6 +677,7 @@ impl Engine {
             desk: desk.clone(),
         });
         let module = host_module(&lua, &host)?;
+        module.set("dev", dev)?;
         module.set("turn", LightUserData(std::ptr::from_ref::<Turn>(&desk.turn).cast_mut().cast()))?;
         package.get::<Table>("loaded")?.set("luajoon.host", module)?;
         let require: Function = lua.globals().get("require")?;

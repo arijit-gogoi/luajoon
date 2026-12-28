@@ -12,6 +12,7 @@
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
+//! - `dev.rs` has what `luajoon dev` adds, and `dev.js` what it adds to pages.
 //! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
 //! - `direct.rs` has those functions for Lua that every request needs, made to be fast.
 //!
@@ -20,6 +21,7 @@
 
 mod address;
 mod desks;
+mod dev;
 mod direct;
 mod engine;
 mod options;
@@ -35,8 +37,10 @@ mod web;
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use desks::Engines;
+pub use dev::Dev;
 pub use options::OPTIONS;
 pub use visitors::Network;
 
@@ -71,6 +75,7 @@ pub struct Program {
 /// See `luajoon_call` in src/native/glue.rs of the compiler.
 pub type NativeCall = unsafe extern "C" fn(u32, *const u64, usize, *mut *const u64, *mut usize) -> u32;
 
+#[derive(Clone)]
 pub struct Options {
     pub address: SocketAddr,
     /// The size of each of the dictionaries of `luajoon.shared`, in bytes.
@@ -85,6 +90,8 @@ pub struct Options {
     pub proxies: Vec<Network>,
     /// How many Luas answer requests, each on a thread of its own.
     pub luas: usize,
+    /// Whether someone works on the program, whose modules see this as `dev` in `luajoon.host`.
+    pub dev: bool,
 }
 
 /// Run a program that `luajoon build --program` made. Each module has its name, its file
@@ -194,17 +201,42 @@ fn allow_many_connections() {
 /// Serve a program until Ctrl+C or a request to terminate. `ready` gets the address, whose
 /// port the system chose if `options` has port 0.
 pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)) -> Result<(), String> {
-    let problem = |e: std::io::Error| format!("can't listen on {}: {e}", options.address);
-    let listener = TcpListener::bind(options.address).map_err(problem)?;
-    listener.set_nonblocking(true).map_err(problem)?;
-    let address = listener.local_addr().map_err(problem)?;
-    allow_many_connections();
-    let runtime = runtime().map_err(|e| format!("can't start: {e}"))?;
+    let (listener, runtime) = listen(options)?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
     let engines = Engines::start(program, runtime.handle(), options)?;
     ready(address);
-    let served = runtime.block_on(web::serve(listener, engines.clone(), options));
+    let served = runtime.block_on(web::serve(listener, web::Source::Program(engines.clone()), options));
     // What is left can still clean up.
     engines.stop();
     runtime.shutdown_background();
     served
+}
+
+/// Serve a program that changes. `work` gets it on a thread of its own, and gives it the first
+/// program and those that follow, for as long as the server runs.
+pub fn develop(
+    mut options: Options,
+    ready: impl FnOnce(SocketAddr),
+    work: impl FnOnce(&Dev) + Send + 'static,
+) -> Result<(), String> {
+    options.dev = true;
+    let (listener, runtime) = listen(&options)?;
+    ready(listener.local_addr().map_err(|e| e.to_string())?);
+    let dev = Arc::new(Dev::new(runtime.handle(), options.clone()));
+    let given = dev.clone();
+    let worker = std::thread::Builder::new().name("luajoon-dev".into()).spawn(move || work(&given));
+    worker.map_err(|e| format!("can't start a thread: {e}"))?;
+    let served = runtime.block_on(web::serve(listener, web::Source::Dev(dev.clone()), &options));
+    dev.stop();
+    runtime.shutdown_background();
+    served
+}
+
+fn listen(options: &Options) -> Result<(TcpListener, tokio::runtime::Runtime), String> {
+    let problem = |e: std::io::Error| format!("can't listen on {}: {e}", options.address);
+    let listener = TcpListener::bind(options.address).map_err(problem)?;
+    listener.set_nonblocking(true).map_err(problem)?;
+    allow_many_connections();
+    let runtime = runtime().map_err(|e| format!("can't start: {e}"))?;
+    Ok((listener, runtime))
 }

@@ -15,6 +15,7 @@ Usage:
   luajoon check [--json] <file.joon>...  Report errors
   luajoon run <file.joon> [<args>...]    Compile and run a program
   luajoon serve <file.joon>              Compile a web app and serve it
+  luajoon dev <file.joon>                The same while you work on it: saving refreshes the browser
   luajoon migrate <command>              Change a database's tables: add, info, run, revert
   luajoon database <command>             Create or delete a database: create, setup, drop, reset
   luajoon test [<file or directory>...]  Run test.joon and ..._test.joon (default: here)
@@ -40,6 +41,9 @@ Each core's Lua can hold 512 MB, or what `--memory <MB>` says.
 One address can send 6000 requests a minute (`--requests <n>`) and have 1000 connections
 (`--connections <n>`). 0 is no limit. If another server such as Caddy is in front, name its
 address with `--proxy 127.0.0.1`, so that each visitor counts and not that server.
+
+`dev` takes the options of `serve`. When you save a file that the program uses, the program
+starts again and open pages reload. If it doesn't compile, they show why.
 
 `migrate` and `database` work with the files in `migrations/`, and with the database that
 `--database-url` or DATABASE_URL names. `luajoon migrate` shows all their options.
@@ -103,7 +107,8 @@ fn main() -> ExitCode {
         ["build", file] => build(file, Path::new("build"), how),
         ["build", file, "-o", dir] | ["build", "-o", dir, file] => build(file, Path::new(dir), how),
         ["run", file, rest @ ..] if !file.starts_with('-') => run::run(Path::new(file), lua, trace, rest),
-        ["serve", rest @ ..] => serve(rest),
+        ["serve", rest @ ..] => serve(rest, false),
+        ["dev", rest @ ..] => serve(rest, true),
         ["migrate" | "database" | "db", ..] => luajoon::migrate::migrate(&args),
         ["test"] => run::test(&["."], lua),
         ["test", paths @ ..] if !paths.iter().any(|p| p.starts_with('-')) => run::test(paths, lua),
@@ -156,8 +161,9 @@ fn main() -> ExitCode {
 }
 
 #[cfg(feature = "serve")]
-fn serve(args: &[&str]) -> ExitCode {
+fn serve(args: &[&str], dev: bool) -> ExitCode {
     match luajoon::serve::Request::read(args) {
+        Ok(request) if dev => luajoon::dev::develop(request),
         Ok(request) => luajoon::serve::serve(&request),
         Err(problem) => {
             match problem {
@@ -170,7 +176,7 @@ fn serve(args: &[&str]) -> ExitCode {
 }
 
 #[cfg(not(feature = "serve"))]
-fn serve(_: &[&str]) -> ExitCode {
+fn serve(_: &[&str], _: bool) -> ExitCode {
     eprintln!("error: this `luajoon` was built without its server");
     ExitCode::FAILURE
 }

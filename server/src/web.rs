@@ -33,7 +33,7 @@ use crate::desks::{Engines, Seat};
 use crate::dev::{self, Dev};
 use crate::engine::Event;
 use crate::visitors::{self, Place, Places};
-use crate::{Network, Options};
+use crate::{mails, Network, Options};
 
 /// The most that a request can send. nginx has the same limit unless told otherwise.
 const MAX_BODY: usize = 1024 * 1024;
@@ -428,17 +428,30 @@ async fn respond_dev(mut request: rama::http::Request, dev: &Dev, limits: &Limit
     let whole = request.uri().as_str().into_owned();
     let (path, query) = address::split(&whole);
     if let Some(own) = path.strip_prefix(dev::OWN) {
+        let mut policy = None;
         let (kind, body) = match own {
             "dev.js" => ("text/javascript; charset=utf-8", Body::from(dev::SCRIPT)),
             "news" => {
                 let seen = query.strip_prefix("seen=").unwrap_or_default();
                 ("text/plain; charset=utf-8", Body::from(dev.news(seen).await))
             }
+            _ if own.starts_with("mail") => match dev.mail(&own["mail".len()..]) {
+                Some(mails::Answer::Page(page)) => ("text/html; charset=utf-8", Body::from(page)),
+                Some(mails::Answer::Latest(number)) => ("text/plain; charset=utf-8", Body::from(number)),
+                Some(mails::Answer::Mail(html)) => {
+                    policy = Some(mails::POLICY);
+                    ("text/html; charset=utf-8", Body::from(html))
+                }
+                None => return plain(StatusCode::NOT_FOUND, "There is no such mail.\n"),
+            },
             _ => return plain(StatusCode::NOT_FOUND, "`luajoon dev` has nothing here.\n"),
         };
         let mut response = Response::new(body);
         response.headers_mut().insert("content-type", HeaderValue::from_static(kind));
         response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+        if let Some(policy) = policy {
+            response.headers_mut().insert("content-security-policy", HeaderValue::from_static(policy));
+        }
         return response;
     }
     let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());

@@ -1,0 +1,95 @@
+-- Sending mail, which comes with the LuaJoon runtime.
+
+import { Secret } from "luajoon.config"
+import { Html } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+
+-- Mail that is written like a page, and sent by any mail server or company that takes SMTP.
+--
+--   fn resetMail(user: User, token: string): Mail
+--     return Mail {
+--       to = `{user.name} <{user.email}>`,
+--       subject = "Set a new password",
+--       html = <p><a href="/reset/{token}">Set a new password</a></p>,
+--     }
+--   end
+--
+--   provide mailer(settings.mailUrl, { from = "Notes <hello@notes.example>", site = settings.site }): Mailer in
+--     Mailer.send(resetMail(user, token))?
+--   end
+--
+-- `send` waits for the mail server, which can take seconds, and fails if that is down. To
+-- answer a visitor at once and try again later, make each mail a job of `luajoon.jobs` or
+-- `luajoon.postgres_jobs`:
+--
+--   export local outbox: Jobs<Mail> = newJobs("mail", writeMail, readMail)
+--   outbox:add(resetMail(user, token))?
+--   serveAndRun(answer, fn() work(outbox, fn(mail) Mailer.send(mail)? end) end)
+-- Stability: unstable
+extern module "luajoon.mail"
+  -- `final` is true if trying again is no use: an address is broken, or the mail server
+  -- refused it or the mail for good. A job that fails with it isn't tried again.
+  error MailError { message: string, final: boolean }
+  record Mail {
+    -- One address, such as "ann@example.com" or "Ann Lee <ann@example.com>". Everyone in a
+    -- mail sees the others, so send each reader their own.
+    to: string,
+    subject: string,
+    -- A whole page or a part of one. Links such as `href="/notes/{id}"` get the address of the
+    -- site in front. Mail programs know little CSS, so write it as `style="..."`.
+    html: Html,
+    -- For those who don't show HTML. Made from `html`, unless given.
+    text: string?,
+    -- Otherwise that of `mailer`.
+    from: string?,
+    replyTo: string?,
+    cc: string[]?,
+    -- Gets it too, and nobody sees that.
+    bcc: string[]?,
+    -- For what is sent to many, such as a newsletter: the address of a page that ends it, such
+    -- as `/unsubscribe/{token}`. Mail programs show a button for it, and send it a `POST`
+    -- without a login. Gmail and others ask for this.
+    unsubscribe: string?,
+    -- More headers, such as `{ ["X-Tag"] = "reset" }`.
+    headers: {[string]: string}?,
+  }
+  service Mailer
+    -- Sends it to everyone in it, or fails and sends it to nobody. If the connection breaks at
+    -- the very end, it can be sent although this fails.
+    fn send(mail: Mail) fails MailError requires Fiber
+  end
+  record MailOptions {
+    -- Who the mails are from, unless they say it themselves.
+    from: string,
+    -- Where the app is, such as "https://notes.example", for links that begin with `/`. Take it
+    -- from the settings and not from a request, where a visitor could write anything.
+    site: string?,
+  }
+  -- Where the mails go, which is best a setting, such as MAIL_URL:
+  --   smtp://user:password@mail.example.com:587   the usual. Never without encryption, except
+  --                                               to this computer or with `?tls=no` at the end
+  --   smtps://user:password@mail.example.com:465  encrypted from the beginning
+  --   file:mails.mbox                             added to a file, to read or open in a mail program
+  -- Without one, `luajoon dev` shows them at http://127.0.0.1:8080/_luajoon/mail, and anything else
+  -- stops with an error, so that no mail gets lost.
+  -- Characters such as `/` in a password are written as in other addresses, `%2F`.
+  -- Connects only when something is sent. Needs `luajoon serve`, `run` or `test`, or OpenResty,
+  -- except for a file.
+  fn mailer(url: Secret?, options: MailOptions): Mailer
+
+  -- What would have been sent, with the links and the text that the reader gets.
+  record Sent {
+    from: string, to: string, cc: string[], bcc: string[], replyTo: string?, subject: string,
+    text: string, html: string, headers: {[string]: string},
+  }
+  record Inbox { mailer: Mailer, sent: Sent[] }
+  -- For tests: a mailer that keeps everything, the latest last, and works without a server.
+  --   local inbox = newInbox({ from = "a@b.c", site = "https://notes.example" })
+  --   provide inbox.mailer: Mailer in ... end
+  --   print(inbox.sent[1].subject)
+  fn newInbox(options: MailOptions): Inbox
+
+  -- A mail as text and back, for `newJobs`. The text holds the whole mail, with its links.
+  fn writeMail(mail: Mail): string
+  fn readMail(text: string): Mail fails JsonError
+end

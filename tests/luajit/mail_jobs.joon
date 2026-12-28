@@ -1,0 +1,51 @@
+-- Mails as jobs: what may work later is tried again, and what never will isn't.
+
+import { Jobs, newJobs, runDue } from "luajoon.jobs"
+import { capture } from "luajoon.log"
+import { Mail, Mailer, MailError, newInbox, readMail, writeMail } from "luajoon.mail"
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+
+local outbox: Jobs<Mail> = newJobs("mail", writeMail, readMail)
+
+fn mail(to: string): Mail
+  return Mail { to = to, subject = "Hi", html = <p>Hello, <a href="https://x.example">you</a></p> }
+end
+
+fn show() fails SqliteError requires Sqlite & Fiber
+  print(outbox:waiting()?, #outbox:failed()?)
+end
+
+fn test() fails SqliteError requires Sqlite & Fiber
+  local inbox = newInbox({ from = "a@b.c" })
+  provide inbox.mailer: Mailer in
+    fn deliver(one: Mail) fails MailError requires Mailer & Fiber
+      Mailer.send(one)?
+    end
+    match Sqlite.transaction(fn()
+      outbox:add(mail("never@example.com"))?
+      Sqlite.script("SELECT nothing")?
+    end) { Ok => nil, SqliteError => nil }
+    show()? --> 0	0
+    outbox:add(mail("ann@example.com"))?
+    outbox:add(mail("nobody"))?
+    local _ = capture(fn() runDue(outbox, deliver)? end)?
+    show()? --> 0	1
+    for sent in inbox.sent do print(sent.to, sent.text) end --> ann@example.com	Hello, you (https://x.example)
+    for failed in outbox:failed()? do print(failed.attempts, failed.problem) end
+    --> 1	FAILED MailError final=true message="`to` has something that isn't an address for mail"
+  end
+  provide { send = fn(_) fail MailError { message = "the server is down", final = false } end }: Mailer in
+    outbox:add(mail("ann@example.com"))?
+    local log = capture(fn() runDue(outbox, fn(one) Mailer.send(one)? end)? end)?
+    print(log:match("a job failed and will be tried again")) --> a job failed and will be tried again
+    show()? --> 1	1
+  end
+end
+
+fn run() fails SqliteError requires Fiber
+  provide layer Sqlite => open(":memory:")? in test()? end
+end
+
+fn main()
+  run() expect "the jobs"
+end

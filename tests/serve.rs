@@ -3,6 +3,9 @@
 
 #![cfg(all(unix, feature = "serve"))]
 
+#[path = "mail/mod.rs"]
+mod mail;
+
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -23,8 +26,12 @@ impl App {
     }
 
     fn start_with(main: &str, change: impl FnOnce(&mut Command) -> &mut Command) -> App {
+        App::start_as("serve", main, change)
+    }
+
+    fn start_as(way: &str, main: &str, change: impl FnOnce(&mut Command) -> &mut Command) -> App {
         let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
-        command.current_dir(env!("CARGO_MANIFEST_DIR")).args(["serve", main, "--listen", "0"]);
+        command.current_dir(env!("CARGO_MANIFEST_DIR")).args([way, main, "--listen", "0"]);
         let mut server = change(&mut command).stderr(Stdio::piped()).spawn().expect("start the server");
         let mut lines = BufReader::new(server.stderr.take().expect("stderr"));
         let mut first = String::new();
@@ -943,4 +950,74 @@ fn goat_example() {
     });
     let page = send("GET", "/");
     assert!(page.contains("Perfect fit") && page.contains("on your first try"), "{page}\n{}", app.log());
+}
+
+const MAIL: &str = "tests/openresty/mail.joon";
+
+#[test]
+fn sends_mail() {
+    let Some(server) = mail::MailServer::start("plain", &directory("mail")) else { return };
+    let app = App::start(MAIL);
+    mail::sends(&server, |path| app.send("GET", path, ""));
+}
+
+#[test]
+fn sends_mail_encrypted() {
+    for (mode, address) in [("starttls", "smtp://"), ("tls", "smtps://")] {
+        let dir = directory(&format!("mail-{mode}"));
+        if !mail::certificate(&dir, "IP:127.0.0.1") {
+            eprintln!("skipped: openssl isn't installed");
+            return;
+        }
+        let Some(server) = mail::MailServer::start(mode, &dir) else { return };
+        let app = App::start_with(MAIL, |c| c.env("SSL_CERT_FILE", dir.join("cert.pem")).env_remove("SSL_CERT_DIR"));
+        mail::logs_in(&server, address, |path| app.send("GET", path, ""));
+        let other = App::start(MAIL);
+        let answer = other.send("GET", &format!("/send?url={address}ann:x@127.0.0.1:{}?tls=yes", server.port), "");
+        assert!(answer.contains("no secure connection to 127.0.0.1"), "{answer}");
+    }
+}
+
+#[test]
+fn refuses_early_answers_of_mail_servers() {
+    let dir = directory("mail-early");
+    if !mail::certificate(&dir, "IP:127.0.0.1") {
+        return;
+    }
+    let Some(server) = mail::MailServer::start("early", &dir) else { return };
+    let app = App::start_with(MAIL, |c| c.env("SSL_CERT_FILE", dir.join("cert.pem")).env_remove("SSL_CERT_DIR"));
+    mail::refuses_early_answers(&server, |path| app.send("GET", path, ""));
+}
+
+#[test]
+fn shows_mails_in_the_browser() {
+    let app = App::start(MAIL);
+    app.expect("GET", "/send", "", 500, "");
+    app.wait_for("there is no address for mail");
+    app.expect("GET", "/_luajoon/mail", "", 404, "");
+
+    let app = App::start_as("dev", MAIL, |c| c);
+    app.expect("GET", "/_luajoon/mail", "", 200, "Nothing yet");
+    app.expect("GET", "/_luajoon/mail/latest", "", 200, "\r\n\r\n0");
+    app.expect("GET", "/send?subject=%3Cb%3E%22&text=a%3Cb&to=%3Ci%3E%20%3Cann@example.com%3E", "", 200, "sent");
+    app.wait_for("sent a mail, which is at /_luajoon/mail/1");
+    app.expect("GET", "/_luajoon/mail/latest", "", 200, "\r\n\r\n1");
+    let page = app.expect("GET", "/_luajoon/mail", "", 200, "<h2>&lt;b&gt;&quot;</h2>");
+    assert!(page.contains("<dt>Bcc</dt><dd>b@example.com, c@example.com</dd>") && page.contains("\na&lt;b"), "{page}");
+    assert!(page.contains("&lt;i&gt; &lt;ann@example.com&gt;") && !page.contains("<i>"), "{page}");
+    assert_eq!(page.matches("<script").count(), 1, "{page}");
+    let mail = app.expect("GET", "/_luajoon/mail/1/html", "", 200, "<a href=\"https://notes.example/notes/1\">");
+    let sandbox = mail.to_lowercase().contains("content-security-policy: sandbox ");
+    assert!(sandbox && mail.contains("<!doctype html><base target=\"_top\"><html>"), "{mail}");
+    app.expect("GET", "/_luajoon/mail/2", "", 404, "no such mail");
+    app.expect("GET", "/_luajoon/mail/1/x", "", 404, "no such mail");
+    app.expect("GET", "/_luajoon/mailx", "", 404, "");
+
+    // Only the latest stay.
+    for _ in 0..20 {
+        app.expect("GET", "/many", "", 200, "sent sent sent sent sent");
+    }
+    app.expect("GET", "/_luajoon/mail/1", "", 404, "no such mail");
+    app.expect("GET", "/_luajoon/mail/2", "", 200, "Hello");
+    app.expect("GET", "/_luajoon/mail/101", "", 200, "aria-current");
 }

@@ -515,6 +515,44 @@ They are written here because OpenResty has no HTTP client of its own.
 - **Limits:** no HTTP/2, no compression, and answers of any size are read into
   memory. Redis can't push messages, as with `SUBSCRIBE`.
 
+## Mail
+
+`luajoon.mail` takes from Laravel that a setting decides where mail goes, and that a mail is a
+page of the app.
+
+- **`Mailer` is a service with one function**, so a test can stand in for it. `newInbox` is better than
+  a stand-in of one's own, since it checks and makes a mail the same way as a real one.
+- **One address decides everything:** `smtp:`, `smtps:`, `file:`, or nothing in `luajoon dev`. A program
+  without one stops with an error everywhere else, since mail that silently goes nowhere is found out
+  about by the people who wait for it.
+- **SMTP and no company's own API**, because all of them take it. An app that wants one can write a
+  `Mailer` with `fetch`. It is in Lua, like the other clients, so it runs in OpenResty too.
+- **Encryption can't be left out by accident.** With `smtp:`, a server that doesn't offer `STARTTLS`
+  gets nothing, because someone in between could have removed the offer. This computer is an exception, and
+  `?tls=no` for a network of one's own. What a server says before the encryption begins ends the
+  connection; nginx would otherwise take it for the answer to a later command.
+- **Links get the address of the site from the settings.** `href="/reset/{token}"` is checked against
+  the routes, and `site` goes in front. It doesn't come from the request: whoever sends a wrong
+  `Host` would get a stranger's token.
+- **All or nobody.** If the server refuses one of several people, nobody gets the mail. Otherwise trying
+  again would send it to the others twice.
+- `to` is one address, because a list there shows each reader the others.
+- **In the name of an address anything is fine**, since people type it: only the last `<...>` counts. A
+  line break, with which one could add headers, is an error in an address and a space elsewhere.
+- The text for programs without HTML is made from the HTML.
+- **Background work is the jobs that exist already.** `writeMail` and `readMail` are what `newJobs` needs.
+  A job keeps the finished mail, so its links, also those with a token, are in the database until it is
+  sent. An app that doesn't want that makes a job of what the mail is about, and writes it in `work`.
+- **`final`:** a job that fails with an error whose field `final` is true isn't tried again. For mail, that is
+  a refused address or a refused mail. A wrong password or sender isn't final, since
+  someone can correct the settings.
+- Errors never show an address that the program gave, because they end up in logs. What the mail server
+  answers can have one.
+- In `luajoon dev`, the last 100 mails are in Rust (`server/src/mails.rs`), so they stay when the program
+  changes. Each is shown in a frame where nothing runs.
+- **Limits:** no attachments, no addresses outside of ASCII, and no signature (DKIM), which the mail
+  server or the company adds.
+
 ## Logs and traces
 
 `luajoon.log` takes `withSpan`, `annotateCurrentSpan` and the log functions from Effect.

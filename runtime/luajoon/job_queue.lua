@@ -134,7 +134,9 @@ local function settle(self, job, exit, stopped, retries)
       { now(), job.id, job.runs })
   else
     local problem = log.describe(exit.cause)
-    local wait = pause(job, retries)
+    -- An error can say that it's no use, as `MailError` does.
+    local failure = Cause.squash(exit.cause).error
+    local wait = not (type(failure) == "table" and failure.final == true) and pause(job, retries)
     if not wait then return bury(self, job, problem) end
     log.logWarning("a job failed and will be tried again", {
       jobs = self.name, id = job.id, attempt = job.attempts, seconds = math.floor(wait / 100 + 0.5) / 10, problem = problem,

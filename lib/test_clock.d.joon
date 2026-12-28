@@ -1,0 +1,30 @@
+-- A clock for tests, which comes with the LuaJoon runtime.
+
+import { Time } from "luajoon.time"
+
+-- Code that waits an hour is tested in an instant. In `withTestClock`, the time stands still
+-- while anything runs, and also while a file or a database is busy. When everything waits for
+-- time to pass, it jumps to when the first of them goes on:
+--
+--   withTestClock(fn()
+--     scoped(fn()
+--       start(sendMails)
+--       advance(3600000)   -- all that `sendMails` does in an hour has happened
+--     end)
+--   end)
+--
+-- `sleep`, `timeout`, `retry`, schedules, jobs, `now()`, caches and limits go by it. Real time
+-- goes on for `os.time`, for what databases, Redis and `luajoon.shared` time themselves, and for
+-- time limits of the network.
+-- Stability: unstable
+extern module "luajoon.test_clock"
+  -- Only `withTestClock` can provide it, because no value fits `opaque`.
+  service TestClock opaque: never end
+  -- Runs `body` with a clock of its own, which starts at `start`, or now.
+  fn withTestClock<T, fails e, requires r>(body: fn(): T fails e requires r & TestClock, start: Time?): T
+    fails e requires r & Fiber
+  -- Lets this much time pass. Everything that is due by then has run when this returns, also
+  -- what is due at that very moment; after a `sleep` as long, it may not have. `advance(0)`
+  -- only lets run what is due now.
+  fn advance(ms: number) requires TestClock & Fiber
+end

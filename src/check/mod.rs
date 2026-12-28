@@ -861,11 +861,17 @@ impl<'a> Checker<'a> {
             out.push(Diag::new(o.span, format!("{name} can fail with the errors in `{e}`, {missing}")));
         }
         for (id, o) in acc.svcs.iter().filter(|(id, _)| !declared.svcs.contains(id)) {
-            let s = &self.world.services[*id as usize].name;
+            let service = &self.world.services[*id as usize];
+            let s = &service.name;
             let mut d = Diag::new(o.span, format!("{name} needs the service `{s}`, {missing}"));
             if let Some(c) = &o.callee {
-                d = d
-                    .note(format!("the call to `{c}` needs `{s}`; provide it, or add `requires {s}` to the signature"));
+                // Programs can't provide these two.
+                let how = match service.tag().as_str() {
+                    "luajoon.std/Scope" => "call it inside `scoped`",
+                    "luajoon.test_clock/TestClock" => "call it inside `withTestClock`, in a test",
+                    _ => "provide it",
+                };
+                d = d.note(format!("the call to `{c}` needs `{s}`; {how}, or add `requires {s}` to the signature"));
             }
             out.push(d);
         }

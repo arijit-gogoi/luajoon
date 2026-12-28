@@ -108,8 +108,8 @@ fn works_with_postgres() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let urls =
-        ["program", "together", "site", "jobs", "work", "leaves", "stops", "pubsub", "listen", "admin"].map(empty);
+    let urls = ["program", "together", "site", "jobs", "work", "leaves", "stops", "pubsub", "listen", "admin", "clock"]
+        .map(empty);
     std::thread::scope(|s| {
         s.spawn(|| runs_a_program("database.joon", &urls[0]));
         s.spawn(|| runs_a_program("jobs.joon", &urls[3]));
@@ -117,6 +117,7 @@ fn works_with_postgres() {
         s.spawn(|| runs_a_program("pubsub.joon", &urls[7]));
         s.spawn(|| servers_tell_each_other(&urls[8]));
         s.spawn(|| runs_a_program("admin.joon", &urls[9]));
+        s.spawn(|| runs_a_program("clock.joon", &urls[10]));
         s.spawn(|| servers_share_jobs(&urls[4]));
         s.spawn(|| starts_many_at_once(&urls[1]));
         s.spawn(|| finishes_a_migration_alone(&urls[5]));

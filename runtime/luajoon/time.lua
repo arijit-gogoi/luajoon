@@ -4,6 +4,7 @@
 -- and the keys of a map work, and a program can't change one, because its fields are
 -- `read`.
 
+local clock = require("luajoon.clock")
 local host = require("luajoon.host")
 
 local time = {}
@@ -356,6 +357,7 @@ local function fromMs(ms)
 end
 
 function time.now()
+  if clock.running then return fromMs(clock.running:wall() + 0.5) end
   if host then return fromMs(host.now() + 0.5) end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.now then

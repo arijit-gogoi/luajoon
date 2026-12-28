@@ -3,6 +3,7 @@
 -- `luajoon serve` counts in Rust, and nginx in a shared dictionary. Anywhere else, such
 -- as in tests, there is only one Lua, so that counts.
 
+local clock = require("luajoon.clock")
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
 
@@ -71,6 +72,8 @@ local function nginx() return rawget(_G, "ngx") end
 
 local store
 local function find()
+  -- The others go by real time.
+  if clock.running then return own end
   if store then return store end
   if host then
     store = host.dictionary(NAME)
@@ -234,8 +237,13 @@ end
 ---@param count integer
 function limits.newCap(name, count)
   whole(count, "the size of the cap `" .. name .. "`")
-  local cap
+  local cap, tested
   local function get()
+    if clock.running then
+      -- Waiting for a place outside would look as if there was something to wait for.
+      tested = tested or ownCap(name, count)
+      return tested
+    end
     if not cap then cap = (host and hostCap or nginx() and nginx().shared and nginxCap or ownCap)(name, count) end
     return cap
   end

@@ -56,6 +56,7 @@ details; add to it when you make another choice.
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs` in SQLite, `luajoon.postgres_jobs`), background work in `luajoon serve` | Done |
+| A clock for tests that jumps instead of waiting (`luajoon.test_clock`) | Done |
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
 | Messages for all who listen (`luajoon.pubsub`), also between servers (`luajoon.postgres_pubsub`) | Done |
 | Mail (`luajoon.mail`): written like a page, by SMTP, to a file, or shown by `luajoon dev` | Done |
@@ -157,7 +158,8 @@ and not skip, when nginx is missing.
   recurses.
 - Every wakeup goes through `scheduler:schedule`, so run loops never nest. A
   scheduler has `schedule(fn)`, `after(ms, fn)` returning a cancel function, and
-  `now()`.
+  `now()`. `test_clock.lua` stands in for one, so what is under way outside must go through `expect`, `spawn`
+  or `hold`. Whatever asks for the time in another way looks at `clock.running` first.
 - Every async operation returns a canceler: a function, an effect, or nil.
 - Interruption is a Cause, not a failure, so `catchAll` never sees it.
   Finalizers always run, uninterruptibly, and their errors join the Cause.

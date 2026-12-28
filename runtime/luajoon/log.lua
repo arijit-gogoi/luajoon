@@ -5,6 +5,7 @@
 -- also keeps what happened inside it: `entries` has spans and log messages in order.
 -- When the outermost span ends, the whole tree is written at once.
 
+local clock = require("luajoon.clock")
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
@@ -76,6 +77,7 @@ end
 
 ---Milliseconds since 1970.
 local function wall()
+  if clock.running then return clock.running:wall() end
   if host then return host.now() end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.now then

@@ -36,7 +36,7 @@ fn kept(): string requires Fiber
 end
 
 fn unscoped() requires Fiber
-  local wait = start(fn() => 1) --! `unscoped` needs the service `Scope`
+  local wait = start(fn() => 1) --! call it inside `scoped`, or
 end
 
 fn waits() requires Fiber

@@ -1,0 +1,180 @@
+-- A clock for tests, which jumps ahead when everything waits. What it is about would take days.
+
+import { Cache, newCache } from "luajoon.collections"
+import { FsError, readFile, writeFile } from "luajoon.fs"
+import { newCap, newLimit, TooMany } from "luajoon.limits"
+import { capture, span } from "luajoon.log"
+import { newTopic } from "luajoon.pubsub"
+import { daily, growing, pause, retryWith, runOn } from "luajoon.schedule"
+import { all, retry, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
+import { advance, TestClock, withTestClock } from "luajoon.test_clock"
+import { now, parseTime, utc } from "luajoon.time"
+
+error Busy {}
+error Gone { why: string }
+record Note derives Json { text: string }
+
+const HOUR = 3600000
+const notes = "test_clock.tmp"
+
+fn waits()
+  local began = now()
+  print(began) --> 2026-12-24T12:00:00.000Z
+  sleep(24 * HOUR)
+  print(began:secondsUntil(now())) --> 86400
+  print(match timeout(HOUR, fn() sleep(2 * HOUR) end) { Ok => "done", Timeout => "too late" }) --> too late
+  print(match timeout(2 * HOUR, fn() sleep(HOUR) end) { Ok => "done", Timeout => "too late" }) --> done
+  local tries = 0
+  local answer = match retryWith(growing(HOUR):times(5), fn(): number fails Busy
+    tries += 1
+    if tries < 4 then fail Busy {} end
+    return tries
+  end) { Ok n => n, Busy => 0 }
+  print(answer, math.floor(began:secondsUntil(now()) / 3600)) --> 4	33
+  tries = 0
+  print(match retry(2, fn(): string fails Busy
+    tries += 1
+    fail Busy {}
+  end, fn(n) => n * HOUR) { Ok s => s, Busy => "busy " .. tries }) --> busy 3
+  print(math.floor(began:secondsUntil(now()) / 3600)) --> 36
+  -- Those at the same time go in turns.
+  all({ fn() say(3) end, fn() say(1) end, fn() say(2) end })
+  --> after 1
+  --> after 2
+  --> after 3
+end
+
+fn say(hours: number) requires Fiber
+  sleep(hours * HOUR)
+  print("after " .. hours)
+end
+
+-- `advance` comes after everything that is due at that moment, however it came about.
+fn steps() requires TestClock
+  scoped(fn()
+    local count = 0
+    start(fn() runOn(pause(HOUR), fn()
+      sleep(0)
+      count += 1
+    end) end)
+    print(count) --> 0
+    advance(HOUR - 1)
+    print(count) --> 0
+    advance(1)
+    print(count) --> 1
+    advance(10 * HOUR)
+    print(count) --> 11
+    start(fn() count = 100 end)
+    print(count) --> 11
+    advance(0)
+    print(count) --> 100
+  end)
+end
+
+fn days()
+  local place: string[] = {}
+  match timeout(72 * HOUR, fn() runOn(daily(utc, 2, 30), fn()
+    table.insert(place, now():format("%a %H:%M", utc))
+  end) end) { Ok => nil, Timeout => nil }
+  print(table.concat(place, ", ")) --> Fri 02:30, Sat 02:30, Sun 02:30
+end
+
+fn keeps() requires TestClock
+  local cache: Cache<string, number> = newCache(10, 60)
+  cache:set("a", 1)
+  advance(59000)
+  print(cache:get("a")) --> 1
+  advance(1000)
+  print(cache:get("a")) --> nil
+  local limit = newLimit("tries", 2, 3600)
+  fn try(): string requires Fiber
+    return match limit.take("ann") { Ok left => "left " .. left, TooMany e => "wait " .. e.seconds }
+  end
+  print(try(), try(), try()) --> left 1	left 0	wait 3600
+  advance(HOUR / 2)
+  print(try()) --> wait 1800
+  advance(HOUR / 2)
+  print(try()) --> left 1
+  local cap = newCap("one", 1)
+  local began = now()
+  all({ fn() cap.run(fn() sleep(HOUR) end) end, fn() cap.run(fn() sleep(HOUR) end) end })
+  print(began:secondsUntil(now())) --> 7200
+end
+
+fn messages() requires TestClock
+  local topic = newTopic("notes", Note.toJson, Note.fromJson)
+  scoped(fn()
+    start(fn()
+      for note in topic:subscribe("ann") do print("got " .. note.text) end
+    end)
+    advance(0)
+    topic:publish("ann", Note { text = "hi" })
+    advance(HOUR) --> got hi
+  end)
+end
+
+-- Time stands still while a file is read, so the time limit can't come first.
+fn files()
+  match timeout(1, fn()
+    for i = 1, 5 do writeFile(notes, "text " .. i)? end
+    return readFile(notes)?
+  end) { Ok text => print(text), Timeout => print("too late"), FsError e => print(e.message) } --> text 5
+  os.remove(notes)
+end
+
+fn main()
+  local first = parseTime("2026-12-24T12:00:00Z")
+  withTestClock(waits, first)
+  withTestClock(steps)
+  withTestClock(days, first)
+  withTestClock(keeps)
+  withTestClock(messages)
+  withTestClock(files)
+  -- A limit from the test before is over once its time is, and not later.
+  withTestClock(fn()
+    advance(HOUR)
+    keeps()
+  end)
+  --> 1
+  --> nil
+  --> left 1	left 0	wait 3600
+  --> wait 1800
+  --> left 1
+  --> 7200
+
+  -- Logs have the time that passed for the test, and results and errors come out.
+  print(match withTestClock(fn(): number fails Gone
+    sleep(HOUR)
+    fail Gone { why = "an hour is over" }
+  end) { Ok n => tostring(n), Gone e => e.why }) --> an hour is over
+  print(capture(fn() withTestClock(fn() span("work", fn() sleep(HOUR) end) end) end)) --> work
+
+  -- Afterwards the time is real again.
+  local before = now()
+  print(before:secondsUntil(withTestClock(fn()
+    sleep(HOUR)
+    return now()
+  end)) >= 3600, before:secondsUntil(now()) < 60) --> true	true
+  -- An interrupt from outside stops it, although no time passes there.
+  local told = false
+  print(match timeout(50, fn() withTestClock(fn()
+    while true do
+      sleep(HOUR)
+      told = true
+    end
+  end) end) { Ok => "done", Timeout => "stopped" }, told) --> stopped	true
+  -- What outlives it goes on in real time.
+  scoped(fn()
+    withTestClock(fn()
+      start(fn()
+        sleep(HOUR + 10)
+        print("still there")
+      end)
+      sleep(HOUR)
+    end)
+    print("over")
+    sleep(300)
+  end)
+  --> over
+  --> still there
+end

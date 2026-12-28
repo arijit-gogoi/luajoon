@@ -1,0 +1,71 @@
+-- A clock for tests with a real Postgres, whose own clock doesn't jump. The argument is the
+-- address of an empty database.
+
+import { capture } from "luajoon.log"
+import { Postgres, PostgresError } from "luajoon.postgres"
+import { Jobs, newJobs, work } from "luajoon.postgres_jobs"
+import { newTopic, Topic } from "luajoon.postgres_pubsub"
+import { args, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
+import { advance, TestClock, withTestClock } from "luajoon.test_clock"
+
+database Blog from postgres "migrations"
+
+error Down {}
+
+record Mail derives Json { to: string }
+
+local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+local news: Topic<string> = newTopic("news", fn(word) => word, fn(word) => word)
+
+const MINUTE = 60000
+
+fn retries() fails PostgresError requires Postgres & TestClock
+  local tries = 0
+  scoped(fn()
+    start(fn() work(mails, fn(_: Mail)
+      tries += 1
+      if tries < 4 then fail Down {} end
+    end) end)
+    mails:add(Mail { to = "Ann" })?
+    -- After 10 s, 30 s and 90 s.
+    advance(MINUTE)
+    print(tries, mails:waiting()?) --> 3	1
+    advance(2 * MINUTE)
+    print(tries, mails:waiting()?) --> 4	0
+  end)?
+end
+
+-- Statements take no time at all, so the time limit can't come first.
+fn waits() fails PostgresError requires Postgres
+  match timeout(1, fn() Postgres.query("SELECT pg_sleep(0.05)")? end) {
+    Ok => print("in time"),
+    Timeout => print("too late"),
+    PostgresError e => fail e,
+  } --> in time
+end
+
+-- Time passes while someone listens.
+fn listens() fails PostgresError requires Postgres
+  scoped(fn()
+    local next = news:subscribe("a")?
+    start(fn() next() end)
+    sleep(60 * MINUTE)
+    print("an hour later") --> an hour later
+  end)?
+end
+
+fn all() fails PostgresError requires Fiber
+  provide layer Blog => Blog.open(args()[1] or "")? in
+    provide layer Postgres => Blog.postgres() in
+      withTestClock(fn()
+        capture(fn() retries()? end)?
+        waits()?
+        listens()?
+      end)?
+    end
+  end
+end
+
+fn main()
+  all() expect "the clock"
+end

@@ -1,0 +1,14 @@
+-- Only `withTestClock` has a clock that can be moved.
+
+import { advance, withTestClock } from "luajoon.test_clock"
+
+fn later() advance(1000) end
+
+fn outside() requires Fiber
+  advance(1000) --! call it inside `withTestClock`, in a test
+end
+
+fn main()
+  withTestClock(later)
+  later() --! needs `TestClock`
+end

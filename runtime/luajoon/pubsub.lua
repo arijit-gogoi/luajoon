@@ -8,6 +8,7 @@
 -- `take()` gives the next text, or nil and whether some were lost; `wait` is an effect that ends
 -- when there may be something to take; and `close()`.
 
+local clock = require("luajoon.clock")
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
 local log = require("luajoon.log")
@@ -38,7 +39,7 @@ function pubsub.source(subscription)
     wait = Effect.withFiber(function(fiber)
       return Effect.async(function(resume)
         local id = subscription:wait()
-        fiber.scheduler:expect(id, function() resume(Effect.void) end)
+        fiber.scheduler:expect(id, function() resume(Effect.void) end, true)
         return function() fiber.scheduler:forget(id) end
       end)
     end),
@@ -190,6 +191,10 @@ end
 
 local function way() return host and hosted or nginx() and nginx().shared and shared or own end
 
+---Under a test clock, messages come from this Lua. On their way through the server they could
+---be late, because the clock can't see them there.
+local function listen(channel) return (clock.running and own or way()).subscribe(channel) end
+
 ---@class luajoon.Topic
 ---@field name string
 ---@field write fun(message: any): string
@@ -197,10 +202,14 @@ local function way() return host and hosted or nginx() and nginx().shared and sh
 local Topic = {}
 Topic.__index = Topic
 
-function Topic:publish(key, message) way().publish(pubsub.channel(self.name, key), self.write(message)) end
+function Topic:publish(key, message)
+  local channel, text = pubsub.channel(self.name, key), self.write(message)
+  way().publish(channel, text)
+  if way() ~= own and listeners[channel] then own.publish(channel, text) end
+end
 
 function Topic:subscribe(key)
-  local source = pubsub.keep(function() return way().subscribe(pubsub.channel(self.name, key)) end)
+  local source = pubsub.keep(function() return listen(pubsub.channel(self.name, key)) end)
   return pubsub.messages(source, self.name, self.read)
 end
 

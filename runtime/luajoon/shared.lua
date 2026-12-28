@@ -1,6 +1,7 @@
 -- Memory that nginx's workers share, for .joon programs. Declared in
 -- lib/clients.d.joon.
 
+local clock = require("luajoon.clock")
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
 
@@ -63,7 +64,7 @@ local function make(name)
       while true do
         local value = pop(key)
         if value ~= nil then return value end
-        if host then
+        if host and not clock.running then
           -- Another request may be faster, and then this waits again.
           require("luajoon.scheduler.server").wait(dict:wait(key))
         else

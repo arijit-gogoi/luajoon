@@ -1,5 +1,6 @@
 -- Jobs in Postgres, declared in lib/postgres_jobs.d.joon. job_queue.lua has the rules.
 
+local clock = require("luajoon.clock")
 local Effect = require("luajoon.effect")
 local time = require("luajoon.time")
 
@@ -73,6 +74,7 @@ end
 
 ---The clocks of several computers can differ by more than a lease, so this is the server's.
 function store.now()
+  if clock.running then return time.now().ms end
   local db, here = postgres(), time.now().ms
   local state = about(db)
   if not state.measured or math.abs(here - state.measured) >= TRUST then

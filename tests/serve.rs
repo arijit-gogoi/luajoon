@@ -1021,3 +1021,158 @@ fn shows_mails_in_the_browser() {
     app.expect("GET", "/_luajoon/mail/2", "", 200, "Hello");
     app.expect("GET", "/_luajoon/mail/101", "", 200, "aria-current");
 }
+
+const FILES: &str = "tests/files/main.joon";
+
+/// A form with files: for each part what describes it, and its content.
+fn form(parts: &[(&str, &str)]) -> String {
+    let part =
+        |(head, content): &(&str, &str)| format!("--x\r\nContent-Disposition: form-data; {head}\r\n\r\n{content}\r\n");
+    parts.iter().map(part).collect::<String>() + "--x--\r\n"
+}
+
+/// Send all of a form before reading anything, as browsers do.
+fn send_form(app: &App, path: &str, headers: &str, body: &str) -> String {
+    app.raw(&format!(
+        "POST {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=x\r\n\
+         Content-Length: {}\r\n{headers}\r\n{body}",
+        body.len()
+    ))
+}
+
+#[test]
+fn receives_files() {
+    let dir = directory("files");
+    let app = App::start(FILES);
+    let add = format!("/add?url=file:{}", dir.display());
+    let file = |name: &str| format!("/files/{name}?url=file:{}", dir.display());
+    const TEST: &str = "X-Test: yes\r\n";
+    let two = "x".repeat(2_000_000);
+    let parts = [
+        ("name=\"title\"", "Zoë"),
+        ("name=\"a/b.txt\"; filename=\"../é.txt\"\r\nContent-Type: text/plain", two.as_str()),
+        ("name=\"page.html\"; filename=\"p\"", "<script>"),
+        ("name=\"none\"; filename=\"\"", ""),
+    ];
+    let answer = send_form(&app, &add, TEST, &form(&parts));
+    assert!(answer.ends_with("\r\n\r\nZoë a/b.txt=../é.txt,text/plain,2000000 page.html=p,,8"), "{answer}");
+    let answer = app.expect("GET", &file("a/b.txt"), "", 200, "Content-Type: text/plain; charset=utf-8\r\n");
+    assert!(answer.ends_with(&two) && answer.contains("X-Content-Type-Options: nosniff\r\n"));
+    let tag = answer.lines().find_map(|l| l.strip_prefix("ETag: ")).expect("a tag").trim().to_string();
+    let again = app.raw(&format!(
+        "GET {} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nIf-None-Match: {tag}\r\n\r\n",
+        file("a/b.txt")
+    ));
+    assert!(again.starts_with("HTTP/1.1 304 ") && again.ends_with("\r\n\r\n"), "{again}");
+    // What a visitor has sent never runs as a page of the site.
+    app.expect("GET", &file("page.html"), "", 200, "Content-Disposition: attachment\r\n");
+    assert_eq!(std::fs::read_dir(&dir).expect("the directory").count(), 2);
+    for name in ["none", "a", "a/b.txt/c", "%2e%2e/files/page.html", ".hidden", "a%00b"] {
+        let answer = app.send("GET", &file(name), "");
+        assert!(answer.starts_with("HTTP/1.1 404 ") || answer.starts_with("HTTP/1.1 400 "), "{name}: {answer}");
+    }
+    app.expect("DELETE", &file("page.html"), "", 200, "deleted");
+    app.expect("DELETE", &file("page.html"), "", 200, "deleted");
+    app.expect("GET", &file("page.html"), "", 404, "not found");
+
+    // Those who can't send files hear so, although nobody reads what they send.
+    let large = form(&[("name=\"a\"; filename=\"a\"", &"x".repeat(20_000_000))]);
+    let answer = send_form(&app, &add, "", &large);
+    assert!(answer.starts_with("HTTP/1.1 403 ") && answer.ends_with("not you"), "{answer}");
+    let answer = send_form(&app, &add, TEST, &large);
+    assert!(answer.starts_with("HTTP/1.1 413 ") && answer.contains("this is too large"), "{answer}");
+    let three = [("name=\"a\"; filename=\"a\"", "1"); 3];
+    assert!(send_form(&app, &add, TEST, &form(&three)).contains("only 2 files can be sent at once"));
+    assert!(send_form(&app, &add, TEST, "--x\r\n").starts_with("HTTP/1.1 400 "));
+    app.expect("POST", &add, "title=a", 415, "enctype=\"multipart/form-data\"");
+    let strange = "POST /add HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data\r\n\r\n";
+    assert!(app.raw(strange).starts_with("HTTP/1.1 400 "));
+
+    // A bad name is a mistake in the program.
+    let bad = form(&[("name=\"../x\"; filename=\"a\"", "1")]);
+    assert!(send_form(&app, &add, TEST, &bad).starts_with("HTTP/1.1 500 "));
+    app.wait_for("`../x` can't be the name of a file");
+    app.expect("POST", "/add", "", 500, "");
+    app.wait_for("there is no address for files");
+
+    // Some leave in the middle.
+    let mut client = app.open();
+    let start = "POST /add?url=file:x HTTP/1.1\r\nHost: x\r\nX-Test: yes\r\nContent-Length: 1000\r\n\
+                 Content-Type: multipart/form-data; boundary=x\r\n\r\n--x\r\n";
+    client.write_all(start.as_bytes()).expect("send");
+    std::thread::sleep(Duration::from_millis(50));
+    drop(client);
+    app.expect("GET", &file("a/b.txt"), "", 200, "");
+}
+
+#[test]
+fn keeps_files_online() {
+    let answer = |status: &str, body: &str| -> &'static str {
+        let n = body.len();
+        format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {n}\r\n\r\n{body}").leak()
+    };
+    let (port, server) = canned(vec![
+        answer("503 Slow Down", "<Error><Code>SlowDown</Code></Error>"),
+        answer("200 OK", ""),
+        answer("200 OK", "back"),
+        answer("404 Not Found", "<Error><Code>NoSuchKey</Code></Error>"),
+        answer("404 Not Found", "<Error><Code>NoSuchBucket</Code></Error>"),
+        answer("204 No Content", ""),
+    ]);
+    let app = App::start(FILES);
+    let url = format!("?url=http://KEY:se%252Fcret@127.0.0.1:{port}/pictures");
+    let body = form(&[("name=\"a/b.png\"; filename=\"a\"", "content")]);
+    let sent = send_form(&app, &format!("/add{url}"), "X-Test: yes\r\n", &body);
+    assert!(sent.starts_with("HTTP/1.1 200 "), "{sent}\n{}", app.log());
+    app.expect("GET", &format!("/files/a/b.png{url}"), "", 200, "\r\n\r\nback");
+    app.expect("GET", &format!("/files/none{url}"), "", 404, "not found");
+    app.expect(
+        "GET",
+        &format!("/files/none{url}"),
+        "",
+        500,
+        "the storage doesn't load `none`: NoSuchBucket, status 404",
+    );
+    app.expect("DELETE", &format!("/files/a/b.png{url}"), "", 200, "deleted");
+    let heard = server.join().expect("the requests");
+    assert!(
+        heard[0].starts_with("PUT /pictures/a/b.png HTTP/1.1\r\n") && heard[1].ends_with("\r\n\r\ncontent"),
+        "{heard:?}"
+    );
+    assert!(heard[1].contains("content-type: image/png\r\n"), "{heard:?}");
+    assert!(heard[5].starts_with("DELETE /pictures/a/b.png HTTP/1.1\r\n"), "{heard:?}");
+    for one in &heard {
+        assert!(one.contains("authorization: AWS4-HMAC-SHA256 Credential=KEY/") && !one.contains("cret"), "{one}");
+    }
+}
+
+#[test]
+fn album_example() {
+    let dir = directory("album");
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/album/main.joon");
+    // Without a setting, `luajoon dev` keeps files next to the program that it was started for.
+    let app = App::start_as("dev", main.to_str().expect("a path"), |c| c.current_dir(&dir));
+    app.expect("GET", "/", "", 200, "enctype=\"multipart/form-data\"");
+    let body = form(&[("name=\"pictures\"; filename=\"a.jpg\"", "nothing"), ("name=\"title\"", "A")]);
+    let answer = send_form(&app, "/pictures", "", &body);
+    assert!(answer.starts_with("HTTP/1.1 422 ") && answer.contains("isn&#39;t a JPEG, PNG, WebP or GIF"), "{answer}");
+    // The smallest GIF there is.
+    let dot = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    let mut request = b"--x\r\nContent-Disposition: form-data; name=\"pictures\"; filename=\"a\"\r\n\r\n".to_vec();
+    request.extend_from_slice(dot);
+    request.extend_from_slice(b"\r\n--x--\r\n");
+    let mut client = app.open();
+    let kind = "Content-Type: multipart/form-data; boundary=x";
+    let n = request.len();
+    write!(client, "POST /pictures HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{kind}\r\nContent-Length: {n}\r\n\r\n")
+        .expect("send");
+    client.write_all(&request).expect("send");
+    let answer = read_all(client);
+    assert!(answer.starts_with("HTTP/1.1 303 "), "{answer}\n{}", app.log());
+    let page = app.send("GET", "/", "");
+    let picture = page.split("src=\"").nth(1).and_then(|p| p.split('"').next()).expect("a picture");
+    app.expect("GET", picture, "", 200, "Content-Type: image/png\r\n");
+    assert_eq!(std::fs::read_dir(dir.join("uploads")).expect("the files").count(), 1);
+    app.expect("POST", "/pictures/1/delete", "", 303, "");
+    assert_eq!(std::fs::read_dir(dir.join("uploads")).expect("the files").count(), 0);
+}

@@ -24,3 +24,7 @@
 /tests/native/target/
 /tests/native/native/Cargo.lock
 /tests/native/native/target/
+/examples/album/build/
+/examples/album/uploads/
+/examples/album/data/
+/examples/album/*.db*

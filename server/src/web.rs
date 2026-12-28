@@ -33,7 +33,7 @@ use crate::desks::{Engines, Seat};
 use crate::dev::{self, Dev};
 use crate::engine::Event;
 use crate::visitors::{self, Place, Places};
-use crate::{mails, Network, Options};
+use crate::{mails, uploads, Network, Options};
 
 /// The most that a request can send. nginx has the same limit unless told otherwise.
 const MAX_BODY: usize = 1024 * 1024;
@@ -55,7 +55,12 @@ const QUIET: Duration = Duration::from_secs(60);
 /// How long requests can go on after Ctrl+C.
 const GRACE: Duration = Duration::from_secs(3);
 
-/// The body of a request, which counts towards [`MAX_BODIES`].
+/// How much of a form with files to take from a visitor after the program has decided not to read
+/// it, and for how long. Browsers only show an answer once they have sent everything.
+const MAX_UNREAD: usize = 64 * 1024 * 1024;
+const PATIENCE_UNREAD: Duration = Duration::from_secs(30);
+
+/// The body of a request or a file in it, which counts towards [`MAX_BODIES`].
 #[derive(Default)]
 pub struct Sent(Vec<u8>);
 
@@ -64,7 +69,7 @@ static HELD: AtomicUsize = AtomicUsize::new(0);
 
 impl Sent {
     /// Add a part of a body of `length` bytes, if that is known. Returns whether there was room.
-    fn add(&mut self, data: &[u8], length: Option<u64>) -> bool {
+    pub fn add(&mut self, data: &[u8], length: Option<u64>) -> bool {
         // Growing by itself, it could take twice as much memory as it needs.
         if let Some(length) = length.filter(|_| self.0.is_empty()) {
             self.0.reserve_exact(length as usize);
@@ -88,7 +93,61 @@ impl Drop for Sent {
     }
 }
 
-/// A request, all of it.
+/// Why the rest of a form with files doesn't come.
+#[derive(Debug, Clone, Copy)]
+pub enum Trouble {
+    Slow,
+    Broken,
+}
+
+/// A form with files that is still on its way, because the program first decides whether it
+/// wants it, and how much of it.
+pub struct Incoming {
+    body: Option<Body>,
+    pub boundary: String,
+    /// How long it is, if the visitor has said so.
+    pub length: Option<u64>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Incoming {
+    /// The next part, as it comes from the network.
+    pub async fn next(&mut self) -> Option<Result<Bytes, Trouble>> {
+        loop {
+            let problem = match tokio::time::timeout(PATIENCE, self.body.as_mut()?.frame()).await {
+                Ok(Some(Ok(frame))) => match frame.into_data() {
+                    Ok(data) => return Some(Ok(data)),
+                    Err(_) => continue,
+                },
+                Ok(None) => None,
+                Ok(Some(Err(_))) => Some(Err(Trouble::Broken)),
+                Err(_) => Some(Err(Trouble::Slow)),
+            };
+            self.body = None;
+            return problem;
+        }
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        let Some(mut body) = self.body.take() else { return };
+        self.runtime.spawn(async move {
+            let discard = async {
+                let mut unread = 0;
+                while let Some(Ok(frame)) = body.frame().await {
+                    unread += frame.data_ref().map_or(0, |d| d.len());
+                    if unread > MAX_UNREAD {
+                        break;
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(PATIENCE_UNREAD, discard).await;
+        });
+    }
+}
+
+/// A request, all of it but the files.
 pub struct Request {
     pub id: u64,
     pub method: String,
@@ -100,7 +159,9 @@ pub struct Request {
     pub query: Vec<(Vec<u8>, Vec<u8>)>,
     /// With names in lower case, each only once.
     pub headers: Vec<(String, Vec<u8>)>,
+    /// Empty for a form with files, which is in `incoming`.
     pub body: Sent,
+    pub incoming: Option<Incoming>,
     pub answer: oneshot::Sender<Answer>,
     pub seat: Arc<Seat>,
 }
@@ -215,10 +276,24 @@ fn check(parts: &rama::http::request::Parts) -> Result<(), Refusal> {
     Ok(())
 }
 
+fn length(headers: &HeaderMap) -> Option<u64> {
+    headers.get("content-length")?.to_str().ok()?.parse().ok()
+}
+
+/// What separates the parts of a form with files, if this is one.
+fn boundary(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
+    let kind = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if !uploads::is_form(kind) {
+        return Ok(None);
+    }
+    let boundary = uploads::boundary(kind);
+    boundary.map(Some).ok_or((StatusCode::BAD_REQUEST, "The form has no valid boundary.\n"))
+}
+
 /// Read all that a request sends, or say what to answer to one that can't be read.
 async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Sent, Refusal> {
     const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
-    let length = headers.get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let length = length(headers);
     if length.is_some_and(|n| n > MAX_BODY as u64) {
         return Err(TOO_LARGE);
     }
@@ -368,8 +443,16 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
     let Some(path) = address::path(raw_path) else {
         return plain(StatusCode::BAD_REQUEST, "The address is broken.\n");
     };
-    let body = match read_body(&parts.headers, body).await {
-        Ok(body) => body,
+    let read = match boundary(&parts.headers) {
+        Ok(Some(boundary)) => {
+            let (length, runtime) = (length(&parts.headers), tokio::runtime::Handle::current());
+            Ok((Sent::default(), Some(Incoming { body: Some(body), boundary, length, runtime })))
+        }
+        Ok(None) => read_body(&parts.headers, body).await.map(|body| (body, None)),
+        Err(refusal) => Err(refusal),
+    };
+    let (body, incoming) = match read {
+        Ok(read) => read,
         Err((status, text)) => return plain(status, text),
     };
     let (sender, answer) = oneshot::channel();
@@ -386,6 +469,7 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
         query: address::query(query),
         headers: read_headers(&parts.headers),
         body,
+        incoming,
         answer: sender,
         seat,
     };

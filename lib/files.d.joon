@@ -1,0 +1,114 @@
+-- Files that visitors send, and where to keep them, which comes with the LuaJoon runtime.
+
+import { Secret } from "luajoon.config"
+import { Request, Response } from "luajoon.server"
+
+-- A form with files, pictures in it, and a place for them on this computer or online.
+--
+--   <form method="post" action="/pictures" enctype="multipart/form-data">
+--     <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"><button>Send</button>
+--   </form>
+--
+--   fn add(req: Request): Response fails UploadError | PictureError | FilesError requires Files & Fiber
+--     local sent = receive(req)?
+--     local file = sent:file("picture")
+--     if file == nil then return text(400, "Choose a picture.") end
+--     local picture = shrink(file, 1600)?
+--     local name = `{randomToken()}.{picture.ending}`
+--     Files.save(name, picture.content)?
+--     return redirect("/pictures/" .. name)
+--   end
+--
+--   GET "/pictures/:name" => sendFile(req, name, { forever = true })?
+--
+--   provide openFiles(settings.filesUrl): Files in serve(answer) end
+-- Stability: unstable
+extern module "luajoon.files"
+  -- Why a form can't be taken. `status` is the one to answer with, such as 413 for too much, and
+  -- `message` says it to the visitor.
+  error UploadError { status: number, message: string }
+  -- A file that a visitor has sent. It is kept outside of Lua, and gone when the request ends.
+  record Upload {
+    -- The name of the `<input>`.
+    read field: string,
+    -- What the visitor calls the file. It can be anything, so show it, but don't save under it.
+    read name: string,
+    -- What the visitor says it is, such as "image/jpeg", or empty. `shrink` finds out by itself.
+    read kind: string,
+    -- In bytes.
+    read size: number,
+    -- All of it, as bytes in a string.
+    fn text(): string,
+  }
+  record Received {
+    -- What else the form had. A `record NewPost derives Form` reads it: `NewPost.fromForm(sent.fields)`.
+    fields: {[string]: string},
+    files: Upload[],
+    -- The first file of an `<input>`, or nil if nobody has chosen one.
+    fn file(field: string): Upload?,
+  }
+  record ReceiveOptions {
+    -- The most bytes of the whole form, 20 MB unless given.
+    size: number?,
+    -- The most files, 10 unless given.
+    files: number?,
+  }
+  -- Receives a form with `enctype="multipart/form-data"`. Until then nothing of it is taken, so check
+  -- first who sends it. `form(req)` and `POST "/x" (new: X)` don't read such a form.
+  -- Needs `luajoon serve`, `run` or `test`.
+  fn receive(request: Request, options: ReceiveOptions?): Received fails UploadError requires Fiber
+  -- A file that the program has itself, such as one from another server, or for a test.
+  fn newUpload(field: string, name: string, content: string): Upload
+  -- For tests: what a browser sends for such a form, as `POST`, for the function that answers.
+  fn newFormRequest(path: string, fields: {[string]: string}, files: Upload[]): Request
+
+  -- It isn't a picture that can be read. `message` says it to the visitor.
+  error PictureError { message: string }
+  record Picture {
+    width: number,
+    height: number,
+    -- "image/jpeg", or "image/png" for drawings and what one can see through.
+    kind: string,
+    -- "jpg" or "png".
+    ending: string,
+    -- The file, as bytes in a string.
+    content: string,
+  }
+  -- Checks a JPEG, PNG, WebP or GIF, and writes it anew: the right way up, no side longer than
+  -- `longest` pixels, or 1600, and without what cameras hide in it, such as the place. A GIF that moves
+  -- keeps only its first picture. iPhones have another format, and send JPEG if `accept` of the
+  -- `<input>` asks for that. Needs `luajoon serve`, `run` or `test`.
+  fn shrink(upload: Upload, longest: number?): Picture fails PictureError requires Fiber
+
+  error FilesError { message: string }
+  -- Files by name, such as "posts/7/river.jpg". Names have letters, digits, `-`, `_`, `.` and `/`, and no
+  -- part of one begins with a dot. There can't be both "a" and "a/b".
+  service Files
+    -- Takes the place of what had this name.
+    fn save(name: string, content: string) fails FilesError requires Fiber
+    fn load(name: string): string? fails FilesError requires Fiber
+    -- Does nothing if there is no such file.
+    fn delete(name: string) fails FilesError requires Fiber
+  end
+  -- Where the files are, which is best a setting, such as FILES_URL:
+  --   file:uploads                                         a directory
+  --   https://key:secret@account.r2.cloudflarestorage.com/bucket  any storage that speaks S3, such as
+  --                                                        Cloudflare R2, Backblaze B2 or AWS
+  -- Without one, `luajoon dev` keeps them in the directory `uploads`, and anything else stops with an
+  -- error. Characters such as `/` in the secret are written as in other addresses, `%2F`. If the
+  -- storage's region isn't in its address, add it, as in `?region=eu-west-1`.
+  -- Needs `luajoon serve`, `run` or `test`.
+  fn openFiles(url: Secret?): Files
+  -- For tests: keeps them in memory, and works everywhere.
+  fn newMemoryFiles(): Files
+
+  record SendOptions {
+    -- What has this name never changes, so browsers and servers in between can keep it for a year. Right
+    -- for names with a `randomToken()`, and wrong for what only some people may see.
+    forever: boolean?,
+  }
+  -- Answers with a file, or with 404. The ending of its name says what it is. Pictures, PDF and plain
+  -- text are shown, and anything else is saved by the browser, since a page that a visitor has sent could
+  -- act for whoever opens it.
+  fn sendFile(request: Request, name: string, options: SendOptions?): Response fails FilesError requires Files & Fiber
+end

@@ -108,7 +108,10 @@ luajoon serve main.joon --listen 0.0.0.0:9000    # for other computers too
 luajoon serve main.joon --proxy 127.0.0.1        # behind Caddy or nginx on this computer
 ```
 
-It uses every processor core. It has no HTTPS, so for a public app put a web server such as
+While you work on an app, start it with `luajoon dev main.joon` instead. When you save a file, the
+app starts again and the browser shows the new page. If it doesn't compile, the page shows why.
+
+`serve` uses every processor core. It has no HTTPS, so for a public app put a web server such as
 [Caddy](https://caddyserver.com) in front, which gets the certificates by itself. This is its whole `Caddyfile`:
 
 ```

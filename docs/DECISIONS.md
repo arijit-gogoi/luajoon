@@ -413,6 +413,32 @@ as the fallback: every program must run on both.
   without a restart. So a public app needs a server such as Caddy in front. `luajoon.fs` holds up all requests of a Lua, and Lua libraries that need
   `ngx` don't work.
 
+## `luajoon dev`
+
+- **A command of its own**, not an option of `serve`, so that nobody publishes an app with it by
+  mistake. It takes the same options.
+- **It looks at the files every 150 ms**, by their time and size. Linux in Windows (WSL) isn't told
+  about changes to files of Windows. Where looking takes long, it looks less often.
+- It looks at what the compiler has read or looked for, at LuaJoon, Lua, SQL, CSS and Rust
+  files beside those, and at `native/`. Other files that a program reads while it runs
+  don't count, since they can be its own data.
+- **Everything starts anew with each change**, as after stopping and starting `serve`, also the
+  dictionaries of `luajoon.shared`. Otherwise a page kept in a cache would look as before the change.
+  The old program ends before the new one starts, because both could do the same background work.
+  Requests wait meanwhile. If the compiled Lua is the same, as after a change to a comment, nothing happens.
+- With an error, the program from before goes on, and the page shows the error over what it
+  showed. Without one from before, every request gets the error as text.
+- A page gets a `<script>` from `/_luajoon/`, whose paths don't reach the program. Only what the
+  browser opens in a tab gets it, so not what scripts ask for, nor streams. Plain text becomes a page
+  that looks the same. A `Content-Security-Policy` is changed to allow this one address only, so
+  that what it forbids otherwise is still noticed.
+- The script asks again and again for news, and each question waits for up to 25 seconds. A hidden tab doesn't
+  ask, because browsers allow only six connections to one server; it looks when it's shown.
+- A page that answers a form isn't reloaded, which would send the form again. It offers that.
+- An endless loop in the old program can't be stopped, so it keeps a core busy, and the terminal says so.
+- The library of Rust functions gets a new name each time. The system would take one with the same
+  name for the one that it has loaded.
+
 ## Streams
 
 - **`stream(status, contentType, body)`** gives a `Response` with a function in it,

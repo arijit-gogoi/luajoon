@@ -4,11 +4,22 @@ import { live, script } from "luajoon.datastar"
 import { blocking, html, json, Request, Response, serve, stream, text } from "luajoon.server"
 import { acquireRelease, forEach, scoped, sleep, timeout, Timeout } from "luajoon.std"
 import { fromSeconds, now, parseTime, zone } from "luajoon.time"
+import { Form, FormError } from "luajoon.web"
 import { nginxSleep } from "native"
 
 record Echo derives Json {
   method: string, path: string, query: {[string]: string}, header as "x-test": string?, size: number,
 }
+
+record Tag derives Form { name: string }
+
+fn tags(req: Request): Response fails FormError
+  return route req {
+    GET "/tags/:name" => text(200, "tag " .. name),
+    GET "/tags/:id(number)" => json(200, id),
+    POST "/tags/:id(number)" (new: Tag) => text(200, `{id} {new.name}`),
+  }
+end
 
 fn handle(req: Request): Response requires Fiber
   if req.path == "/hello" then return text(200, "hello") end
@@ -19,7 +30,7 @@ fn handle(req: Request): Response requires Fiber
   end
   if req.path == "/page" then return html(200, <p>Hi {req.query.name or "you"}</p>) end
   if req.path:match("^/tags") then
-    return route req { GET "/tags/:name" => text(200, "tag " .. name), GET "/tags/:id(number)" => json(200, id) }
+    return match tags(req) { Ok res => res, FormError e => text(400, e.message) }
   end
   -- The clock is nginx's, and time zones come from files.
   if req.path == "/clock" then

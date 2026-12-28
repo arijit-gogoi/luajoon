@@ -44,6 +44,8 @@ pub enum Found {
 /// A line of a `route`, except `_`, which has no method.
 #[derive(Debug)]
 pub struct RouteFact {
+    /// Where it names the record of its form.
+    pub form: Option<Span>,
     pub method: Option<String>,
     pub path: String,
     pub at: Span,

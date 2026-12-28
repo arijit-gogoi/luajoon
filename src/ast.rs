@@ -225,7 +225,24 @@ pub enum CaseBody {
 pub struct RouteArm {
     /// `None` for `_`, which takes what no other line does.
     pub route: Option<Route>,
+    pub form: Option<RouteForm>,
     pub body: Expr,
+}
+
+impl RouteArm {
+    /// The variables it sets, in the order in which its function takes them.
+    pub fn names(&self) -> impl Iterator<Item = &Name> {
+        let path = self.route.iter().flat_map(|r| &r.segments).filter_map(Segment::name);
+        path.chain(self.form.iter().map(|f| &f.name))
+    }
+}
+
+/// `(new: NewPost)` after the path.
+#[derive(Clone, Debug)]
+pub struct RouteForm {
+    pub name: Name,
+    /// What reads it, `NewPost.fromForm`.
+    pub read: Expr,
 }
 
 #[derive(Clone, Debug)]

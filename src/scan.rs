@@ -262,8 +262,8 @@ impl Scan {
             ExprKind::Route(req, arms) => {
                 self.visit_expr(req);
                 for a in arms {
-                    let segments = a.route.iter().flat_map(|r| &r.segments);
-                    segments.filter_map(Segment::name).for_each(|n| self.declare(n));
+                    a.names().for_each(|n| self.declare(n));
+                    a.form.iter().for_each(|f| self.visit_expr(&f.read));
                     self.visit_expr(&a.body);
                 }
             }

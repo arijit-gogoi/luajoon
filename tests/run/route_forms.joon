@@ -1,0 +1,57 @@
+-- Lines of a `route` that take a form.
+
+import { json, Request, Response, text } from "luajoon.server"
+import { Date } from "luajoon.time"
+import { Form, form, FormError } from "luajoon.web"
+
+record NewPost derives Form { title: string with { min = 1 }, on: Date?, public as "is-public": boolean }
+record Search derives Form { text as "q": string?, page: number? with { min = 1, whole = true } }
+
+fn save(id: number, new: NewPost): Response
+  local on = new.on and tostring(new.on) or "-"
+  return text(201, `{id} {new.title} {on} {tostring(new.public)}`)
+end
+
+-- This one shows the page again, with what was sent.
+fn change(req: Request): Response requires Fiber
+  local sent = form(req)
+  return match NewPost.fromForm(sent) {
+    Ok new => text(200, new.title),
+    FormError e => text(422, `[{sent.on or ""}] {#e.problems} wrong`),
+  }
+end
+
+fn answer(req: Request): Response fails FormError requires Fiber
+  return route req {
+    GET "/" => text(200, "home"),
+    -- The path's values come along, and `new` is an ordinary name.
+    POST "/blogs/:id(number)/posts" (new: NewPost) => save(id, new),
+    -- GET has its form in the address.
+    GET "/posts" (search: Search) => text(200, `{search.text or "all"} {(search.page or 1) + 1}`),
+    PUT "/posts/*path" (new: NewPost) => json(200, { path, new.title }),
+    POST "/again" => change(req),
+  }
+end
+
+fn try(method: string, path: string, body: string = "", query: {[string]: string}?) requires Fiber
+  local req = Request { method = method, path = path, query = query or {}, headers = {}, body = body }
+  local res = match answer(req) { Ok res => res, FormError e => text(400, e.message) }
+  print(res.status, (res.body:gsub("\n", "")))
+end
+
+fn main()
+  try("POST", "/blogs/7/posts", "title=Tea+%26+milk&on=2027-01-02&is-public=on") --> 201	7 Tea & milk 2027-01-02 true
+  try("POST", "/blogs/7/posts", "title=Tea&on=") --> 201	7 Tea - false
+  try("POST", "/blogs/7/posts", "title=&on=soon")
+  --> 400	`title` must have at least 1 character, but has none; `on` must be a date such as "2026-12-24"
+  -- Only the line that matches reads anything.
+  try("POST", "/blogs/x/posts") --> 404	not found
+  try("PUT", "/blogs/7/posts") --> 405	this address doesn't take PUT
+  try("GET", "/") --> 200	home
+  try("GET", "/posts", "q=body", { q = "tea", page = "2" }) --> 200	tea 3
+  try("HEAD", "/posts") --> 200	all 2
+  try("GET", "/posts", "", { page = "0" }) --> 400	`page` must be at least 1, but is 0
+  try("PUT", "/posts/a/b", "title=x") --> 200	["a/b","x"]
+  try("POST", "/again", "title=&on=x") --> 422	[x] 2 wrong
+  try("POST", "/again", "title=Tea") --> 200	Tea
+end

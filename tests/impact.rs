@@ -304,6 +304,22 @@ fn predicts_what_the_compiler_says() {
 }
 
 #[test]
+fn finds_the_route_that_takes_a_form() {
+    let dir = app("typed-form");
+    let app = APP
+        .replace("fn show(", "record New derives Form { title: string }\n\nfn show(")
+        .replace(
+            "fails SqliteError requires Db & Names\n  return route",
+            "fails FormError | SqliteError requires Db & Names\n  return route",
+        )
+        .replace("POST \"/notes/:id(number)\" =>", "POST \"/notes/:id(number)\" (new: New) =>");
+    let app = format!("import {{ Form, FormError }} from \"luajoon.web\"\n{app}");
+    std::fs::write(dir.join("app.joon"), app).expect("write file");
+    let shown = ask(&dir, &["impact", "New"]);
+    assert!(shown.contains("Routes: POST /notes/:id(number)\n"), "{shown}");
+}
+
+#[test]
 fn finds_the_forms_and_links_of_a_route() {
     let dir = app("forms");
     let page = "import { Html } from \"luajoon.html\"

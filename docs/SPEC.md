@@ -170,11 +170,12 @@ expr      = Lua's expressions, where the last argument of a call can be "..." ex
           | "`" { text | "{" expr "}" } "`"
           | "fn" "(" [ lparams ] ")" ( "=>" expr | signature block "end" )
           | "match" expr "{" list(case) "}"
-          | "route" Name { "." Name } "{" list(path) "}"
+          | "route" Name { "." Name } "{" list(line) "}"
           | "layer" Name "=>" expr
           | "layer" "{" list(expr) "}"
           | HTML
 lparams   = like params, where each type can be left out
+line      = ( Name String [ "(" Name ":" Name ")" ] | "_" ) "=>" expr
 case      = ( pattern | "Ok" ( [ list(Name) ] | fields [ Name ] ) ) [ "if" expr ] "=>" ( expr | "do" block "end" )
 pattern   = ( Name { "|" Name } [ fields ] | plains { "|" plains } | "_" ) [ Name ]
 plains    = String | [ "-" ] Number | "true" | "false" | "nil"
@@ -738,6 +739,48 @@ end
 - The order doesn't matter: text wins over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
 - `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
 
+A line can take a form, as a record that derives `Form` of `luajoon.web`:
+
+```joon
+import { Request, Response, text } from "luajoon.server"
+import { Form, form, FormError } from "luajoon.web"
+
+record NewPost derives Form { title: string with { min = 1 }, public: boolean }
+record Search derives Form { text as "q": string? }
+
+fn posts(req: Request): Response fails FormError
+  return route req {
+    GET "/posts" (search: Search) => text(200, `all with {search.text or "anything"}`),
+    POST "/posts" (new: NewPost) => text(201, new.title),
+    POST "/posts/:id(number)" => change(req, id),
+  }
+end
+
+-- Shows the page again, with what was typed.
+fn change(req: Request, id: number): Response requires Fiber
+  local sent = form(req)
+  return match NewPost.fromForm(sent) {
+    Ok new => text(200, `{id}: {new.title}`),
+    FormError e => text(422, `not saved: {sent.title or ""}, because {e.message}`),
+  }
+end
+
+fn answer(req: Request): Response requires Fiber
+  return match posts(req) { Ok res => res, FormError e => text(400, e.message) }
+end
+
+fn main()
+  local req = Request { method = "POST", path = "/posts", query = {}, headers = {}, body = "title=Tea" }
+  print(answer(req).body) --> Tea
+  print(answer(Request { ...req, body = "title=" }).body) --> `title` must have at least 1 character, but has none
+end
+```
+
+- `(new: NewPost)` after the path is the same as `NewPost.fromForm(form(req))?` in the line, for a name that the line can use. After `GET` it is `NewPost.fromForm(req.query)?`, since such a form puts its fields into the address.
+- Only the line that matches reads its form, before anything else in it runs.
+- A form that is filled in wrongly fails with `FormError`. This leaves the `route`, so the function's signature needs `fails FormError`, and one `match` can answer it for all lines. A line that shows its page again calls `fromForm` itself, and has what was typed in `form(req)`.
+- It works with every type that has a function `fromForm(sent: {[string]: string})`, so also with a derive of your own. It is a record's name, and there is one for each line.
+
 ### Descriptions of an API
 
 ```joon
@@ -763,7 +806,7 @@ end
 
 - Every line of a `route` that a request can get to is an operation, except those that only answer with HTML, CSS or Datastar's texts, or that read an HTML form.
 - Its answers are those that the line can give, followed through functions, with their statuses and the types given to `json`. An error counts with the answer of the `match` case that handles it.
-- Its parameters are those of the path, and what it reads from `req.query`, `req.headers` and `cookie`. Its body is the record whose `fromJson` reads `req.body`.
+- Its parameters are those of the path, and what it reads from `req.query`, `req.headers` and `cookie`, or takes as the form of a `GET`. Its body is the record whose `fromJson` reads `req.body`.
 - Rules on fields become limits. A comment right above a line or a record becomes its text.
 - `about` can have a `title`, `version`, `description` and `url`.
 - A type that is `unknown`, and two routes that OpenAPI can't tell apart, are warnings.
@@ -900,6 +943,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `match x { Page p => a, _ => b }` | `if x.kind == "page" then local p = x; ... else ... end` |
 | `match x { P { a = 1, b } if b > 2 => c, _ => d }` | `if x.a == 1 then local b = x.b; if b > 2 then c goto matched end end do d end ::matched::` |
 | `route req { ... }` | `rt.route(req, "1 GET /notes/:id", { function(id) ... end })` |
+| `POST "/posts" (new: NewPost) => ...` in it | One more argument, `{ [2] = NewPost.fromForm }`, and `function(new) ... end` |
 | `<p>{x}</p>` | `rt.html("<p>" .. rt.text(x) .. "</p>")` |
 | `Card.title` | `"card__title"` |
 | `const n = f()` | `local n = 42` |

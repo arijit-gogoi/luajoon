@@ -98,7 +98,7 @@ rt.address, rt.addressPart = html.address, html.addressPart
 rt.scriptText, rt.jsonAttribute = html.scriptText, html.jsonAttribute
 
 ---Answer a request with one of several functions; see route.lua.
-function rt.route(request, routes, bodies) return require("luajoon.route").run(request, routes, bodies) end
+function rt.route(...) return require("luajoon.route").run(...) end
 
 ---Add what a record derives; see derive.lua.
 function rt.derive(...) require("luajoon.derive").define(...) end

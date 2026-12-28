@@ -862,7 +862,8 @@ impl<'a> Walk<'a> {
     fn route(&mut self, m: usize, arms: &'a [RouteArm]) -> Outcome<'a> {
         let mut out = Outcome::default();
         for arm in arms {
-            let mut all = self.expr(m, &arm.body);
+            let mut all = arm.form.as_ref().map_or(Outcome::default(), |f| self.form(m, arm.route.as_ref(), f));
+            all.add(self.expr(m, &arm.body));
             // Another `route` in a line knows better.
             if let (Some(route), true) = (&arm.route, all.lines.is_empty()) {
                 let json = all.found.has_json();
@@ -875,6 +876,15 @@ impl<'a> Walk<'a> {
             }
             out.lines.extend(all.lines);
         }
+        out
+    }
+
+    /// What a line does to read the form that it takes.
+    fn form(&mut self, m: usize, route: Option<&Route>, form: &'a RouteForm) -> Outcome<'a> {
+        let mut out = self.failing(m, &form.read);
+        let given = self.member(m, &form.read).and_then(|(_, f)| f.rets.first().map(|t| self.types.ty(t)));
+        let get = route.is_some_and(|r| r.method == "GET");
+        if get { &mut out.found.queries } else { &mut out.found.forms }.extend(given);
         out
     }
 

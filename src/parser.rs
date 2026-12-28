@@ -1703,8 +1703,12 @@ impl Parser<'_> {
                 let (path, path_span) = self.string("the path")?;
                 Some(Route { method: method.s, segments: segments(&path, path_span)?, path, path_span })
             };
+            let form = match &route {
+                Some(route) if self.is_op("(") => Some(self.route_form(route)?),
+                _ => None,
+            };
             self.op("=>")?;
-            arms.push(RouteArm { route, body: self.expr()? });
+            arms.push(RouteArm { route, form, body: self.expr()? });
             if !self.eat_op(",") {
                 break;
             }
@@ -1714,6 +1718,30 @@ impl Parser<'_> {
             return Err(Diag::new(open, "`route` needs at least one path"));
         }
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
+    }
+
+    /// `(new: NewPost)` after a path, for a form that is read before the line runs.
+    fn route_form(&mut self, route: &Route) -> Res<RouteForm> {
+        let open = self.op("(")?;
+        let name = self.name("a name for the form, as in `(new: NewPost)`")?;
+        if route.segments.iter().filter_map(Segment::name).any(|n| n.s == name.s) {
+            return Err(Diag::new(name.span, format!("`{}` is in this path already", name.s)));
+        }
+        self.op(":")?;
+        let ty = self.name("the name of a record that derives `Form`")?;
+        if self.is_op(",") {
+            let d = Diag::new(self.span(), "a line of a `route` takes one form");
+            return Err(d.note("one record can have all the fields"));
+        }
+        if !self.is_op(")") {
+            let d = Diag::new(self.span(), "a form is the name of a record, and nothing more");
+            return Err(d.note("for a field that can be left out, write `?` after its type in the record"));
+        }
+        self.close(")", open, "form")?;
+        let record = self.expr_node(ty.span, ExprKind::Name(ty.s));
+        let member = Name { s: "fromForm".to_string(), span: ty.span };
+        let read = self.expr_node(ty.span, ExprKind::Field(Box::new(record), member));
+        Ok(RouteForm { name, read })
     }
 
     /// Before a name, a text or a number on the same line. Elsewhere, `match` is an ordinary name.

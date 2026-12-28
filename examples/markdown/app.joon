@@ -3,7 +3,7 @@
 
 import { Html, trusted } from "luajoon.html"
 import { html, Request, Response } from "luajoon.server"
-import { Form, form, FormError } from "luajoon.web"
+import { Form, FormError } from "luajoon.web"
 import { render, TooLong } from "native.markdown"
 
 record Text derives Form { text: string }
@@ -32,14 +32,10 @@ fn show(text: string): Response fails TooLong
   return html(200, page(text, <section>{trusted(done.html)}<p>{done.words} words</p></section>))
 end
 
-fn sent(req: Request): Response fails FormError | TooLong
-  return show(Text.fromForm(form(req))?.text)?
-end
-
 fn answer(req: Request): Response fails FormError | TooLong requires Fiber
   return route req {
     GET "/" => show(start)?,
-    POST "/" => sent(req)?,
+    POST "/" (sent: Text) => show(sent.text)?,
   }
 end
 

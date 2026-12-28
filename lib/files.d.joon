@@ -26,7 +26,7 @@ import { Request, Response } from "luajoon.server"
 extern module "luajoon.files"
   -- Why a form can't be taken. `status` is the one to answer with, such as 413 for too much, and
   -- `message` says it to the visitor.
-  error UploadError { status: number, message: string }
+  error UploadError { status: integer, message: string }
   -- A file that a visitor has sent. It is kept outside of Lua, and gone when the request ends.
   record Upload {
     -- The name of the `<input>`.
@@ -36,7 +36,7 @@ extern module "luajoon.files"
     -- What the visitor says it is, such as "image/jpeg", or empty. `shrink` finds out by itself.
     read kind: string,
     -- In bytes.
-    read size: number,
+    read size: integer,
     -- All of it, as bytes in a string.
     fn text(): string,
   }
@@ -65,8 +65,8 @@ extern module "luajoon.files"
   -- It isn't a picture that can be read. `message` says it to the visitor.
   error PictureError { message: string }
   record Picture {
-    width: number,
-    height: number,
+    width: integer,
+    height: integer,
     -- "image/jpeg", or "image/png" for drawings and what one can see through.
     kind: string,
     -- "jpg" or "png".

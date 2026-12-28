@@ -8,7 +8,7 @@ fn Money:toText(): string return "" .. self.cents end
 
 record Item derives Json {
   name: string with { min = 1, max = 80, description = "What the customer sees" },
-  count: number with { min = 1, whole = true },
+  count: integer with { min = 1 },
   price: Money,
 }
 

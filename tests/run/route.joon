@@ -5,8 +5,9 @@ import { sleep } from "luajoon.std"
 
 error NotFound { what: string }
 
-fn show(id: number): Response fails NotFound
+fn show(id: integer): Response fails NotFound
   if id == 404 then fail NotFound { what = "note" } end
+  if id == 9007199254740991 then return text(200, "the last one") end
   return text(200, "note " .. id + 1)
 end
 
@@ -21,7 +22,8 @@ fn answer(req: Request): Response fails NotFound requires Fiber
     GET "/" => text(200, "home"),
     -- The order doesn't matter: what is more specific wins.
     GET "/*rest" => text(200, "rest " .. rest),
-    GET "/notes/:id(number)" => show(id)?,
+    GET "/notes/:id(integer)" => show(id)?,
+    GET "/notes/:price(number)" => text(200, ("price %.1f"):format(price)),
     GET "/notes/:name" => text(200, "named " .. name),
     GET "/notes/new" => text(200, "new " .. seen),
     GET "/notes/:id(number)/tags/:tag" => text(200, id .. ":" .. tag),
@@ -53,6 +55,14 @@ end
 fn main()
   try("GET", "/") --> 200	home	-
   try("GET", "/notes/12") --> 200	note 13	-
+  -- What isn't whole, or too large for an `integer`, matches the next one.
+  try("GET", "/notes/1.5") --> 200	price 1.5	-
+  try("GET", "/notes/-3") --> 200	note -2	-
+  try("GET", "/notes/9007199254740991") --> 200	the last one	-
+  try("GET", "/notes/9007199254740992") --> 200	price 9007199254740992.0	-
+  try("GET", "/notes/99999999999999999999") --> 200	named 99999999999999999999	-
+  try("GET", "/notes/1e3") --> 200	named 1e3	-
+  try("GET", "/notes/0x10") --> 200	named 0x10	-
   try("GET", "/notes/404") --> 404	no note	-
   try("GET", "/notes/1x") --> 200	named 1x	-
   try("GET", "/notes/new") --> 200	new 10	-

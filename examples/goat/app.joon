@@ -35,8 +35,8 @@ export fn handle(req: Request): Response fails SqliteError requires Db & Fiber
   if not sameSite(req) then return text(403, "This came from another site.\n") end
   return route req {
     GET "/" => index(req)?,
-    POST "/planks/:i(number)" => play(req, changing(fn(state) tapPlank(state, i) end))?,
-    POST "/options/:i(number)" => play(req, changing(fn(state) choose(state, i) end))?,
+    POST "/planks/:i(integer)" => play(req, changing(fn(state) tapPlank(state, i) end))?,
+    POST "/options/:i(integer)" => play(req, changing(fn(state) choose(state, i) end))?,
     POST "/quit" => play(req, changing(quit))?,
     POST "/next" => play(req, next)?,
     POST "/back" => play(req, back)?,

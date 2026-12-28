@@ -30,7 +30,7 @@ fn rack(step: Step, state: State, named: boolean = false): Html
   local canTap = not state.done and step.task:usesPlanks()
   local all = left(step, state)
   local top = math.max(1, ...step.row)
-  local places: number[] = {}
+  local places: integer[] = {}
   for i in ipairs(step.row) do table.insert(places, i) end
   return <div class={classes(Page.rack, named and Page.named or nil)}>{each(places, fn(i)
     local n = step.row[i] or 0
@@ -66,7 +66,7 @@ fn squares(step: Step, all: Squares, done: boolean): Html
   for a = 1, n - 1 do
     table.insert(cells, <b>{step.row[a] or 0}</b>)
     for b = 2, n do
-      local test: number? = nil
+      local test: integer? = nil
       for i, t in ipairs(all.tests) do
         if t.a == a and t.b == b then test = i end
       end
@@ -85,7 +85,7 @@ end
 
 fn choices(state: State, code: boolean): Html
   local options = optionsOf(state)
-  local places: number[] = {}
+  local places: integer[] = {}
   local longest = 0
   for i, o in ipairs(options) do
     table.insert(places, i)
@@ -104,7 +104,7 @@ end
 
 fn program(task: Code, state: State): Html
   -- The gaps are filled in the order that is easiest to learn, not from the top.
-  fn gap(i: number): Html
+  fn gap(i: integer): Html
     if i > state.filled then return <mark class={i == state.filled + 1 and Page.now}>   ?   </mark> end
     for option in task.gaps[i] or {} do
       if option.right then return <mark class={Page.set}>{option.text}</mark> end

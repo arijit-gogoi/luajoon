@@ -15,6 +15,8 @@ extern module "luajoon.json"
   -- These check what a decoded value is, and give nil if it is something else.
   pure fn asString(value: unknown): string?
   pure fn asNumber(value: unknown): number?
+  -- Also nil for a number with a fraction, or too large for an `integer`.
+  pure fn asInteger(value: unknown): integer?
   pure fn asBoolean(value: unknown): boolean?
   pure fn asList(value: unknown): unknown[]?
   pure fn asMap(value: unknown): {[string]: unknown}?

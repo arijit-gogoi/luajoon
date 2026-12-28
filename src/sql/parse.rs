@@ -193,6 +193,8 @@ pub struct Type {
     pub counts: bool,
     /// Whether it may take one text for another, as `citext` does.
     pub loose: bool,
+    /// Whether Postgres has fewer whole numbers in it than an `integer` can be.
+    pub small: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -513,7 +515,9 @@ fn column_kind(name: &str) -> Option<Kind> {
         Some(Kind::Bool)
     } else if has(&["CHAR", "CLOB", "TEXT", "BLOB"]) {
         Some(Kind::Str)
-    } else if has(&["INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"]) {
+    } else if has(&["INT"]) {
+        Some(Kind::Int)
+    } else if has(&["REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"]) {
         Some(Kind::Num)
     } else if n == "DATE" {
         Some(Kind::Date)
@@ -1457,7 +1461,7 @@ impl<'a> Parser<'a> {
         match column_kind(&name) {
             Some(kind) => {
                 let counts = name.eq_ignore_ascii_case("INTEGER");
-                Ok(Type { kind, list: false, named: None, counts, loose: false })
+                Ok(Type { kind, list: false, named: None, counts, loose: false, small: false })
             }
             None => Err(Problem {
                 at: start.to(self.prev()),

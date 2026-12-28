@@ -137,7 +137,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "number" }
+            "schema": { "type": "integer" }
           },
           {
             "name": "x-stop",
@@ -180,7 +180,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "number" }
+            "schema": { "type": "integer" }
           },
           {
             "name": "x-stop",
@@ -231,7 +231,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "number" }
+            "schema": { "type": "integer" }
           },
           {
             "name": "x-stop",
@@ -403,7 +403,7 @@
             "items": { "type": "string" }
           },
           "next": {
-            "type": ["number", "null"]
+            "type": ["integer", "null"]
           }
         },
         "required": ["items"]
@@ -413,7 +413,7 @@
         "properties": {
           "error": { "type": "string" },
           "id": {
-            "type": ["number", "null"]
+            "type": ["integer", "null"]
           }
         },
         "required": ["error"]
@@ -478,7 +478,7 @@
       "Note": {
         "type": "object",
         "properties": {
-          "id": { "type": "number" },
+          "id": { "type": "integer" },
           "title": { "type": "string" },
           "due_date": {
             "type": ["string", "null"],
@@ -504,7 +504,7 @@
           "ok": { "type": "boolean" },
           "queues": {
             "type": "object",
-            "additionalProperties": { "type": "number" }
+            "additionalProperties": { "type": "integer" }
           },
           "last": {
             "type": ["string", "null"],

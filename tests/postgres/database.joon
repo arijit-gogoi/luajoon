@@ -10,9 +10,9 @@ database Blog from postgres "migrations"
 
 error Stop {}
 
-record User { id: number, email: string, tags: string[], mood: "happy" | "sad", born: Date?, joined: Time, admin: boolean }
+record User { id: integer, email: string, tags: string[], mood: "happy" | "sad", born: Date?, joined: Time, admin: boolean }
 
-fn add(email: string): number fails PostgresError requires Blog
+fn add(email: string): integer fails PostgresError requires Blog
   local new = Blog.first("INSERT INTO users (email) VALUES (?) RETURNING id", email)?
   return new and new.id or 0
 end
@@ -22,8 +22,8 @@ fn names(): string fails PostgresError requires Blog
   return row and row.emails or "nobody"
 end
 
-local emailOf = batched(fn(ids: number[]): {[number]: string} fails PostgresError requires Blog
-  local out: {[number]: string} = {}
+local emailOf = batched(fn(ids: integer[]): {[integer]: string} fails PostgresError requires Blog
+  local out: {[integer]: string} = {}
   for row in Blog.query("SELECT id, email FROM users WHERE id = ANY(?)", ids)? do out[row.id] = row.email end
   print("asked", #ids)
   return out
@@ -57,6 +57,9 @@ fn checked() fails PostgresError requires Blog & Fiber
     print(ann.id, ann.email, ann.mood, ann.admin, ann.born, ann.joined) --> 1	ann	sad	true	2000-02-29	2026-12-25T08:30:00.000Z
     print(encode(ann.tags)) --> ["a b","c\"d\\","NULL"]
   end
+  -- Too large for these columns, so no row has it, where Postgres alone would fail.
+  print(Blog.first("SELECT id FROM users WHERE id = ?", 9007199254740991)?, Blog.first("SELECT id FROM posts WHERE id = ?", 3000000000)?) --> nil	nil
+  print(#Blog.query("SELECT id FROM posts WHERE id IN (?, ?) OR id > ? OR id = ANY(?)", 1, 3000000000, 3000000000, { 1 })?) --> 0
   print(#Blog.query("SELECT id FROM users WHERE id = ANY(?)", { 1, 2, 3 })?) --> 2
   local post = Blog.first("INSERT INTO posts (author, title, price, meta) VALUES (?, ?, ?, ?) RETURNING id, price, meta->>'k' AS k, meta->>'?' AS none", 1, "It's ? é", 12.5, "{\"k\": \"v\"}")?
   if post then print(post.id, post.price, post.k, post.none) end --> 1	12.5	v	nil

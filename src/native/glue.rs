@@ -16,7 +16,7 @@ struct Writer(Vec<u64>);
 type Function = fn(&mut Reader, &mut Writer) -> Result<u32, String>;
 
 /// Larger whole numbers aren't exact in Lua.
-const MAX_WHOLE: i128 = 1 << 53;
+const MAX_WHOLE: i128 = (1 << 53) - 1;
 /// What a thread keeps for its next call, in words.
 const KEPT: usize = 1 << 17;
 

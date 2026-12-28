@@ -31,7 +31,7 @@ extern module "luajoon.schedule"
   -- Waits `ms`, and then each time `factor` times as long, or twice.
   fn growing(ms: number, factor: number?): Schedule
   -- Every day when clocks there show this time.
-  fn daily(zone: Zone, hour: number, minute: number?): Schedule
+  fn daily(zone: Zone, hour: integer, minute: integer?): Schedule
   -- As in Unix: minute, hour, day of the month, month and weekday. "30 9 * * 1-5" is at
   -- 9:30 from Monday to Friday, and "*/10 * * * *" every ten minutes. Where clocks go
   -- forward and skip a time, it counts as much later; a time that comes twice counts once,

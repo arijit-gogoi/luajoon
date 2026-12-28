@@ -116,7 +116,7 @@ interface = "interface" Name [ generics ] "{" [ list(member) ] "}"
 error     = "error" Name "{" [ list(plain) ] "}"
 service   = "service" Name { named [ "," ] } "end"
 alias     = "type" Name [ generics ] [ derives ] "=" type
-newtype   = "newtype" Name "=" ( "string" | "number" )
+newtype   = "newtype" Name "=" ( "string" | "number" | "integer" )
 const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
@@ -219,7 +219,8 @@ Checking is local: parameters are annotated, expected types flow inward to table
 
 | Type | Values |
 |---|---|
-| `nil`, `boolean`, `number`, `string` | As in Lua. There is one `number`, since LuaJIT has no separate integer. |
+| `nil`, `boolean`, `number`, `string` | As in Lua |
+| `integer` | A `number` without a fraction. See [Whole numbers](#whole-numbers). |
 | `unknown` | Anything. `x as T` checks what it is. |
 | `never` | None: the result of a function that doesn't return, such as `error`. |
 | `"open"` | Exactly this text. |
@@ -236,11 +237,37 @@ Checking is local: parameters are annotated, expected types flow inward to table
 - **Lists and maps:** indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Setting an entry of a map to nil removes it.
 - **What they hold must match exactly**, because they can be written to: a `Page[]` isn't a `Link[]`. It is a `read Link[]`, since nothing can be added through that.
 - **Enums** list the cases of a type, and `|` joins texts, cases or errors, never a mix. See [Enums and match](#enums-and-match).
-- **`x as T`** works only on `unknown`. The running program checks the value, with the rules on its fields, and gives a copy with the parts that `T` has. It fails with `CastError` of `luajoon.std` if the value doesn't fit. Functions, interfaces, services, errors and type parameters can't be checked, so the compiler refuses them.
+- **`x as T`** works on `unknown`, and `x as integer` also on a `number`. The running program checks the value, with the rules on its fields, and gives a copy with the parts that `T` has. It fails with `CastError` of `luajoon.std` if the value doesn't fit. Functions, interfaces, services, errors and type parameters can't be checked, so the compiler refuses them.
 - **`==`** between types that have no value in common is an error.
 - **`a and b or c`** has the type of `b` or `c`. It gives `c` when `b` is nil or false, as in Lua.
 - **An empty table**, and nil, need a type that says what they can hold: `local names: string[] = {}`.
 - **A `type`** can have type parameters, but can't refer to itself. A record can.
+
+### Whole numbers
+
+```joon
+import { parseInteger } from "luajoon.std"
+
+fn pages(posts: integer, size: integer): integer
+  return math.floor((posts + size - 1) / size)
+end
+
+fn sum(votes: read integer[]): integer
+  local total = 0
+  for v in votes do total += v end
+  return total
+end
+
+fn main()
+  print(pages(21, 10), sum({ 2, 3 }), parseInteger("12"), parseInteger("1.5")) --> 3	5	12	nil
+end
+```
+
+- **An `integer` fits a `number`**, and not the other way. It is for ids, counts and positions. It goes from -9007199254740991 to 9007199254740991 (2^53 - 1), since Lua can't tell larger ones apart. Reading one from outside checks that, but arithmetic doesn't.
+- **What gives one:** `1` and `60 * 60` where one is wanted; `+`, `-`, `*` and `%` of two; `#list`; `math.floor` and `math.ceil`; `math.max`, `math.min`, `math.abs` and `math.random` of others. `/` and `^` give a `number`.
+- **From a `number`:** `math.floor(x)`, or `x as integer`, which fails with `CastError` if `x` isn't whole. `parseInteger(text)` of `luajoon.std` reads one from a text.
+- **A local without a type** that starts as an `integer` is one, unless something else is assigned to it anywhere. Then it is a `number`.
+- **A list without a type**, `local xs = { 1, 2 }`, is a `number[]`. Write `local xs: integer[] = { 1, 2 }` for the other.
 
 ### Newtypes
 
@@ -261,7 +288,7 @@ end
 - **`UserId(text)`** makes one. It costs nothing: the running program has only the text.
 - **It fits its string or number**, so everything that takes a `string` takes a `UserId`. The other way needs `UserId(...)`.
 - **Two different ones** are never equal, and `+`, `-`, `%`, `<` and the like can't mix them. Arithmetic gives a plain number, as `price * count` is no count: write `Cents(a + b)`.
-- **From outside:** JSON, `as` and the rows of checked SQL give one where a record's field says so. They check only that it is a string or a number. Rules on the field work as on any other.
+- **From outside:** JSON, `as` and the rows of checked SQL give one where a record's field says so. They check only that it is a string, a number or a whole number. Rules on the field work as on any other.
 - It can't have functions of its own. For that, and for anything but strings and numbers, use a record.
 
 ### Checks for nil
@@ -704,7 +731,7 @@ import { JsonError } from "luajoon.json"
 
 record Signup derives Json {
   name: string with { min = 1, max = 80 },
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
 }
 
 fn main()
@@ -716,7 +743,6 @@ end
 | Rule | For | Meaning |
 |---|---|---|
 | `min`, `max` | Numbers; strings, lists and maps | The value; the number of characters or entries |
-| `whole = true` | Numbers | No fraction |
 | `pattern` | Strings | A Lua pattern that the whole text must match |
 | `format` | Strings; `Time` | `"email"`, `"url"` or `"uuid"`; `"seconds"` or `"milliseconds"` since 1970 |
 | `check` | Any | A function that gives a boolean, or a `string?` with what is wrong. It has no effects. |
@@ -750,7 +776,7 @@ end
 
 `forAll(f, runs?)` of `luajoon.samples` calls `f` with made-up values of its parameters' types, 200 times unless `runs` says otherwise. If `f` gives false, fails or stops, the program stops with the simplest values for which it still does the same.
 
-- **It can make up** booleans, numbers, strings, choices, newtypes, dates, times, secrets, `unknown`, and lists, maps, records and enums of these, also with type arguments. Numbers without a rule are between -2³¹ and 2³¹. For anything else, `forAll` is an error.
+- **It can make up** booleans, numbers, whole numbers, strings, choices, newtypes, dates, times, secrets, `unknown`, and lists, maps, records and enums of these, also with type arguments. Numbers without a rule are between -2³¹ and 2³¹. For anything else, `forAll` is an error.
 - **The rules on a field** hold for its values. If too few fit a `check` or a pattern, the program stops and says so.
 - **`fn T.sample(...): T`**, or `T?`, makes the values of a record or enum `T` instead, from parameters that are made up. Nil means that they don't fit. It can't fail or use services. An opaque record needs one everywhere, also in its own module.
 - **The types** must be known where `forAll` is called, by its name. A type parameter isn't.
@@ -802,7 +828,7 @@ import { Request, Response, text } from "luajoon.server"
 
 fn answer(req: Request): Response
   return route req {
-    GET "/notes/:id(number)" => text(200, `note {id + 1}`),
+    GET "/notes/:id(integer)" => text(200, `note {id + 1}`),
     GET "/tags/:name" => text(200, name),
     PUT "/files/*path" => text(200, path),
   }
@@ -815,8 +841,8 @@ end
 ```
 
 - The methods are `GET`, which also answers `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
-- `:name` is a string, `:id(number)` a number, and `*path` the rest of the path.
-- The order doesn't matter: text wins over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
+- `:name` is a string, `:id(integer)` an `integer`, `:price(number)` a `number`, and `*path` the rest of the path. If a part isn't such a number, as in `/notes/1.5`, the line doesn't match.
+- The order doesn't matter: text wins over an integer, that over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
 - `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
 
 A line can take a form, as a record that derives `Form` of `luajoon.web`:
@@ -832,12 +858,12 @@ fn posts(req: Request): Response fails FormError
   return route req {
     GET "/posts" (search: Search) => text(200, `all with {search.text or "anything"}`),
     POST "/posts" (new: NewPost) => text(201, new.title),
-    POST "/posts/:id(number)" => change(req, id),
+    POST "/posts/:id(integer)" => change(req, id),
   }
 end
 
 -- Shows the page again, with what was typed.
-fn change(req: Request, id: number): Response requires Fiber
+fn change(req: Request, id: integer): Response requires Fiber
   local sent = form(req)
   return match NewPost.fromForm(sent) {
     Ok new => text(200, `{id}: {new.title}`),
@@ -866,12 +892,12 @@ end
 ```joon
 import { json, openapi, Request, Response } from "luajoon.server"
 
-record Note { id: number, title: string }
+record Note { id: integer, title: string }
 
 fn answer(req: Request): Response
   return route req {
     -- One note.
-    GET "/notes/:id(number)" => json(200, Note { id = id, title = "Milk" }),
+    GET "/notes/:id(integer)" => json(200, Note { id = id, title = "Milk" }),
     GET "/openapi.json" => openapi(),
   }
 end
@@ -935,8 +961,9 @@ end
 
 - `query` gives every row, `first` the first row or nil, and `execute` how many rows changed. The SQL must be one string, written in the call.
 - The compiler works out the type of every `?` and every column. A row has a type of its own, unless a record is expected.
+- `INTEGER` columns, and what is compared with one or stored in it, are `integer`. For something else, write `CAST(? AS REAL)`, or `CAST(... AS INTEGER)` for what goes into the column. `count(*)` gives an `integer` too, and `avg` a `number`.
 - `BOOLEAN` columns are booleans, `DATE` is `Date`, `TIMESTAMP` and `DATETIME` are `Time`, and a `CHECK (column IN (...))` makes a column a choice.
-- A `?` is a list, such as `number[]`, in `id IN (SELECT value FROM json_each(?))` and `NOT IN` for SQLite, and in `id = ANY(?)` for Postgres. No other use of `json_each` is known.
+- A `?` is a list, such as `integer[]`, in `id IN (SELECT value FROM json_each(?))` and `NOT IN` for SQLite, and in `id = ANY(?)` for Postgres. No other use of `json_each` is known.
 - `transaction(body)` runs `body` as a whole, and `unchecked` takes SQL that the compiler doesn't know. A transaction inside another can fail alone.
 - `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
 - For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.

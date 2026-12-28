@@ -11,10 +11,11 @@ use crate::types::*;
 fn rank(s: Option<&Segment>) -> u8 {
     match s {
         Some(Segment::Text(_)) => 0,
-        Some(Segment::Number(_)) => 1,
-        Some(Segment::Any(_)) => 2,
-        Some(Segment::Rest(_)) => 3,
-        None => 4,
+        Some(Segment::Integer(_)) => 1,
+        Some(Segment::Number(_)) => 2,
+        Some(Segment::Any(_)) => 3,
+        Some(Segment::Rest(_)) => 4,
+        None => 5,
     }
 }
 
@@ -29,6 +30,12 @@ fn compare(a: &[Segment], b: &[Segment]) -> Option<Result<Ordering, ()>> {
             // A value is never empty.
             (Some(Segment::Text(t)), Some(Segment::Number(_))) | (Some(Segment::Number(_)), Some(Segment::Text(t)))
                 if !is_number(t) =>
+            {
+                return None;
+            }
+            (Some(Segment::Text(t)), Some(Segment::Integer(_)))
+            | (Some(Segment::Integer(_)), Some(Segment::Text(t)))
+                if !is_integer(t) =>
             {
                 return None;
             }
@@ -54,7 +61,14 @@ fn compare(a: &[Segment], b: &[Segment]) -> Option<Result<Ordering, ()>> {
     Some(Ok(order))
 }
 
-/// Whether `:id(number)` takes this text; see route.lua.
+/// Whether `:id(integer)` takes this text; see route.lua.
+pub fn is_integer(t: &str) -> bool {
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    let small = |n: i64| n.unsigned_abs() <= MAX_INTEGER;
+    !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) && t.len() <= 17 && t.parse().is_ok_and(small)
+}
+
+/// Whether `:price(number)` takes this text.
 fn is_number(t: &str) -> bool {
     let digits = t.strip_prefix('-').unwrap_or(t);
     let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
@@ -118,7 +132,11 @@ impl Checker<'_> {
             self.scopes.push(Default::default());
             for segment in arm.route.iter().flat_map(|r| &r.segments) {
                 if let Some(name) = segment.name() {
-                    let ty = if matches!(segment, Segment::Number(_)) { Ty::Num } else { Ty::Str };
+                    let ty = match segment {
+                        Segment::Integer(_) => Ty::Int,
+                        Segment::Number(_) => Ty::Num,
+                        _ => Ty::Str,
+                    };
                     self.add_var(name, ty, VarKind::Local, None);
                 }
             }

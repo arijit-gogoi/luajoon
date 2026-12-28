@@ -31,7 +31,7 @@ fn names(xs: string[], n: Note) requires Notes
 end
 
 fn types(
-  a: int, --! write `number`
+  a: int, --! write `integer`
   b: Array<string>, --! write `T[]`
   c: Map<string, number>, --! write `{[string]: T}`
   d: any, --! write `unknown`

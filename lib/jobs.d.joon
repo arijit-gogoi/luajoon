@@ -28,18 +28,18 @@ extern module "luajoon.jobs"
     key: string?,
   }
   -- A job that has failed for the last time. It stays until `retry` or `remove`.
-  record FailedJob { id: number, problem: string, attempts: number, added: Time, text: string }
+  record FailedJob { id: integer, problem: string, attempts: integer, added: Time, text: string }
   record Jobs<T> {
     -- Gives the job's number, or nil if there is one with this key.
-    fn add(job: T, options: AddOptions?): number? fails SqliteError requires Sqlite & Fiber,
+    fn add(job: T, options: AddOptions?): integer? fails SqliteError requires Sqlite & Fiber,
     -- How many are waiting or running.
-    fn waiting(): number fails SqliteError requires Sqlite & Fiber,
+    fn waiting(): integer fails SqliteError requires Sqlite & Fiber,
     -- The newest first, and at most 100 unless `limit` says otherwise.
-    fn failed(limit: number?): FailedJob[] fails SqliteError requires Sqlite & Fiber,
+    fn failed(limit: integer?): FailedJob[] fails SqliteError requires Sqlite & Fiber,
     -- Tries a failed job again from the beginning. Says whether there was one.
-    fn retry(id: number): boolean fails SqliteError requires Sqlite & Fiber,
+    fn retry(id: integer): boolean fails SqliteError requires Sqlite & Fiber,
     -- Forgets a job that is waiting or has failed. Says whether there was one.
-    fn remove(id: number): boolean fails SqliteError requires Sqlite & Fiber,
+    fn remove(id: integer): boolean fails SqliteError requires Sqlite & Fiber,
   }
   -- `write` and `read` turn a job into text and back.
   fn newJobs<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Jobs<T>
@@ -50,7 +50,7 @@ extern module "luajoon.jobs"
   record Regular<T> { name: string, when: Schedule, job: T }
   record WorkOptions<T> {
     -- How many run at once: 4, unless given.
-    limit: number?,
+    limit: integer?,
     -- When to try a job again that failed or crashed. Otherwise 9 times within about a day,
     -- first after 10 seconds.
     retries: Schedule?,
@@ -65,6 +65,6 @@ extern module "luajoon.jobs"
   fn work<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?)
     requires r & Sqlite & Fiber
   -- Does what is due now, one after the other, and gives how many jobs that were. For tests.
-  fn runDue<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): number
+  fn runDue<T, fails e, requires r>(jobs: Jobs<T>, handler: fn(T) fails e requires r, options: WorkOptions<T>?): integer
     fails SqliteError requires r & Sqlite & Fiber
 end

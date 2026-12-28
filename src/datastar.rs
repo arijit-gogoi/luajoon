@@ -645,6 +645,7 @@ impl Pattern {
                 _ if part.starts_with('*') => true,
                 // A value can turn out to be anything but nothing.
                 None => !part.is_empty(),
+                Some(text) if part.ends_with("(integer)") => crate::check::is_integer(text),
                 Some(text) if part.ends_with("(number)") => text.parse::<f64>().is_ok(),
                 Some(text) if part.starts_with(':') => !text.is_empty(),
                 Some(text) => text == part,

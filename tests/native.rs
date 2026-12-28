@@ -71,9 +71,9 @@ fn shows_markdown() {
 fn explains_what_rust_offers() {
     let dir = copy("doc");
     let wanted = [
-        "  -- Takes `ms` milliseconds.\n  fn doze(ms: number, text: string): string fails Late requires Fiber\n",
-        "  error Late { ms: number }\n",
-        "  fn blocks(ms: number)\n",
+        "  -- Takes `ms` milliseconds.\n  fn doze(ms: integer, text: string): string fails Late requires Fiber\n",
+        "  error Late { ms: integer }\n",
+        "  fn blocks(ms: integer)\n",
         "same text.\n  pure fn drawn(text: string): string requires Fiber\n",
     ];
     expect(&dir, &["doc", "native.slow"], true, &wanted);

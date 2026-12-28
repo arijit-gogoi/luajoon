@@ -30,7 +30,7 @@ fn sql(id: number, name: string?) fails SqliteError requires Notes
 end
 
 fn rows(): Note[] fails SqliteError requires Notes
-  local wrong: Wrong[] = Notes.query("SELECT id FROM notes")? --! `id` of `Wrong` is `string`, but in these rows it is `number`
+  local wrong: Wrong[] = Notes.query("SELECT id FROM notes")? --! `id` of `Wrong` is `string`, but in these rows it is `integer`
   local more: More[] = Notes.query("SELECT id FROM notes")? --! `More` needs the field `color`
   local note = Notes.first("SELECT id, about FROM notes")?
   print(note.id) --! may be nil here

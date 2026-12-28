@@ -1,0 +1,35 @@
+-- Where a `number` can't be an `integer`.
+
+newtype UserId = integer
+
+record Item { id: integer, count: integer? }
+
+fn take(n: integer): integer return n end
+
+fn ids(all: integer[]): integer return #all end
+
+fn f(n: number, i: integer, xs: number[], id: UserId): integer
+  take(n) --! expected `integer`, found `number`
+  take(1.5) --! expected `integer`, found `number`
+  take(i / 2) --! expected `integer`, found `number`
+  take(i ^ 2) --! expected `integer`, found `number`
+  take(i + 0.5) --! expected `integer`, found `number`
+  take(i * n) --! expected `integer`, found `number`
+  take(9007199254740992) --! expected `integer`, found `number`
+  take(id)
+  take(math.max(i, n)) --! expected `integer`, found `number`
+  take(tonumber("1") or 0) --! expected `integer`, found `number`
+  ids(xs) --! expected `integer[]`, found `number[]`
+  local item = Item { id = n } --! expected `integer`, found `number`
+  item.count = 0.5 --! expected `integer?`, found `number`
+  local whole: integer = 1
+  whole += 0.5 --! expected `integer`, found `number`
+  local total = 0
+  for x in xs do total += x end
+  take(total) --! expected `integer`, found `number`
+  for at = 1, 2, 0.5 do take(at) end --! expected `integer`, found `number`
+  return match i {
+    1.5 => 2, --! this is an `integer`, not a number with a fraction
+    _ => 1,
+  }
+end

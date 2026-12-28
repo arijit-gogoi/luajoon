@@ -417,7 +417,7 @@ impl Builder {
         // SQLite would allow null in most primary keys, but only by mistake.
         let counts = c.of.counts && (c.key || self.postgres());
         let null = !c.not_null && !c.key && !(counts && self.postgres());
-        let mut value = Value { list: c.of.list, ..Value::new(c.of.kind, null) };
+        let mut value = Value { list: c.of.list, small: c.of.small, ..Value::new(c.of.kind, null) };
         if let Some(name) = &c.of.named {
             value.texts = Some(self.s.find_enum(name)?);
         }
@@ -744,7 +744,7 @@ impl Builder {
                 let t = self.s.find(&table)?;
                 let old = find_column(t, &name)?.clone();
                 using.iter().try_for_each(|e| Checker::new(&self.s, 0).in_table(t, e))?;
-                let mut value = Value { list: of.list, ..Value::new(of.kind, old.value.null) };
+                let mut value = Value { list: of.list, small: of.small, ..Value::new(of.kind, old.value.null) };
                 value.texts = match &of.named {
                     Some(name) => Some(self.s.find_enum(name)?),
                     None => {
@@ -881,6 +881,7 @@ impl Kind {
     pub fn holds(self) -> &'static str {
         match self {
             Kind::Num => "holds numbers",
+            Kind::Int => "holds whole numbers",
             Kind::Str => "holds text",
             Kind::Bool => "holds booleans",
             Kind::Date => "holds dates",

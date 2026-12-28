@@ -5,15 +5,15 @@ import { json, Request, Response } from "luajoon.server"
 import { Date, fromSeconds, Time } from "luajoon.time"
 import { Form, FormError } from "luajoon.web"
 
-error NotFound { id: number }
+error NotFound { id: integer }
 error Invalid { message: string }
 error Refused {}
 
-record Problem { error: string, id: number? }
+record Problem { error: string, id: integer? }
 
 -- Something to remember.
 record Note derives Json {
-  id: number,
+  id: integer,
   title: string,
   due as "due_date": Date?,
   made: Time with { format = "seconds" },
@@ -32,8 +32,8 @@ enum Mark derives Json {
   Label { text: string },
 }
 
-record Page<T> { items: T[], next: number? }
-record Search derives Form { text as "q": string?, size: number? with { min = 1, max = 100, whole = true }, state: ("open" | "done")? }
+record Page<T> { items: T[], next: integer? }
+record Search derives Form { text as "q": string?, size: integer? with { min = 1, max = 100 }, state: ("open" | "done")? }
 
 fn page<T>(items: T[]): Page<T>
   return Page { items = items, next = nil }
@@ -43,7 +43,7 @@ fn created<T>(value: T): Response
   return json(201, value)
 end
 
-fn problem(status: number, message: string): Response
+fn problem(status: integer, message: string): Response
   return json(status, Problem { error = message })
 end
 
@@ -56,7 +56,7 @@ fn list(search: Search): Response
   return json(200, page(names))
 end
 
-fn find(id: number): Note fails NotFound
+fn find(id: integer): Note fails NotFound
   if id > 9 then fail NotFound { id = id } end
   return Note { id = id, title = "Milk", made = fromSeconds(id) }
 end
@@ -72,12 +72,12 @@ export fn notes(req: Request): Response fails FormError | NotFound | Invalid | R
     -- Every note, a page at a time. The newest come first.
     GET "/notes" (search: Search) => list(search),
     POST "/notes" => guarded(req, fn() => created(read(req, NewNote.fromJson)?))?,
-    GET "/notes/:id(number)" => json(200, find(id)?),
-    DELETE "/notes/:note(number)" => guarded(req, fn()
+    GET "/notes/:id(integer)" => json(200, find(id)?),
+    DELETE "/notes/:note(integer)" => guarded(req, fn()
       find(note)?
       return Response { status = 204, headers = {}, body = "" }
     end)?,
-    GET "/notes/:id(number)/exact" => Response {
+    GET "/notes/:id(integer)/exact" => Response {
       status = 200,
       headers = { ["Content-Type"] = "application/json" },
       body = Note.toJson(find(id)?),

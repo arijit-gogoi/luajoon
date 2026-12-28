@@ -155,6 +155,9 @@ fn serves_requests() {
     app.expect("POST", "/tags/12", "other=1", 400, "`name` is missing");
     app.expect("DELETE", "/tags/12", "", 405, "Allow: GET, POST\r\n");
     app.expect("GET", "/tags/", "", 404, "not found");
+    app.expect("GET", "/posts/12", "", 200, "\r\n\r\npost 12");
+    app.expect("GET", "/posts/1.5", "", 404, "not found");
+    app.expect("GET", "/posts/9007199254740992", "", 404, "not found");
     app.expect("GET", "/clock", "", 200, "\r\n\r\n2026-12-25 03:01 true");
     app.expect("GET", "/empty", "", 204, "X-Kind: none\r\n");
     app.expect("GET", "/other", "", 404, "no such path");
@@ -537,6 +540,8 @@ fn counts_over_all_luas() {
     app.expect("GET", "/slow", "", 200, "packed");
     app.expect("GET", "/crash", "", 500, "");
     app.expect("GET", "/nowhere", "", 404, "");
+    app.expect("GET", "/items/7", "", 200, "item 7");
+    app.expect("GET", "/items/1.5", "", 404, "");
     app.expect("GET", "/a%00b", "", 400, "");
     app.send("GET", "/breaks", "");
     let mut open = app.connect("GET", "/open", "");
@@ -551,7 +556,8 @@ fn counts_over_all_luas() {
         "packing_seconds_count 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"/order/:kind\",status=\"200\"} 400\n",
         "luajoon_requests_total{method=\"GET\",route=\"/crash\",status=\"500\"} 1\n",
-        "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"404\"} 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"404\"} 2\n",
+        "luajoon_requests_total{method=\"GET\",route=\"/items/:id(integer)\",status=\"200\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"400\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"/wait\",status=\"left\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"/open\",status=\"200\"} 1\n",

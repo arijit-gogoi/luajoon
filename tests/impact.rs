@@ -22,15 +22,15 @@ fn example(name: &str) -> PathBuf {
 const STORE: &str = r#"-- Keeps the notes.
 import { SqliteError } from "luajoon.sqlite"
 database Db from "schema.sql"
-record Note { id: number, title: string }
-error Missing { id: number }
+record Note { id: integer, title: string }
+error Missing { id: integer }
 
 -- One note. It must exist.
-export fn find(id: number): Note fails Missing | SqliteError requires Db
+export fn find(id: integer): Note fails Missing | SqliteError requires Db
   return Db.first("SELECT id, title FROM notes WHERE id = ?", id)? or fail Missing { id = id }
 end
 
-export fn rename(id: number, title: string) fails SqliteError requires Db
+export fn rename(id: integer, title: string) fails SqliteError requires Db
   Db.execute("UPDATE notes SET title = ? WHERE id = ?", title, id)?
 end
 "#;
@@ -49,20 +49,20 @@ import { SqliteError } from "luajoon.sqlite"
 import { Names } from "names"
 import { Db, find, Missing, rename } from "store"
 
-fn show(id: number): Response fails Missing | SqliteError requires Db
+fn show(id: integer): Response fails Missing | SqliteError requires Db
   local note = find(id)?
   return text(200, note.title)
 end
 
-fn change(id: number): Response fails SqliteError requires Db & Names
+fn change(id: integer): Response fails SqliteError requires Db & Names
   rename(id, Names.clean("a  b"))?
   return text(200, "")
 end
 
 export fn answer(req: Request): Response fails SqliteError requires Db & Names
   return route req {
-    GET "/notes/:id(number)" => match show(id) { Ok res => res, Missing => text(404, ""), _ e => fail e },
-    POST "/notes/:id(number)" => change(id)?,
+    GET "/notes/:id(integer)" => match show(id) { Ok res => res, Missing => text(404, ""), _ e => fail e },
+    POST "/notes/:id(integer)" => change(id)?,
   }
 end
 "#;
@@ -119,7 +119,7 @@ fn shows_what_a_function_reaches() {
     let dir = app("function");
     let shown = ask(&dir, &["impact", "find"]);
     let expected = "\
-fn find(id: number): Note fails Missing | SqliteError requires Db
+fn find(id: integer): Note fails Missing | SqliteError requires Db
   store.joon:8
 
 Used in 1 place:
@@ -129,7 +129,7 @@ Through them it reaches:
   app.joon: answer
   main.joon: main, run
 
-Routes: GET /notes/:id(number)
+Routes: GET /notes/:id(integer)
 
 Tables behind it: reads notes
 
@@ -162,7 +162,7 @@ fn follows_services() {
     let shown = ask(&dir, &["impact", "trim"]);
     assert!(shown.contains("names.joon:8  plain  return { clean = fn(name) => trim(name) }"), "{shown}");
     assert!(shown.contains("app.joon: change, answer\n") && shown.contains("names.joon: Names.clean\n"), "{shown}");
-    assert!(shown.contains("Routes: POST /notes/:id(number)\n"), "{shown}");
+    assert!(shown.contains("Routes: POST /notes/:id(integer)\n"), "{shown}");
     // The type of the member can't take a new error by itself.
     assert!(shown.contains(" handle or provide it before it gets to\n  names.joon:8  return {"), "{shown}");
 
@@ -179,12 +179,12 @@ fn follows_sql() {
     assert!(shown.starts_with("column notes.title\n  schema.sql:2\n\nUsed in 2 places:\n"), "{shown}");
     assert!(shown.contains("store.joon:9  find reads it  SELECT id, title FROM notes WHERE id = ?\n"), "{shown}");
     assert!(shown.contains("store.joon:13  rename changes it  UPDATE notes SET title = ? WHERE id = ?\n"), "{shown}");
-    assert!(shown.contains("Routes: GET /notes/:id(number), POST /notes/:id(number)\n"), "{shown}");
+    assert!(shown.contains("Routes: GET /notes/:id(integer), POST /notes/:id(integer)\n"), "{shown}");
     // The rows become a `Note`, though nothing there names its fields.
     assert!(ask(&dir, &["impact", "Note.title"]).contains("store.joon:9  find  "));
     // A view reads the tables behind it.
     let more = STORE.to_string()
-        + "\nexport fn titles(): number fails SqliteError requires Db\n  return #Db.query(\"SELECT title FROM titles\")?\nend\n";
+        + "\nexport fn titles(): integer fails SqliteError requires Db\n  return #Db.query(\"SELECT title FROM titles\")?\nend\n";
     std::fs::write(dir.join("store.joon"), more).expect("write file");
     assert!(ask(&dir, &["impact", "notes.title"]).contains("  titles reads it  "));
 }
@@ -193,14 +193,14 @@ fn follows_sql() {
 fn finds_names() {
     let dir = app("names");
     let of = |name: &str| ask(&dir, &["impact", name]).lines().take(2).collect::<Vec<_>>().join("\n");
-    let find = "fn find(id: number): Note fails Missing | SqliteError requires Db\n  store.joon:8";
+    let find = "fn find(id: integer): Note fails Missing | SqliteError requires Db\n  store.joon:8";
     for name in ["find", "store.find", "store.joon:9", "./store.joon:8"] {
         assert_eq!(of(name), find, "{name}");
     }
-    assert_eq!(of("POST /notes/:id(number)"), "POST /notes/:id(number) => change(id)?\n  app.joon:19");
+    assert_eq!(of("POST /notes/:id(integer)"), "POST /notes/:id(integer) => change(id)?\n  app.joon:19");
     assert_eq!(of("clean"), "fn Names.clean(string): string\n  names.joon:2");
-    assert_eq!(of("Missing"), "error Missing { id: number }\n  store.joon:5");
-    assert_eq!(of("text"), "fn text(number, string): Response\n  from \"luajoon.server\"");
+    assert_eq!(of("Missing"), "error Missing { id: integer }\n  store.joon:5");
+    assert_eq!(of("text"), "fn text(integer, string): Response\n  from \"luajoon.server\"");
     let shown = ask(&dir, &["impact", "Missing"]);
     assert!(shown.contains("Can fail with it:\n  app.joon: show\n  store.joon: find\n"), "{shown}");
 
@@ -242,9 +242,9 @@ fn draws_a_map() {
     let shown = ask(&app("map"), &["map"]);
     for part in [
         "store.joon  Keeps the notes.\n  database Db from \"schema.sql\"\n    table notes(id, title)\n      read by find\n      changed by rename\n",
-        "  record Note { id: number, title: string }\n",
+        "  record Note { id: integer, title: string }\n",
         "app.joon\n  uses names, store\n  fn answer(",
-        "Names\n  GET /notes/:id(number) => match show(id) { Ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
+        "Names\n  GET /notes/:id(integer) => match show(id) { Ok res => res, Missing => text(404, \"\"), _ e => fail e }\n",
         "  service Names fn clean(string): string end\n  fn plain(): Names\n  inside: trim\n",
         "\nTests: test.joon\n",
     ] {
@@ -312,11 +312,11 @@ fn finds_the_route_that_takes_a_form() {
             "fails SqliteError requires Db & Names\n  return route",
             "fails FormError | SqliteError requires Db & Names\n  return route",
         )
-        .replace("POST \"/notes/:id(number)\" =>", "POST \"/notes/:id(number)\" (new: New) =>");
+        .replace("POST \"/notes/:id(integer)\" =>", "POST \"/notes/:id(integer)\" (new: New) =>");
     let app = format!("import {{ Form, FormError }} from \"luajoon.web\"\n{app}");
     std::fs::write(dir.join("app.joon"), app).expect("write file");
     let shown = ask(&dir, &["impact", "New"]);
-    assert!(shown.contains("Routes: POST /notes/:id(number)\n"), "{shown}");
+    assert!(shown.contains("Routes: POST /notes/:id(integer)\n"), "{shown}");
 }
 
 #[test]
@@ -324,31 +324,31 @@ fn finds_the_forms_and_links_of_a_route() {
     let dir = app("forms");
     let page = "import { Html } from \"luajoon.html\"
 
-export fn page(id: number): Html
+export fn page(id: integer): Html
   return <form method=\"post\" action=\"/notes/{id}\"><button>Save</button></form>
 end
 ";
     std::fs::write(dir.join("page.joon"), page).expect("write file");
     std::fs::write(dir.join("app.joon"), format!("import {{ page }} from \"page\"\n{APP}")).expect("write file");
-    let shown = ask(&dir, &["impact", "POST /notes/:id(number)"]);
+    let shown = ask(&dir, &["impact", "POST /notes/:id(integer)"]);
     assert!(
         shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form method=\"post\""),
         "{shown}"
     );
-    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    let shown = ask(&dir, &["impact", "GET /notes/:id(integer)"]);
     assert!(shown.contains("No page asks for it. Addresses that come from a value aren't known here."), "{shown}");
     let linked = page.replace("<button>Save", "<a href=\"/notes/{id}#top\">Open</a><button>Save");
     std::fs::write(dir.join("page.joon"), linked).expect("write file");
-    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    let shown = ask(&dir, &["impact", "GET /notes/:id(integer)"]);
     assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:4  page  return <form"), "{shown}");
     let moved = "import { redirect } from \"luajoon.web\"
 import { Response } from \"luajoon.server\"
 
-export fn page(id: number): Response
+export fn page(id: integer): Response
   return redirect(`/notes/{id}`)
 end
 ";
     std::fs::write(dir.join("page.joon"), moved).expect("write file");
-    let shown = ask(&dir, &["impact", "GET /notes/:id(number)"]);
+    let shown = ask(&dir, &["impact", "GET /notes/:id(integer)"]);
     assert!(shown.contains("Pages ask for it in 1 place:\n  page.joon:5  page  return redirect("), "{shown}");
 }

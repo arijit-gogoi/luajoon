@@ -198,7 +198,7 @@ function pages.list(ctx, t, view, found, notice)
         value = h([[<a href="%s">%s</a>]],
           link(ctx, tablePath(c.link.table, "/row"), asked({ { column = c.link.to, value = cell.text } })), value)
       end
-      return h(c.kind == "number" and not label and [[<td class="number">%s</td>]] or "<td>%s</td>", value)
+      return h((c.kind == "number" or c.kind == "integer") and not label and [[<td class="number">%s</td>]] or "<td>%s</td>", value)
     end))
   end)
 
@@ -251,6 +251,8 @@ local function input(ctx, id, c, field)
       field.label and field.label.text and h("%s. ", brief(field.label)) or "", link(ctx, tablePath(c.link.table)), c.link.table.name)
   elseif c.kind == "number" then
     return h(plain, id, c.name, text, field.blank or "", required, h([[ inputmode="decimal"]]))
+  elseif c.kind == "integer" then
+    return h(plain, id, c.name, text, field.blank or "", required, h([[ inputmode="numeric"]]))
   elseif c.kind == "date" and (text == "" or text:find("^%d%d%d%d%-%d%d%-%d%d$")) then
     -- A browser would show nothing for any other text, and send that.
     return h(plain, id, c.name, text, field.blank or "", required, h([[ type="date"]]))

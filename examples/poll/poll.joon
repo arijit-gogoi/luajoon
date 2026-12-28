@@ -2,10 +2,10 @@
 -- All of it is in memory that requests share, so it is gone when the server stops.
 
 import { newTopic, Topic } from "luajoon.pubsub"
-import { Scope, sleep } from "luajoon.std"
+import { parseInteger, Scope, sleep } from "luajoon.std"
 import { Dictionary, SharedFull } from "luajoon.shared"
 
-record Option { id: number, name: string, votes: number }
+record Option { id: integer, name: string, votes: integer }
 
 export local mostOptions = 12
 
@@ -19,11 +19,11 @@ service Poll
   fn changes(): (fn(): string? requires Fiber) requires Scope & Fiber
   fn options(): Option[]
   -- How many have the page open.
-  fn watching(): number
+  fn watching(): integer
   -- What a voter chose.
-  fn choice(voter: string): number?
+  fn choice(voter: string): integer?
   -- Moves the voter's vote if there was one. Nothing happens without such an option.
-  fn vote(voter: string, option: number) fails SharedFull requires Fiber
+  fn vote(voter: string, option: integer) fails SharedFull requires Fiber
   fn add(name: string) fails SharedFull
   fn arrive() fails SharedFull
   fn leave() requires Fiber
@@ -32,8 +32,8 @@ end
 -- Requests run on several processor cores, so others can come between two lines here.
 -- Each call of `memory` is done as a whole, though.
 export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
-  fn number(key: string): number
-    return tonumber(memory.get(key) or "") or 0
+  fn number(key: string): integer
+    return parseInteger(memory.get(key) or "") or 0
   end
 
   fn changed() fails SharedFull
@@ -79,7 +79,7 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
       return all
     end,
     watching = fn() => number("watching"),
-    choice = fn(voter) => tonumber(memory.get("voter:" .. voter) or ""),
+    choice = fn(voter) => parseInteger(memory.get("voter:" .. voter) or ""),
     vote = fn(voter, option)
       -- One vote of a voter at a time, or two quick clicks would count twice.
       while not memory.add("voting:" .. voter, "yes", 5)? do sleep(2) end

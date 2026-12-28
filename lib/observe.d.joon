@@ -62,7 +62,7 @@ extern module "luajoon.metrics"
       fails e requires r & Fiber,
     fn record(ms: number, labels: {[string]: string}?),
     -- How many times there were.
-    fn count(labels: {[string]: string}?): number,
+    fn count(labels: {[string]: string}?): integer,
   }
   -- `about` says in a sentence what it counts. The same name gives the same metric.
   fn newCounter(name: string, about: string): Counter
@@ -75,7 +75,7 @@ end
 -- Settings from the environment, checked all at once, and values that must stay secret:
 --
 --   record Settings derives Config {
---     port: number with { default = 8080 },   -- PORT
+--     port: integer with { default = 8080 },   -- PORT
 --     redisPassword: Secret,                  -- REDIS_PASSWORD
 --     region as "AWS_REGION": string?,
 --   }

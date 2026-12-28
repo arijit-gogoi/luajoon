@@ -58,6 +58,8 @@ fn unknown<T>(at: At, what: &str) -> Res<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Num,
+    /// A number without a fraction.
+    Int,
     Str,
     Bool,
     /// Text such as `2026-12-24`.
@@ -83,6 +85,7 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Kind::Num => "a number",
+            Kind::Int => "a whole number",
             Kind::Str => "text",
             Kind::Bool => "a boolean",
             Kind::Date => "a date",
@@ -106,9 +109,12 @@ impl Kind {
         self == other
             || loose(self)
             || loose(other)
+            || both(Kind::Num, Kind::Int)
             || match dialect {
                 // `date(...)` can be compared with any column that has such texts.
-                Dialect::Sqlite => both(Kind::Date, Kind::Str) || both(Kind::Num, Kind::Bool),
+                Dialect::Sqlite => {
+                    both(Kind::Date, Kind::Str) || both(Kind::Num, Kind::Bool) || both(Kind::Int, Kind::Bool)
+                }
                 Dialect::Postgres => both(Kind::Date, Kind::Time),
             }
     }
@@ -117,7 +123,8 @@ impl Kind {
         match (self, other) {
             (a, b) if a == b => a,
             (Kind::Null, k) | (k, Kind::Null) => k,
-            (Kind::Num, Kind::Bool) | (Kind::Bool, Kind::Num) => Kind::Num,
+            (Kind::Int, Kind::Bool) | (Kind::Bool, Kind::Int) => Kind::Int,
+            (Kind::Num, Kind::Bool | Kind::Int) | (Kind::Bool | Kind::Int, Kind::Num) => Kind::Num,
             _ => Kind::Any,
         }
     }
@@ -132,11 +139,13 @@ pub struct Value {
     pub texts: Option<u32>,
     /// Whether it is a list of these. In SQLite, only a `?` can be one.
     pub list: bool,
+    /// Whether it is a column of Postgres that holds fewer whole numbers than an `integer`.
+    pub small: bool,
 }
 
 impl Value {
     fn new(kind: Kind, null: bool) -> Value {
-        Value { kind, null: null || kind == Kind::Null, texts: None, list: false }
+        Value { kind, null: null || kind == Kind::Null, texts: None, list: false, small: false }
     }
 
     fn join(self, other: Value) -> Value {
@@ -158,6 +167,11 @@ impl Value {
     /// refuses other ones for a type of its own.
     fn compared(self) -> Value {
         Value { null: false, texts: self.texts.filter(|_| self.kind == Kind::Enum), ..self }
+    }
+
+    /// What a `?` that is stored there is.
+    fn stored(self) -> Value {
+        Value { small: false, ..self }
     }
 
     /// Whether something can be added to a list, or two lists to each other.

@@ -37,8 +37,9 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 const TYPES: &[(&str, &str)] = &[
-    ("int", "write `number`"),
-    ("integer", "write `number`"),
+    ("int", "write `integer`"),
+    ("Integer", "write `integer`"),
+    ("Int", "write `integer`"),
     ("float", "write `number`"),
     ("double", "write `number`"),
     ("Number", "write `number`"),

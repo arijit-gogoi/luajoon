@@ -198,7 +198,8 @@ impl Checker<'_> {
             }
             (Ty::Texts(x), Ty::Texts(y)) if x.is_subset(y) => Ok(()),
             (Ty::Texts(_), Ty::Str) => Ok(()),
-            (Ty::New(_, base), Ty::Str | Ty::Num) if **base == *b => Ok(()),
+            (Ty::Int, Ty::Num) => Ok(()),
+            (Ty::New(_, base), Ty::Str | Ty::Num | Ty::Int) => self.sub(base, b),
             (Ty::Rec(i, xs), Ty::Union(all)) => match all.iter().find(|(j, _)| i == j) {
                 Some((_, ys)) => xs.iter().zip(ys).try_for_each(|(x, y)| self.same(x, y)),
                 None => Err(Mismatch::Type),
@@ -314,9 +315,13 @@ impl Checker<'_> {
             (Ty::Opt(x), y) | (y, Ty::Opt(x)) => self.join(x, y)?.opt(),
             (Ty::Texts(x), Ty::Texts(y)) => Ty::Texts(x.union(y).cloned().collect()),
             (Ty::Texts(_), Ty::Str) | (Ty::Str, Ty::Texts(_)) => Ty::Str,
+            (Ty::Int, Ty::Num) | (Ty::Num, Ty::Int) => Ty::Num,
             // Two different ones stay apart.
             (Ty::New(_, base), t) | (t, Ty::New(_, base)) if !matches!(t, Ty::New(..)) && t.plain() == **base => {
                 t.plain()
+            }
+            (Ty::New(..), t) | (t, Ty::New(..)) if !matches!(t, Ty::New(..)) && a.is_number() && b.is_number() => {
+                Ty::Num
             }
             // Two records only become a union where one is written, unless both are cases of
             // the same enum.
@@ -384,7 +389,9 @@ impl Checker<'_> {
         match (&x, &y) {
             (Ty::Texts(p), Ty::Texts(q)) => !p.is_disjoint(q),
             (Ty::New(..), Ty::New(..)) => x == y,
-            (Ty::New(_, base), t) | (t, Ty::New(_, base)) => t.plain() == **base || matches!(t, Ty::Unknown | Ty::Bad),
+            (Ty::New(_, base), t) | (t, Ty::New(_, base)) => {
+                t.plain() == **base || t.is_number() && base.is_number() || matches!(t, Ty::Unknown | Ty::Bad)
+            }
             (Ty::Union(p), Ty::Union(q)) => p.iter().any(|(id, _)| q.iter().any(|(other, _)| id == other)),
             _ => self.sub(a, &b.clone().opt()).is_ok() || self.sub(b, &a.clone().opt()).is_ok(),
         }

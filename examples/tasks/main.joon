@@ -21,7 +21,7 @@ fn show(r: Result) requires Log
 end
 
 -- Everything that can go wrong before a task runs is listed in the signature.
-fn build(path: string, goals: string[]): number
+fn build(path: string, goals: string[]): integer
     fails FsError | SyntaxError | UnknownTask | DuplicateTask | Cycle | LockHeld
     requires Cache & Clock & Files & Log & Shell
   local waves = plan(parse(readFile(path)?)?, goals)?
@@ -35,7 +35,7 @@ fn build(path: string, goals: string[]): number
   end)?
 end
 
-fn problem(text: string): number
+fn problem(text: string): integer
   print("error: " .. text)
   return 1
 end

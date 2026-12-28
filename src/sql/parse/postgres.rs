@@ -144,9 +144,11 @@ pub fn operator(tok: &Tok) -> Option<(&'static str, u8)> {
 /// The kind that a type's name stands for, and whether its columns number themselves.
 fn known(name: &str) -> Option<(Kind, bool)> {
     Some(match name {
-        "smallint" | "integer" | "int" | "bigint" | "int2" | "int4" | "int8" | "real" | "float4" | "float8"
-        | "float" | "double precision" | "numeric" | "decimal" | "dec" => (Kind::Num, false),
-        "smallserial" | "serial" | "bigserial" | "serial2" | "serial4" | "serial8" => (Kind::Num, true),
+        "smallint" | "integer" | "int" | "bigint" | "int2" | "int4" | "int8" => (Kind::Int, false),
+        "real" | "float4" | "float8" | "float" | "double precision" | "numeric" | "decimal" | "dec" => {
+            (Kind::Num, false)
+        }
+        "smallserial" | "serial" | "bigserial" | "serial2" | "serial4" | "serial8" => (Kind::Int, true),
         "text" | "varchar" | "character varying" | "char" | "character" | "bpchar" | "citext" | "name" => {
             (Kind::Str, false)
         }
@@ -208,7 +210,7 @@ impl Parser<'_> {
         }
         if self.eat("CURRENT_DATE") {
             let now = Expr { at: start, kind: self.now(start) };
-            let of = Type { kind: Kind::Date, list: false, named: None, counts: false, loose: false };
+            let of = Type { kind: Kind::Date, list: false, named: None, counts: false, loose: false, small: false };
             return Ok(Some(ExprKind::Cast(Box::new(now), of)));
         }
         if self.is("CURRENT_TIME") {
@@ -313,9 +315,11 @@ impl Parser<'_> {
         }
         let found = if quoted { None } else { known(&name) };
         let loose = matches!(&*name, "citext" | "char" | "character" | "bpchar");
+        let small = found.is_some_and(|(kind, _)| kind == Kind::Int)
+            && !matches!(&*name, "bigint" | "int8" | "bigserial" | "serial8");
         let named = found.is_none().then(|| self.id(name, start));
         let (kind, counts) = found.unwrap_or((Kind::Enum, false));
-        let mut of = Type { kind, list: false, named, counts, loose };
+        let mut of = Type { kind, list: false, named, counts, loose, small };
         while self.is_op("[") || self.is("ARRAY") {
             if !self.eat("ARRAY") || self.is_op("[") {
                 self.op("[")?;
@@ -325,7 +329,7 @@ impl Parser<'_> {
                 self.op("]")?;
             }
             // Of these, programs can't have lists.
-            let simple = matches!(of.kind, Kind::Num | Kind::Str | Kind::Bool | Kind::Uuid | Kind::Enum);
+            let simple = matches!(of.kind, Kind::Num | Kind::Int | Kind::Str | Kind::Bool | Kind::Uuid | Kind::Enum);
             if !simple || of.list {
                 of.kind = Kind::Other;
             }

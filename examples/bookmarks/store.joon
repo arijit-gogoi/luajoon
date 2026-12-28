@@ -5,9 +5,9 @@ import { SqliteError } from "luajoon.sqlite"
 
 export database Db from "schema.sql"
 
-export record User { id: number, name: string }
-export record Bookmark { id: number, url: string, title: string, note: string, added: number, tags: string? }
-export record Tag { name: string, uses: number }
+export record User { id: integer, name: string }
+export record Bookmark { id: integer, url: string, title: string, note: string, added: integer, tags: string? }
+export record Tag { name: string, uses: integer }
 -- What a form gives for a bookmark.
 export record Draft { url: string, title: string, note: string, tags: string[] }
 
@@ -40,14 +40,14 @@ export fn checkLogin(name: string, password: string): User? fails SqliteError re
 end
 
 -- Gives the token for the cookie.
-export fn startSession(user: User, now: number): string fails SqliteError requires Db
+export fn startSession(user: User, now: integer): string fails SqliteError requires Db
   local token = randomToken()
   Db.execute("DELETE FROM sessions WHERE expires <= ?", now)?
   Db.execute("INSERT INTO sessions (token, owner, expires) VALUES (?, ?, ?)", digest(token), user.id, now + sessionLength)?
   return token
 end
 
-export fn sessionUser(token: string, now: number): User? fails SqliteError requires Db
+export fn sessionUser(token: string, now: integer): User? fails SqliteError requires Db
   return Db.first(
     "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token = ? AND s.expires > ?",
     digest(token),
@@ -84,7 +84,7 @@ fn wordsOf(draft: Draft): string
   return words:lower()
 end
 
-fn saveTags(bookmark: number, tags: string[]) fails SqliteError requires Db
+fn saveTags(bookmark: integer, tags: string[]) fails SqliteError requires Db
   Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)?
   for tag in tags do
     Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)?
@@ -92,8 +92,8 @@ fn saveTags(bookmark: number, tags: string[]) fails SqliteError requires Db
 end
 
 -- Gives the new bookmark's id, or nil if the address is saved already.
-export fn add(user: User, draft: Draft, now: number): number? fails SqliteError requires Db & Fiber
-  return Db.transaction(fn(): number? fails SqliteError requires Db
+export fn add(user: User, draft: Draft, now: integer): integer? fails SqliteError requires Db & Fiber
+  return Db.transaction(fn(): integer? fails SqliteError requires Db
     local new = Db.first(
       "INSERT INTO bookmarks (owner, url, title, note, words, added) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
       user.id,
@@ -110,7 +110,7 @@ export fn add(user: User, draft: Draft, now: number): number? fails SqliteError 
 end
 
 -- False if there is no such bookmark.
-export fn change(user: User, id: number, draft: Draft): boolean fails SqliteError requires Db & Fiber
+export fn change(user: User, id: integer, draft: Draft): boolean fails SqliteError requires Db & Fiber
   return Db.transaction(fn(): boolean fails SqliteError requires Db
     local changed = Db.execute(
       "UPDATE bookmarks SET url = ?, title = ?, note = ?, words = ? WHERE id = ? AND owner = ?",
@@ -127,11 +127,11 @@ export fn change(user: User, id: number, draft: Draft): boolean fails SqliteErro
   end)?
 end
 
-export fn remove(user: User, id: number) fails SqliteError requires Db
+export fn remove(user: User, id: integer) fails SqliteError requires Db
   Db.execute("DELETE FROM bookmarks WHERE id = ? AND owner = ?", id, user.id)?
 end
 
-export fn find(user: User, id: number): Bookmark? fails SqliteError requires Db
+export fn find(user: User, id: integer): Bookmark? fails SqliteError requires Db
   return Db.first([[
     SELECT id, url, title, note, added,
       (SELECT group_concat(name, ' ') FROM tags WHERE bookmark = b.id) AS tags
@@ -140,14 +140,14 @@ export fn find(user: User, id: number): Bookmark? fails SqliteError requires Db
   ]], id, user.id)?
 end
 
-export fn idOf(user: User, url: string): number? fails SqliteError requires Db
+export fn idOf(user: User, url: string): integer? fails SqliteError requires Db
   local row = Db.first("SELECT id FROM bookmarks WHERE owner = ? AND url = ?", user.id, url)?
   return row and row.id
 end
 
 -- The newest first. Each word of `text` must be somewhere in the bookmark, or be
 -- one of its tags if it starts with `#`. Only the first five words count.
-export fn search(user: User, text: string, limit: number, skip: number): Bookmark[] fails SqliteError requires Db
+export fn search(user: User, text: string, limit: integer, skip: integer): Bookmark[] fails SqliteError requires Db
   local words: string[] = {}
   for word in text:lower():gmatch("%S+") do
     if word then table.insert(words, word:sub(1, 1) == "#" and " " .. word .. " " or word) end

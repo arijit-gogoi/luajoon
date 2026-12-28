@@ -7,7 +7,7 @@ fn answer(req: Request): Response
     GET "/search" => text(200, "search"),
     GET "/my~notes" => text(200, "mine"),
     POST "/logout" => text(200, "bye"),
-    POST "/notes/:id(number)/delete" => text(200, `deleted {id}`),
+    POST "/notes/:id(integer)/delete" => text(200, `deleted {id}`),
     PUT "/files/:name" => text(200, name),
   }
 end

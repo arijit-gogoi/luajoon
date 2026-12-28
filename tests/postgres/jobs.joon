@@ -14,7 +14,7 @@ database Blog from postgres "migrations"
 error Refused { why: string }
 error Stop {}
 
-enum Mail derives Json { Welcome { to: string }, Digest { page: number } }
+enum Mail derives Json { Welcome { to: string }, Digest { page: integer } }
 
 local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
 local others: Jobs<Mail> = newJobs("others", Mail.toJson, Mail.fromJson)
@@ -162,7 +162,7 @@ end
 -- Many take jobs at the same time, and each job is done once.
 fn shared() fails PostgresError requires Postgres & Fiber
   forEach({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, fn(i) others:add(Digest { page = i })? end)?
-  local pages: number[] = {}
+  local pages: integer[] = {}
   local counts = forEach({ 1, 2, 3, 4 }, fn(_) => runDue(others, fn(mail: Mail)
     sleep(5)
     match mail { Digest d => table.insert(pages, d.page), _ => nil }

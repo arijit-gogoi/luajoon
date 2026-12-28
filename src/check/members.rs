@@ -177,7 +177,9 @@ impl Checker<'_> {
                 2 => format!("`{op}` has two sides, so `{}` takes one parameter besides `self`", name.s),
                 _ => format!("`{}` takes no parameters besides `self`", name.s),
             })
-        } else if sig.rets.len() != 1 || result.as_ref().is_some_and(|r| sig.rets[0] != *r) {
+        } else if sig.rets.len() != 1
+            || result.as_ref().is_some_and(|r| sig.rets[0] != *r && !(*r == Ty::Num && sig.rets[0] == Ty::Int))
+        {
             let what = result.map_or("one value".to_string(), |r| format!("a `{}`", self.world.show(&r)));
             Some(format!("`{}` must return {what}", name.s))
         } else {

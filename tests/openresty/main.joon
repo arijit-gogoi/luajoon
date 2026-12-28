@@ -16,8 +16,9 @@ record Tag derives Form { name: string }
 fn tags(req: Request): Response fails FormError
   return route req {
     GET "/tags/:name" => text(200, "tag " .. name),
-    GET "/tags/:id(number)" => json(200, id),
-    POST "/tags/:id(number)" (new: Tag) => text(200, `{id} {new.name}`),
+    GET "/tags/:id(integer)" => json(200, id),
+    GET "/posts/:id(integer)" => text(200, `post {id}`),
+    POST "/tags/:id(integer)" (new: Tag) => text(200, `{id} {new.name}`),
   }
 end
 
@@ -29,7 +30,7 @@ fn handle(req: Request): Response requires Fiber
     })
   end
   if req.path == "/page" then return html(200, <p>Hi {req.query.name or "you"}</p>) end
-  if req.path:match("^/tags") then
+  if req.path:match("^/tags") or req.path:match("^/posts") then
     return match tags(req) { Ok res => res, FormError e => text(400, e.message) }
   end
   -- The clock is nginx's, and time zones come from files.

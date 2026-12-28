@@ -4,7 +4,7 @@ import { Cache, Clock, Files, Log, Output, Shell, SpawnFailed } from "services"
 import { forEach, sleep, timeout, Timeout } from "luajoon.std"
 import { Task } from "taskfile"
 
-error CommandFailed { code: number, text: string }
+error CommandFailed { code: integer, text: string }
 error TookTooLong { limit: number }
 
 record Result {
@@ -41,14 +41,14 @@ fn runOnce(task: Task): string fails CommandFailed | SpawnFailed | TookTooLong r
   return out.text
 end
 
-fn again(task: Task, attempt: number, reason: string): string
+fn again(task: Task, attempt: integer, reason: string): string
     fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
   Log.line("  " .. task.name .. ": " .. reason .. ", trying again")
   sleep(20 * 2 ^ attempt)
   return attempts(task, attempt + 1)?
 end
 
-fn attempts(task: Task, attempt: number): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
+fn attempts(task: Task, attempt: integer): string fails CommandFailed | SpawnFailed | TookTooLong requires Shell & Log
   if attempt >= task.retries then return runOnce(task)? end
   return match runOnce(task) {
     Ok text => text,
@@ -110,6 +110,6 @@ export fn runAll<fails e, requires r>(waves: Task[][], limit: number, report: fn
   return results
 end
 
-export fn failures(results: Result[]): number
+export fn failures(results: Result[]): integer
   return results:fold(0, fn(n, r) => r.status == "failed" and n + 1 or n)
 end

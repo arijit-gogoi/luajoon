@@ -5,7 +5,7 @@ import { SqliteError } from "luajoon.sqlite"
 
 record Signup derives Json, Row {
   name: string with { min = 1, max = 5 },
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
   email: string? with { format = "email" },
   code as "invite-code": string? with { pattern = "%u%d+", check = isCode },
 }
@@ -69,8 +69,8 @@ fn main()
   --> `name` must have at most 5 characters, but has 7; `age` must be a whole number, but is 1.5; `invite-code` has been used
   -- A wrong type is reported once, and the pattern takes the whole text.
   print(signup('{"age":"31","invite-code":"B1x"}'))
-  --> `name` is missing; `age` must be a number, but is a string; `invite-code` must match the pattern "%u%d+"
-  print(signup('{"name":"Ann","age":1e999}')) --> `age` must be at most 150, but is inf
+  --> `name` is missing; `age` must be a whole number, but is a string; `invite-code` must match the pattern "%u%d+"
+  print(signup('{"name":"Ann","age":1e999}')) --> `age` must be a whole number, but is inf
   print(signup("{")) --> expected a name in quotes at character 2
 
   order('{"items":[{"price":1},{"price":0.2},{}],"notes":{"a":"1","b":2,"c":3},"by":{"kind":"card","digits":"12345"},"total":3}')

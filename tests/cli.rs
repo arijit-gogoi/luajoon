@@ -414,7 +414,7 @@ fn wrong(problems: Problem[]): Response return json(400, problems) end
 
 fn answer(req: Request): Response requires Fiber
   return route req {
-    GET "/a/:id(number)" => again(1),
+    GET "/a/:id(integer)" => again(1),
     GET "/a/:name" => json(200, name),
     POST "/b" => match decode(req.body) { Ok v => json(200, v), JsonError e => wrong(e.problems) },
     GET "/api" => openapi(),

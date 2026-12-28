@@ -16,13 +16,13 @@ end
 
 -- Stability: unstable
 extern module "string"
-  pure fn byte(s: string, i: number?): number?
+  pure fn byte(s: string, i: number?): integer?
   pure fn char(...number): string
-  pure fn find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
+  pure fn find(s: string, pattern: string, init: number?, plain: boolean?): (integer?, integer?)
   pure fn format(format: string, ...unknown): string
   pure fn gmatch(s: string, pattern: string): fn(): (string?, string?, string?)
-  pure fn gsub(s: string, pattern: string, repl: string, n: number?): (string, number)
-  pure fn len(s: string): number
+  pure fn gsub(s: string, pattern: string, repl: string, n: number?): (string, integer)
+  pure fn len(s: string): integer
   pure fn lower(s: string): string
   pure fn match(s: string, pattern: string, init: number?): (string?, string?, string?)
   pure fn rep(s: string, n: number): string
@@ -44,10 +44,10 @@ end
 -- Stability: unstable
 extern module "math"
   pure fn abs(x: number): number
-  pure fn ceil(x: number): number
+  pure fn ceil(x: number): integer
   pure fn cos(x: number): number
   pure fn exp(x: number): number
-  pure fn floor(x: number): number
+  pure fn floor(x: number): integer
   pure fn fmod(x: number, y: number): number
   pure huge: number
   pure fn log(x: number): number
@@ -69,7 +69,7 @@ extern module "os"
   fn getenv(name: string): string?
   fn remove(path: string): (boolean?, string?)
   fn rename(from: string, to: string): (boolean?, string?)
-  fn time(): number
+  fn time(): integer
   fn tmpname(): string
 end
 

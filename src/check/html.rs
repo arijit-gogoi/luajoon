@@ -56,10 +56,10 @@ impl Checker<'_> {
         let fits = match kind {
             Hole::Text => self.can_show(&t),
             Hole::Switch(_) => matches!(t, Ty::Bool),
-            Hole::Number => t.plain() == Ty::Num,
+            Hole::Number => t.is_number(),
             Hole::Json(_) => return self.data_hole(e, &t),
             Hole::Signals(_) => return self.signals_hole(e, &t),
-            _ => matches!(t.plain(), Ty::Str | Ty::Num) || self.time_kind(&t) == Some("date"),
+            _ => t.plain() == Ty::Str || t.is_number() || self.time_kind(&t) == Some("date"),
         };
         if fits || matches!(t, Ty::Bad | Ty::Never | Ty::Nil) && (whole || t != Ty::Nil) {
             return;
@@ -85,7 +85,7 @@ impl Checker<'_> {
 
     fn can_show(&self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::Texts(_) | Ty::Num | Ty::New(..) | Ty::EmptyTable => true,
+            Ty::Str | Ty::Texts(_) | Ty::Num | Ty::Int | Ty::New(..) | Ty::EmptyTable => true,
             Ty::Read(t) => self.can_show(t),
             Ty::Array(t) => self.can_show(&self.apply(t)) || **t == Ty::Bad,
             Ty::Rec(id, _) => self.is_html(*id) || self.time_kind(t) == Some("date"),

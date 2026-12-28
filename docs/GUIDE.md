@@ -42,14 +42,14 @@ luajoon doc fetch               # one name, and the import it needs
 ```joon
 import { FsError, readFile } from "luajoon.fs"
 
-record Count { word: string, times: number }
+record Count { word: string, times: integer }
 
 fn words(text: string): string[]
   return text:gmatch("%a+"):map(fn(word) => word:lower()):toList()
 end
 
 fn count(all: string[]): Count[]
-  local times: {[string]: number} = {}
+  local times: {[string]: integer} = {}
   for word in all do
     times[word] = (times[word] or 0) + 1
   end
@@ -99,7 +99,7 @@ come from `args()` in `luajoon.std`.
 | `xs.map(f).filter(g)`, `xs.reduce(f, 0)` | `xs:map(f):filter(g)`, `xs:fold(0, f)`; see [below](#lists-and-iterators) |
 | `xs.some(f)`, `xs.every(f)`, `xs.slice(0, n)` | `xs:any(f)`, `xs:all(f)`, `xs:take(n)` |
 | `Array<T>`, `Map<string, T>`, `T \| null` | `T[]`, `{[string]: T}`, `T?` |
-| `int`, `bool`, `any`, `void` | `number`, `boolean`, `unknown`, nothing at all |
+| `int`, `float`, `bool`, `any`, `void` | `integer`, `number`, `boolean`, `unknown`, nothing at all |
 | `class User { greet() { ... } }` | a record, and `fn User:greet() ... end` below it |
 | `extends`, metatables | an `interface`, or an `enum` |
 | `{ ...user, age: 3 }` | `User { ...user, age = 3 }`, which makes a copy |
@@ -107,7 +107,7 @@ come from `args()` in `luajoon.std`.
 | `f(g(x), a)`, read from the inside | also `x \|> g \|> f(a)` |
 | branded types, `struct UserId(String)` | `newtype UserId = string`, and `UserId(text)` makes one |
 | private constructors, `pub opaque type` | `opaque record Email { text: string }`; only its own module can make one |
-| `readonly id: number`, `readonly T[]` | `read id: number`, `read T[]` |
+| `readonly id: integer`, `readonly T[]` | `read id: integer`, `read T[]` |
 | `(a, b = 1) => ...`, `(...args) => ...` | `fn(a: number, b: number = 1)`, `fn(...args: string)` |
 | `async`, `await` | nothing; a call waits for its result |
 
@@ -219,6 +219,15 @@ end
 - Give ids and amounts a `newtype`, so that they can't be mixed up. It fits a plain `string` or
   `number`; the other way takes `UserId(text)`. JSON and rows turn into it by themselves.
 
+### Whole numbers
+
+- Use `integer` for ids, counts and positions, and `number` for what can have a fraction. An
+  `integer` fits a `number`. The other way takes `math.floor(x)`, or `x as integer`, which can fail.
+- `+`, `-`, `*` and `%` of two `integer`s give one, and `/` gives a `number`. `#list` is one.
+- `parseInteger(text)` of `luajoon.std` gives an `integer?`, and `tonumber(text)` a `number?`.
+- `local total = 0` is an `integer` as long as only those are added. A list needs its type:
+  `local ids: integer[] = { 1, 2 }`.
+
 ### Functions
 
 ```joon
@@ -250,7 +259,7 @@ end
 
 ```joon
 -- `read` fields are set when the record is made, and never again.
-record User { read id: number, name: string, read tags: read string[] }
+record User { read id: integer, name: string, read tags: read string[] }
 
 -- `self` is the record. Without `self`, write a dot.
 fn User:greet(greeting: string = "Hello"): string
@@ -311,16 +320,16 @@ end
 ### Lists and iterators
 
 ```joon
-error NotFound { id: number }
+error NotFound { id: integer }
 record Post { title: string, score: number }
 
-fn load(id: number): Post fails NotFound
+fn load(id: integer): Post fails NotFound
   if id > 3 then fail NotFound { id = id } end
   return Post { title = `Post {id}`, score = 10 - id }
 end
 
 -- If `load` fails for one, the whole call does.
-fn titles(ids: number[]): string[] fails NotFound
+fn titles(ids: integer[]): string[] fails NotFound
   local posts = ids:map(load)?
   return posts:filter(fn(p) => p.score > 7):sortBy(fn(p) => p.score):map(fn(p) => p.title)
 end
@@ -433,15 +442,15 @@ network. Functions say what they need, and only `main` or a test supplies it.
 
 ```joon
 -- file: notes.joon
-error NotFound { id: number }
-record Note { id: number, text: string }
+error NotFound { id: integer }
+record Note { id: integer, text: string }
 
 service Notes
-  fn get(id: number): Note?,
+  fn get(id: integer): Note?,
   fn add(text: string): Note,
 end
 
-export fn read(id: number): string fails NotFound requires Notes
+export fn read(id: integer): string fails NotFound requires Notes
   local note = Notes.get(id) or fail NotFound { id = id }
   return note.text
 end
@@ -577,14 +586,14 @@ where it needs one, and still asks the database only once:
 ```joon
 import { batched, forEach } from "luajoon.std"
 
-record Post { title: string, author: number }
+record Post { title: string, author: integer }
 
 const names: read string[] = { "Ann", "Bob" }
 
 -- Takes all the keys, and gives the answers by key. This would be a query.
-fn writers(ids: number[]): {[number]: string}
+fn writers(ids: integer[]): {[integer]: string}
   print("asked for", #ids)
-  local out: {[number]: string} = {}
+  local out: {[integer]: string} = {}
   for id in ids do
     local name = names[id]
     if name then out[id] = name end
@@ -871,7 +880,7 @@ they are on. That is how a page that is open shows a new comment at once:
 import { newTopic, Topic } from "luajoon.pubsub"
 import { scoped } from "luajoon.std"
 
-record Comment derives Json { id: number, text: string }
+record Comment derives Json { id: integer, text: string }
 
 local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
 
@@ -918,7 +927,7 @@ end)
 import { JsonError } from "luajoon.json"
 
 record Item derives Json { name: string, price: number, note: string? }
-record Order derives Json { id: number, items: Item[], customer as "customer_name": string }
+record Order derives Json { id: integer, items: Item[], customer as "customer_name": string }
 
 fn main()
   local text = '{"id":1,"customer_name":"Ann","items":[{"name":"tea","price":3}]}'
@@ -1075,7 +1084,7 @@ end
 import { Config, ConfigError, reveal, Secret } from "luajoon.config"
 
 record Settings derives Config {
-  port: number with { default = 8080 },  -- PORT
+  port: integer with { default = 8080 },  -- PORT
   apiKey: Secret,                        -- API_KEY
   region as "AWS_REGION": string?,
 }
@@ -1086,7 +1095,7 @@ fn main()
   print(settings.port, settings.apiKey) --> 8080	<secret>
   print(#reveal(settings.apiKey)) --> 6
   match Settings.fromMap({ PORT = "x" }) { Ok => nil, ConfigError e => print(e.message) }
-  --> `PORT` must be a number, but is "x"; `API_KEY` is missing
+  --> `PORT` must be a whole number, but is "x"; `API_KEY` is missing
 end
 ```
 
@@ -1098,9 +1107,9 @@ where the text is needed.
 ```joon
 import { annotate, capture, logInfo, span } from "luajoon.log"
 
-error NotFound { id: number }
+error NotFound { id: integer }
 
-fn load(id: number): string fails NotFound requires Fiber
+fn load(id: integer): string fails NotFound requires Fiber
   return span("load", fn()
     if id > 1 then fail NotFound { id = id } end
     annotate({ size = 4 })
@@ -1172,7 +1181,7 @@ import { JsonError } from "luajoon.json"
 
 record Signup derives Json {
   name: string with { min = 1, max = 80 },
-  age: number with { min = 0, max = 150, whole = true },
+  age: integer with { min = 0, max = 150 },
   email: string? with { format = "email" },
   code: string with { check = isCode },
 }
@@ -1186,7 +1195,7 @@ fn main()
   match Signup.fromJson('{"name":"","age":200,"code":"a"}') { Ok => nil, JsonError e => print(e.message) }
   --> `name` must have at least 1 character, but has none; `age` must be at most 150, but is 200; `code` doesn't pass `isCode`
   match Signup.fromJson('{"name":"Ann","age":"x"}') { Ok => nil, JsonError e => show(e) }
-  --> age: must be a number, but is a string
+  --> age: must be a whole number, but is a string
   --> code: is missing
   local zero = 0
   local made = Signup { name = "Ann", age = zero - 1, code = "x" }
@@ -1199,7 +1208,7 @@ end
 ```
 
 - `min` and `max` compare a number, or count the characters of a text and the entries of a
-  list or map. `whole` is for numbers. `pattern` is a Lua pattern for the whole text.
+  list or map. `pattern` is a Lua pattern for the whole text.
   `format` is `"email"`, `"url"` or `"uuid"`.
 - `Signup.jsonSchema()` describes the record to other programs, as JSON Schema with these
   rules in it. Give that to a language model as the form of its answer, and read the answer
@@ -1279,7 +1288,7 @@ that writing and reading give the same, or that a total is never negative.
 ```joon
 import { forAll } from "luajoon.samples"
 
-record Item derives Json { name: string with { min = 1 }, count: number with { min = 1, max = 99, whole = true } }
+record Item derives Json { name: string with { min = 1 }, count: integer with { min = 1, max = 99 } }
 
 fn initials(text: string): string
   return text:gsub("(%S)%S*%s*", "%1")
@@ -1401,7 +1410,7 @@ HTML is part of the language, and so are routes, SQL and CSS that the compiler c
 import { each, Html } from "luajoon.html"
 import { html, Request, Response, text } from "luajoon.server"
 
-record Note { id: number, title: string }
+record Note { id: integer, title: string }
 
 fn page(title: string, notes: Note[]): Html
   return <html lang="en">
@@ -1416,7 +1425,7 @@ fn answer(req: Request): Response
   local notes = { Note { id = 1, title = "a < b" } }
   return route req {
     GET "/" => html(200, page("Notes", notes)),
-    GET "/notes/:id(number)" => text(200, "note " .. id),
+    GET "/notes/:id(integer)" => text(200, "note " .. id),
   }
 end
 
@@ -1433,6 +1442,8 @@ end
 ```
 
 - A real app has `serve(answer)` in `main`.
+- `:id(integer)` doesn't match `/notes/1.5` or `/notes/x`, so those are 404. `:price(number)`
+  also takes fractions, and `:slug` any text.
 - `href="/notes/{id}"` of an `<a>` and `action="/notes/{id}"` of a form must fit a `route` of
   the program, and so must the form's method, and `redirect("/notes/" .. id)`. For something else on
   the same site, such as a file that another server gives, write `href={"/other"}`, or put the
@@ -1505,13 +1516,13 @@ import { PostgresError } from "luajoon.postgres"
 
 database Blog from postgres "migrations"      -- without `postgres`, it is SQLite
 
-record Post { id: number, title: string, tags: string[] }
+record Post { id: integer, title: string, tags: string[] }
 
 fn tagged(tag: string): Post[] fails PostgresError requires Blog
   return Blog.query("SELECT id, title, tags FROM posts WHERE ? = ANY(tags)", tag)?
 end
 
-fn publish(author: number, title: string): number fails PostgresError requires Blog & Fiber
+fn publish(author: integer, title: string): integer fails PostgresError requires Blog & Fiber
   return Blog.transaction(fn()                -- all of it, or nothing
     Blog.execute("UPDATE users SET posts = posts + 1 WHERE id = ?", author)?
     local new = Blog.first("INSERT INTO posts (author, title) VALUES (?, ?) RETURNING id", author, title)?
@@ -1541,6 +1552,7 @@ luajoon database setup             # creates the database, and runs them
   program. The line `-- unchecked` before a statement runs what the compiler can't read.
 - `query` gives all rows, `first` the first or nil, and `execute` how many rows changed.
   `unchecked` takes any SQL, and gives rows without types.
+- `INT` and `BIGINT` columns are `integer`, and so is a `?` that is compared with one or stored in it.
 - `PostgresError` has a `code`, such as "23505" for a second row with the same key, and in
   `constraint` the name of the rule. After any failure in a transaction, Postgres accepts
   nothing more in it, so put what may fail into a `transaction` of its own inside.

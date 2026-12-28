@@ -63,6 +63,7 @@ fn lua_type(world: &Checker, v: Value, schema: &Schema) -> Ty {
             Ty::Texts(texts.into_iter().flatten().cloned().collect())
         }
         Kind::Num => Ty::Num,
+        Kind::Int => Ty::Int,
         Kind::Str | Kind::Uuid | Kind::Json | Kind::Bytes | Kind::Enum | Kind::Interval | Kind::Other => Ty::Str,
         Kind::Bool => Ty::Bool,
         Kind::Any | Kind::Null => Ty::Unknown,
@@ -196,7 +197,7 @@ impl Checker<'_> {
             .collect();
         if member.s == "execute" {
             self.notes.queries.insert(e.id, columns);
-            return Some(vec![Ty::Num]);
+            return Some(vec![Ty::Int]);
         }
         let first = member.s == "first";
         let wanted = want.map(|w| self.shallow(w).non_nil()).map(|w| self.shallow(&w));
@@ -254,6 +255,9 @@ impl Checker<'_> {
                     if self.muted == 0 {
                         let uses = c.uses.clone();
                         self.facts.queries.push(QueryFact { span: e.span, sql, database, uses });
+                    }
+                    if !c.wide.is_empty() {
+                        self.notes.wide.insert(literal.id, c.wide.iter().map(|at| places[*at]).collect());
                     }
                     return Some(c);
                 }

@@ -53,7 +53,7 @@ fn secrecy(name: &str, kind: Kind) -> Secrecy {
     let many = ["pass", "hash", "digest", "salt", "secret", "secrets", "token", "tokens", "credential", "credentials"];
     let key = ["apikey", "privatekey", "secretkey", "accesskey", "signingkey"].iter().any(|k| joined.contains(k));
     // A number with such a name mostly counts them.
-    if has(&few) || kind != Kind::Num && (has(&many) || key) {
+    if has(&few) || !matches!(kind, Kind::Num | Kind::Int) && (has(&many) || key) {
         return Secrecy::Hidden;
     }
     Secrecy::Open
@@ -63,6 +63,7 @@ fn kind(c: &Column, dialect: Dialect) -> &'static str {
     match c.value.kind {
         _ if c.value.list => "list",
         Kind::Num => "number",
+        Kind::Int => "integer",
         Kind::Bool => "boolean",
         Kind::Date => "date",
         Kind::Time => "time",
@@ -182,7 +183,7 @@ fn describes_tables() {
           state TEXT NOT NULL DEFAULT 'a' CHECK (state IN ('a', 'b')));
         ALTER TABLE people RENAME TO writers; ALTER TABLE posts RENAME COLUMN author TO writer;";
     let schema = crate::sql::read_schema(sql, Dialect::Sqlite).expect("a schema");
-    let writers = r#"{ name = "writers", columns = { { name = "id", kind = "number", key = true, default = true }, { name = "name", kind = "text" }, { name = "password", kind = "text", hidden = true } }, links = {  } }"#;
-    let posts = r#"{ name = "posts", columns = { { name = "id", kind = "number", key = true, default = true }, { name = "writer", kind = "number", null = true }, { name = "state", kind = "text", default = true, texts = { "a", "b" } } }, links = { { from = "writer", table = "writers", to = "id", delete = "CASCADE" } } }"#;
+    let writers = r#"{ name = "writers", columns = { { name = "id", kind = "integer", key = true, default = true }, { name = "name", kind = "text" }, { name = "password", kind = "text", hidden = true } }, links = {  } }"#;
+    let posts = r#"{ name = "posts", columns = { { name = "id", kind = "integer", key = true, default = true }, { name = "writer", kind = "integer", null = true }, { name = "state", kind = "text", default = true, texts = { "a", "b" } } }, links = { { from = "writer", table = "writers", to = "id", delete = "CASCADE" } } }"#;
     assert_eq!(tables(&schema), format!("function() return {{ {writers}, {posts} }} end"));
 }

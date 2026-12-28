@@ -1,33 +1,33 @@
 SELECT * FROM users
- =  | id num, name str, email str?, age num?, admin bool, score num?
+ =  | id int, name str, email str?, age int?, admin bool, score num?
 SELECT id, NAME, Email FROM users
- =  | id num, name str, email str?
+ =  | id int, name str, email str?
 SELECT u.*, p.title FROM users u LEFT JOIN posts p ON p.author = u.id
- =  | id num, name str, email str?, age num?, admin bool, score num?, title str?
+ =  | id int, name str, email str?, age int?, admin bool, score num?, title str?
 SELECT u.name, p.title FROM users u RIGHT JOIN posts p ON p.author = u.id
  =  | name str?, title str
 SELECT u.name, p.title FROM users u FULL JOIN posts p ON p.author = u.id AND u.admin
  =  | name str?, title str?
 SELECT email FROM users WHERE email IS NOT NULL AND age > ?
- = num | email str
+ = int | email str
 SELECT email FROM users WHERE email = ? OR age = ?
- = str, num | email str?
+ = str, int | email str?
 SELECT email, age FROM users WHERE email LIKE ? AND age BETWEEN ? AND ?
- = str, num, num | email str, age num
+ = str, int, int | email str, age int
 SELECT count(age) AS n, sum(age) AS s, avg(age) AS a, min(name) AS m, total(age) AS t FROM users
- =  | n num, s num?, a num?, m str?, t num
+ =  | n int, s int?, a num?, m str?, t num
 SELECT sum(n) AS s, max(a) AS m, a, count(*) AS c FROM empty
- =  | s num?, m str?, a str?, c num
+ =  | s int?, m str?, a str?, c int
 SELECT author, count(*) AS n, max(title) AS t, sum(at) AS s FROM posts GROUP BY author HAVING n > ? ORDER BY n DESC
- = num | author num, n num, t str, s num
+ = int | author int, n int, t str, s int
 SELECT id, (SELECT count(*) FROM posts p WHERE p.author = u.id) AS n FROM users u
- =  | id num, n num
+ =  | id int, n int
 SELECT id, (SELECT title FROM posts p WHERE p.author = u.id ORDER BY at DESC LIMIT 1) AS last FROM users u
- =  | id num, last str?
+ =  | id int, last str?
 SELECT name FROM users WHERE id IN (SELECT author FROM posts WHERE at > ?)
- = num | name str
+ = int | name str
 SELECT name FROM users WHERE id IN (?, ?) AND NOT admin AND age IS ?
- = num, num, num? | name str
+ = int, int, int? | name str
 SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM posts WHERE author = u.id)
  =  | name str
 SELECT CASE WHEN age > 18 THEN 'adult' WHEN age IS NULL THEN 'unknown' ELSE 'child' END AS kind FROM users
@@ -35,55 +35,55 @@ SELECT CASE WHEN age > 18 THEN 'adult' WHEN age IS NULL THEN 'unknown' ELSE 'chi
 SELECT CASE admin WHEN 1 THEN name END AS boss FROM users
  =  | boss str?
 SELECT coalesce(email, name) AS e, ifnull(age, 0) AS a, nullif(name, 'Bob') AS b, coalesce(email, ?) AS c FROM users
- = str? | e str, a num, b str?, c str?
+ = str? | e str, a int, b str?, c str?
 SELECT name || ' <' || email || '>' AS x, name || '!' AS y FROM users
  =  | x str?, y str
 SELECT age + 1 AS a, age / 2 AS b, id / 0 AS c, id % 2 AS d, -id AS e, id * score AS f, ~id | 4 << 1 AS g FROM users
- =  | a num?, b num?, c num?, d num, e num, f num?, g num
+ =  | a int?, b int?, c int?, d int, e int, f num?, g int
 SELECT upper(name) AS u, length(email) AS l, substr(name, 1, ?) AS s, replace(name, 'a', ?) AS r FROM users
- = num, str | u str, l num?, s str, r str
+ = int, str | u str, l int?, s str, r str
 SELECT date(at, 'unixepoch') AS d, datetime('now') AS now, unixepoch() AS u FROM posts
- =  | d date?, now str, u num
+ =  | d date?, now str, u int
 SELECT CAST(name AS INTEGER) AS i, CAST(id AS TEXT) AS t, typeof(age) AS y, iif(admin, 'a', 'b') AS f FROM users
- =  | i num, t str, y str, f str
+ =  | i int, t str, y str, f str
 SELECT DISTINCT author FROM posts ORDER BY author LIMIT ? OFFSET ?
- = num, num | author num
+ = int, int | author int
 SELECT name, age FROM users UNION ALL SELECT title, NULL FROM posts ORDER BY name
- =  | name str, age num?
+ =  | name str, age int?
 SELECT parent FROM posts p JOIN users u ON u.id = p.parent
- =  | parent num
+ =  | parent int
 WITH RECURSIVE up(id, title, parent, depth) AS (SELECT id, title, parent, 0 FROM posts WHERE id = ? UNION ALL SELECT p.id, p.title, p.parent, depth + 1 FROM posts p JOIN up ON p.id = up.parent) SELECT * FROM up
- = num | id num, title str, parent num?, depth num
+ = int | id int, title str, parent int?, depth int
 WITH busy AS (SELECT author, count(*) AS n FROM posts GROUP BY author) SELECT u.name, b.n FROM users u JOIN busy b ON b.author = u.id
- =  | name str, n num
+ =  | name str, n int
 SELECT s.age FROM (SELECT name, age FROM users WHERE age IS NOT NULL) AS s
- =  | age num
+ =  | age int
 SELECT u.rowid AS r, title FROM users u JOIN posts USING (id)
- =  | r num, title str
+ =  | r int, title str
 SELECT * FROM users JOIN posts USING (id)
- =  | id num, name str, email str?, age num?, admin bool, score num?, author num, title str, body str?, at num, parent num?
+ =  | id int, name str, email str?, age int?, admin bool, score num?, author int, title str, body str?, at int, parent int?
 SELECT name, posts FROM authors WHERE posts > ?
- = num | name str, posts num
+ = int | name str, posts int
 SELECT name, row_number() OVER (ORDER BY age) AS r, lag(name) OVER (ORDER BY id) AS prev, sum(age) OVER (PARTITION BY admin) AS s FROM users
- =  | name str, r num, prev str?, s num?
+ =  | name str, r int, prev str?, s int?
 SELECT count(*) FILTER (WHERE admin) AS a, sum(id) FILTER (WHERE admin) AS s FROM users
- =  | a num, s num?
+ =  | a int, s int?
 SELECT name FROM users WHERE name = ? COLLATE NOCASE ORDER BY age IS NULL, lower(name) COLLATE NOCASE DESC
  = str | name str
 SELECT 1 AS one, 'x' AS s, NULL AS n, TRUE AS t, x'00' AS b, id = 1 AS eq, age > 1 AS gt, age IS NULL AS missing FROM users
- =  | one num, s str, n null?, t bool, b str, eq bool, gt bool?, missing bool
+ =  | one int, s str, n null?, t bool, b str, eq bool, gt bool?, missing bool
 SELECT json_extract(body, '$.a') AS j, ? AS x FROM posts WHERE 0
  = any? | j any?, x any?
 VALUES (1, 'a'), (2, NULL)
- =  | column1 num, column2 str?
+ =  | column1 int, column2 str?
 SELECT "name" FROM "users" WHERE [age] > 1 AND `id` = 1 -- the end
  =  | name str
 SELECT id + 1 AS next FROM users WHERE next > 2
- =  | next num
+ =  | next int
 INSERT INTO users (name) VALUES (?)
  = str |
 INSERT INTO users (name, age, admin) VALUES (?, ?, ?), ('x', 1, 0) RETURNING id, name, age, admin
- = str, num?, bool | id num, name str, age num?, admin bool
+ = str, int?, bool | id int, name str, age int?, admin bool
 INSERT INTO kv VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v || v RETURNING v
  = str, str? | v str?
 INSERT OR REPLACE INTO kv (k) VALUES (?)
@@ -91,25 +91,25 @@ INSERT OR REPLACE INTO kv (k) VALUES (?)
 INSERT INTO posts (author, title) SELECT id, ? FROM users WHERE admin = ?
  = str, bool |
 UPDATE users SET age = age + 1, email = ? WHERE id = ?
- = str?, num |
+ = str?, int |
 UPDATE posts SET title = u.name FROM users u WHERE u.id = posts.author
  =  |
 UPDATE users SET age = NULL WHERE id = ? RETURNING *
- = num | id num, name str, email str?, age num?, admin bool, score num?
+ = int | id int, name str, email str?, age int?, admin bool, score num?
 WITH old AS (SELECT id FROM posts WHERE at < ?) DELETE FROM posts WHERE id IN (SELECT id FROM old)
- = num |
+ = int |
 SELECT * FROM "Order"
- =  | group str, qty num, price num?, made str?, total num?
+ =  | group str, qty int, price num?, made str?, total num?
 SELECT * FROM v
- =  | a num, b num?
+ =  | a int, b num?
 INSERT INTO tmp2 (aa) VALUES (?)
  = any? |
 INSERT INTO child (p, q) VALUES (?, ?) RETURNING *
- = str?, num? | id num, p str?, q num?
+ = str?, int? | id int, p str?, q int?
 INSERT INTO strict_one (name) VALUES (?) RETURNING id
- = str | id num
+ = str | id int
 SELECT id, count(*) AS n, s.id AS other FROM child LEFT JOIN strict_one s USING (id) GROUP BY id
- =  | id num, n num, other num?
+ =  | id int, n int, other int?
 SELECT made FROM "Order" WHERE made > date('now', ?)
  = str | made str
 SELECT nme FROM users
@@ -129,7 +129,7 @@ SELECT name, name FROM users
 SELECT rowid FROM "Order"
  ! this column needs a name; add one with `AS` [rowid]
 SELECT name FROM users WHERE age = 'x'
- ! this compares a number with text [age = 'x']
+ ! this compares a whole number with text [age = 'x']
 SELECT name FROM users WHERE email = NULL
  ! comparing with null never holds; write `IS NULL` or `IS NOT NULL` [NULL]
 SELECT name FROM users WHERE count(*) > 1
@@ -163,17 +163,17 @@ INSERT INTO "Order" ("group", qty, total) VALUES ('q', 1, 2)
 INSERT INTO v VALUES (1, 2)
  ! `v` is a view, so it can't be changed [v]
 UPDATE users SET name = 1
- ! `name` holds text, and this is a number [1]
+ ! `name` holds text, and this is a whole number [1]
 CREATE TABLE x (a TEXT)
  ! tables can change only in the schema file []
 SELECT status, kind, level, loose, looser, other, either, some, made, later FROM links
- =  | status unread/it's done, kind page/video?, level num?, loose str?, looser str?, other str?, either l/r?, some x?, made str?, later q?
+ =  | status unread/it's done, kind page/video?, level int?, loose str?, looser str?, other str?, either l/r?, some x?, made str?, later q?
 SELECT upper(status) AS a, max(status) AS b, coalesce(kind, status) AS c, status || 'x' AS d FROM links
  =  | a str, b unread/it's done?, c str, d str
 SELECT status AS a, coalesce(kind, 'page') AS b, coalesce(kind, kind) AS c, CASE WHEN level = 1 THEN kind END AS d FROM links WHERE status = ? AND kind IN (?, ?)
  = str, str, str | a unread/it's done, b str, c page/video, d page/video?
 INSERT INTO links (status, kind, level) VALUES (?, ?, ?) RETURNING status
- = unread/it's done, page/video?, num? | status unread/it's done
+ = unread/it's done, page/video?, int? | status unread/it's done
 UPDATE links SET status = coalesce(?, status), kind = ? WHERE status <> ?
  = unread/it's done?, page/video?, str |
 SELECT status FROM links UNION SELECT status FROM links
@@ -183,13 +183,13 @@ SELECT status FROM links UNION SELECT kind FROM links
 WITH RECURSIVE w (a, b, c) AS (SELECT status, status, title FROM links, posts UNION ALL SELECT b, c, c FROM w) SELECT a, b FROM w
  =  | a str, b str
 SELECT * FROM bills WHERE due < ? AND paid IS NOT NULL
- = date | id num, due date, paid time, made time
+ = date | id int, due date, paid time, made time
 SELECT max(due) AS d, min(paid) AS p, count(*) AS n FROM bills
- =  | d date?, p time?, n num
+ =  | d date?, p time?, n int
 SELECT date(made) AS day, substr(due, 1, 7) AS month, strftime('%Y', due) AS year FROM bills WHERE due LIKE '2026-%' AND due >= date('now') AND due <> '2026-01-01'
  =  | day date?, month str, year str?
 SELECT id FROM bills WHERE made > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') AND paid BETWEEN ? AND ?
- = time, time | id num
+ = time, time | id int
 INSERT INTO bills (due, paid) VALUES (?, ?)
  = date, time? |
 SELECT id FROM bills WHERE paid < datetime('now')
@@ -199,7 +199,7 @@ SELECT id FROM bills WHERE paid < date('now')
 SELECT id FROM bills WHERE due = '24.12.2026'
  ! this text isn't a date ['24.12.2026']
 SELECT b.id, strftime('%Y-%m-%dT%H:%M:%fZ', b.made) AS t FROM bills b JOIN "Order" o ON date(b.made) = o.made AND o.made > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
- =  | id num, t str?
+ =  | id int, t str?
 UPDATE bills SET due = (SELECT name FROM users)
  ! `due` holds dates, and this is text [(SELECT name FROM users)]
 UPDATE bills SET paid = CURRENT_TIMESTAMP
@@ -209,10 +209,28 @@ SELECT due + 1 AS d FROM bills
 SELECT CAST(made AS DATE) AS d FROM bills
  ! SQLite would make this a number; write `date(...)` for a date [DATE]
 SELECT id, parent FROM posts WHERE parent IN (SELECT value FROM json_each(?)) AND at > ?
- = num[], num | id num, parent num
+ = int[], int | id int, parent int
 SELECT parent FROM posts WHERE title NOT IN (select value from json_each(?))
- = str[] | parent num?
+ = str[] | parent int?
 SELECT id FROM bills WHERE due IN (SELECT value FROM json_each(?))
- = date[] | id num
+ = date[] | id int
 SELECT id FROM posts WHERE id IN (SELECT value FROM json_each('[1]'))
  ! LuaJoon can't check `json_each` with anything but a `?` yet ['[1]']
+SELECT id FROM users WHERE id = ? AND score > ?
+ = int, num | id int
+SELECT id / ? AS a, id * ? AS b, id + score AS c, id * 1.5 AS d, CAST(score AS INTEGER) AS e, round(score) AS f FROM users
+ = int, int | a int?, b int, c num?, d num, e int?, f int?
+SELECT id FROM users WHERE id > CAST(? AS REAL)
+ = any? | id int
+UPDATE users SET age = ?, score = ? WHERE id = ?
+ = int?, num?, int |
+UPDATE users SET age = score
+ ! `age` holds whole numbers, and this may have a fraction [score]
+UPDATE users SET age = CAST(score AS INTEGER), score = age
+ =  |
+INSERT INTO posts (author, title, at) VALUES (?, ?, 1.5)
+ ! `at` holds whole numbers, and this may have a fraction [1.5]
+SELECT coalesce(age, 0) AS a, coalesce(age, score) AS b, max(age, ?) AS c, abs(age) AS d, min(age) AS e FROM users
+ = int? | a int, b num?, c int?, d int?, e int?
+SELECT round(score, 1) AS a, sum(score) AS b, id % ? AS c, -id AS d, length(name) + 1 AS e, CASE WHEN admin THEN 1 ELSE 0.5 END AS f FROM users LIMIT ?
+ = int, int | a num?, b num?, c int?, d int, e int, f num

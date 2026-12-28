@@ -24,9 +24,9 @@ fn waveOf(
   name: string,
   neededBy: string?,
   byName: {[string]: Task},
-  waves: {[string]: number},
+  waves: {[string]: integer},
   path: string[]
-): number fails UnknownTask | Cycle
+): integer fails UnknownTask | Cycle
   local known = waves[name]
   if known then return known end
   local task = byName[name] or fail UnknownTask { name = name, neededBy = neededBy }
@@ -46,7 +46,7 @@ end
 -- Plans the tasks in `goals` and what they need, or everything without goals.
 export fn plan(tasks: Task[], goals: string[]): Task[][] fails PlanError
   local byName = index(tasks)?
-  local waves: {[string]: number} = {}
+  local waves: {[string]: integer} = {}
   local wanted = goals
   if #goals == 0 then wanted = tasks:map(fn(t) => t.name) end
 

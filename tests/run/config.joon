@@ -4,7 +4,7 @@ import { Config, ConfigError, reveal, secret, Secret } from "luajoon.config"
 import { encode } from "luajoon.json"
 
 record Settings derives Config {
-  port: number with { default = 8080, min = 1, max = 65535, whole = true },
+  port: integer with { default = 8080, min = 1, max = 65535 },
   redisPassword: Secret with { check = isLong },
   region as "AWS_REGION": string?,
   mode: "dev" | "live" with { default = "dev" },
@@ -26,7 +26,7 @@ fn main()
   print(read({ REDIS_PASSWORD = "x", PORT = "1", AWS_REGION = "eu", MODE = "live", VERBOSE = "1" })) --> 1 <secret> eu live true
   -- Everything that is wrong, at once.
   match Settings.fromMap({ PORT = "80a", MODE = "test", REDIS_PASSWORD = "" }) { Ok => nil, ConfigError e => print(e.message) }
-  --> `PORT` must be a number, but is "80a"; `REDIS_PASSWORD` is missing; `MODE` must be one of "dev", "live", but is "test"
+  --> `PORT` must be a whole number, but is "80a"; `REDIS_PASSWORD` is missing; `MODE` must be one of "dev", "live", but is "test"
   match Settings.fromMap({ PORT = "0", REDIS_PASSWORD = "short" }) { Ok => nil, ConfigError e => print(e.message) }
   --> `PORT` must be at least 1, but is 0; `REDIS_PASSWORD` is too short
   match Settings.fromEnv() { Ok => nil, ConfigError e => print(e.message) } --> `REDIS_PASSWORD` is missing

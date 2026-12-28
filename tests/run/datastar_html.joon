@@ -13,8 +13,8 @@ record Progress { done: number }
 
 fn answer(req: Request): Response fails JsonError requires Fiber
   return route req {
-    GET "/notes/:id(number)" => text(200, "" .. id),
-    DELETE "/notes/:id(number)" => text(200, "" .. id),
+    GET "/notes/:id(integer)" => text(200, "" .. id),
+    DELETE "/notes/:id(integer)" => text(200, "" .. id),
     POST "/files/*path" => text(200, path),
     GET "/search" => json(200, Search.fromJson(signals(req))?.filter.word),
     GET "/work" => live(fn(page) page.signals(Progress { done = 1 }) end),

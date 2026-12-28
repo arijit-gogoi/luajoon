@@ -7,7 +7,7 @@ import { Scope } from "luajoon.std"
 -- Everyone who has subscribed to a key of a topic gets each message published there, such as
 -- the new comments on one post:
 --
---   record Comment derives Json { id: number, author: string, text: string }
+--   record Comment derives Json { id: integer, author: string, text: string }
 --   export local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
 --
 --   comments:publish(tostring(post.id), comment)

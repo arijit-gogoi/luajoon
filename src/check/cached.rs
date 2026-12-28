@@ -154,7 +154,7 @@ impl Checker<'_> {
 
     fn not_data_in(&self, t: &Ty, seen: &mut Vec<Ty>) -> Option<String> {
         match t {
-            Ty::Nil | Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) => None,
+            Ty::Nil | Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) => None,
             Ty::Never | Ty::Bad | Ty::EmptyTable => None,
             Ty::Opt(t) | Ty::Array(t) | Ty::Read(t) => self.not_data_in(t, seen),
             Ty::Map(k, v) => self.not_data_in(k, seen).or_else(|| self.not_data_in(v, seen)),
@@ -188,7 +188,7 @@ impl Checker<'_> {
     /// has it, so that what `read` says holds.
     fn is_fixed(&self, t: &Ty, own: bool, seen: &mut Vec<Ty>) -> bool {
         match t {
-            Ty::Nil | Ty::Bool | Ty::Num | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Never | Ty::Bad => true,
+            Ty::Nil | Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) | Ty::Never | Ty::Bad => true,
             Ty::Opt(t) => self.is_fixed(t, own, seen),
             Ty::Read(t) => {
                 own && match &**t {

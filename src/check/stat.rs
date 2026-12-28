@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::attempt::Failures;
-use super::expr::unwrap_parens;
+use super::expr::{is_whole, unwrap_parens};
 use super::lists::gives_values;
 use super::narrow::State;
 use super::probe::nested;
@@ -89,7 +89,10 @@ impl Checker<'_> {
             }
             StatKind::NumFor(name, bounds, body) => {
                 bounds.iter().for_each(|b| self.expect(b, &Ty::Num));
-                self.for_body(&[(name, Ty::Num)], &Scan::block(body), body);
+                // Where it ends doesn't matter.
+                let mut steps = bounds.iter().enumerate().filter(|(i, _)| *i != 1);
+                let whole = steps.all(|(_, b)| self.is_integer(b));
+                self.for_body(&[(name, if whole { Ty::Int } else { Ty::Num })], &Scan::block(body), body);
             }
             StatKind::GenFor(names, iter, body) => {
                 let types = self.iterator(iter, names.len());
@@ -163,7 +166,7 @@ impl Checker<'_> {
     fn pairs(&mut self, name: &str, arg: &Expr) -> Vec<Ty> {
         let t = self.check(arg, None);
         match (name, self.shallow(&t).readable()) {
-            (_, Ty::Array(t)) => vec![Ty::Num, (*t).clone()],
+            (_, Ty::Array(t)) => vec![Ty::Int, (*t).clone()],
             ("pairs", Ty::Map(k, v)) => vec![(*k).clone(), (*v).clone()],
             (_, Ty::Bad | Ty::Never | Ty::EmptyTable) => vec![Ty::Bad, Ty::Bad],
             (_, other) => {
@@ -235,7 +238,7 @@ impl Checker<'_> {
                 if let Some(w) = &written[i + k] {
                     self.fit_part(v, t, w, all.len());
                 }
-                got.push(Some(self.apply(t)));
+                got.push(Some(if is_whole(v) { Ty::Int } else { self.apply(t) }));
             }
         }
         got.resize(names.len(), None);
@@ -269,9 +272,17 @@ impl Checker<'_> {
                     self.report(d.note(format!("write its type, as in `local {}: {shown} = ...`", name.s)));
                     Ty::Bad
                 }
+                (None, Some(t)) if self.fractions.contains(&name.span) => match t {
+                    Ty::Opt(_) => Ty::Num.opt(),
+                    _ => Ty::Num,
+                },
                 (None, Some(t)) => t.clone(),
             };
+            let starts_whole = declared.non_nil() == Ty::Int && written.is_none();
             let id = self.bind_local(name, declared);
+            if starts_whole {
+                self.counters.insert(id, name.span);
+            }
             if let Some(t) = got.or(written.map(|_| Ty::Nil)) {
                 self.assigned_var(id, &t);
             }
@@ -302,7 +313,7 @@ impl Checker<'_> {
             let all = if spreads { self.check_multi(v, Some(&types[i])) } else { vec![self.check(v, Some(&types[i]))] };
             for (k, t) in all.iter().enumerate().take(targets.len() - i) {
                 self.fit_part(v, t, &types[i + k], all.len());
-                got.push(self.apply(t));
+                got.push(if is_whole(v) { Ty::Int } else { self.apply(t) });
             }
         }
         if got.len() < targets.len() {
@@ -325,6 +336,9 @@ impl Checker<'_> {
             match &t.kind {
                 ExprKind::Name(n) => {
                     if let Some(id) = self.find_var(n) {
+                        if let (Some(at), Ty::Num) = (self.counters.get(&id), v.non_nil().plain()) {
+                            self.fractions.insert(*at);
+                        }
                         self.assigned_var(id, v);
                     }
                 }

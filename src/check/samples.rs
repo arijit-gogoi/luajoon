@@ -86,7 +86,7 @@ impl Checker<'_> {
     fn sample_kind(&mut self, t: &Ty, known: &mut Known) -> Result<String, Refused> {
         let refuse = |c: &Self, note: &str| Err((format!("a `{}`", c.world.show(t)), note.to_string()));
         match t {
-            Ty::Bool | Ty::Num | Ty::Str | Ty::Unknown | Ty::Texts(_) => Ok(self.describe_type(t)),
+            Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Unknown | Ty::Texts(_) => Ok(self.describe_type(t)),
             Ty::New(id, base) => {
                 let name = lua_string(&self.world.newtypes[*id as usize]);
                 Ok(format!("{{ named = {}, name = {name} }}", self.sample_kind(base, known)?))

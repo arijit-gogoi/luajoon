@@ -6,11 +6,11 @@ import { batched, forEach } from "luajoon.std"
 
 database Notes from "notes.sql"
 
-newtype NoteId = number
+newtype NoteId = integer
 record Note { id: NoteId, title: string, about: string? }
-record Label { name: string, uses: number }
+record Label { name: string, uses: integer }
 
-fn add(title: string, tags: string[]): number fails SqliteError requires Notes & Fiber
+fn add(title: string, tags: string[]): integer fails SqliteError requires Notes & Fiber
   return Notes.transaction(fn()
     local new = Notes.first("INSERT INTO notes (title) VALUES (?) RETURNING id", title)?
     local id = new and new.id or 0
@@ -35,10 +35,10 @@ fn labels(): Label[] fails SqliteError requires Notes
 end
 
 -- One question for the tags of many notes.
-local tagsOf = batched(fn(notes: number[]) =>
+local tagsOf = batched(fn(notes: integer[]) =>
   Notes.query("SELECT note, name FROM tags WHERE note IN (SELECT value FROM json_each(?)) ORDER BY name", notes)?:groupBy(fn(row) => row.note))
 
-fn pair(): number
+fn pair(): integer
   return 7
 end
 

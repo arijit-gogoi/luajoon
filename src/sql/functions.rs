@@ -39,39 +39,40 @@ pub struct Function {
 /// be left out, `*` allows more of the last one, and after the result `!` is never null
 /// and `?` always may be.
 const FUNCTIONS: &str = "
-abs ceil ceiling floor sign trunc = n(n) n
-round = n(n) n
+abs = n =
+ceil ceiling floor sign = n w
+round trunc = n(w) n
 sqrt exp ln degrees radians sin cos tan asin acos atan cbrt = n n
 atan2 power pow mod div gcd = nn n
 log = n(n) n
 random pi = n
-width_bucket = nnnn n
-length char_length character_length octet_length ascii = s n
+width_bucket = nnnw w
+length char_length character_length octet_length ascii = s w
 lower upper initcap reverse md5 quote_ident = s s
 trim btrim ltrim rtrim = s(s) s
 replace translate = sss s
-substr substring = sn(n) s
-left right repeat = sn s
-lpad rpad = sn(s) s
-strpos = ss n
-split_part = ssn s
+substr substring = sw(w) s
+left right repeat = sw s
+lpad rpad = sw(s) s
+strpos = ss w
+split_part = ssw s
 starts_with = ss b
 regexp_replace = sss(s) s
-regexp_count = ss n
+regexp_count = ss w
 concat = a* s!
 concat_ws = sa* s
 format = sa* s
-chr = n s
+chr = w s
 to_char = as s
 to_number = ss n
 unaccent = s s
 similarity word_similarity = ss n
 string_to_array = ss L
 array_to_string = as(s) s
-cardinality = a n
-array_length = an n?
+cardinality = a w
+array_length = aw w?
 array_append array_remove = ae =
-array_position = ae n?
+array_position = ae w?
 now transaction_timestamp statement_timestamp clock_timestamp = t!
 date_trunc = st(s) t
 date_part = st n
@@ -80,17 +81,17 @@ timezone = st t
 age = t(t) i
 to_timestamp = n t
 to_date = ss d
-make_date = nnn d
+make_date = www d
 date = t d
 gen_random_uuid uuidv4 uuidv7 = u!
-nextval currval = s n
-lastval = n
-setval = sn(b) n
+nextval currval = s w
+lastval = w
+setval = sw(b) w
 to_json to_jsonb row_to_json array_to_json = a j
 json_build_object jsonb_build_object json_build_array jsonb_build_array = (a*) j!
 jsonb_set jsonb_insert = jLj(b) j
 jsonb_strip_nulls = j j
-json_array_length jsonb_array_length = j n
+json_array_length jsonb_array_length = j w
 json_typeof jsonb_typeof = j s
 jsonb_pretty = j s
 jsonb_exists = js b
@@ -104,8 +105,8 @@ encode = ys s
 decode = ss y
 sha256 = y y
 digest = as y
-hashtext = s n
-pg_column_size = a n
+hashtext = s w
+pg_column_size = a w
 current_setting = s(b) s?
 version current_database = s!
 ";
@@ -122,6 +123,7 @@ fn arg(letter: char) -> Option<Arg> {
 fn kind(letter: char) -> Option<Kind> {
     Some(match letter {
         'n' => Kind::Num,
+        'w' => Kind::Int,
         's' => Kind::Str,
         'b' => Kind::Bool,
         'd' => Kind::Date,
@@ -187,7 +189,8 @@ pub fn sum(op: &str, a: Value, b: Value) -> Option<Kind> {
     use Kind::*;
     let null = |k: Kind| matches!(k, Null | Any);
     Some(match (a.kind, op, b.kind) {
-        (Num, _, Num) => Num,
+        (Int, _, Int) => Int,
+        (Num | Int, _, Num | Int) => Num,
         (x, _, y) if null(x) || null(y) => {
             if null(x) {
                 y
@@ -195,8 +198,8 @@ pub fn sum(op: &str, a: Value, b: Value) -> Option<Kind> {
                 x
             }
         }
-        (Date, _, Num) | (Num, "+", Date) => Date,
-        (Date, "-", Date) => Num,
+        (Date, _, Num | Int) | (Num | Int, "+", Date) => Date,
+        (Date, "-", Date) => Int,
         (Date | Time, _, Interval) | (Interval, "+", Date | Time) => Time,
         (Date | Time, "-", Date | Time) => Interval,
         (Interval, _, Interval) => Interval,
@@ -209,6 +212,7 @@ pub fn can_be(text: &str, kind: Kind) -> bool {
     let day = |t: &str| super::check::looks_like(t, "0000-00-00");
     match kind {
         Kind::Num => text.trim().parse::<f64>().is_ok(),
+        Kind::Int => text.trim().parse::<i64>().is_ok(),
         Kind::Bool => ["true", "false", "t", "f", "yes", "no", "on", "off"].contains(&text),
         Kind::Date => day(text),
         Kind::Time => text.get(..10).is_some_and(day),

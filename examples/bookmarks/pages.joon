@@ -53,7 +53,7 @@ fn bookmark(b: Bookmark): Html
   </article>
 end
 
-export record Listing { text: string, page: number, more: boolean, bookmarks: Bookmark[], tags: Tag[] }
+export record Listing { text: string, page: integer, more: boolean, bookmarks: Bookmark[], tags: Tag[] }
 
 export fn list(l: Listing): Html
   return <>
@@ -74,7 +74,7 @@ export fn list(l: Listing): Html
 end
 
 -- For a new bookmark, or for changing the one with this `id`.
-export fn editor(id: number?, draft: Draft, notice: string?, problem: string?): Html
+export fn editor(id: integer?, draft: Draft, notice: string?, problem: string?): Html
   local action = "/bookmarks"
   if id then action = "/bookmarks/" .. string.format("%d", id) end
   return <>

@@ -33,6 +33,7 @@ pub(crate) const BENCH_LIB: &str = include_str!("../lib/bench.d.joon");
 pub(crate) const SAMPLES_LIB: &str = include_str!("../lib/samples.d.joon");
 pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
+pub(crate) const TEST_CLOCK_LIB: &str = include_str!("../lib/test_clock.d.joon");
 pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
 pub(crate) const FILES_LIB: &str = include_str!("../lib/files.d.joon");
@@ -52,6 +53,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/log.lua", include_str!("../runtime/luajoon/log.lua")),
     ("luajoon/secret.lua", include_str!("../runtime/luajoon/secret.lua")),
     ("luajoon/cached.lua", include_str!("../runtime/luajoon/cached.lua")),
+    ("luajoon/clock.lua", include_str!("../runtime/luajoon/clock.lua")),
     ("luajoon/collections.lua", include_str!("../runtime/luajoon/collections.lua")),
     ("luajoon/client.lua", include_str!("../runtime/luajoon/client.lua")),
     ("luajoon/admin.lua", include_str!("../runtime/luajoon/admin.lua")),
@@ -107,6 +109,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/sqlite_native.lua", include_str!("../runtime/luajoon/sqlite_native.lua")),
     ("luajoon/styles.lua", include_str!("../runtime/luajoon/styles.lua")),
     ("luajoon/std.lua", include_str!("../runtime/luajoon/std.lua")),
+    ("luajoon/test_clock.lua", include_str!("../runtime/luajoon/test_clock.lua")),
     ("luajoon/time.lua", include_str!("../runtime/luajoon/time.lua")),
     ("luajoon/scheduler/blocking.lua", include_str!("../runtime/luajoon/scheduler/blocking.lua")),
     ("luajoon/worker.lua", include_str!("../runtime/luajoon/worker.lua")),
@@ -576,6 +579,7 @@ impl<'a> Loader<'a> {
             ("observe.d.joon", OBSERVE_LIB),
             ("clients.d.joon", CLIENTS_LIB),
             ("schedule.d.joon", SCHEDULE_LIB),
+            ("test_clock.d.joon", TEST_CLOCK_LIB),
             ("jobs.d.joon", JOBS_LIB),
             ("postgres_jobs.d.joon", POSTGRES_JOBS_LIB),
             ("pubsub.d.joon", PUBSUB_LIB),

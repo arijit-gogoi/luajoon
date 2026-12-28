@@ -216,6 +216,38 @@ simple case.
 - `capped` and `jittered` can't be used on times of day, which they would move.
 - Waiting for a time of day looks at the clock every minute, because it can be set.
 
+## A clock for tests
+
+`luajoon.test_clock` is what Effect calls `TestClock`.
+
+- **It jumps by itself when everything waits.** Effect's stands still until the test moves it, so a
+  test that just calls something that waits hangs. Here that works, as with Tokio's paused time,
+  and `advance` is for looking at what happens on the way.
+- **`advance` is a `sleep` that comes last** of all that is due at its moment, also of what
+  only becomes due meanwhile. Otherwise it would depend on who began to wait first
+  whether something due after exactly an hour has happened after `advance(3600000)`.
+- **It waits for real work.** The clock counts what the server or nginx is doing, and asks libuv whether
+  anything but our own timers is open. Tokio's paused time jumps during a query, so that a
+  time limit around it ends at once.
+- A subscription to messages isn't such work, since a message may never come. Those of
+  `luajoon.pubsub` stay in this Lua under a test clock, so they are never late. One from Postgres can come
+  after the clock has jumped.
+- A callback that the server's Lua waits for with `async` isn't counted, since only another fiber can call it there.
+- **`TestClock` is a service**, like `Scope`, so the compiler refuses `advance` in code that
+  runs in real time.
+- **It is a scheduler between the fiber and the real one**, `test_clock.lua`. Tasks still run on the real one, so
+  everything works as it does otherwise. `clock.running` is the test clock whose
+  code runs now, for what asks for the time without a scheduler.
+- It starts at the real time, so that `CURRENT_TIMESTAMP` in a database is near it. A test that prints
+  times gives a `start`.
+- A second clock in the same program goes on where the first ended, for caches and limits
+  that both use. `now()` begins anew.
+- What outlives the clock, in a scope around it, goes on in real time.
+- Under a test clock, limits and caps count in this Lua and not in the server, which goes by real time.
+  Jobs in Postgres use the test's time and not Postgres's.
+- `work` still looks for jobs once a second, so an hour is 3600 queries. With SQLite that takes
+  about 50 ms.
+
 ## Lasting jobs
 
 `luajoon.jobs` is small on purpose, where Effect has a whole workflow engine: a job is one

@@ -8,7 +8,7 @@ LuvScheduler.__index = LuvScheduler
 
 function LuvScheduler.new(uv)
   uv = uv or require("luv")
-  local self = setmetatable({ uv = uv, tasks = {}, count = 0, idle = uv.new_idle(), draining = false }, LuvScheduler)
+  local self = setmetatable({ uv = uv, tasks = {}, count = 0, idle = uv.new_idle(), draining = false, timers = {} }, LuvScheduler)
   self.drain = function() self:runBatch() end
   return self
 end
@@ -43,7 +43,9 @@ end
 ---Run `task` after `ms` milliseconds. Returns an idempotent cancel function.
 function LuvScheduler:after(ms, task)
   local timer = self.uv.new_timer()
+  self.timers[timer] = true
   local function close()
+    self.timers[timer] = nil
     if not timer:is_closing() then
       timer:stop()
       timer:close()
@@ -64,6 +66,17 @@ end
 
 ---The most exact clock there is, in milliseconds, to measure how long something takes.
 function LuvScheduler:precise() return self.uv.hrtime() / 1e6 end
+
+---Whether the loop waits for anything but tasks and timers of this scheduler, such as a file.
+---Also true until the end of the loop's turn when it has closed something.
+function LuvScheduler:busy()
+  self.idle:unref()
+  for timer in pairs(self.timers) do timer:unref() end
+  local busy = self.uv.loop_alive()
+  self.idle:ref()
+  for timer in pairs(self.timers) do timer:ref() end
+  return busy
+end
 
 ---Run the loop until `done()` is true or nothing is left to wait for.
 function LuvScheduler:runUntil(done)

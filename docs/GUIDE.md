@@ -1188,7 +1188,51 @@ luajoon test
 ```
 
 Give the code under test its services with `provide`, as in `main.joon` above, and it
-needs no network, files or clock.
+needs no network or files.
+
+Code that waits is tested in an instant with `withTestClock`. The time stands still in it while
+anything runs. When everything waits for time to pass, it jumps ahead:
+
+```joon
+import { growing, retryWith } from "luajoon.schedule"
+import { scoped, start } from "luajoon.std"
+import { advance, withTestClock } from "luajoon.test_clock"
+import { now, parseTime, utc } from "luajoon.time"
+
+error Down {}
+
+-- Waits 10 minutes, then 20, then 40.
+fn deliver(send: fn() fails Down) fails Down requires Fiber
+  retryWith(growing(600000):times(3), send)?
+end
+
+fn main()
+  local tries = 0
+  fn send() fails Down
+    tries += 1
+    if tries < 4 then fail Down {} end
+  end
+  withTestClock(fn()
+    match deliver(send) { Ok => print(now():format("%H:%M", utc)), Down => print("gave up") } --> 13:10
+
+    -- To look at what happens on the way, start it and move the clock.
+    tries = 0
+    scoped(fn()
+      start(fn() deliver(send)? end)
+      advance(30 * 60000)
+      print(tries) --> 3
+    end)
+  end, parseTime("2026-12-24T12:00:00Z"))
+end
+```
+
+- `sleep`, `timeout`, `retry`, schedules, jobs, `now()`, caches and limits all go by it. `os.time`,
+  `CURRENT_TIMESTAMP` in SQL, and what Redis and `luajoon.shared` forget after a time don't.
+- After `advance(ms)`, all that was due by then has run. After a `sleep` as long, something due
+  at that very moment may still come.
+- The clock waits for files and databases, so a `timeout` around a query doesn't end early.
+- Create caches, and start what runs in the background, inside `withTestClock`.
+- A function that calls `advance` has `requires TestClock` in its signature.
 
 ### Tests that make up their own data
 

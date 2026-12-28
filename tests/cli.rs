@@ -111,6 +111,17 @@ fn needs_no_libraries_for_passwords() {
     assert!(text(&other.stdout).contains("OpenSSL's crypto library isn't installed"), "{}", text(&other.stdout));
 }
 
+/// The same tests of the clock as on other Luas, but on the server's scheduler and with its threads.
+#[cfg(feature = "serve")]
+#[test]
+fn jumps_ahead_on_the_servers_lua() {
+    // With this, `luajoon test` takes its own Lua.
+    let here = |program: &str| format!("import {{ hashPassword }} from \"luajoon.auth\"\n{program}");
+    let (basics, jobs) = (here(include_str!("run/test_clock.joon")), here(include_str!("luajit/clock_jobs.joon")));
+    let out = luajoon(&dir("clock", &[("basics_test.joon", &basics), ("jobs_test.joon", &jobs)]), &["test"]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+}
+
 /// Its test needs the pictures of the server, but none.
 #[cfg(feature = "serve")]
 #[test]

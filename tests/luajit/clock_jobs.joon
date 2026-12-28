@@ -1,0 +1,62 @@
+-- Jobs that wait for hours, on a clock for tests. In tests/cli.rs, the server's Lua runs this,
+-- where SQLite works on threads.
+
+import { Jobs, newJobs, work } from "luajoon.jobs"
+import { capture } from "luajoon.log"
+import { cron, daily } from "luajoon.schedule"
+import { open, Sqlite, SqliteError } from "luajoon.sqlite"
+import { scoped, sleep, start } from "luajoon.std"
+import { advance, TestClock, withTestClock } from "luajoon.test_clock"
+import { now, parseTime, utc } from "luajoon.time"
+
+error Down {}
+
+record Mail derives Json { to: string }
+
+local mails: Jobs<Mail> = newJobs("mails", Mail.toJson, Mail.fromJson)
+
+const HOUR = 3600000
+
+fn at(): string return now():format("%a %T", utc) end
+
+-- A mail server that is away for an hour.
+fn retries() fails SqliteError requires Sqlite & TestClock
+  local back = now():addSeconds(3600)
+  local tries, sent = 0, ""
+  scoped(fn()
+    start(fn() work(mails, fn(mail)
+      tries += 1
+      sleep(2000)
+      if now() < back then fail Down {} end
+      sent = mail.to .. " " .. at()
+    end) end)
+    mails:add(Mail { to = "Ann" })?
+    advance(HOUR)
+    print(tries, sent == "", mails:waiting()?) --> 6	true	1
+    advance(HOUR)
+    print(tries, sent, mails:waiting()?) --> 7	Ann Thu 13:00:54	0
+  end)?
+end
+
+fn regular() requires Sqlite & TestClock
+  local times: string[] = {}
+  scoped(fn()
+    start(fn() work(mails, fn(mail) table.insert(times, mail.to .. " " .. at()) end, { regular = {
+      { name = "nightly", when = daily(utc, 2), job = Mail { to = "all" } },
+      { name = "monthly", when = cron("0 12 1 * *", utc), job = Mail { to = "some" } },
+    } }) end)
+    advance(48 * HOUR)
+    print(table.concat(times, ", ")) --> all Fri 02:00:00, all Sat 02:00:00
+  end)
+end
+
+fn both() fails SqliteError requires Sqlite & TestClock
+  capture(fn() retries()? end)?
+  regular()
+end
+
+fn main()
+  withTestClock(fn()
+    provide layer Sqlite => open(":memory:")? in both()? end
+  end, parseTime("2026-12-24T12:00:00Z")) expect "the jobs"
+end

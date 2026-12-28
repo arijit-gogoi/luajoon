@@ -622,7 +622,7 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 
 - Any other error or service implies it. So it is written only when nothing else shows, as in `fn sleep(ms: number) requires Fiber`.
 - `match`, `expect` and `provide` never remove it. Only running `main` does, and no program can provide it.
-- `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either.
+- `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either. Nor can `TestClock`, which `advance` in `luajoon.test_clock` needs: only `withTestClock` gives it.
 
 ### Rules
 

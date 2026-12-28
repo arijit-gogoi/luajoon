@@ -1,6 +1,7 @@
 -- Data structures for .joon programs, declared in lib/luajoon.d.joon. Only `load` of a
 -- cache waits, so other fibers never see one half changed.
 
+local clock = require("luajoon.clock")
 local Cause = require("luajoon.cause")
 local Effect = require("luajoon.effect")
 local Exit = require("luajoon.exit")
@@ -205,8 +206,9 @@ local Cache, cacheMeta = class("Cache")
 local uv
 
 ---Seconds, by a clock that goes back only where nothing better is known.
-local function clock()
-  if host then return host.clock() / 1000 end
+local function instant()
+  local test = clock.running
+  if host then return (test and test:now() or host.clock()) / 1000 end
   local ngx = rawget(_G, "ngx")
   if ngx and ngx.now then
     ngx.update_time()
@@ -216,8 +218,8 @@ local function clock()
     local ok, found = pcall(require, "luv")
     uv = ok and found or false
   end
-  if uv then return uv.hrtime() / 1e9 end
-  return os.time()
+  if uv then return test and test:now() / 1000 or uv.hrtime() / 1e9 end
+  return test and test:wall() / 1000 or os.time()
 end
 
 local function lifetime(seconds)
@@ -229,7 +231,7 @@ end
 local function fresh(self, k)
   local node = k ~= nil and self.nodes[k]
   if not node then return nil end
-  if node.expires and node.expires <= clock() then
+  if node.expires and node.expires <= instant() then
     drop(self, node)
     return nil
   end
@@ -271,7 +273,7 @@ end
 function Cache:size()
   -- Without a time limit there is nothing to look for.
   if self.timed then
-    local now, node = clock(), self.ends.next
+    local now, node = instant(), self.ends.next
     while node ~= self.ends do
       if node.expires and node.expires <= now then drop(self, node) end
       node = node.next
@@ -299,7 +301,7 @@ function Cache:set(k, value, seconds)
     if self.count >= self.limit then drop(self, self.ends.next) end
     node = put(self, k, value)
   end
-  node.expires = seconds and clock() + seconds
+  node.expires = seconds and instant() + seconds
   if seconds then self.timed = true end
 end
 

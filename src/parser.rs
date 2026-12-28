@@ -17,6 +17,9 @@ type Res<T> = Result<T, Diag>;
 /// Expressions nested deeper than this are rejected, as Lua does.
 const MAX_DEPTH: u32 = 190;
 
+/// How many answers a cached function keeps unless it says so.
+const MAX_ANSWERS: u64 = 1000;
+
 struct Parser<'a> {
     text: &'a str,
     toks: Vec<Token>,
@@ -36,6 +39,8 @@ struct Parser<'a> {
     /// The first block whose `end` stands further left than its start: the block,
     /// what it is, and the `end`. If the file ends too early, that is where to look.
     crooked: Option<(Span, String, Span)>,
+    /// The word before the function that comes next.
+    cached: Option<Span>,
     /// The last `else if`, which opens a block of its own.
     else_if: Option<Span>,
 }
@@ -78,6 +83,7 @@ pub fn parse_all(text: &str, declarations: bool) -> Parsed {
         problems: Vec::new(),
         datastar: Vec::new(),
         crooked: None,
+        cached: None,
         else_if: None,
     };
     let module = p.module(declarations, &mut complete);
@@ -292,7 +298,9 @@ impl Parser<'_> {
     fn at_fresh_start(&self) -> bool {
         let starts = match self.tok() {
             Tok::Kw(k) => matches!(*k, "fn" | "export" | "local" | "function"),
-            Tok::Name(w) => self.at_type_decl() || self.at_const() || matches!(w.as_str(), "import" | "extern"),
+            Tok::Name(w) => {
+                self.at_type_decl() || self.at_const() || self.at_cached() || matches!(w.as_str(), "import" | "extern")
+            }
             _ => false,
         };
         starts && self.indent(self.span()) == (0, true)
@@ -406,7 +414,7 @@ impl Parser<'_> {
                 self.problems.push(d);
                 *complete = false;
                 (self.no_record, self.service_next, self.match_stat, self.depth) = (false, false, false, 0);
-                self.crooked = None;
+                (self.crooked, self.cached) = (None, None);
                 if self.pos == start {
                     self.bump();
                 }
@@ -458,8 +466,13 @@ impl Parser<'_> {
                 continue;
             }
             let early = self.at_const();
-            if exported && !self.is_kw("fn") && !self.is_kw("local") && !early {
+            if exported && !self.is_kw("fn") && !self.is_kw("local") && !early && !self.at_cached() {
                 return self.unexpected("a declaration after `export`");
+            }
+            if self.at_cached() {
+                self.cached = Some(self.bump());
+            } else if self.is_word("cached") && *self.ahead(1) == Tok::Kw("export") {
+                return Err(Diag::new(self.span(), "write `export cached fn`, in this order"));
             }
             let stat = if early { self.constant()? } else { self.stat()? };
             if let StatKind::Return(_) = stat.kind {
@@ -497,6 +510,34 @@ impl Parser<'_> {
         self.is_word("const") && matches!(self.ahead(1), Tok::Name(_))
     }
 
+    /// `cached` starts a statement only before a function.
+    fn at_cached(&self) -> bool {
+        self.is_word("cached") && matches!(self.ahead(1), Tok::Kw("fn" | "function"))
+    }
+
+    /// `with { max = 500 }`, after the signature of a cached function.
+    fn most_answers(&mut self) -> Res<u64> {
+        self.bump();
+        let open = self.op("{")?;
+        let name = self.field_name()?;
+        if name.s != "max" {
+            let d = Diag::new(name.span, format!("a cached function has no option `{}`", name.s));
+            return Err(d.note("it only takes how many answers to keep, as in `with { max = 500 }`"));
+        }
+        self.op("=")?;
+        let max = match self.tok() {
+            Tok::Num(n) => n.parse::<u64>().ok().filter(|n| (1..1 << 53).contains(n)),
+            _ => None,
+        };
+        let Some(max) = max else {
+            return Err(Diag::new(self.span(), "`max` is a whole number of at least 1, as in `with { max = 500 }`"));
+        };
+        self.bump();
+        self.eat_op(",");
+        self.close("}", open, "list of options")?;
+        Ok(max)
+    }
+
     fn constant(&mut self) -> Res<Stat> {
         let start = self.bump();
         let name = self.name("a name")?;
@@ -526,9 +567,15 @@ impl Parser<'_> {
         let open = self.bump();
         self.bump();
         let (module, span) = self.string("the module name")?;
-        let mut e = Extern { module, span, types: Vec::new(), members: Vec::new() };
+        let mut e = Extern { module, span, types: Vec::new(), members: Vec::new(), pure: Vec::new() };
         while !self.is_kw("end") {
-            if let Some(t) = self.type_decl(&mut e.types)? {
+            // A value can be called `pure` too.
+            if self.is_word("pure") && matches!(self.ahead(1), Tok::Kw("fn") | Tok::Name(_)) {
+                self.bump();
+                let Some(member) = self.member()? else { return self.unexpected("a function after `pure`") };
+                e.pure.push(member.0.span);
+                e.members.push(member);
+            } else if let Some(t) = self.type_decl(&mut e.types)? {
                 e.types.push(t);
             } else if let Some(member) = self.member()? {
                 e.members.push(member);
@@ -1231,6 +1278,10 @@ impl Parser<'_> {
                 self.problems.push(d.note("its value is worked out while compiling; use `local` here"));
                 return self.local().map(Some);
             }
+            "cached" if matches!(next.tok, Tok::Kw("fn" | "function")) => {
+                let d = Diag::new(start, "a `cached` function belongs at the top level of a module");
+                return Err(d.note("in here it would start without answers each time, and could use what is around it"));
+            }
             "let" | "var" if named => {
                 let msg = format!("write `local` instead of `{word}`");
                 self.note(start, msg);
@@ -1396,6 +1447,7 @@ impl Parser<'_> {
 
     /// Everything after the name and generics, up to and including `end`.
     fn function(&mut self, start: Span, name: Option<Name>, generics: Vec<GenericName>) -> Res<FnDef> {
+        let cached = self.cached.take();
         let open = self.op("(")?;
         let mut params = Vec::new();
         let mut rest = None;
@@ -1452,6 +1504,14 @@ impl Parser<'_> {
                 self.problems.push(d.note("leave this out, or write a body with `return` and `end`"));
             }
         }
+        let options = self.is_word("with") && *self.ahead(1) == Tok::Op("{");
+        if options && cached.is_none() {
+            return Err(Diag::new(self.span(), "only a function that starts with `cached fn` takes options"));
+        }
+        let cached = match cached {
+            Some(span) => Some(Cached { span, max: if options { self.most_answers()? } else { MAX_ANSWERS } }),
+            None => None,
+        };
         if self.is_op("=>") {
             if name.is_some() {
                 self.note(self.span(), "`=>` is only for functions without a name; write `return` and `end`");
@@ -1460,7 +1520,7 @@ impl Parser<'_> {
             let body = self.deeper(|p| p.operand(0))?;
             let span = start.to(self.prev());
             let (owner, sig) = (None, Sig::default());
-            return Ok(FnDef { span, name, owner, generics, params, rest, sig, body: FnBody::Expr(body) });
+            return Ok(FnDef { span, name, owner, generics, params, rest, sig, cached, body: FnBody::Expr(body) });
         }
         if self.is_op("{") {
             return Err(Diag::new(self.span(), "a function's body has no braces; it ends with `end`"));
@@ -1468,7 +1528,7 @@ impl Parser<'_> {
         let body = self.block()?;
         self.close("end", start, "function")?;
         let (span, body) = (start.to(self.prev()), FnBody::Block(body));
-        Ok(FnDef { span, name, owner: None, generics, params, rest, sig, body })
+        Ok(FnDef { span, name, owner: None, generics, params, rest, sig, cached, body })
     }
 
     // Expressions -------------------------------------------------------------------
@@ -2026,6 +2086,7 @@ impl Parser<'_> {
             params: Vec::new(),
             rest: None,
             sig: Sig::default(),
+            cached: None,
             body: FnBody::Expr(body),
         };
         Ok(self.expr_node(span, ExprKind::Layer(name, Box::new(def))))

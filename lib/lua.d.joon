@@ -4,61 +4,61 @@
 -- Stability: unstable
 extern module "_G"
   fn print(...unknown)
-  fn type(value: unknown): string
-  fn tostring(value: unknown): string
-  fn tonumber(value: unknown, base: number?): number?
+  pure fn type(value: unknown): string
+  pure fn tostring(value: unknown): string
+  pure fn tonumber(value: unknown, base: number?): number?
   -- Raises a defect, which `match` and `?` don't see. For expected errors, use `fail`.
-  fn error(message: unknown, level: number?): never
-  fn assert<T>(value: T?, message: string?): T
+  pure fn error(message: unknown, level: number?): never
+  pure fn assert<T>(value: T?, message: string?): T
   -- Catches defects only. A `fail` inside passes through it.
-  fn pcall<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
+  pure fn pcall<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
 end
 
 -- Stability: unstable
 extern module "string"
-  fn byte(s: string, i: number?): number?
-  fn char(...number): string
-  fn find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
-  fn format(format: string, ...unknown): string
-  fn gmatch(s: string, pattern: string): fn(): (string?, string?, string?)
-  fn gsub(s: string, pattern: string, repl: string, n: number?): (string, number)
-  fn len(s: string): number
-  fn lower(s: string): string
-  fn match(s: string, pattern: string, init: number?): (string?, string?, string?)
-  fn rep(s: string, n: number): string
-  fn reverse(s: string): string
-  fn sub(s: string, i: number, j: number?): string
-  fn upper(s: string): string
+  pure fn byte(s: string, i: number?): number?
+  pure fn char(...number): string
+  pure fn find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
+  pure fn format(format: string, ...unknown): string
+  pure fn gmatch(s: string, pattern: string): fn(): (string?, string?, string?)
+  pure fn gsub(s: string, pattern: string, repl: string, n: number?): (string, number)
+  pure fn len(s: string): number
+  pure fn lower(s: string): string
+  pure fn match(s: string, pattern: string, init: number?): (string?, string?, string?)
+  pure fn rep(s: string, n: number): string
+  pure fn reverse(s: string): string
+  pure fn sub(s: string, i: number, j: number?): string
+  pure fn upper(s: string): string
 end
 
 -- Stability: unstable
 extern module "table"
-  fn concat(xs: read string[], sep: string?, i: number?, j: number?): string
+  pure fn concat(xs: read string[], sep: string?, i: number?, j: number?): string
   -- `table.insert(xs, position, value)` works too, and moves the rest up.
-  fn insert<T>(xs: T[], value: T)
-  fn remove<T>(xs: T[], pos: number?): T?
+  pure fn insert<T>(xs: T[], value: T)
+  pure fn remove<T>(xs: T[], pos: number?): T?
   -- The comparator is called from C, so it can't suspend.
-  fn sort<T>(xs: T[], less: (fn(T, T): boolean)?)
+  pure fn sort<T>(xs: T[], less: (fn(T, T): boolean)?)
 end
 
 -- Stability: unstable
 extern module "math"
-  fn abs(x: number): number
-  fn ceil(x: number): number
-  fn cos(x: number): number
-  fn exp(x: number): number
-  fn floor(x: number): number
-  fn fmod(x: number, y: number): number
-  huge: number
-  fn log(x: number): number
-  fn max(x: number, ...number): number
-  fn min(x: number, ...number): number
-  pi: number
+  pure fn abs(x: number): number
+  pure fn ceil(x: number): number
+  pure fn cos(x: number): number
+  pure fn exp(x: number): number
+  pure fn floor(x: number): number
+  pure fn fmod(x: number, y: number): number
+  pure huge: number
+  pure fn log(x: number): number
+  pure fn max(x: number, ...number): number
+  pure fn min(x: number, ...number): number
+  pure pi: number
   fn random(m: number?, n: number?): number
   fn randomseed(seed: number)
-  fn sin(x: number): number
-  fn sqrt(x: number): number
-  fn tan(x: number): number
+  pure fn sin(x: number): number
+  pure fn sqrt(x: number): number
+  pure fn tan(x: number): number
 end
 
 -- Stability: unstable

@@ -56,6 +56,9 @@ impl Checker<'_> {
             self.sealed(ty.span, id);
             return to;
         }
+        if self.muted == 0 {
+            self.facts.made.push((e.span, to.clone()));
+        }
         let before = self.kinds.len();
         let mut kinds = Kinds {
             types: std::mem::take(&mut self.kinds),

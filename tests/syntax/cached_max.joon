@@ -1,0 +1,3 @@
+cached fn f(x: number): number with { max = 0 } --! `max` is a whole number of at least 1
+  return x
+end

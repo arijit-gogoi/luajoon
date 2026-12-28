@@ -84,6 +84,8 @@ pub struct Facts {
     pub rows: Vec<(Span, (String, Span))>,
     /// Where a record becomes an interface, and each thing in it that is needed there.
     pub views: Vec<(Span, (String, Span))>,
+    /// Where a table or text becomes a value of a type, which may check its fields.
+    pub made: Vec<(Span, Ty)>,
     /// The errors of each call, check with `as` and `fail` that has some.
     pub failures: HashMap<ExprId, Set>,
     /// The types of what is passed to functions that give a `Response` or take anything.

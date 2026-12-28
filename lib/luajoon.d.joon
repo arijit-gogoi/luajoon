@@ -30,8 +30,8 @@ extern module "luajoon.std"
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  fn all<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
-  fn forEach<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+  pure fn all<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
+  pure fn forEach<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.
@@ -78,7 +78,7 @@ extern module "luajoon.collections"
     fn difference(other: Set<T>): Set<T>,
     fn isSubsetOf(other: Set<T>): boolean,
   }
-  fn newSet<T>(items: T[]?): Set<T>
+  pure fn newSet<T>(items: T[]?): Set<T>
 
   -- A map that keeps its keys in the order they were added, where `pairs` gives them in
   -- any order.
@@ -96,7 +96,7 @@ extern module "luajoon.collections"
     fn keys(): K[],
     fn values(): V[],
   }
-  fn newOrderedMap<K, V>(): OrderedMap<K, V>
+  pure fn newOrderedMap<K, V>(): OrderedMap<K, V>
 
   -- First in, first out. `pop` is as fast for a long queue as for a short one, unlike
   -- `table.remove(list, 1)`.
@@ -112,7 +112,7 @@ extern module "luajoon.collections"
     fn each(): fn(): T?,
     fn toList(): T[],
   }
-  fn newQueue<T>(items: T[]?): Queue<T>
+  pure fn newQueue<T>(items: T[]?): Queue<T>
 
   -- Gives the item that comes before all others, whenever it was added. Items that
   -- neither comes before the other keep the order they were added in.
@@ -129,7 +129,7 @@ extern module "luajoon.collections"
   }
   -- `before` compares as for `table.sort`: `newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)`.
   -- Don't change what it looks at while an item is in the queue.
-  fn newPriorityQueue<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
+  pure fn newPriorityQueue<T>(before: fn(T, T): boolean, items: T[]?): PriorityQueue<T>
 
   -- Keeps at most `limit` entries. When it is full, a new one replaces the one that
   -- `get` or `set` used longest ago. An entry that is too old counts as missing.
@@ -246,14 +246,14 @@ extern module "luajoon.server"
   -- After a crash it starts again. nginx doesn't run it.
   fn serveAndRun<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
     fails e requires r & s & Fiber
-  fn text(status: number, body: string): Response
-  fn html(status: number, page: Html): Response
+  pure fn text(status: number, body: string): Response
+  pure fn html(status: number, page: Html): Response
   -- The CSS of every `styles` in the program. Browsers keep it for a year, so link
   -- to it with `stylesheetUrl("/app.css")`, which changes when the CSS does.
   fn stylesheet(): Response
   fn stylesheetUrl(path: string): string
   -- `value` is written as JSON, in the same way as `toJson` does it.
-  fn json(status: number, value: unknown): Response
+  pure fn json(status: number, value: unknown): Response
   -- What a description of the API says about it as a whole. `url` is where the API is, for
   -- who reads the description elsewhere.
   record About { title: string?, version: string?, description: string?, url: string? }

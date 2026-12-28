@@ -74,6 +74,7 @@ fn explains_what_rust_offers() {
         "  -- Takes `ms` milliseconds.\n  fn doze(ms: number, text: string): string fails Late requires Fiber\n",
         "  error Late { ms: number }\n",
         "  fn blocks(ms: number)\n",
+        "same text.\n  pure fn drawn(text: string): string requires Fiber\n",
     ];
     expect(&dir, &["doc", "native.slow"], true, &wanted);
     expect(
@@ -106,6 +107,10 @@ fn reports_problems() {
         &["module `native` can't be used while compiling"],
     );
 
+    let hint =
+        ["depends on `add`, and the compiler can't see what that does", "write `/// luajoon: pure` above it in Rust"];
+    check("import { add } from \"native\"\ncached fn three(): number return add(1, 2) end\nfn main() end\n", &hint);
+
     // What only Rust's compiler can know.
     let lib = dir.join("native/src/lib.rs");
     let code = std::fs::read_to_string(&lib).expect("the crate");
@@ -114,7 +119,10 @@ fn reports_problems() {
         .expect("write");
     expect(&dir, &["run", "one.joon"], false, &["mismatched types", "lib.rs:", "the Rust code doesn't compile"]);
     std::fs::write(&lib, code.clone() + "/// luajoon: slwo\npub fn wrong() {}\n").expect("write file");
-    check("import { wrong } from \"native\"\nfn main() end\n", &["LuaJoon only knows `/// luajoon: slow`"]);
+    check(
+        "import { wrong } from \"native\"\nfn main() end\n",
+        &["LuaJoon only knows `/// luajoon: slow` and `/// luajoon: pure`"],
+    );
     std::fs::write(&lib, code + "pub fn wrong( {}\n").expect("write file");
     check("import { add } from \"native\"\nfn main() end\n", &["lib.rs:", "this isn't Rust"]);
     std::fs::remove_file(dir.join("native/Cargo.toml")).expect("remove file");

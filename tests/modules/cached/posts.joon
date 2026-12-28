@@ -1,0 +1,20 @@
+import { ran } from "counter"
+
+record Post { title: string, tags: string[] }
+
+const marks: read string[] = { "!", "?" }
+
+export fn shout(text: string): string return text:upper() .. (marks[1] or "") end
+
+-- Its answers are kept here, whichever module asks.
+export cached fn loud(text: string): string
+  ran("loud")
+  return shout(text)
+end
+
+-- Fine for others, but not for a cached function.
+local seen = 0
+export fn next(): number
+  seen += 1
+  return seen
+end

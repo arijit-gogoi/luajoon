@@ -105,7 +105,7 @@ Two mistakes the compiler must reject:
 The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and `list(x)` is `x { "," x } [ "," ]`.
 
 ```
-module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] "local" ... | stat }
+module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] cached | [ "export" ] "local" ... | stat }
 import    = "import" "{" list(Name) "}" "from" String
 decl      = record | enum | interface | error | service | alias | newtype | const | database | styles
 
@@ -129,6 +129,7 @@ member    = plain | "fn" Name fntype
 named     = Name ":" type | "fn" Name fntype
 
 function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" signature block "end"
+cached    = "cached" "fn" Name [ ( ":" | "." ) Name ] "(" [ params ] ")" signature [ "with" "{" "max" "=" Number "}" ] block "end"
 generics  = "<" generic { "," generic } ">"
 generic   = Name | "fails" Name | "requires" Name
 params    = param { "," param } [ "," rest ] | rest
@@ -182,7 +183,7 @@ plains    = String | [ "-" ] Number | "true" | "false" | "nil"
 fields    = "{" list( Name [ "=" pattern ] ) "}"
 path      = ( Method String | "_" ) "=>" expr
 
-declaration file = { import } { "extern" "module" String { decl | named [ "," ] } "end" }
+declaration file = { import } { "extern" "module" String { decl | [ "pure" ] named [ "," ] } "end" }
 ```
 
 **Rules the grammar can't show**
@@ -195,7 +196,7 @@ declaration file = { import } { "extern" "module" String { decl | named [ "," ] 
 - **Short functions:** the body of `fn(x) => expr` extends as far as possible. It can't have a written result or effects.
 - **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
 - **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
-- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `read`, `layer`, `route` or `const`.
+- **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `cached`, `read`, `layer`, `route` or `const`.
 - **`match`** is a keyword only before a name, a text or a number on the same line. So a table made on the spot goes in a `local` first.
 - **`|>`** binds more tightly than comparisons, and less than `..` and arithmetic: `a + b |> f == c` is `f(a + b) == c`. On its right stands one function or call, with what follows it, such as `?` or a method. It can start a line.
 - **`do ... end` in a case** works only where the `match` stands as a statement.
@@ -375,6 +376,29 @@ end
 - **Optional parameters:** one of type `T?` can be left out if it comes last.
 - **A function fits a function type** if it takes what the type gives, gives what the type wants, and has no more effects. It may take fewer parameters, but can't give more results.
 - **`for` loops** go over a list, as in `for post in posts do`, an iterator, or numbers. `ipairs(list)` gives the positions too, and `pairs(map)` the keys and values.
+
+### Cached functions
+
+```joon
+cached fn area(width: number, height: number): number with { max = 500 }
+  return width * height
+end
+
+fn main()
+  print(area(2, 3), area(2, 3)) --> 6	6
+end
+```
+
+A `cached` function keeps its answers, and gives one again for the same arguments.
+
+- **Arguments are the same** if everything in them is, however deep. `f(x)` and `f(x, nil)` are the same call.
+- **It keeps `max` answers,** or 1000. When there are more, the one that was used longest ago goes.
+- **The answer may depend only on the arguments.** The compiler follows everything that the function uses, also into other modules, and refuses services, functions that aren't `pure` and variables that can change. So it can use these variables: a `const` that is `read` all the way in, and a variable that nothing assigns to and that holds a text, a number, a boolean, a date or HTML.
+- **`pure`** in a declaration file, as in `pure fn upper(s: string): string`, says that a function of Lua gives the same for the same arguments and does nothing else. What it returns, such as a `Set`, may have methods that are the same. This is trusted, not checked.
+- **Its parameters and results are data:** no functions, services, layers, interfaces, `unknown`, `Secret` or records with methods from Lua. It has at least one result, and no type parameters.
+- **Tables are copied** on the way in and out, unless nobody can change them, so the program runs as it would without `cached`.
+- **A failure isn't kept.** If the function `requires Fiber`, others who ask for the same answer meanwhile wait for the first.
+- It stands at the top level of a module, and can be exported or belong to a record, as in `cached fn Post:html(): Html`.
 
 ### Pipes
 
@@ -944,7 +968,7 @@ end
 
 ### Rust
 
-`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `requires Fiber`. This needs LuaJIT.
+`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `requires Fiber`, and one marked `/// luajoon: pure` can be used by a [cached function](#cached-functions). This needs LuaJIT.
 
 ### OpenAPI
 
@@ -978,6 +1002,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `for x in xs do` | `for _, x in ipairs(xs) do` |
 | `a + b`, with `Vec:__add` | `Vec.__add(a, b)` |
 | `x += 1` | `x = x + 1` |
+| `cached fn f(x: number): number ... end` | `local function f(x) ... end; f = rt.cached(f, 1000, true, false)` |
 | `continue` | `goto continue` |
 | `f(...list)` | `f(rt.unpack(list))` |
 | `Page { title = "Lua" }`, a case of an enum | `{ kind = "page", title = "Lua" }` |
@@ -1013,6 +1038,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.is(value, tag, text)` | Whether a value that may be nil is this case |
 | `rt.view`, `rt.viewUnion` | Let a record or an enum find its methods, where it becomes an interface |
 | `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
+| `rt.cached(f, max, shared, waits)` | Gives `f` with a memory. `shared` means that nobody can change its answers, `waits` that it may wait. |
 | `rt.list`, `rt.iterator` | The methods of lists and iterators |
 | `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
 | `rt.html`, `rt.text`, `rt.route` and others | HTML, routes, CSS, databases and derives |

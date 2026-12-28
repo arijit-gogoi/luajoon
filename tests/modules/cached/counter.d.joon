@@ -1,0 +1,6 @@
+-- `ran` isn't pure at all, but shows when a cached function runs.
+extern module "counter"
+  pure fn ran(name: string)
+  pure fn pause() requires Fiber
+  fn report(): string
+end

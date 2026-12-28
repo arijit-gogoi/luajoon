@@ -29,6 +29,8 @@ use types::{Codec, Reader, Type};
 
 /// Written above a function in Rust.
 const SLOW: &str = "luajoon: slow";
+/// The one for a function whose answer only depends on its arguments, so that a `cached` one can call it.
+const PURE: &str = "luajoon: pure";
 
 /// A Rust file, as LuaJoon sees it.
 pub struct Native {
@@ -78,22 +80,24 @@ fn comments(attributes: &[Attribute]) -> Vec<(String, At)> {
 
 /// A comment as LuaJoon writes it, without what is meant for this module.
 fn comment(attributes: &[Attribute], indent: &str) -> String {
-    let lines = comments(attributes).into_iter().filter(|(l, _)| l != SLOW);
+    let lines = comments(attributes).into_iter().filter(|(l, _)| l != SLOW && l != PURE);
     lines.map(|(l, _)| format!("{indent}-- {l}").trim_end().to_string() + "\n").collect()
 }
 
-/// Whether a function takes long. That is part of the comment, because Rust only allows
-/// attributes that it knows.
-fn slow(f: &ItemFn) -> Result<bool, Diag> {
-    let mut found = false;
+/// Whether a function takes long, and whether it is pure. That is part of the comment,
+/// because Rust only allows attributes that it knows.
+fn marked(f: &ItemFn) -> Result<(bool, bool), Diag> {
+    let (mut slow, mut pure) = (false, false);
     for (line, at) in comments(&f.attrs) {
         if line == SLOW {
-            found = true;
+            slow = true;
+        } else if line == PURE {
+            pure = true;
         } else if line.starts_with("luajoon:") {
-            return Err(Diag::new(span(at), format!("LuaJoon only knows `/// {SLOW}`")));
+            return Err(Diag::new(span(at), format!("LuaJoon only knows `/// {SLOW}` and `/// {PURE}`")));
         }
     }
-    Ok(found)
+    Ok((slow, pure))
 }
 
 /// A name that LuaJoon can say.
@@ -221,6 +225,7 @@ impl File<'_> {
         let s = &f.sig;
         let refuse = |at: &dyn Fn() -> Diag, note: &str| Err(at().note(note));
         let fn_name = name(&s.ident)?;
+        let (slow, pure) = marked(f)?;
         if let Some(a) = &s.asyncness {
             let at = || problem(a, format!("LuaJoon can't call `{fn_name}`, because it is `async`"));
             return refuse(&at, "a function that waits can be an ordinary one with `/// luajoon: slow` above it");
@@ -259,15 +264,7 @@ impl File<'_> {
                 result = Some(found);
             }
         }
-        Ok(Function {
-            name: fn_name,
-            arguments,
-            result,
-            failures,
-            fails,
-            slow: slow(f)?,
-            about: comment(&f.attrs, "  "),
-        })
+        Ok(Function { name: fn_name, arguments, result, failures, fails, slow, pure, about: comment(&f.attrs, "  ") })
     }
 }
 
@@ -278,6 +275,7 @@ struct Function {
     failures: Vec<Failure>,
     fails: bool,
     slow: bool,
+    pure: bool,
     about: String,
 }
 
@@ -289,7 +287,13 @@ fn number(text: &str) -> u32 {
 impl Function {
     fn declare(&self) -> String {
         let arguments: Vec<String> = self.arguments.iter().map(|(n, t)| format!("{n}: {}", t.t.joon())).collect();
-        let mut out = format!("{}  fn {}({})", self.about, self.name, arguments.join(", "));
+        let mut out = format!(
+            "{}  {}fn {}({})",
+            self.about,
+            if self.pure { "pure " } else { "" },
+            self.name,
+            arguments.join(", ")
+        );
         if let Some(t) = &self.result {
             out += &format!(": {}", t.joon());
         }

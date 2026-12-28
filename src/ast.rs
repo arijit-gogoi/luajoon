@@ -325,7 +325,17 @@ pub struct FnDef {
     /// `...parts: string`, which comes last.
     pub rest: Option<Param>,
     pub sig: Sig,
+    pub cached: Option<Cached>,
     pub body: FnBody,
+}
+
+/// `cached fn card(title: string): Picture with { max = 500 }`
+#[derive(Clone, Copy, Debug)]
+pub struct Cached {
+    /// Of the word `cached`.
+    pub span: Span,
+    /// How many answers it keeps.
+    pub max: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -538,6 +548,8 @@ pub struct Extern {
     pub span: Span,
     pub types: Vec<TypeDecl>,
     pub members: Vec<(Name, Type)>,
+    /// Where the names of those with `pure` are: their answers follow from what they are given.
+    pub pure: Vec<Span>,
 }
 
 #[derive(Clone, Debug)]

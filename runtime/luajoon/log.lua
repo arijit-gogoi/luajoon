@@ -17,6 +17,7 @@ local log = {}
 
 ---The key of the innermost span in a fiber's context.
 local SPAN = {}
+log.SPAN = SPAN
 
 local LEVELS = { debug = 1, info = 2, warning = 3, error = 4, none = 5 }
 

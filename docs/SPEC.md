@@ -905,6 +905,7 @@ end
 - `query` gives every row, `first` the first row or nil, and `execute` how many rows changed. The SQL must be one string, written in the call.
 - The compiler works out the type of every `?` and every column. A row has a type of its own, unless a record is expected.
 - `BOOLEAN` columns are booleans, `DATE` is `Date`, `TIMESTAMP` and `DATETIME` are `Time`, and a `CHECK (column IN (...))` makes a column a choice.
+- A `?` is a list, such as `number[]`, in `id IN (SELECT value FROM json_each(?))` and `NOT IN` for SQLite, and in `id = ANY(?)` for Postgres. No other use of `json_each` is known.
 - `transaction(body)` runs `body` as a whole, and `unchecked` takes SQL that the compiler doesn't know. A transaction inside another can fail alone.
 - `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
 - For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.

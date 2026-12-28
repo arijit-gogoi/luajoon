@@ -54,6 +54,7 @@ details; add to it when you make another choice.
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |
+| One question to a database for many who ask for one thing each (`batched` in `luajoon.std`) | Done |
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs` in SQLite, `luajoon.postgres_jobs`), background work in `luajoon serve` | Done |
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |

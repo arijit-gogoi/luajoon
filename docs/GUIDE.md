@@ -541,6 +541,7 @@ will do, put it in [a Lua file](#calling-lua).
 |---|---|
 | wait for something, one after the other | an ordinary call, as in `slow(1)` |
 | do something with every item of a list at once | `forEach(list, f)`, or `forEach(list, f, 10)` for 10 at a time |
+| ask a database once for what many need one by one | [`batched`](#one-question-for-many) |
 | do a few different things at once, with one type of result | `all({ f, g })` |
 | go on while something runs, and get its result later | `start(f)` in a `scoped`, which gives a function that waits |
 | give up after a while, or try again | `timeout`, `retry`, or `retryWith` for [longer and longer waits](#regular-work-and-lasting-jobs) |
@@ -566,6 +567,54 @@ end
 ```
 
 When a `scoped` ends, it stops what `start` left running in it.
+
+### One question for many
+
+A feed shows 50 posts and needs the name of each writer. `batched` lets the code ask for one writer
+where it needs one, and still asks the database only once:
+
+```joon
+import { batched, forEach } from "luajoon.std"
+
+record Post { title: string, author: number }
+
+const names: read string[] = { "Ann", "Bob" }
+
+-- Takes all the keys, and gives the answers by key. This would be a query.
+fn writers(ids: number[]): {[number]: string}
+  print("asked for", #ids)
+  local out: {[number]: string} = {}
+  for id in ids do
+    local name = names[id]
+    if name then out[id] = name end
+  end
+  return out
+end
+
+local writer = batched(writers)    -- at the top of a module
+
+fn line(post: Post): string requires Fiber
+  return `{post.title} by {writer(post.author) or "nobody"}`
+end
+
+fn main()
+  local posts = { Post { title = "One", author = 2 }, Post { title = "Two", author = 1 }, Post { title = "Three", author = 2 } }
+  for text in forEach(posts, line) do print(text) end
+  --> asked for	2
+  --> One by Bob
+  --> Two by Ann
+  --> Three by Bob
+end
+```
+
+- **Use `forEach`, not `for` or `map`.** Those take one post after the other, so each would ask alone.
+  Prepare the data with `forEach` first, and then make the page of it.
+- With a database, ask for a list: `WHERE id = ANY(?)` in Postgres, and in SQLite
+  `WHERE id IN (SELECT value FROM json_each(?))`. The `?` is then a list, such as `number[]`.
+- For several rows per key, such as the tags of each post, end with `:groupBy(fn(row) => row.post)`.
+- What has no answer gives nil. If the question fails, everyone who asked gets the error.
+- Nothing is kept: who asks later asks the database again, and sees what has changed.
+- Requests never share a question, and neither do those inside and outside of a transaction.
 
 ## Regular work, and lasting jobs
 

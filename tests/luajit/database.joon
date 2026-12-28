@@ -2,6 +2,7 @@
 
 import { SqliteError } from "luajoon.sqlite"
 import { encode } from "luajoon.json"
+import { batched, forEach } from "luajoon.std"
 
 database Notes from "notes.sql"
 
@@ -33,6 +34,10 @@ fn labels(): Label[] fails SqliteError requires Notes
   ]])?
 end
 
+-- One question for the tags of many notes.
+local tagsOf = batched(fn(notes: number[]) =>
+  Notes.query("SELECT note, name FROM tags WHERE note IN (SELECT value FROM json_each(?)) ORDER BY name", notes)?:groupBy(fn(row) => row.note))
+
 fn pair(): number
   return 7
 end
@@ -62,6 +67,18 @@ fn demo() fails SqliteError requires Notes & Fiber
   --> Welcome	-
   --> Milk	food
   --> Bread	-
+
+  for tags in forEach({ 1, 2, 3 }, fn(id) => tagsOf(id)? or {})? do print(#tags, encode(tags:map(fn(row) => row.name))) end
+  --> 0	[]
+  --> 2	["food","shop"]
+  --> 1	["shop"]
+  for titles in { { "Milk", "it's \"é\"" }, {} } do
+    local rows = Notes.query("SELECT id FROM notes WHERE title NOT IN (SELECT value FROM json_each(?)) ORDER BY id", titles)?
+    print(encode(rows:map(fn(row) => row.id)))
+  end
+  --> [1,3]
+  --> [1,2,3]
+  print(#Notes.query("SELECT id FROM notes WHERE done IN (SELECT value FROM json_each(?))", { true })?) --> 1
 
   local about: string? = nil
   match Notes.execute("UPDATE notes SET about = ?, stars = ? WHERE id = ?", about, pair(), 3) { Ok => nil, SqliteError e => print(e.message) }

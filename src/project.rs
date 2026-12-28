@@ -277,7 +277,7 @@ pub(crate) struct Surveyed {
     pub source: Rc<Source>,
     pub ast: Module,
     pub facts: Facts,
-    /// Where `redirect` leads, and requests such as `post("/votes")` in attributes.
+    /// Where `redirect` and `site:url` lead, and requests such as `post("/votes")` in attributes.
     pub asks: Vec<Ask>,
     pub generated: bool,
 }

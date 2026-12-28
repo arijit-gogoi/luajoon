@@ -1843,6 +1843,7 @@ impl Checker<'_> {
         let recv = self.check(base, None);
         let recv = self.shallow(&recv);
         let label = format!("{}:{}", describe(base).replace("this function", "..."), name.s);
+        self.urls(&recv, name, args);
         if let Some(f) = self.find_method(e, &recv, name) {
             let rets = self.call(&f, &label, name.span, e, None, args, want);
             self.forget_fields(Lost::Changed(e.span));

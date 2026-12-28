@@ -178,7 +178,7 @@ pub struct SignalDecl {
     pub exported: bool,
 }
 
-/// `cookie theme: Theme = Dark with { days = 365 }`
+/// `cookie theme: Theme = Dark with { days = 365, domain = site }`
 #[derive(Clone, Debug)]
 pub struct CookieDecl {
     /// What it is called in the browser too.
@@ -188,6 +188,8 @@ pub struct CookieDecl {
     pub start: Option<Expr>,
     /// How long the browser keeps it. Otherwise until the browser is closed.
     pub seconds: Option<u64>,
+    /// The `Site` whose subdomains all get it.
+    pub domain: Option<Expr>,
 }
 
 #[derive(Clone, Debug)]

@@ -44,13 +44,23 @@ pub fn refuses(port: u16) {
     expect(&ask("POST /paid/settings", PAY), 403, REFUSED);
     expect(&ask("POST /paid/settings", ""), 200, "settings");
     expect(&ask("POST /%70aid/7", PAY), 200, "paid 7");
+    let near = |origin: &str| ask("POST /ours", &format!("Sec-Fetch-Site: same-site\r\nOrigin: {origin}\r\n"));
+    expect(&near("https://ann.writers.example"), 200, "ours");
+    expect(&near("https://writers.example"), 200, "ours");
+    expect(&near("http://ann.writers.example"), 403, REFUSED);
+    expect(&near("null"), 403, REFUSED);
+    expect(&ask("POST /plain", "Sec-Fetch-Site: same-site\r\nOrigin: https://ann.writers.example\r\n"), 403, REFUSED);
+    // This site has another name than the one that was asked for, `app.example`.
+    expect(&ask("GET /who", ""), 200, "nobody");
+    expect(&ask("GET /who", ""), 200, "nobody");
 }
 
 /// What the log has to say, once for each website.
 pub fn logged(log: &str) {
     for text in [
         "which https://evil.example sent. If that is right, write `from \"https://evil.example\"` before the `=>`",
-        "which another website sent without a name that a route could allow",
+        "which https://ann.writers.example sent. If it is a subdomain of yours, write `from site` before the `=>`",
+        "a request came to `app.example`, but the site is at `writers.example`",
     ] {
         assert_eq!(log.matches(text).count(), 1, "{text}: {log}");
     }

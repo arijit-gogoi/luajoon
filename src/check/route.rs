@@ -256,12 +256,34 @@ impl Checker<'_> {
         read.rets.first().cloned().unwrap_or(Ty::Bad)
     }
 
-    /// `from "https://pay.example.com"`, `from { "https://...", bank }` or `from paySites`.
+    /// `from "https://pay.example.com"`, `from { "https://...", bank }`, `from paySites`, or `from site` for the subdomains of a `Site`.
     fn sites(&mut self, sites: &Expr) {
         let list = Ty::Read(Rc::new(Ty::Array(Rc::new(Ty::Str))));
         match &sites.kind {
             ExprKind::Table(items) => {
-                self.expect(sites, &list);
+                // A list of texts and sites has no type of its own.
+                let mut mixed = false;
+                for item in items {
+                    if let Item::Pos(one) = item {
+                        if matches!(one.kind, ExprKind::Name(_)) {
+                            self.muted += 1;
+                            let got = self.check(one, None);
+                            self.muted -= 1;
+                            mixed |= self.is_site(&got);
+                        }
+                    }
+                }
+                if mixed {
+                    for item in items {
+                        let Item::Pos(one) = item else { continue };
+                        let got = self.check(one, None);
+                        if !self.is_site(&got) {
+                            self.fit(one, &got, &Ty::Str);
+                        }
+                    }
+                } else {
+                    self.expect(sites, &list);
+                }
                 if items.is_empty() {
                     self.error(sites.span, "this names no website; leave out `from` to refuse them all");
                 }
@@ -281,7 +303,7 @@ impl Checker<'_> {
             }
             ExprKind::Name(_) => {
                 let got = self.check(sites, None);
-                if self.sub(&got, &Ty::Str).is_err() {
+                if !self.is_site(&got) && self.sub(&got, &Ty::Str).is_err() {
                     self.fit(sites, &got, &list);
                 }
                 self.site_name(sites);

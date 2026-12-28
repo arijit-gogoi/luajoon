@@ -1,3 +1,7 @@
 -- Websites that several modules allow after `from`.
 
+import { newSite } from "luajoon.web"
+
 export const shops = { "https://pay.example.com", "https://bank.example.com" }
+
+export local ours = newSite("https://ours.example")

@@ -545,7 +545,7 @@ impl Parser<'_> {
         self.is_word("cookie") && matches!(next.tok, Tok::Name(_)) && next.span.line == self.span().line
     }
 
-    /// `cookie theme: Theme = Dark with { days = 365 }`, which is a variable with an object for it.
+    /// `cookie theme: Theme = Dark with { days = 365, domain = site }`, which is a variable with an object for it.
     fn cookie(&mut self) -> Res<Stat> {
         let start = self.bump();
         let name = self.name("the name of the cookie")?;
@@ -555,30 +555,56 @@ impl Parser<'_> {
         }
         let ty = self.ty()?;
         let default = if self.eat_op("=") { Some(self.expr()?) } else { None };
-        let seconds = if self.is_word("with") { Some(self.lifetime()?) } else { None };
+        let (seconds, domain) = if self.is_word("with") { self.cookie_options()? } else { (None, None) };
         let span = start.to(self.prev());
-        let decl = CookieDecl { name: name.clone(), ty, start: default, seconds };
+        let decl = CookieDecl { name: name.clone(), ty, start: default, seconds, domain };
         let value = self.expr_node(span, ExprKind::Cookie(Box::new(decl)));
         Ok(Stat { span, kind: StatKind::Local(vec![(name, None)], vec![value]) })
     }
 
-    /// `with { days = 365 }`, after a cookie: how long it lasts, in seconds.
-    fn lifetime(&mut self) -> Res<u64> {
-        /// Browsers make anything longer this long.
-        const MOST_DAYS: u64 = 400;
+    /// `with { days = 365, domain = site }`, after a cookie: how long it lasts, in seconds, and which
+    /// site's subdomains share it.
+    fn cookie_options(&mut self) -> Res<(Option<u64>, Option<Expr>)> {
         const DAY: u64 = 24 * 60 * 60;
         self.bump();
         let open = self.op("{")?;
-        let name = self.field_name()?;
-        let unit = match name.s.as_str() {
-            "days" => DAY,
-            "seconds" => 1,
-            _ => {
-                let d = Diag::new(name.span, format!("a cookie has no option `{}`", name.s));
-                return Err(d.note("it only takes how long the browser keeps it: `days` or `seconds`"));
+        let (mut seconds, mut domain) = (None, None);
+        loop {
+            let name = self.field_name()?;
+            let twice = match name.s.as_str() {
+                "days" | "seconds" => seconds.is_some(),
+                "domain" => domain.is_some(),
+                _ => {
+                    let d = Diag::new(name.span, format!("a cookie has no option `{}`", name.s));
+                    return Err(d.note(
+                        "it takes how long the browser keeps it, `days` or `seconds`, and `domain`, the site whose subdomains share it",
+                    ));
+                }
+            };
+            if twice {
+                return Err(Diag::new(
+                    name.span,
+                    "this is said already; write `days`, `seconds` or `domain` only once",
+                ));
             }
-        };
-        self.op("=")?;
+            self.op("=")?;
+            match name.s.as_str() {
+                "domain" => domain = Some(self.expr()?),
+                "days" => seconds = Some(self.lifetime(&name, DAY)?),
+                _ => seconds = Some(self.lifetime(&name, 1)?),
+            }
+            if !self.eat_op(",") || self.is_op("}") {
+                break;
+            }
+        }
+        self.close("}", open, "list of options")?;
+        Ok((seconds, domain))
+    }
+
+    /// The number after `days =` or `seconds =`, in seconds.
+    fn lifetime(&mut self, name: &Name, unit: u64) -> Res<u64> {
+        /// Browsers make anything longer this long.
+        const MOST_DAYS: u64 = 400;
         let count = match self.tok() {
             Tok::Num(n) => n.parse::<u64>().ok().filter(|n| *n > 0),
             _ => None,
@@ -587,12 +613,10 @@ impl Parser<'_> {
             let msg = format!("`{0}` is a whole number of at least 1, as in `with {{ {0} = 30 }}`", name.s);
             return Err(Diag::new(self.span(), msg));
         };
-        if count > MOST_DAYS * DAY / unit {
+        if count > MOST_DAYS * 24 * 60 * 60 / unit {
             return Err(Diag::new(self.span(), format!("browsers keep a cookie for {MOST_DAYS} days at most")));
         }
         self.bump();
-        self.eat_op(",");
-        self.close("}", open, "list of options")?;
         Ok(count * unit)
     }
 
@@ -1893,7 +1917,7 @@ impl Parser<'_> {
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
     }
 
-    /// `from "https://pay.example.com"` before the `=>`, or a list, or the name of one.
+    /// `from "https://pay.example.com"` before the `=>`, or a list, or the name of one or of a `Site`.
     fn sites(&mut self, route: Option<&Route>) -> Res<Option<Expr>> {
         if !matches!(self.tok(), Tok::Name(n) if n == "from") {
             return Ok(None);

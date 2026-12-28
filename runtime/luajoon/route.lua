@@ -106,10 +106,10 @@ local open = {}
 ---@param key string which `from` this is, since nginx runs the first file for each request
 ---@param method string
 ---@param path string
----@param sites string|string[] what follows `from`
+---@param sites string|table what follows `from`: a website, a `Site` of `luajoon.web`, or a list of both
 function route.open(key, method, path, sites)
   for _, site in ipairs(type(sites) == "string" and { sites } or sites) do
-    if not isSite(site) then
+    if type(site) == "string" and not isSite(site) then
       error("`" .. site .. "` can't follow `from` at `" .. method .. " " .. path
         .. "`; write only the website's address, such as `https://pay.example.com`", 0)
     end
@@ -123,8 +123,9 @@ local function isFrom(request, sites)
   local origin = request.headers.origin
   if not origin or not sites then return false end
   if type(sites) == "string" then return origin == sites end
+  if sites.includes then return sites:includes(origin) end
   for _, site in ipairs(sites) do
-    if origin == site then return true end
+    if origin == site or type(site) == "table" and site:includes(origin) then return true end
   end
   return false
 end
@@ -149,12 +150,20 @@ function route.refuse(request)
   -- Not in a test, which asks for this.
   local serving = rawget(_G, "ngx") or host and fiber and fiber.scheduler.id
   local origin = request.headers.origin or "null"
+  local near = request.headers["sec-fetch-site"] == "same-site"
   if serving and left > 0 and not logged[origin] then
     logged[origin], left = true, left - 1
     local what = "refused `" .. request.method .. " " .. request.path .. "`, which "
-    log.logWarning(isSite(origin)
-      and what .. origin .. " sent. If that is right, write `from \"" .. origin .. "\"` before the `=>` of its route"
-      or what .. "another website sent without a name that a route could allow")
+    local why
+    if origin == "null" then
+      why = near and "a subdomain sent without its name. If it is yours, its page needs the header "
+        .. "`Referrer-Policy: strict-origin-when-cross-origin`, since others hide the name"
+    elseif near then
+      why = origin .. " sent. If it is a subdomain of yours, write `from site` before the `=>` of its route, with `newSite` of `luajoon.web`"
+    elseif isSite(origin) then
+      why = origin .. " sent. If that is right, write `from \"" .. origin .. "\"` before the `=>` of its route"
+    end
+    log.logWarning(what .. (why or "another website sent without a name that a route could allow"))
   end
   return { status = 403, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = "This came from another website.\n" }
 end
@@ -163,7 +172,7 @@ end
 ---@param routes string
 ---@param bodies function[] what each line does with the values in its path
 ---@param forms table<integer, function>? what reads the form that a line takes, as `fromForm` does
----@param sites table<integer, string|string[]>? the other websites that may send to a line
+---@param sites table<integer, string|table>? the other websites that may send to a line
 function route.run(request, routes, bodies, forms, sites)
   local all = parsed[routes] or parse(routes)
   local plain = not request.rawPath

@@ -121,7 +121,8 @@ const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
 signal    = "signal" "$"Name [ ":" type ] "=" ( String | [ "-" ] Number | "true" | "false" )
-cookie    = "cookie" Name ":" type [ "=" expr ] [ "with" "{" ( "days" | "seconds" ) "=" Number "}" ]
+cookie    = "cookie" Name ":" type [ "=" expr ] [ "with" "{" option { "," option } "}" ]
+option    = ( "days" | "seconds" ) "=" Number | "domain" "=" expr
 
 derives   = "derives" Name { "," Name }
 plain     = [ "read" ] Name ":" type
@@ -822,7 +823,7 @@ end
 - Addresses are checked: `href={url}` lets `https:` and the like through and blocks `javascript:`. Values can't go into `<script>`, `<style>`, or attributes that hold code, such as `onclick`.
 - Attributes of [Datastar](https://data-star.dev), such as `data-on:click`, are known by name. Their addresses are checked against the program's routes, and every `$signal` must be made somewhere.
 - Where a link leads (`<a href="/notes">`), and where a form is sent, by `action` or a button's `formaction`, is checked against the routes too, along with the form's method. Not checked are addresses that are all in braces, relative ones and those of other sites, and programs without a `route`.
-- `redirect("/notes")` of `luajoon.web` must fit a route for `GET` in the same way, also when the address is put together, as in `` redirect(`/notes/{id}`) ``, or chosen, as in `redirect(new and "/new" or "/")`. An address that starts with a value, such as a variable, isn't checked.
+- `redirect("/notes")` of `luajoon.web` must fit a route for `GET` in the same way, also when the address is put together, as in `` redirect(`/notes/{id}`) ``, or chosen, as in `redirect(new and "/new" or "/")`. An address that starts with a value, such as a variable, isn't checked. The path in `site:url("/notes", "ann")` of a [`Site`](#subdomains) must fit a route for `GET` or `POST`.
 
 ### Code in the browser
 
@@ -988,7 +989,45 @@ end
 - **`with { days = 365 }`**, or `seconds`, says how long the browser keeps it, 400 days at most. Without it, that is until the browser is closed.
 - Any text can go in: what a cookie can't hold is written as `%20` and the like, and `get` turns it back.
 - A visitor can change a cookie to anything else that fits its type. It is for settings, or for a random token, not for who may do what.
+- **`with { domain = site }`** shares it with all subdomains of a [`Site`](#subdomains). Without it, only the name that set it gets it back.
 - As a value, `theme` is a `Cookie<Theme>` of `luajoon.web`.
+
+### Subdomains
+
+```joon
+import { Request, Response, text } from "luajoon.server"
+import { newSite, redirect } from "luajoon.web"
+
+local site = newSite("https://writers.example")
+
+cookie session: string? with { days = 90, domain = site }
+
+fn answer(req: Request): Response
+  local writer = site:subdomain(req)
+  if writer then return ofWriter(writer) end
+  return route req {
+    GET "/" => text(200, "All writers"),
+    POST "/logout" from site => session:clear(redirect(site:url("/"))),
+  }
+end
+
+fn ofWriter(writer: string): Response
+  return text(200, `The page of {writer}`)
+end
+
+fn main()
+  local req = Request { method = "GET", path = "/", query = {}, headers = { host = "ann.writers.example" }, body = "" }
+  print(answer(req).body) --> The page of ann
+  print(site:url("/", "ann")) --> https://ann.writers.example/
+end
+```
+
+- **`newSite(address)`** of `luajoon.web` gives a `Site`: a website whose subdomains belong to it too. `https://` is needed, except for names that end in `.localhost`. `localhost` itself and numbers such as `127.0.0.1` are refused, because browsers don't let their subdomains share a cookie. A wrong address is a crash. At the top level of a module, where a `Site` belongs, every request then fails and the log says why.
+- **`site:subdomain(req)`** is the part in front of the site's name, from the `Host` of the request, in lower case. It is nil at the site itself, and at a name that isn't the site's. The log mentions the first few of those.
+- **`site:url(path, subdomain?)`** gives a whole address. A subdomain with anything but letters, digits, `-` and `_` is a crash, since it could lead elsewhere.
+- **`site:includes(url)`** says whether a whole address leads to the site or a subdomain, with the same `https://` and port. A path alone doesn't.
+- **`from site`** before the `=>` of a line lets the site and all its subdomains send to it, by the same rule. A list can have both, as in `from { site, "https://pay.example.com" }`. Without `from`, a subdomain counts as another website.
+- A page whose `Referrer-Policy` is `same-origin` or `no-referrer` hides its name from another subdomain, so its forms are refused there. `strict-origin-when-cross-origin`, which browsers use without that header, works.
 
 ### CSS
 

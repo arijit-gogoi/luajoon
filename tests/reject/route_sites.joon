@@ -1,6 +1,7 @@
 -- Names after `from` in a `route`.
 
 import { Request, Response, text } from "luajoon.server"
+import { newSite } from "luajoon.web"
 
 local shops = {
   "https://a.example",
@@ -9,6 +10,7 @@ local shops = {
 const bank = "bank.example" --! browsers name only the website, as `https://bank.example`, so write that
 local other = "not after from"
 local count = 3
+local site = newSite("https://a.example")
 
 fn answer(req: Request, sites: string[]): Response
   local mine = "https://a.example"
@@ -18,5 +20,7 @@ fn answer(req: Request, sites: string[]): Response
     POST "/c" from sites => text(200, "c"), --! `sites` belongs to a function, but `from` is read when the program starts
     POST "/d" from { mine } => text(200, "d"), --! `mine` belongs to a function, but `from` is read when the program starts
     POST "/e" from count => text(200, "e"), --! expected `read string[]`, found `integer`
+    POST "/f" from { site, bank, count } => text(200, "f"), --! expected `string`, found `integer`
+    POST "/g" from newSite("https://a.example") => text(200, "g"), --! or the name of one
   }
 end

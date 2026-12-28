@@ -1684,7 +1684,22 @@ it returns become members, such as `Signup.fromForm`.
 - A request that says nothing about its
   website is let through: every browser of today says it, and only browsers have a visitor's cookies.
   So webhooks need no mark. What needs one is a form that another website's page sends.
-- Another subdomain counts as another website, since someone else may have it.
+- Another subdomain counts as another website, since someone else may have it, unless the line says `from site`.
+- **`newSite(address)` makes a `Site`, a value and not a setting of `serve`.** The cookie and the line of a `route` that
+  need it name it, so nothing is shared by accident, and forgetting it is an error or a refusal instead of a hole.
+  It is made at the top level because both are read before there is a request. With a wrong address nothing works and the log says why, instead of only logins failing.
+  The address isn't in the code, since it differs between a computer at home and the real site.
+- **`from site` is on each line** rather than for all of them once there is a `Site`. Mostly a page sends to its own subdomain, so few lines need it.
+- It goes by `Origin`, which has to have the same `https://` and port. `Sec-Fetch-Site: same-site` isn't enough: it also covers
+  names of the same domain over http, where anyone in between can answer. A subdomain that hides its name
+  is refused too, since `Origin: null` with `same-site` could also be a frame that shuts someone else's page in. The log says what to change.
+- **`localhost` is refused as a site.** Browsers treat it like `com`: a cookie for all of it isn't
+  shared, and `ann.localhost` is another website for it. `writers.localhost` behaves as a real domain does.
+- `with { domain = site }` takes the `Site` and no text, so that the cookie, the links and the forms can't mean different names.
+  A plain `setCookie` can't share, because `clearCookie` would then have to be told too, and otherwise clear nothing.
+- A cookie that was set before it got a `domain` stays in the browser beside the new one, and `get` may find the old one. Give the cookie another name then.
+- `subdomain` gives nil for a foreign name and doesn't refuse it, because servers in front ask by number whether the app is up.
+- `site:url` can't be checked against the routes of the right subdomain: which `route` answers which name is ordinary code.
 - **Cookies get `Secure`** in `serve`, since `setCookie` doesn't have the request. That covers every
   `Set-Cookie`, also one that the program writes itself.
 - **`cookie theme: Theme = Dark`** is a declaration, like `signal $count = 0`, so that the name is written once. It makes
@@ -1694,7 +1709,7 @@ it returns become members, such as `Signup.fromForm`.
 - Its type has to be written. `= Dark` alone would make it a cookie that can only be `Dark`.
 - The default is a function in Lua, called each time, because a visitor's request could otherwise change a record that
   the next one gets.
-- `with { days = 365 }` belongs to the declaration, since a cookie that lasts longer in one place than in another is a mistake.
+- `with { days = 365 }`, like `domain`, belongs to the declaration, since a cookie that lasts longer in one place than in another is a mistake.
   More than 400 days is refused because browsers shorten it without a word.
 - Statements that drop the response of `set`, `clear`, `setCookie` or `clearCookie` are errors, because they look as if they changed
   the page.

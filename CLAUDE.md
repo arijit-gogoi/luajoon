@@ -44,6 +44,7 @@ details; add to it when you make another choice.
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
+| `luajoon dev`: saving a file refreshes the browser, which also shows compile errors | Done |
 | Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
@@ -81,6 +82,7 @@ src/sandbox.rs, sandbox.lua       runs LuaJoon code inside the compiler, for `co
 src/project.rs                    finds, checks and compiles modules
 src/run.rs, doc.rs                `luajoon run`, `test` and `doc`
 src/serve.rs                      `luajoon serve`, which gives the program to server/
+src/dev.rs                        `luajoon dev`, which looks for changes; server/src/dev.rs swaps the program, and dev.js runs in the page
 server/                           the web server, a package of its own; lib.rs explains its parts
 src/graph.rs, impact.rs           what uses what in a program, for `luajoon impact` and `map`
 src/check/probe.rs                checks a program as if a function had a new error or service
@@ -109,7 +111,7 @@ On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 `tests/postgres.rs` starts a Postgres of its own, and is skipped without the package `postgresql`, unless `CI_POSTGRES=1`.
 `tests/luajit/` needs `libsqlite3-0`, `libssl3` and `libargon2-1`. `tests/openresty.rs` is skipped without
-nginx, and its Redis tests without `redis-server`. `tests/serve.rs` runs the same programs with
+nginx, and its Redis tests without `redis-server`. `tests/dev.rs` changes programs under `luajoon dev`. `tests/serve.rs` runs the same programs with
 `luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install
 `luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl libargon2-1`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.

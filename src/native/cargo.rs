@@ -139,6 +139,8 @@ const SERVER: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../server/Cargo.toml")),
     ("src/address.rs", include_str!("../../server/src/address.rs")),
     ("src/desks.rs", include_str!("../../server/src/desks.rs")),
+    ("src/dev.js", include_str!("../../server/src/dev.js")),
+    ("src/dev.rs", include_str!("../../server/src/dev.rs")),
     ("src/direct.rs", include_str!("../../server/src/direct.rs")),
     ("src/engine.rs", include_str!("../../server/src/engine.rs")),
     ("src/lib.rs", include_str!("../../server/src/lib.rs")),

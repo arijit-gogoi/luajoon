@@ -15,6 +15,7 @@ luajoon check --json app.joon   # the same as JSON
 luajoon check --strict app.joon # warnings are errors too
 luajoon run app.joon one two    # compile and run, with arguments
 luajoon run --trace app.joon    # also show every step, its time and how it failed
+luajoon dev app.joon            # serve a web app, and refresh the browser on every save
 luajoon test                    # run every test.joon and ..._test.joon below here
 luajoon impact find             # what a change to `find` would reach
 luajoon bench                   # measure every bench.joon and ..._bench.joon
@@ -1115,7 +1116,8 @@ Tests that reach it: luajoon test app_test.joon  (2 uses in them)
 ## Web apps
 
 `luajoon serve main.joon` runs a web app, on http://127.0.0.1:8080. `main` runs once for
-each request. The same program also runs in OpenResty, an nginx with Lua.
+each request. `luajoon dev main.joon` does the same while you work on it: after each save the
+app starts again and open pages reload, or show why it doesn't compile. The same program also runs in OpenResty, an nginx with Lua.
 HTML is part of the language, and so are routes, SQL and CSS that the compiler checks:
 
 ```joon

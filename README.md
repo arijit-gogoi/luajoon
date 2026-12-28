@@ -138,6 +138,8 @@ is a link shortener with a JSON API that keeps its links in Redis, its
 `nginx.conf`, and tests that run without either.
 
 `Mailer` sends mail that is written like a page, and `luajoon dev` shows it in the browser.
+`receive` takes files from a form, `shrink` checks a picture, makes it smaller and removes where it was taken, and
+`Files` keeps it in a directory or in any storage online that speaks S3. [examples/album](examples/album) shows all three.
 `fetch` asks other servers, and Redis and SQLite are services, so tests can
 replace them:
 

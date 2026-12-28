@@ -412,7 +412,8 @@ as the fallback: every program must run on both.
 - **Requests that other servers could read differently are refused:** an address with a broken
   `%`, no or a broken `Host`, and an encoding of the body other than `chunked`. `TRACE` and
   `CONNECT` are refused too. nginx refuses the same.
-- **Limits:** a request's body can be 1 MB and its headers 32 KB. All bodies together can be
+- **Limits:** a request's body can be 1 MB and its headers 32 KB. A form with files can be as large as the
+  program says; see [Files](#files). All bodies together can be
   256 MB until a Lua has them, and after that the answer is 503. On Linux, a visitor who
   receives nothing for a minute is disconnected. The server asks the system for up to 65536
   connections, since many systems allow 1024 otherwise.
@@ -573,6 +574,47 @@ page of the app.
   changes. Each is shown in a frame where nothing runs.
 - **Limits:** no attachments, no addresses outside of ASCII, and no signature (DKIM), which the mail
   server or the company adds.
+
+## Files
+
+- **The program asks for a form with files** (`receive`), and until then the server takes nothing of it. So
+  the program can look first at who sends it, and each route has its own limit. Everything else is still read
+  before the program begins, with 1 MB as the limit, since nearly all requests are small.
+- That is also why `form(req)` and a form in a line of a `route` don't read such forms: both come before any check of
+  who sends it. They stop with an error that names `receive`. The compiler refuses `<input type="file">`
+  in a form that could only send the file's name.
+- **A refused form is still taken, but thrown away**, up to 64 MB and for 30 seconds. Browsers show an
+  answer only after they have sent everything, and otherwise say that the connection broke.
+- **Files stay in Rust's memory**, not in Lua's, and count towards the 256 MB for all bodies. They go when the request
+  ends, since Lua doesn't know how large they are and would keep them for long. Files on the disk
+  would allow videos, but would have to be cleaned up after a crash, and nothing needs them yet.
+- `multer` reads the forms, as in most Rust web servers. There is no second reader in Lua, so this needs
+  `luajoon serve`, `run` or `test`, like Postgres.
+- **`shrink` always writes a picture anew**, also a small one. What comes out has no Exif, and can't be a page or a
+  program that also looks like a picture. The description of the colours stays, since photos from
+  many phones would be pale without it, but only up to 16 KB.
+- It gives JPEG for photos. For anything else it gives PNG if that is smaller or if one can see through it, because
+  drawings and screenshots are sharper that way. WebP would be smaller, but several mail
+  programs don't show it, and pictures of a post also go into mails.
+- **At most two pictures at once**, and none with more than 100 million pixels. A file of a few
+  KB can claim to have more. A photo from a phone takes about 0.1 seconds.
+- HEIC, the format of iPhones, isn't read, since that would need a library in C. iPhones convert
+  photos themselves if `accept` doesn't name it. This hasn't been tried on one.
+- **`Files` has three functions with texts**, so a test or another storage can stand in for it. Listing is left out: what
+  there is belongs in the database.
+- **One address decides where files go,** as for mail: `file:`, or `https:` with the key for S3. No company's own library
+  is needed. The requests are signed in Lua (`bucket.lua`), tested with AWS's own example and tried against a real server
+  (versitygw), but not yet with a company's.
+- A name can only have letters, digits, `-`, `_`, `.` and `/`, and no part can begin with a dot. So it means the
+  same on a disk, in a bucket and in an address, and can't lead out of the directory. Saving under
+  another is a mistake in the program; loading or deleting one, whose name can come from a visitor, finds nothing.
+- On a disk, a file is written under another name first and then renamed, so nobody sees half of one.
+- The storage gets three tries, with 0.2 and 1 second in between, since saving the same twice does no harm.
+- **`sendFile` goes through the app**, also for a bucket, so that the app decides who sees what and pages have the same
+  addresses everywhere. With `forever`, each browser asks only once. It shows only pictures, PDF and plain text: an HTML or SVG file
+  from a visitor could act for whoever opens it.
+- **Limits:** no parts of a file (`Range`), which players of long videos need, and no addresses that let a browser send
+  directly to the storage.
 
 ## Logs and traces
 

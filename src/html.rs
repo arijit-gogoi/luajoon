@@ -476,6 +476,8 @@ struct Open {
     span: Span,
     /// How a `<form>` sends, if that is known.
     method: Option<String>,
+    /// Whether this is a `<form>` that surely sends only the names of files.
+    no_files: bool,
 }
 
 /// An attribute's value.
@@ -555,7 +557,7 @@ fn error<T>(span: Span, msg: impl Into<String>) -> Result<T, Diag> {
 /// of a button, or `href`.
 /// Gives the method of a `<form>`, for the buttons inside.
 fn sends(m: &mut Markup, element: &str, attributes: &[(String, Written)]) -> Option<String> {
-    let find = |name: &str| attributes.iter().find(|(n, _)| n == name).map(|(_, written)| written);
+    let find = |name: &str| value_of(attributes, name);
     // Browsers send with GET when the method is missing, or one that forms don't have.
     let known = |written: &Written| match written {
         Written::Text(text, _) if !text.contains(VALUE) => Some(match text.to_ascii_uppercase().as_str() {
@@ -582,6 +584,33 @@ fn sends(m: &mut Markup, element: &str, attributes: &[(String, Written)]) -> Opt
         }
     }
     method
+}
+
+fn value_of<'w>(attributes: &'w [(String, Written)], name: &str) -> Option<&'w Written> {
+    attributes.iter().find(|(n, _)| n == name).map(|(_, written)| written)
+}
+
+/// Whether a form with these attributes can send files, as far as one can tell.
+fn takes_files(method: Option<&str>, attributes: &[(String, Written)]) -> bool {
+    let kind = match value_of(attributes, "enctype") {
+        None => false,
+        Some(Written::Text(text, _)) => text.contains(VALUE) || text.eq_ignore_ascii_case("multipart/form-data"),
+        Some(Written::Unknown) => true,
+    };
+    kind && matches!(method, None | Some("POST"))
+}
+
+/// Say so if an `<input>` is for a file, and the form around it can't send one.
+fn check_file(m: &Markup, element: &str, attributes: &[(String, Written)], at: Span) -> Result<(), Diag> {
+    let kind = value_of(attributes, "type");
+    let file = matches!(kind, Some(Written::Text(text, _)) if text.eq_ignore_ascii_case("file"));
+    let form = m.within(&["form"]).filter(|_| value_of(attributes, "form").is_none());
+    if element != "input" || !file || !form.is_some_and(|f| f.no_files) {
+        return Ok(());
+    }
+    let d = Diag::new(at, "this form sends only the name of the file, not what is in it");
+    let write = "write `<form method=\"post\" enctype=\"multipart/form-data\" ...>`";
+    Err(d.note(format!("{write}, and read it with `receive` of `luajoon.files`")))
 }
 
 impl Lexer<'_> {
@@ -633,7 +662,7 @@ impl Lexer<'_> {
             }
             (b'<', b'!') => Err(Diag::new(self.here(2), "leave this out").note("`<html>` gets its doctype by itself")),
             (b'<', b'>') => {
-                m.open.push(Open { name: String::new(), span: self.here(2), method: None });
+                m.open.push(Open { name: String::new(), span: self.here(2), method: None, no_files: false });
                 self.pos += 2;
                 Ok(())
             }
@@ -797,6 +826,7 @@ impl Lexer<'_> {
                     // Browsers ignore the slash, so write what it means.
                     let void = VOID.contains(&name.as_str());
                     m.ready.push_str(&if void { ">".into() } else { format!("></{name}>") });
+                    check_file(m, &name, &seen, span)?;
                     sends(m, &name, &seen);
                     return Ok(());
                 }
@@ -817,7 +847,9 @@ impl Lexer<'_> {
             let written = self.attribute(m, &name, &attribute, at, custom || name == "svg" || name == "math")?;
             seen.push((attribute, written));
         }
+        check_file(m, &name, &seen, span)?;
         let method = sends(m, &name, &seen);
+        let no_files = name == "form" && !takes_files(method.as_deref(), &seen);
         if VOID.contains(&name.as_str()) && !foreign {
             return Ok(());
         }
@@ -830,7 +862,7 @@ impl Lexer<'_> {
             self.pos += len;
             m.ready.push_str(&rest[..len]);
         }
-        m.open.push(Open { name, span, method });
+        m.open.push(Open { name, span, method, no_files });
         Ok(())
     }
 

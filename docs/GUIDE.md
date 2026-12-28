@@ -1391,6 +1391,46 @@ end
   programs show a button for it, which sends a `POST` there without a login.
 - Mail programs know little CSS. Write it as `style="..."`, not with `styles`.
 
+## Files and pictures
+
+`receive` takes a form with files, `shrink` makes a picture ready for a page, and `Files` keeps it:
+
+```
+import { randomToken } from "luajoon.auth"
+import { Files, FilesError, PictureError, receive, sendFile, shrink, UploadError } from "luajoon.files"
+
+<form method="post" action="/pictures" enctype="multipart/form-data">
+  <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"><button>Send</button>
+</form>
+
+fn add(req: Request): Response fails UploadError | PictureError | FilesError requires Files & Fiber
+  local sent = receive(req, { size = 20 * 1024 * 1024 })?    -- check the login before this
+  local file = sent:file("picture")
+  if file == nil then return text(400, "Choose a picture.") end
+  local picture = shrink(file, 1600)?                        -- no side longer than 1600 pixels
+  local name = `{randomToken()}.{picture.ending}`
+  Files.save(name, picture.content)?                         -- and keep `name` in the database
+  return redirect("/pictures/" .. name)
+end
+
+GET "/pictures/:name" => sendFile(req, name, { forever = true })?,
+
+provide openFiles(settings.filesUrl): Files in serve(answer) end      -- filesUrl: Secret?
+```
+
+- `FILES_URL` is `file:uploads` for a directory, or the address of a bucket online that speaks S3, such as
+  `https://key:secret@account.r2.cloudflarestorage.com/bucket`. Without one, `luajoon dev` uses `uploads`.
+- Nothing of the form is taken before `receive`, so refuse strangers first. `sent.fields` has the texts, for
+  `NewPost.fromForm(sent.fields)`. `form(req)` and `POST "/x" (new: X)` can't read such a form.
+- Answer an `UploadError` with its `status`. Its `message` and that of a `PictureError` are for the visitor.
+- Always `shrink` a visitor's picture: that also proves that it is one, turns it the right way up and removes the place
+  where it was taken. Never save under `file.name`, which can be anything.
+- `forever` is for names that nobody can guess and that are never used again. Leave it out for what only some may see,
+  and check that in the route.
+- In a test, `newFormRequest("/pictures", {}, { newUpload("picture", "a.gif", bytes) })` is what a browser sends,
+  and `newMemoryFiles()` stands in for `Files`. `examples/album` is a whole app.
+- Uploads are held in memory, so this is for pictures and documents, not for videos. It doesn't work in OpenResty.
+
 ## In another project
 
 Put this in that project's CLAUDE.md or AGENTS.md:

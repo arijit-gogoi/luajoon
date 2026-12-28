@@ -1,0 +1,42 @@
+-- Takes and keeps files, for tests/serve.rs. The query says where.
+
+import { secret } from "luajoon.config"
+import { Files, FilesError, openFiles, receive, sendFile, UploadError } from "luajoon.files"
+import { Request, Response, serve, text } from "luajoon.server"
+
+fn add(req: Request): Response fails UploadError | FilesError requires Files & Fiber
+  if req.headers["x-test"] == nil then return text(403, "not you") end
+  local sent = receive(req, { size = 3000000, files = 2 })?
+  local out = sent.fields.title or "no title"
+  for file in sent.files do
+    Files.save(file.field, file:text())?
+    out ..= ` {file.field}={file.name},{file.kind},{file.size}`
+  end
+  return text(200, out)
+end
+
+fn delete(name: string): Response fails FilesError requires Files & Fiber
+  Files.delete(name)?
+  return text(200, "deleted")
+end
+
+fn handle(req: Request): Response fails UploadError | FilesError requires Files & Fiber
+  return route req {
+    POST "/add" => add(req)?,
+    GET "/files/*name" => sendFile(req, name)?,
+    DELETE "/files/*name" => delete(name)?,
+  }
+end
+
+fn answer(req: Request): Response requires Fiber
+  local url = req.query.url
+  provide openFiles(url and secret(url)): Files in
+    return match handle(req) {
+      Ok res => res,
+      UploadError e => text(e.status, e.message),
+      FilesError e => text(500, e.message),
+    }
+  end
+end
+
+fn main() serve(answer) end

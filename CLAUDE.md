@@ -57,6 +57,7 @@ details; add to it when you make another choice.
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
 | Messages for all who listen (`luajoon.pubsub`), also between servers (`luajoon.postgres_pubsub`) | Done |
 | Mail (`luajoon.mail`): written like a page, by SMTP, to a file, or shown by `luajoon dev` | Done |
+| Files (`luajoon.files`): forms with files, pictures made smaller, and storage on disk or S3 | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |
 
@@ -97,7 +98,7 @@ lib/*.d.joon                      declarations for Lua and the runtime's modules
 runtime/luajoon/                  the runtime; lang.lua is what output calls
 spec/                             runtime tests (busted); helper.lua runs effects on a virtual clock
 tests/                            compiler tests; programs.rs explains them, lsp.rs plays an editor, cli.rs and impact.rs run the command
-examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; markdown/ uses a Rust library
+examples/                         users/ is the one in the spec; tasks/ is a task runner on luv; links/ is a web app with Redis; bookmarks/ is a larger one, with logins, SQLite and pages; poll/ is a page that changes for everyone, with Datastar; goat/ is a playable lesson, drawn and checked on the server; album/ takes and keeps pictures; markdown/ uses a Rust library
 ```
 
 ## Commands

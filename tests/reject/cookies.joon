@@ -1,0 +1,35 @@
+-- What a `cookie` can hold, and how it is used.
+import { Secret } from "luajoon.config"
+import { Request, Response, text } from "luajoon.server"
+import { clearCookie, Cookie, setCookie } from "luajoon.web"
+
+enum Theme { Dark, Light }
+enum Place { Home, Shop { name: string } }
+record Settings { size: number }
+
+cookie theme: Theme = Dark
+cookie theme: Theme = Light --! already defined
+cookie Place: Theme = Dark --! already the name of a type
+cookie voter: string? with { days = 30 }
+cookie color: Theme = Blue --! `Blue` isn't defined
+cookie count: integer = "1" --! expected `integer`
+cookie nothing: Theme --! write one after `=`, or `Theme?` to get nil
+cookie both: Theme? = Dark --! leave out the `?`
+cookie settings: Settings = Settings { size = 1 } --! can say so with `derives Text`
+cookie names: string[] = {} --! write a `cookie` for each thing to keep
+cookie place: Place = Home --! `Shop` has fields
+cookie token: Secret? --! the visitor can read a cookie
+cookie anything: unknown = 1 --! can't hold `unknown`
+
+fn wrong(req: Request): Response
+  local page = text(200, "hi")
+  theme = theme --! because it is a cookie
+  theme:set(page, Light) --! nothing uses the response that `set` gives
+  voter:clear(page) --! nothing uses the response that `clear` gives
+  setCookie(page, "a", "b") --! return this one
+  local now: string = theme:get(req) --! expected `string`
+  tehme:set(page, Light) --! did you mean `theme`?
+  theme:put(page, Light) --! `put`
+  if theme:get(req) == Home then return page end --! never
+  return theme:set(page, "Light") --! expected `Theme`
+end

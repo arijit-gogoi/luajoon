@@ -520,6 +520,27 @@ local function fromText(kind, text)
   if type(kind) ~= "table" then return nil end
   if kind.choice then return contains(kind.choice, text) and text or nil end
   if kind.text then return kind.text.fromText(text) end
+  if kind.cases then return contains(kind.cases, text) and { [kind.tag] = text } or nil end
+end
+
+---Only a cookie has `{ cases = { "dark", "light" }, tag = "kind" }`: an enum whose cases have no
+---fields, as the text of the case.
+derive.fromText = fromText
+
+---The text from which `fromText` makes the same value.
+---@return string
+function derive.toText(kind, value)
+  if kind == "integer" then return ("%.0f"):format(value) end
+  if kind == "number" then
+    -- Only `fromText` reads this back, and it takes no exponent.
+    if value % 1 == 0 then return ("%.0f"):format(value) end
+    local short = ("%.14g"):format(value)
+    if tonumber(short) ~= value then short = ("%.17g"):format(value) end
+    return short:find("e", 1, true) and ("%.40f"):format(value) or short
+  end
+  if type(kind) == "table" and kind.text then return kind.text.toText(value) end
+  if type(kind) == "table" and kind.cases then return value[kind.tag] end
+  return tostring(value)
 end
 
 local function wantedOf(kind)

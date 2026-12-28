@@ -197,6 +197,9 @@ function rt.browserAttribute(...) return require("luajoon.browser").attribute(..
 ---Add `open` to a database; see database.lua.
 function rt.database(name, tag, statements) require("luajoon.database").define(name, tag, statements) end
 
+---What `cookie theme: Theme = Dark` becomes; see web.lua.
+function rt.cookie(name, kind, start, seconds) return require("luajoon.web").typed(name, kind, start, seconds) end
+
 ---What a `cached fn` becomes; see cached.lua.
 function rt.cached(f, max, shared, waits) return require("luajoon.cached")(f, max, shared, waits) end
 

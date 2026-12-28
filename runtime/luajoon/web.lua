@@ -119,6 +119,41 @@ end
 
 function web.clearCookie(response, name) return web.setCookie(response, name, "", { seconds = 0 }) end
 
+---What `cookie theme: Theme = Dark with { days = 365 }` makes, `Cookie` in the declaration.
+---@param name string
+---@param kind any what it can hold; see derive.lua
+---@param start (fun(): any)? gives the default, a new one each time
+---@param seconds integer? how long the browser keeps it
+function web.typed(name, kind, start, seconds)
+  local derive = require("luajoon.derive")
+  local options = { seconds = seconds }
+  local cookie = {}
+
+  function cookie.get(_, request)
+    local text = web.cookie(request, name)
+    local value
+    if text then
+      text = text:gsub("%%(%x%x)", function(code) return string.char(tonumber(code, 16)) end)
+      value = derive.fromText(kind, text)
+    end
+    if value == nil and start then return start() end
+    return value
+  end
+
+  function cookie.clear(_, response) return web.clearCookie(response, name) end
+
+  function cookie.set(_, response, value)
+    if value == nil then return web.clearCookie(response, name) end
+    -- What a cookie can't hold, and `%` itself, are written as in an address.
+    local text = derive.toText(kind, value):gsub("[^%w!#$&'()*+./:<=>?@%[%]^_`{|}~-]", function(c)
+      return ("%%%02X"):format(c:byte())
+    end)
+    return web.setCookie(response, name, text, options)
+  end
+
+  return cookie
+end
+
 function web.redirect(path)
   if path:find("[%z\1-\31]") then error("an address can't have a line break", 0) end
   return { status = 303, headers = { Location = path }, body = "" }

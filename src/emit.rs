@@ -1032,6 +1032,23 @@ impl Emitter<'_> {
                 self.function(def);
                 self.put(")");
             }
+            ExprKind::Cookie(decl) => {
+                self.runtime("cookie");
+                self.put(&format!("\"{}\", {}, ", decl.name.s, self.notes.cookies[&e.id]));
+                match &decl.start {
+                    // Worked out each time, so that nobody can change it for the next visitor.
+                    Some(start) => {
+                        self.put("function() return ");
+                        self.open_frame(start.span);
+                        self.expr(start);
+                        self.close_frame();
+                        self.put(" end");
+                    }
+                    None => self.put("nil"),
+                }
+                let seconds = decl.seconds.map_or("nil".to_string(), |s| s.to_string());
+                self.put(&format!(", {seconds})"));
+            }
             ExprKind::Html(parts) => self.html(parts),
             ExprKind::Route(req, arms) => {
                 self.runtime("route");

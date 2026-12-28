@@ -377,6 +377,12 @@
             "in": "header",
             "required": false,
             "schema": { "type": "string" }
+          },
+          {
+            "name": "detail",
+            "in": "cookie",
+            "required": false,
+            "schema": { "type": "string" }
           }
         ],
         "responses": {

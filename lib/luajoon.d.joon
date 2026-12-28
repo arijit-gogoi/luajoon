@@ -273,7 +273,7 @@ extern module "luajoon.server"
   -- What a description of the API says about it as a whole. `url` is where the API is, for
   -- who reads the description elsewhere.
   record About { title: string?, version: string?, description: string?, url: string? }
-  -- The program's own API as OpenAPI 3.1, for a route such as `GET "/openapi.json"`. The
+  -- The program's own API as OpenAPI 3.2, for a route such as `GET "/openapi.json"`. The
   -- compiler works it out from every `route`; `luajoon openapi main.joon` shows the same.
   fn openapi(about: About?): Response
   -- Answers bit by bit: the visitor gets each text as soon as `send` has it, and

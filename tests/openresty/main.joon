@@ -18,6 +18,7 @@ fn tags(req: Request): Response fails FormError
     GET "/tags/:name" => text(200, "tag " .. name),
     GET "/tags/:id(integer)" => json(200, id),
     GET "/posts/:id(integer)" => text(200, `post {id}`),
+    QUERY "/tags" (wanted: Tag) => text(200, `found {wanted.name}`),
     POST "/tags/:id(integer)" (new: Tag) => text(200, `{id} {new.name}`),
   }
 end

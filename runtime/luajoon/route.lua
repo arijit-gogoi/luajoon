@@ -77,6 +77,19 @@ end
 
 local unpack = unpack or table.unpack
 
+---What a line reads its form from.
+local function sent(request, method)
+  -- A form that asks with GET puts its fields into the address.
+  if method == "GET" then return request.query end
+  local kind = method == "QUERY" and request.headers["content-type"]
+  -- HTTP asks to refuse this. Otherwise JSON would count as a form without any fields, and find everything.
+  if kind and not kind:lower():match("^%s*application/x%-www%-form%-urlencoded%s*%f[;%z]") then
+    local message = "the form must be sent as application/x-www-form-urlencoded, not as " .. kind
+    return Effect.run(Effect.fail({ _tag = "luajoon.web/FormError", message = message, problems = {} }))
+  end
+  return require("luajoon.web").form(request)
+end
+
 ---@param request table
 ---@param routes string
 ---@param bodies function[] what each line does with the values in its path
@@ -100,8 +113,7 @@ function route.run(request, routes, bodies, forms)
         end
         local read = forms and forms[one.at]
         if read then
-          -- A form that asks with GET puts its fields into the address.
-          values[#values + 1] = read(method == "GET" and request.query or require("luajoon.web").form(request))
+          values[#values + 1] = read(sent(request, method))
         end
         return (bodies[one.at](unpack(values)))
       end

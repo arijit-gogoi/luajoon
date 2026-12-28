@@ -1,5 +1,5 @@
 {
-  "openapi": "3.1.0",
+  "openapi": "3.2.0",
   "info": {
     "title": "Notes",
     "version": "2.1"
@@ -43,6 +43,52 @@
             "schema": { "type": "string" }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PageString" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Problem" }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "query": {
+        "summary": "The same for a search too long for an address",
+        "operationId": "queryNotes",
+        "parameters": [
+          {
+            "name": "x-stop",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": { "$ref": "#/components/schemas/Search" }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -127,6 +173,54 @@
             "authorization": []
           }
         ]
+      }
+    },
+    "/notes/titles": {
+      "query": {
+        "summary": "For what a form can't say",
+        "operationId": "queryNotesTitles",
+        "parameters": [
+          {
+            "name": "x-stop",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Titles" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Titles" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Problem" }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
       }
     },
     "/notes/{id}": {
@@ -417,6 +511,34 @@
           }
         },
         "required": ["error"]
+      },
+      "Search": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": ["string", "null"]
+          },
+          "size": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100
+          },
+          "state": {
+            "type": ["string", "null"],
+            "enum": ["done", "open", null]
+          }
+        }
+      },
+      "Titles": {
+        "type": "object",
+        "properties": {
+          "titles": {
+            "type": "array",
+            "items": { "type": "string" },
+            "maxItems": 9
+          }
+        },
+        "required": ["titles"]
       },
       "NewNote": {
         "type": "object",

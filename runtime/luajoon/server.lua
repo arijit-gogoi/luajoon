@@ -90,6 +90,12 @@ local function writeResponse(ngx, response, method, scheduler)
   ngx.print(response.body)
 end
 
+---HTTP asks to refuse a QUERY that doesn't say what its body is (RFC 10008, section 2).
+local function unclear(request)
+  if request.method ~= "QUERY" or (request.headers["content-type"] or "") ~= "" then return nil end
+  return server.text(400, "A QUERY request needs a Content-Type.\n")
+end
+
 function server.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
@@ -100,7 +106,7 @@ function server.serve(handler)
   local method = request.method
   -- `route` puts the route in place of the path.
   log.within(method .. " " .. request.path, function()
-    local response = handler(request)
+    local response = unclear(request) or handler(request)
     log.annotate({ status = response.status })
     if host then return scheduler:respond(response, method) end
     writeResponse(ngx, response, method, scheduler)

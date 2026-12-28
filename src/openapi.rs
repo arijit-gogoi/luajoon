@@ -16,7 +16,7 @@ use crate::json::Json;
 use crate::lexer::{lex, Tok};
 use crate::parser::case_text;
 
-const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "options", "head"];
+const METHODS: [&str; 8] = ["get", "post", "put", "patch", "delete", "options", "head", "query"];
 
 /// Names that the generated code uses itself, or that mean something in Lua.
 const TAKEN: &[&str] = &[

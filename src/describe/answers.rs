@@ -88,9 +88,11 @@ impl Found {
     }
 
     /// Whether this belongs to a page, and not to an API.
-    pub fn is_page(&self) -> bool {
+    pub fn is_page(&self, route: &Route) -> bool {
         let page = |a: &Answer| matches!(a.content, Content::Page(_) | Content::Description);
-        self.sent_by_page || !self.forms.is_empty() || self.answers.iter().any(page)
+        // The form of a page can't send a QUERY.
+        let form = !self.forms.is_empty() && route.method != "QUERY";
+        self.sent_by_page || form || self.answers.iter().any(page)
     }
 
     fn has_json(&self) -> bool {

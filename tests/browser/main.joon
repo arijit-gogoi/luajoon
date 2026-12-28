@@ -41,6 +41,8 @@ fn page(user: string?): Html
       </form>
       <p id="gone" data-init={get("/started")} data-text={$said}></p>
       <p id="deleted"><button id="delete" data-on:click={delete("/said")}>Delete</button></p>
+      <form id="search" data-on:submit={query("/search", { contentType = "form" })}><input name="title" value="tea"><button id="find">Find</button></form>
+      <button id="look" data-on:click={query("/look")}>Look</button>
       <div id="slot"></div>
     </body>
   </html>
@@ -53,6 +55,8 @@ fn answer(req: Request): Response fails FormError
     GET "/started" => json(200, Said { said = "started" }),
     POST "/said/:what/:count(integer)" => json(200, Said { said = `{what} {count} {req.query.name or "?"} {signals(req)}` }),
     POST "/form" (new: Title) => json(200, Said { said = new.title }),
+    QUERY "/search" (wanted: Title) => json(200, Said { said = "found " .. wanted.title }),
+    QUERY "/look" => json(200, Said { said = "seen " .. signals(req) }),
     DELETE "/said" => html(200, <p id="deleted">Deleted</p>),
   }
 end

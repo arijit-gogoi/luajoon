@@ -136,6 +136,15 @@ impl App {
         out
     }
 
+    /// The same for a request written by hand.
+    fn raw(&self, request: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", self.port)).expect("connect");
+        s.write_all(request.as_bytes()).expect("send");
+        let mut out = String::new();
+        s.read_to_string(&mut out).expect("a response");
+        out
+    }
+
     #[track_caller]
     fn expect(&self, method: &str, path: &str, body: &str, status: u16, wanted: &str) -> String {
         let answer = self.send(method, path, body);
@@ -176,6 +185,17 @@ fn serves_requests() {
     app.expect("POST", "/tags/12", "name=a+%26+b", 200, "\r\n\r\n12 a & b");
     app.expect("POST", "/tags/12", "other=1", 400, "`name` is missing");
     app.expect("DELETE", "/tags/12", "", 405, "Allow: GET, POST\r\n");
+    // The one method that has to say what its body is.
+    let query = |kind: &str| {
+        let head = "QUERY /tags HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 10";
+        app.raw(&format!("{head}{kind}\r\n\r\nname=a+%26"))
+    };
+    let answer = query("\r\nContent-Type: application/x-www-form-urlencoded");
+    assert!(answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("\r\n\r\nfound a &"), "{answer}");
+    let answer = query("\r\nContent-Type: application/json");
+    assert!(answer.starts_with("HTTP/1.1 400 ") && answer.contains("not as application/json"), "{answer}");
+    let answer = query("");
+    assert!(answer.starts_with("HTTP/1.1 400 ") && answer.contains("needs a Content-Type"), "{answer}");
     app.expect("GET", "/tags/", "", 404, "not found");
     app.expect("GET", "/posts/12", "", 200, "\r\n\r\npost 12");
     app.expect("GET", "/posts/1.5", "", 404, "not found");
@@ -323,6 +343,13 @@ fn asks_other_servers() {
     app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/none"), "", 404, "no such path");
     app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/empty"), "", 204, "x-kind: none");
     app.expect("GET", &format!("/get?method=HEAD&url=http://127.0.0.1:{to}/hello"), "", 200, "");
+    app.expect(
+        "GET",
+        &format!("/get?method=QUERY&body=12345&url=http://127.0.0.1:{to}/echo/a%2520b"),
+        "",
+        200,
+        r#"{"method":"QUERY","path":"/echo/a b","query":{},"x-test":"yes","size":5}"#,
+    );
     app.expect(
         "GET",
         &format!("/get?method=POST&body=12345&url=http://127.0.0.1:{to}/echo/a%2520b%3Fx=1"),

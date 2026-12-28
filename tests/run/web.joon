@@ -32,6 +32,7 @@ fn main()
     print(sameSite(request(method, headers, "")))
   end
   allowed("GET", { ["sec-fetch-site"] = "cross-site" }) --> true
+  allowed("QUERY", { ["sec-fetch-site"] = "cross-site" }) --> true
   allowed("POST", { ["sec-fetch-site"] = "cross-site" }) --> false
   allowed("POST", { ["sec-fetch-site"] = "same-site" }) --> false
   allowed("POST", { ["sec-fetch-site"] = "same-origin" }) --> true

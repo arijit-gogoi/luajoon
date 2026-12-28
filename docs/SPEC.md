@@ -848,7 +848,7 @@ end
 - **In braces, an attribute of Datastar holds LuaJoon.** With a signal in it, it runs in the browser, and again whenever a signal in it changes. Without one, the server works it out once. **In quotes it holds JavaScript**, of which only the names of signals and the addresses are checked.
 - `data-text` takes text or a number, `data-show` and `data-class:name` a boolean, `data-attr:name` any of these, and `data-style:name` text or a number. As between tags, `$open and "yes"` shows nothing if `$open` is false.
 - Attributes that act, such as `data-on:click`, `data-init` and `data-effect`, hold changes of signals and requests, with a new line or a `;` between: `data-on:click={$count += 1; $open = not $open}`.
-- **`post("/votes")` asks the server**, and so do `get`, `put`, `patch` and `delete`. They have these names only in attributes that act. The address starts with a written `/`, must fit a route of that method, and can hold values of the server and signals: `` get(`/search/{$text}`) ``. Each value is encoded, so it can't add a `/` or `?`. A request sends the signals as they are then. Its answer can change the page, see `luajoon.datastar`; the code doesn't wait for it.
+- **`post("/votes")` asks the server**, and so do `get`, `query`, `put`, `patch` and `delete`. They have these names only in attributes that act. The address starts with a written `/`, must fit a route of that method, and can hold values of the server and signals: `` get(`/search/{$text}`) ``. Each value is encoded, so it can't add a `/` or `?`. A request sends the signals as they are then. Its answer can change the page, see `luajoon.datastar`; the code doesn't wait for it.
 - A request takes these options of Datastar, as in `get("/live", { retryMaxCount = math.huge })`: `contentType` (`"form"` sends the form around the element, also its files if its `enctype` is `multipart/form-data`), `selector` (another form), `openWhenHidden`, `requestCancellation`, `retry`, `retryInterval`, `retryScaler`, `retryMaxWait` and `retryMaxCount`. Others need quotes.
 - `data-bind={$name}` ties a field to a signal. A `boolean` needs a checkbox, and a `number` an `<input type="number">`. An `integer` can't be tied, since a visitor can type a fraction.
 - An expression has signals, literals, `` `texts {$count}` ``, `and`, `or`, `not`, `#`, `..`, comparisons and `+ - * / %`. They do the same as on the server: `0` and `""` count as true, and `#` counts bytes. Other calls, functions, lists and records can't use a signal yet.
@@ -875,7 +875,8 @@ fn main()
 end
 ```
 
-- The methods are `GET`, which also answers `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
+- The methods are `GET`, which also answers `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `QUERY`.
+- **`QUERY`** ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008.html)) only reads, like `GET`, and has a body, like `POST`. It suits a search with more than fits into an address. Links and HTML forms can't send it. One without a `Content-Type` is answered with 400 before the program runs.
 - `:name` is a string, `:id(integer)` an `integer`, `:price(number)` a `number`, and `*path` the rest of the path. If a part isn't such a number, as in `/notes/1.5`, the line doesn't match.
 - The order doesn't matter: text wins over an integer, that over a number, a number over a string, and `*` comes last. Two routes that match equally well are an error.
 - `_ =>` takes everything else. Without it, the answer is 404, or 405 if only the method is wrong.
@@ -917,7 +918,7 @@ fn main()
 end
 ```
 
-- `(new: NewPost)` after the path is the same as `NewPost.fromForm(form(req))?` in the line, for a name that the line can use. After `GET` it is `NewPost.fromForm(req.query)?`, since such a form puts its fields into the address.
+- `(new: NewPost)` after the path is the same as `NewPost.fromForm(form(req))?` in the line, for a name that the line can use. After `GET` it is `NewPost.fromForm(req.query)?`, since such a form puts its fields into the address. After `QUERY`, a body with another `Content-Type` than `application/x-www-form-urlencoded` is a `FormError` too.
 - Only the line that matches reads its form, before anything else in it runs.
 - A form that is filled in wrongly fails with `FormError`. This leaves the `route`, so the function's signature needs `fails FormError`, and one `match` can answer it for all lines. A line that shows its page again calls `fromForm` itself, and has what was typed in `form(req)`.
 - It works with every type that has a function `fromForm(sent: {[string]: string})`, so also with a derive of your own. It is a record's name, and there is one for each line.
@@ -943,7 +944,7 @@ fn main()
 end
 ```
 
-`openapi(about?)` of `luajoon.server` answers with the program's own API as OpenAPI 3.1, and `luajoon openapi main.joon` prints it. The compiler works it out from the code, starting at `main`, or at the exported functions of a program without one:
+`openapi(about?)` of `luajoon.server` answers with the program's own API as OpenAPI 3.2, and `luajoon openapi main.joon` prints it. The compiler works it out from the code, starting at `main`, or at the exported functions of a program without one:
 
 - Every line of a `route` that a request can get to is an operation, except those that only answer with HTML, CSS or Datastar's texts, or that read an HTML form.
 - Its answers are those that the line can give, followed through functions, with their statuses and the types given to `json`. An error counts with the answer of the `match` case that handles it.

@@ -141,7 +141,7 @@ impl Checker<'_> {
                 }
             }
             if let Some(form) = &arm.form {
-                let ty = self.route_form(form);
+                let ty = self.route_form(form, arm.route.as_ref());
                 self.add_var(&form.name, ty, VarKind::Local, None);
             }
             let rets = self.check_multi(&arm.body, want);
@@ -166,7 +166,7 @@ impl Checker<'_> {
 
     /// The record that a line gets its form as. That it can be wrong is an error like that of
     /// a call, which leaves the `route`.
-    fn route_form(&mut self, form: &RouteForm) -> Ty {
+    fn route_form(&mut self, form: &RouteForm, route: Option<&Route>) -> Ty {
         let ExprKind::Field(base, _) = &form.read.kind else { return Ty::Bad };
         let ExprKind::Name(name) = &base.kind else { return Ty::Bad };
         let known = match self.types.get(name) {
@@ -190,8 +190,15 @@ impl Checker<'_> {
             return Ty::Bad;
         }
         let Ty::Fn(read) = self.check(&form.read, None) else { return Ty::Bad };
+        let mut eff = read.eff.clone();
+        // The runtime refuses a body that isn't a form, whatever the function is.
+        if route.is_some_and(|r| r.method == "QUERY") {
+            if let Some(TypeDef::Error(id)) = self.modules.get("luajoon.web").and_then(|m| m.types.get("FormError")) {
+                eff.errs.insert(*id);
+            }
+        }
         self.handled.insert(form.read.id, Handling::Pass);
-        self.ran(form.read.id, &read.eff, Origin { form: true, ..Origin::new(form.read.span, None) });
+        self.ran(form.read.id, &eff, Origin { form: true, ..Origin::new(form.read.span, None) });
         self.failures.remove(&form.read.id);
         read.rets.first().cloned().unwrap_or(Ty::Bad)
     }

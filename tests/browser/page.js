@@ -53,6 +53,10 @@ const assert = require("assert");
   assert.match(await text("gone"), /"name":"x"/);
   await page.click("#send");
   await wait("gone", "A title");
+  await page.click("#find");
+  await wait("gone", "found tea");
+  await page.click("#look");
+  await page.waitForFunction(() => /^seen {.*"name":"x"/.test(document.getElementById("gone").textContent));
   await page.click("#delete");
   await wait("deleted", "Deleted");
 

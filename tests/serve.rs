@@ -154,6 +154,17 @@ fn serves_requests() {
     app.expect("POST", "/tags/12", "name=a+%26+b", 200, "\r\n\r\n12 a & b");
     app.expect("POST", "/tags/12", "other=1", 400, "`name` is missing");
     app.expect("DELETE", "/tags/12", "", 405, "Allow: GET, POST\r\n");
+    // The one method that has to say what its body is.
+    let query = |kind: &str| {
+        let head = "QUERY /tags HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 10";
+        app.raw(&format!("{head}{kind}\r\n\r\nname=a+%26"))
+    };
+    let answer = query("\r\nContent-Type: application/x-www-form-urlencoded");
+    assert!(answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("\r\n\r\nfound a &"), "{answer}");
+    let answer = query("\r\nContent-Type: application/json");
+    assert!(answer.starts_with("HTTP/1.1 400 ") && answer.contains("not as application/json"), "{answer}");
+    let answer = query("");
+    assert!(answer.starts_with("HTTP/1.1 400 ") && answer.contains("needs a Content-Type"), "{answer}");
     app.expect("GET", "/tags/", "", 404, "not found");
     app.expect("GET", "/posts/12", "", 200, "\r\n\r\npost 12");
     app.expect("GET", "/posts/1.5", "", 404, "not found");
@@ -339,6 +350,13 @@ fn asks_other_servers() {
     app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/none"), "", 404, "no such path");
     app.expect("GET", &format!("/get?url=http://127.0.0.1:{to}/empty"), "", 204, "x-kind: none");
     app.expect("GET", &format!("/get?method=HEAD&url=http://127.0.0.1:{to}/hello"), "", 200, "");
+    app.expect(
+        "GET",
+        &format!("/get?method=QUERY&body=12345&url=http://127.0.0.1:{to}/echo/a%2520b"),
+        "",
+        200,
+        r#"{"method":"QUERY","path":"/echo/a b","query":{},"x-test":"yes","size":5}"#,
+    );
     app.expect("GET", "/get?url=http://127.0.0.1:1/", "", 502, "can't connect to 127.0.0.1:1: connection refused");
     app.expect("GET", "/get?url=http://x/&header=a%0d%0ab:c", "", 502, "`X-Test` has a line break");
 
@@ -543,6 +561,7 @@ fn counts_over_all_luas() {
     app.expect("GET", "/items/7", "", 200, "item 7");
     app.expect("GET", "/items/1.5", "", 404, "");
     app.expect("GET", "/a%00b", "", 400, "");
+    app.expect("QUERY", "/order/tea", "", 400, "");
     app.send("GET", "/breaks", "");
     let mut open = app.connect("GET", "/open", "");
     assert!(open.read(&mut [0; 4096]).expect("a part") > 0);
@@ -559,6 +578,7 @@ fn counts_over_all_luas() {
         "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"404\"} 2\n",
         "luajoon_requests_total{method=\"GET\",route=\"/items/:id(integer)\",status=\"200\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"400\"} 1\n",
+        "luajoon_requests_total{method=\"QUERY\",route=\"none\",status=\"400\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"/wait\",status=\"left\"} 1\n",
         "luajoon_requests_total{method=\"GET\",route=\"/open\",status=\"200\"} 1\n",
         "luajoon_answers_broken_total{method=\"GET\",route=\"/breaks\"} 1\n",
@@ -930,7 +950,7 @@ fn poll_counts_right() {
 #[test]
 fn describes_its_api() {
     let app = App::start("examples/links/main.joon");
-    app.expect("GET", "/openapi.json", "", 200, "\"openapi\":\"3.1.0\"");
+    app.expect("GET", "/openapi.json", "", 200, "\"openapi\":\"3.2.0\"");
 }
 
 /// Two visitors of the poll, of whom one watches while the other votes.

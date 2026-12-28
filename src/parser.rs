@@ -154,7 +154,7 @@ fn qualified(case: &Name) -> Diag {
 }
 
 /// What a `route` can match. `GET` also answers `HEAD`.
-const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"];
 
 /// The parts of a path such as `/notes/:id(integer)`.
 fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {

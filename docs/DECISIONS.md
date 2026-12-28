@@ -1422,7 +1422,7 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
 - Only what was changed is written. Each form has a digest of what each column was, so that a change that
   someone else made meanwhile isn't overwritten but shown.
 - Before deleting, the page says what else goes, by the `ON DELETE` of the tables that refer to the row.
-- The log says who changed which row and which columns, without the values.
+- The log says which row and which columns were changed, without the values, but not by whom, since there is one password.
 - Tables are counted up to 1000 rows, and a reference is a list to pick from up to 200. Counting a large table is slow
   in Postgres.
 - The description of the app's API leaves the pages out, like other HTML.

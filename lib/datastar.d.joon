@@ -37,9 +37,9 @@ extern module "luajoon.datastar"
   fn signals(request: Request): string
   -- Whether Datastar made the request, rather than a link or an ordinary form.
   fn isDatastar(request: Request): boolean
-  -- The script itself, version 1.0.5, for a route such as `GET "/datastar.js"`.
+  -- The script itself, version 1.0.5, with the program's own code for the browser, for a route such as `GET "/datastar.js"`.
   fn script(): Response
   -- What loads it, for the page's `<head>`: `{scriptTag("/datastar.js")}`. Browsers
-  -- keep the script until its version changes.
+  -- keep the script until its version or that code changes.
   fn scriptTag(path: string): Html
 end

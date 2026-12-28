@@ -106,8 +106,8 @@ The notation: `{ x }` repeats, `[ x ]` is optional, quoted text is literal, and 
 
 ```
 module    = { import } { [ "export" ] decl | [ "export" ] function | [ "export" ] cached | [ "export" ] "local" ... | stat }
-import    = "import" "{" list(Name) "}" "from" String
-decl      = record | enum | interface | error | service | alias | newtype | const | database | styles
+import    = "import" "{" list([ "$" ] Name) "}" "from" String
+decl      = record | enum | interface | error | service | alias | newtype | const | database | styles | signal
 
 record    = [ "opaque" ] "record" Name [ generics ] [ derives ] "{" [ list(field) ] "}"
 enum      = "enum" Name [ generics ] [ derives ] [ "with" "{" "tag" "=" String "}" ] "{" list(variant) "}"
@@ -120,6 +120,7 @@ newtype   = "newtype" Name "=" ( "string" | "number" | "integer" )
 const     = "const" Name [ ":" type ] "=" expr
 database  = "database" Name "from" ["postgres"] String
 styles    = "styles" Name "from" String
+signal    = "signal" "$"Name [ ":" type ] "=" ( String | [ "-" ] Number | "true" | "false" )
 
 derives   = "derives" Name { "," Name }
 plain     = [ "read" ] Name ":" type
@@ -821,6 +822,38 @@ end
 - Where a link leads (`<a href="/notes">`), and where a form is sent, by `action` or a button's `formaction`, is checked against the routes too, along with the form's method. Not checked are addresses that are all in braces, relative ones and those of other sites, and programs without a `route`.
 - `redirect("/notes")` of `luajoon.web` must fit a route for `GET` in the same way, also when the address is put together, as in `` redirect(`/notes/{id}`) ``, or chosen, as in `redirect(new and "/new" or "/")`. An address that starts with a value, such as a variable, isn't checked.
 
+### Code in the browser
+
+```joon
+import { Html, render } from "luajoon.html"
+
+signal $count = 0
+signal $name: string = ""
+
+fn counter(step: integer): Html
+  return <form>
+    <button type="button" data-on:click={$count += step}>Add {step}</button>
+    <p data-text={`{$count} so far`} data-show={$count > 0}></p>
+    <input data-bind={$name}>
+    <button data-attr:disabled={$name == ""}>Send</button>
+  </form>
+end
+
+fn main()
+  print(render(counter(5)):match("Add %d")) --> Add 5
+end
+```
+
+- `signal $count = 0` at the top level declares a variable of the page, which lives in the visitor's browser. It is a text, a number, a boolean, or a choice of texts, and starts as a literal. Without a type, `0` makes it an `integer`. `export` and `import { $count } from "page"` work as for functions.
+- **In braces, an attribute of Datastar holds LuaJoon.** With a signal in it, it runs in the browser, and again whenever a signal in it changes. Without one, the server works it out once. **In quotes it holds JavaScript**, of which only the names of signals and the addresses are checked.
+- `data-text` takes text or a number, `data-show` and `data-class:name` a boolean, `data-attr:name` any of these, and `data-style:name` text or a number. As between tags, `$open and "yes"` shows nothing if `$open` is false.
+- Attributes that act, such as `data-on:click`, `data-init` and `data-effect`, hold changes of signals, with a new line or a `;` between: `data-on:click={$count += 1; $open = not $open}`.
+- `data-bind={$name}` ties a field to a signal. A `boolean` needs a checkbox, and a `number` an `<input type="number">`. An `integer` can't be tied, since a visitor can type a fraction.
+- An expression has signals, literals, `` `texts {$count}` ``, `and`, `or`, `not`, `#`, `..`, comparisons and `+ - * / %`. They do the same as on the server: `0` and `""` count as true, and `#` counts bytes. Calls, functions, lists and records can't use a signal yet, and requests to the server are written in quotes.
+- The server works out each part without a signal, such as `step`, and sends its value along. It does so even if an `and` before it turns out false, so `user ~= nil and $open and user.name` is an error; put the name in a `local` first. The visitor can read these values, so only text, numbers and booleans can go there.
+- A page has only one signal of each name, whichever function uses it, so two modules can't declare the same. Datastar sends all signals of the page with every request, except those whose names start with `_`. What the server sets, `data-signals:count={3}` or `page.signals(record)`, must be of the signal's type, and so must what `Vote.fromJson(signals(req))` reads.
+- The functions are part of `script()` of `luajoon.datastar`, so a page needs its `scriptTag`.
+
 ### Routes
 
 ```joon
@@ -1072,6 +1105,7 @@ Types are erased, ordinary code stays ordinary Lua, and only the special forms c
 | `POST "/posts" (new: NewPost) => ...` in it | One more argument, `{ [2] = NewPost.fromForm }`, and `function(new) ... end` |
 | `<p>{x}</p>` | `rt.html("<p>" .. rt.text(x) .. "</p>")` |
 | `Card.title` | `"card__title"` |
+| `<p data-text={$count + n}/>` | `rt.html("<p" .. rt.browserAttribute("data-text", "2db0...", 1, n) .. "></p>")`, and the JavaScript in `rt.browser(...)` on the first line |
 | `const n = f()` | `local n = 42` |
 | `fn main()` in the first file | the function, then `rt.main(main)` |
 
@@ -1101,6 +1135,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.cached(f, max, shared, waits)` | Gives `f` with a memory. `shared` means that nobody can change its answers, `waits` that it may wait. |
 | `rt.list`, `rt.iterator` | The methods of lists and iterators |
 | `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
+| `rt.browser(functions, starts)`, `rt.browserAttribute(attribute, name, count, ...)` | Add JavaScript for the browser, and write an attribute that names some of it |
 | `rt.html`, `rt.text`, `rt.route` and others | HTML, routes, CSS, databases and derives |
 
 [DESIGN-fibers.md](DESIGN-fibers.md) describes how fibers, interruption and scopes work.

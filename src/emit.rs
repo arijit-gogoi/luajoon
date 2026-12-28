@@ -1,9 +1,10 @@
 //! Writing Lua. Every statement stays on its source line, so Lua's own error
 //! messages point to the right place.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::ast::*;
+use crate::browser::{self, gives};
 use crate::check::{CastTo, Const, Inside, MatchNote, Notes, Shape, Table, Test, UnitTest, View};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
@@ -395,6 +396,15 @@ impl Emitter<'_> {
                 self.runtime(function);
                 self.put(&format!("{name}, {args})"));
             }
+        }
+        if !self.notes.starts.is_empty() && matches!(want, Want::Module | Want::Entry) {
+            let table = |all: &BTreeMap<String, String>| {
+                let all: Vec<String> = all.iter().map(|(n, js)| format!("[\"{n}\"] = {}", lua_string(js))).collect();
+                format!("{{ {} }}", all.join(", "))
+            };
+            self.put("; ");
+            self.runtime("browser");
+            self.put(&format!("{}, {})", table(&self.notes.browser), table(&self.notes.starts)));
         }
         for (name, cases) in &self.notes.enums {
             self.put("; ");
@@ -1451,7 +1461,7 @@ impl Emitter<'_> {
     /// `a .. b .. c` takes one of the 250 registers of a function.
     fn html(&mut self, parts: &[Part]) {
         self.runtime("html");
-        let holes = parts.iter().filter(|p| matches!(p, Part::Hole(..))).count();
+        let holes = parts.iter().filter(|p| !matches!(p, Part::Ready(_))).count();
         let (open, between, close) = if holes > MAX_JOINED { ("{ ", ", ", " }") } else { ("", " .. ", "") };
         self.put(open);
         let mut first = true;
@@ -1464,6 +1474,37 @@ impl Emitter<'_> {
                     continue;
                 }
                 Part::Hole(kind, e) => (kind, e),
+                Part::Browser(b) => {
+                    let compiled = match &b.code {
+                        Code::Value(e) => gives(&b.attribute).and_then(|g| browser::value(e, g).ok()),
+                        Code::Act(all) => browser::act(all).ok(),
+                        Code::Bind(name, _) => {
+                            ready += &format!(" {}=\"{}\"", b.attribute, name.s.trim_start_matches('$'));
+                            continue;
+                        }
+                    };
+                    let Some(compiled) = compiled else { continue };
+                    if compiled.given.is_empty() {
+                        ready += &format!(" {}=\"lj:{}\"", b.attribute, compiled.name());
+                        continue;
+                    }
+                    if !ready.is_empty() {
+                        self.put(if first { "" } else { between });
+                        self.put(&lua_string(&std::mem::take(&mut ready)));
+                        first = false;
+                    }
+                    self.put(if first { "" } else { between });
+                    first = false;
+                    self.runtime("browserAttribute");
+                    self.put(&format!("\"{}\", \"{}\", {}", b.attribute, compiled.name(), compiled.given.len()));
+                    for e in compiled.given {
+                        self.put(", ");
+                        self.space(e.span);
+                        self.expr(e);
+                    }
+                    self.put(")");
+                    continue;
+                }
             };
             if let (Hole::Attribute(name), Some(class)) = (kind, self.class(e)) {
                 ready += &format!(" {name}=\"{class}\"");
@@ -1482,6 +1523,8 @@ impl Emitter<'_> {
                 Hole::AddressStart => self.runtime("text"),
                 Hole::AddressPart => self.runtime("addressPart"),
                 Hole::ScriptText => self.runtime("scriptText"),
+                // The parser makes a `Part::Browser` of these.
+                Hole::Act(_) | Hole::Bind(..) => self.runtime("text"),
                 Hole::Json(name) | Hole::Signals(name) => {
                     self.runtime("jsonAttribute");
                     self.put(&format!("\"{name}\", "));

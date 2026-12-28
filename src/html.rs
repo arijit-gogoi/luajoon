@@ -34,8 +34,42 @@ pub enum Hole {
     Json(String),
     /// The same for `data-signals={record}`, whose fields become signals.
     Signals(String),
+    /// The whole value of an attribute that acts, such as `data-on:click={$count += 1}`.
+    Act(String),
+    /// `data-bind={$name}`
+    Bind(String, Field),
     /// Part of a text in JavaScript: `data-show="$choice == '{name}'"`.
     ScriptText,
+}
+
+/// What a visitor fills in, for `data-bind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// Anything that gives text.
+    Text,
+    /// `<input type="number">` or `range`
+    Number,
+    Checkbox,
+    /// `<input type="file">`, which gives neither.
+    File,
+}
+
+/// Set the kind of field of `data-bind={$name}`, now that all attributes of the tag are read.
+fn bound(m: &mut Markup, attributes: &[(String, Written)]) {
+    let Some(Written::Text(kind, _)) = value_of(attributes, "type") else { return };
+    let kind = match kind.to_ascii_lowercase().as_str() {
+        "number" | "range" => Field::Number,
+        "checkbox" => Field::Checkbox,
+        "file" => Field::File,
+        _ => return,
+    };
+    let last = m.out.iter_mut().rev().find_map(|t| match &mut t.tok {
+        Tok::HtmlHole(Hole::Bind(_, field)) => Some(field),
+        _ => None,
+    });
+    if let (Some(field), true) = (last, value_of(attributes, "data-bind").is_some()) {
+        *field = kind;
+    }
 }
 
 const VOID: &[&str] =
@@ -823,6 +857,7 @@ impl Lexer<'_> {
                 }
                 (b'/', b'>') => {
                     self.pos += 2;
+                    bound(m, &seen);
                     // Browsers ignore the slash, so write what it means.
                     let void = VOID.contains(&name.as_str());
                     m.ready.push_str(&if void { ">".into() } else { format!("></{name}>") });
@@ -847,6 +882,7 @@ impl Lexer<'_> {
             let written = self.attribute(m, &name, &attribute, at, custom || name == "svg" || name == "math")?;
             seen.push((attribute, written));
         }
+        bound(m, &seen);
         check_file(m, &name, &seen, span)?;
         let method = sends(m, &name, &seen);
         let no_files = name == "form" && !takes_files(method.as_deref(), &seen);

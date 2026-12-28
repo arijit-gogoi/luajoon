@@ -315,6 +315,20 @@ fn reports_import_problems() {
     assert!(cycle.contains("modules import each other: main -> a -> main"), "{cycle}");
     let private = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.joon", "fn x() end\n")]);
     assert!(private.contains("`x` isn't exported from `a`"), "{private}");
+    let signal = |a: &'static str| {
+        let main = "import { $x } from \"a\"\nsignal $y = 1\nlocal b = <b data-text={$x}/>\n";
+        let files = move |p: &Path| match p.to_str() {
+            Some("main.joon") => Some(main.to_string()),
+            Some("a.joon") => Some(a.to_string()),
+            _ => None,
+        };
+        compile(Path::new("main.joon"), &files).err().map(|e| e.join("\n")).unwrap_or_default()
+    };
+    assert_eq!(signal("export signal $x = 1\n"), "");
+    assert!(signal("signal $x = 1\n").contains("`$x` isn't exported from `a`"));
+    assert!(signal("signal $z = 1\n").contains("module `a` has no `$x`"));
+    let twice = signal("export signal $x = 1\nsignal $y = 2\n");
+    assert!(twice.contains("has a signal `$y` too, and a page has only one of each name"), "{twice}");
     let undeclared = run(&[("main.joon", "import { x } from \"a\"\n"), ("a.d.joon", "extern module \"b\"\nend\n")]);
     assert!(undeclared.contains("doesn't declare `extern module \"a\"`"), "{undeclared}");
     const OLD: &str = "extern module \"a\"\n  x: fn(): number\nend\n";
@@ -456,7 +470,7 @@ fn reports_mistakes_in_html() {
         ("<p data-on:myEvent=\"1\"/>", "write `data-on:my-event`"),
         ("<p data-bind=\"$a\"/>", "write it without `$`"),
         ("<p data-bind=\"a b\"/>", "only the name of a signal"),
-        ("<p data-on:click={x}/>", "`data-on:click` holds code"),
+        ("<p data-on:click={x}/>", "only changes of signals can run in the browser yet"),
         ("<p data-on:click=go/>", "put the value in quotes"),
         ("<p data-on:click=\"{x}\"/>", "a value can be inside a text"),
         ("<p data-on:click=\"$a = {x}\"/>", "a value can be inside a text"),

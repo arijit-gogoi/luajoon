@@ -9,6 +9,7 @@ use super::relate::Mismatch;
 use super::rules::NO_FN;
 use super::{Acc, Checker, FnCtx, GiveFact, Origin, Returns, TypeDef, UnitTest, VarKind, What, AMBIENT, PLACEHOLDER};
 use crate::ast::*;
+use crate::browser::is_signal;
 use crate::diag::{with_article, Diag, Span};
 use crate::lexer::unquote;
 use crate::scan::Scan;
@@ -107,6 +108,7 @@ impl Checker<'_> {
             },
             ExprKind::Num(_) => Ty::Num,
             ExprKind::Str(raw) => self.text(raw, want),
+            ExprKind::Name(n) if is_signal(n) => self.signal(e.span, n),
             ExprKind::Name(n) => self.name(e, n),
             ExprKind::Paren(inner) => self.check(inner, want),
             ExprKind::Field(base, name) => self.field(e, base, name),
@@ -1993,7 +1995,7 @@ impl Checker<'_> {
                         sent.push((arg.id, got.clone()));
                     }
                     if sends {
-                        self.signals_made(&got);
+                        self.signals_made(&got, arg.span);
                     }
                     if self.fit(arg, &got, p) {
                         fitted.push((arg, got, p.clone()));
@@ -2005,7 +2007,7 @@ impl Checker<'_> {
                     sent.push((arg.id, t.clone()));
                 }
                 if let (true, Some(t)) = (sends, got.first()) {
-                    self.signals_made(t);
+                    self.signals_made(t, arg.span);
                 }
                 if got.is_empty() {
                     self.error(arg.span, "this returns nothing, so it can't be used as a value");

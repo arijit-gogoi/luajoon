@@ -3,6 +3,7 @@
 -- https://data-star.dev/reference/sse_events
 
 local Effect = require("luajoon.effect")
+local browser = require("luajoon.browser")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
 local server = require("luajoon.server")
@@ -92,16 +93,27 @@ end
 
 function datastar.isDatastar(request) return request.headers["datastar-request"] == "true" end
 
+local whole, version
+
+---The script, with the program's own LuaJoon for the browser after its first line.
+function datastar.code()
+  if version ~= browser.version() then
+    local first, rest = require("luajoon.datastar_js").code:match("^([^\n]*\n)(.*)$")
+    whole, version = first .. browser.code() .. rest, browser.version()
+  end
+  return whole
+end
+
 function datastar.script()
   local headers = {
     ["Content-Type"] = "text/javascript; charset=utf-8",
     ["Cache-Control"] = "public, max-age=31536000, immutable",
   }
-  return { status = 200, headers = headers, body = require("luajoon.datastar_js").code }
+  return { status = 200, headers = headers, body = datastar.code() }
 end
 
 function datastar.scriptTag(path)
-  local address = html.text(path .. "?v=" .. require("luajoon.datastar_js").version)
+  local address = html.text(path .. "?v=" .. require("luajoon.datastar_js").version .. browser.version())
   return html.make({ '<script type="module" src="', address, '"></script>' })
 end
 

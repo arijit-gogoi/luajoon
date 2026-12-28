@@ -1456,7 +1456,8 @@ end
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
-  checks such addresses against the routes, and every `$signal`. To hear of changes that others make,
+  checks such addresses against the routes, and every `$signal`. What needs no server is LuaJoon in
+  braces, see [In the browser](#in-the-browser). To hear of changes that others make,
   use [a topic](#telling-everyone-who-is-listening). `examples/poll` is a whole app.
 - SQL is checked against your tables, see [Databases](#databases).
 - `styles Card from "card.css"` makes `Card.title` out of `.title`.
@@ -1504,6 +1505,37 @@ end
 - `GET "/notes" (search: Search) => ...`, with `record Search derives Form`, gives the parameters
   after `?` their types and rules.
 - Lines that answer with HTML are left out.
+
+### In the browser
+
+A `signal` is a variable of the page. In braces, Datastar's attributes hold LuaJoon that uses
+it, and the compiler turns that into JavaScript:
+
+```joon
+import { Html, render } from "luajoon.html"
+
+signal $text = ""
+signal $open = false
+
+fn note(longest: integer): Html
+  return <form>
+    <button type="button" data-on:click={$open = not $open}>Write</button>
+    <textarea data-show={$open} data-bind={$text}></textarea>
+    <p data-text={`{longest - #$text} left`} data-class:late={#$text > longest - 20}></p>
+  </form>
+end
+
+fn main()
+  print(render(note(200)):match("Write")) --> Write
+end
+```
+
+- In braces it is LuaJoon, with the usual types. In quotes it is JavaScript, which the compiler
+  can't check, so use quotes only to ask the server: `data-on:click="@post('/notes')"`.
+- There are signals, literals, texts, `and or not`, comparisons, `#`, `..` and arithmetic, and in
+  attributes that act, changes such as `$count += 1`. A call can't take a signal yet.
+- Parts without a signal, such as `longest`, come from the server, and the visitor can see them.
+- `data-signals:text={note.text}` sets a signal to a value of the server.
 
 ## Databases
 

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::check::closest;
 use crate::diag::{Diag, Span};
-use crate::html::{Hole, Markup};
+use crate::html::{Field, Hole, Markup};
 use crate::lexer::{Lexer, Tok, Token};
 
 /// The parts of a signal's name: `$form.name` is `form` and `name`.
@@ -129,7 +129,7 @@ impl Attribute {
     }
 
     /// The signal that the key names.
-    fn signal(&self) -> Option<Path> {
+    pub fn signal(&self) -> Option<Path> {
         let makes = NAMING.contains(&self.plugin.as_str()) || ["signals", "computed"].contains(&self.plugin.as_str());
         let key = self.key.as_ref().filter(|_| makes)?;
         let case = self.case.as_deref().unwrap_or("camel");
@@ -196,6 +196,16 @@ impl Lexer<'_> {
         } else if self.peek(1) == b'{' {
             self.pos += 1;
             let here = self.here(1);
+            // A `$` there is a signal, and the rest is LuaJoon for the browser.
+            let signal = self.text[self.pos + 1..].trim_start().starts_with('$');
+            if attribute.acts() && !attribute.plugin.starts_with("on-signal-patch") {
+                m.flush(here);
+                return self.hole(Hole::Act(name.into()), m);
+            }
+            if name == "data-bind" && signal {
+                m.flush(here);
+                return self.hole(Hole::Bind(name.into(), Field::Text), m);
+            }
             if attribute.acts() || attribute.plugin == "computed" {
                 let d = Diag::new(here, format!("`{name}` holds code, so a value can't be all of it"));
                 return Err(d.note(
@@ -616,6 +626,32 @@ pub struct Notes {
     pub open: bool,
     pub reads: Vec<Read>,
     pub asks: Vec<Ask>,
+    /// Those with a `signal` in this module.
+    pub declared: Vec<Declared>,
+    /// What the server sets to something whose type is known.
+    pub sets: Vec<Set>,
+    /// What `Vote.fromJson(signals(req))` needs a signal to be, in words.
+    pub wants: Vec<(String, &'static str, Span)>,
+}
+
+/// `signal $count: integer = 0`
+#[derive(Clone, Debug)]
+pub struct Declared {
+    /// Without `$`.
+    pub name: String,
+    /// The type as text, since all that matters is whether two are the same.
+    pub shown: String,
+    pub kind: Option<&'static str>,
+    pub span: Span,
+}
+
+/// `data-signals:count={3}` or `page.signals(Progress { count = 3 })`
+#[derive(Clone, Debug)]
+pub struct Set {
+    pub name: String,
+    /// The types of signals that can take it, the value's own first. Empty if it isn't known.
+    pub fits: Vec<String>,
+    pub span: Span,
 }
 
 /// Whether a line of a `route` takes what an attribute asks for.
@@ -659,6 +695,7 @@ pub struct Program {
     routes: Vec<Pattern>,
     signals: Signals,
     open: bool,
+    declared: BTreeMap<String, (Declared, String)>,
 }
 
 impl Program {
@@ -676,9 +713,46 @@ impl Program {
 
     pub fn signals(&mut self, claims: &[Claims], notes: &Notes) {
         self.open |= notes.open || claims.iter().any(|c| c.open);
+        self.signals.0.extend(notes.declared.iter().map(|d| (d.name.clone(), Signals::default())));
         for path in claims.iter().flat_map(|c| &c.makes).chain(&notes.makes) {
             self.signals.add(path);
         }
+    }
+
+    /// Add the `signal`s of a module. All pages share their names.
+    pub fn declare(&mut self, module: &str, notes: &Notes) -> Vec<Diag> {
+        let mut out = Vec::new();
+        for d in &notes.declared {
+            if let Some((_, other)) = self.declared.get(&d.name).filter(|(_, other)| other != module) {
+                let msg = format!("`{other}` has a signal `${}` too, and a page has only one of each name", d.name);
+                let how =
+                    format!("import it, as in `import {{ ${} }} from \"{other}\"`, or choose another name", d.name);
+                out.push(Diag::new(d.span, msg).note(how));
+                continue;
+            }
+            self.declared.insert(d.name.clone(), (d.clone(), module.to_string()));
+        }
+        out
+    }
+
+    /// Compare what the server sets and reads with the types of the signals.
+    fn check_types(&self, notes: &Notes) -> Vec<Diag> {
+        let mut out = Vec::new();
+        for set in &notes.sets {
+            let Some((d, module)) = self.declared.get(&set.name) else { continue };
+            if let (Some(own), false) = (set.fits.first(), set.fits.contains(&d.shown)) {
+                let msg = format!("the signal `${}` is declared as `{}`, and this sets it to `{own}`", d.name, d.shown);
+                out.push(Diag::new(set.span, msg).note(format!("it is declared in `{module}`")));
+            }
+        }
+        for (name, kind, span) in &notes.wants {
+            let Some((d, module)) = self.declared.get(name) else { continue };
+            if let Some(own) = d.kind.filter(|k| k != kind) {
+                let msg = format!("the signal `${name}` is {own}, and this needs {kind}");
+                out.push(Diag::new(*span, msg).note(format!("it is declared in `{module}`")));
+            }
+        }
+        out
     }
 
     /// What is wrong in one module, given the whole program.
@@ -695,6 +769,7 @@ impl Program {
                 out.extend(notes.reads.iter().flat_map(|r| self.check_read(r)));
             }
         }
+        out.extend(self.check_types(notes));
         for read in &notes.reads {
             for field in read.fields.iter().filter(|f| f.iter().any(|p| p.starts_with('_'))) {
                 let msg = format!("Datastar doesn't send `${}`, which `{}` needs", field.join("."), read.record);

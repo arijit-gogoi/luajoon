@@ -1,0 +1,3 @@
+signal $a = 1
+signal $b = 1
+local a = <b data-on:click={$a, $b = $b, $a}/> --! change one signal at a time

@@ -53,6 +53,7 @@ details; add to it when you make another choice.
 | Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
+| Code in the browser (`signal $count = 0`, `data-on:click={$count += 1}`), so far only expressions and changes of signals | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
@@ -88,6 +89,7 @@ src/sql/                          reads a schema or migrations and types queries
 src/check/admin.rs                what the admin pages know of the tables, and which columns are secret; runtime/luajoon/admin*.lua make the pages
 src/migrate.rs, migrate.lua       `luajoon migrate` and `database`; runtime/luajoon/migrations.lua has the rules
 src/datastar.rs                   reads Datastar's attributes, and compares them with the routes and signals
+src/browser.rs, check/browser.rs   turns LuaJoon in attributes into JavaScript, and checks it; runtime/luajoon/browser.lua is what that calls
 src/css.rs                        reads a CSS file and names its classes
 src/openapi.rs                    turns an OpenAPI description into LuaJoon source
 src/describe/                     describes the program's own API as OpenAPI; answers.rs follows a request, shapes.rs names the types
@@ -125,7 +127,7 @@ On Debian and Ubuntu: `apt install luajit lua5.4 lua-busted lua-luv`.
 
 `tests/postgres.rs` starts a Postgres of its own, and is skipped without the package `postgresql`, unless `CI_POSTGRES=1`.
 `tests/luajit/` needs `libsqlite3-0`, `libssl3` and `libargon2-1`. `tests/openresty.rs` is skipped without
-nginx, and its Redis tests without `redis-server`. `tests/dev.rs` changes programs under `luajoon dev`. `tests/serve.rs` runs the same programs with
+nginx, and its Redis tests without `redis-server`. `tests/browser.rs` needs node, and for its real page Playwright; `CI_BROWSER=1` makes it fail without. `tests/dev.rs` changes programs under `luajoon dev`. `tests/serve.rs` runs the same programs with
 `luajoon serve`; give a new feature of the web runtime a test in both. To run it all, install
 `luajit2 nginx libnginx-mod-http-lua lua-resty-core redis-server openssl libargon2-1`. `tests/native.rs` makes one program only with `CI_PROGRAM=1`, since that takes minutes. `luajit2` is OpenResty's
 LuaJIT: it replaces `luajit`, and everything else runs on it too.

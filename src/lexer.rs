@@ -8,6 +8,8 @@ use crate::html::Hole;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tok {
     Name(String),
+    /// A variable of the page, in the browser: `$count`, with the `$`.
+    Signal(String),
     /// A reserved word, from Lua or LuaJoon.
     Kw(&'static str),
     /// An operator or punctuation.
@@ -236,6 +238,14 @@ impl Lexer<'_> {
             return Ok(Tok::Eof);
         }
         let c = self.peek(0);
+        let second = self.peek(1);
+        if c == b'$' && (second.is_ascii_alphabetic() || second == b'_') {
+            self.pos += 1;
+            while self.peek(0).is_ascii_alphanumeric() || self.peek(0) == b'_' {
+                self.pos += 1;
+            }
+            return Ok(Tok::Signal(self.text[start..self.pos].to_string()));
+        }
         if c.is_ascii_alphabetic() || c == b'_' {
             while self.peek(0).is_ascii_alphanumeric() || self.peek(0) == b'_' {
                 self.pos += 1;

@@ -2,8 +2,9 @@
 
 use super::{Checker, TypeDef, VarKind};
 use crate::ast::*;
-use crate::datastar::{ask, By, Path, Read, VALUE};
+use crate::datastar::{ask, Attribute, By, Path, Read, Set, VALUE};
 use crate::diag::{Diag, Span};
+use crate::html::Hole;
 use crate::lexer::unquote;
 use crate::types::*;
 
@@ -29,7 +30,7 @@ impl Checker<'_> {
     /// `data-signals={record}`.
     pub(super) fn signals_hole(&mut self, e: &Expr, t: &Ty) {
         match t.plain() {
-            Ty::Rec(..) | Ty::Map(..) if self.is_data(t, 0) => self.signals_made(t),
+            Ty::Rec(..) | Ty::Map(..) if self.is_data(t, 0) => self.signals_made(t, e.span),
             Ty::Bad | Ty::Never => {}
             _ => {
                 let msg = format!("signals come from the fields of a record, found `{}`", self.world.show(t));
@@ -38,7 +39,7 @@ impl Checker<'_> {
         }
     }
 
-    fn is_data(&self, t: &Ty, depth: u32) -> bool {
+    pub(super) fn is_data(&self, t: &Ty, depth: u32) -> bool {
         match t {
             Ty::Nil | Ty::Bool | Ty::Num | Ty::Int | Ty::Str | Ty::Texts(_) | Ty::New(..) => true,
             Ty::EmptyTable | Ty::Bad | Ty::Never => true,
@@ -57,13 +58,18 @@ impl Checker<'_> {
     }
 
     /// The page gets signals with the fields of this type.
-    pub(super) fn signals_made(&mut self, t: &Ty) {
+    pub(super) fn signals_made(&mut self, t: &Ty, at: Span) {
         let t = self.apply(t).plain();
         match &t {
             Ty::Rec(..) => {
                 let mut out = Vec::new();
                 self.paths(&t, Names::Own, false, &mut Vec::new(), &mut out);
-                self.notes.datastar.makes.extend(out);
+                for (path, t) in out {
+                    if let [name] = path.as_slice() {
+                        self.notes.datastar.sets.push(self.set(name, &t, at));
+                    }
+                    self.notes.datastar.makes.push(path);
+                }
             }
             Ty::EmptyTable | Ty::Bad | Ty::Never | Ty::Nil => {}
             _ => self.notes.datastar.open = true,
@@ -71,13 +77,14 @@ impl Checker<'_> {
     }
 
     /// The names of a record's fields, and of those inside them.
-    fn paths(&self, t: &Ty, names: Names, needed: bool, at: &mut Path, out: &mut Vec<Path>) {
-        let Ty::Rec(id, _) = t else {
-            return out.push(at.clone());
+    fn paths(&self, t: &Ty, names: Names, needed: bool, at: &mut Path, out: &mut Vec<(Path, Ty)>) {
+        let plain = t.plain();
+        let Ty::Rec(id, _) = &plain else {
+            return out.push((at.clone(), t.clone()));
         };
-        let fields = self.fields_of(t);
+        let fields = self.fields_of(&plain);
         if fields.is_empty() || self.time_kind(t).is_some() || at.len() > 8 {
-            return out.push(at.clone());
+            return out.push((at.clone(), t.clone()));
         }
         let decl = &self.world.records[*id as usize];
         for (name, t) in &fields {
@@ -86,9 +93,35 @@ impl Checker<'_> {
             }
             let renamed = decl.renamed.iter().find(|(n, _)| n == name && names == Names::Json);
             at.push(renamed.map_or(name, |(_, outside)| outside).clone());
-            self.paths(&self.apply(t).plain(), names, needed, at, out);
+            self.paths(&self.apply(t), names, needed, at, out);
             at.pop();
         }
+    }
+
+    /// The type of `$count`, for `data-signals:count={3}`, if this module knows it.
+    pub(super) fn signal_wanted(&self, kind: &Hole) -> Option<Ty> {
+        let Hole::Json(attribute) = kind else { return None };
+        Some(self.signals.get(&format!("${}", signal_named(attribute)?))?.ty.clone())
+    }
+
+    /// The same where another module declares it, which the whole program shows.
+    pub(super) fn signal_set(&mut self, attribute: &str, t: &Ty, at: Span) {
+        if let Some(name) = signal_named(attribute) {
+            let set = self.set(&name, t, at);
+            self.notes.datastar.sets.push(set);
+        }
+    }
+
+    /// Which signals this value could go into.
+    fn set(&self, name: &str, t: &Ty, at: Span) -> Set {
+        let mut fits = vec![self.world.show(t)];
+        match t {
+            Ty::Texts(_) => fits.push("string".into()),
+            Ty::Int => fits.push("number".into()),
+            _ => {}
+        }
+        let unknown = matches!(t, Ty::Bad | Ty::Never | Ty::Unknown);
+        Set { name: name.to_string(), fits: if unknown { Vec::new() } else { fits }, span: at }
     }
 
     /// Whether this is `signals` or `defaults` of a `Page`.
@@ -112,8 +145,14 @@ impl Checker<'_> {
         let ([t @ Ty::Rec(id, _)], true) = (rets, imported && source == "signals" && name.s == "fromJson") else {
             return;
         };
-        let mut fields = Vec::new();
-        self.paths(t, Names::Json, true, &mut Vec::new(), &mut fields);
+        let mut found = Vec::new();
+        self.paths(t, Names::Json, true, &mut Vec::new(), &mut found);
+        for (path, t) in &found {
+            if let ([name], Some(kind)) = (path.as_slice(), kind_of(t)) {
+                self.notes.datastar.wants.push((name.clone(), kind, f.span));
+            }
+        }
+        let fields = found.into_iter().map(|(path, _)| path).collect();
         let record = self.world.records[*id as usize].name.clone();
         self.notes.datastar.reads.push(Read { record, fields, span: f.span });
     }
@@ -131,6 +170,25 @@ impl Checker<'_> {
         addresses(address, &mut found);
         let asks = found.iter().filter_map(|(text, at)| ask(By::Redirect, Some("GET"), text, *at));
         self.notes.datastar.asks.extend(asks);
+    }
+}
+
+/// The signal that `data-signals:count` sets.
+fn signal_named(attribute: &str) -> Option<String> {
+    let read = Attribute::read(attribute, Span::default()).ok()?;
+    match read.filter(|_| attribute.starts_with("data-signals:"))?.signal()?.as_slice() {
+        [name] => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// What JSON makes of a value, if that is one thing.
+pub(super) fn kind_of(t: &Ty) -> Option<&'static str> {
+    match t.non_nil().plain() {
+        Ty::Str => Some("text"),
+        Ty::Int | Ty::Num => Some("a number"),
+        Ty::Bool => Some("true or false"),
+        _ => None,
     }
 }
 

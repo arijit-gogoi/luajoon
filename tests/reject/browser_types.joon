@@ -1,0 +1,27 @@
+-- Signals whose types the server gets wrong, which the whole program shows.
+
+import { Page, signals } from "luajoon.datastar"
+import { Html } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+import { Request } from "luajoon.server"
+
+record Form derives Json { count: string, name as "title": string, size: integer }
+record State { count: string, size: integer, kind: string }
+record Good { count: integer, title: "a" | "b" }
+
+signal $count = 0
+signal $size: number = 1
+signal $title = ""
+signal $kind: "a" | "b" = "a"
+
+fn wrong(page: Page, req: Request) fails JsonError requires Fiber
+  page.signals(Good { count = 1, title = "a" })
+  page.signals(State { count = "", size = 1, kind = "c" }) --! the signal `$count` is declared as `integer`, and this sets it to `string` --! the signal `$kind` is declared as
+  Form.fromJson(signals(req))? --! the signal `$count` is a number, and this needs text
+end
+
+fn show(size: integer): Html
+  return <div data-signals:kind={"a"}>
+    <b data-text="$title"/>
+  </div>
+end

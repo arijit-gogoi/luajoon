@@ -9,6 +9,7 @@ use super::narrow::State;
 use super::probe::nested;
 use super::{Checker, Origin, Returns, VarKind};
 use crate::ast::*;
+use crate::browser::is_signal;
 use crate::diag::{Diag, Span};
 use crate::scan::Scan;
 use crate::types::*;
@@ -361,6 +362,7 @@ impl Checker<'_> {
     /// The type that can be stored in an assignment's target.
     fn target(&mut self, e: &Expr) -> Ty {
         match &e.kind {
+            ExprKind::Name(n) if is_signal(n) => self.signal(e.span, n),
             ExprKind::Name(n) => {
                 let Some(id) = self.find_var(n) else {
                     let d = Diag::new(e.span, format!("`{n}` isn't defined"));

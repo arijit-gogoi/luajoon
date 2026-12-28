@@ -1,0 +1,52 @@
+-- A page for tests/browser.rs, whose Content-Security-Policy lets no text become code.
+
+import { script, scriptTag } from "luajoon.datastar"
+import { Html } from "luajoon.html"
+import { html, Request, Response, serve } from "luajoon.server"
+
+signal $count = 0
+signal $step = 2
+signal $name = "Ari"
+signal $size: number = 1.5
+signal $open = false
+signal $color: "red" | "blue" = "red"
+signal $late = 5
+-- No page uses it, so no page has it.
+signal $unused = 1
+
+fn page(user: string?): Html
+  local limit = 5
+  return <html lang="en">
+    <head><title>Test</title>{scriptTag("/datastar.js")}</head>
+    <body>
+      <p id="count" data-text={`{$count} of {limit}`}></p>
+      <p id="zero" data-text={$count and "zero is true"}></p>
+      <button id="add" data-on:click={$count += $step; $open = not $open}>Add</button>
+      <p id="open" data-show={$open} data-class:big={$count > 2} data-attr:title={$open and `is "{user or "nobody"}"`} data-style:color={$color}>Open</p>
+      <button id="blue" data-on:click__once={$color = "blue"} data-attr:disabled={$color == "blue"}>Blue</button>
+      <input id="name" data-bind={$name}>
+      <p id="left" data-text={20 - #$name .. " left"}></p>
+      <input id="size" type="number" data-bind={$size}>
+      <input id="check" type="checkbox" data-bind={$open}>
+      <p id="start" data-signals:late={7} data-text={$late}></p>
+      <p id="size-text" data-text={$size * 2}></p>
+      <div id="slot"></div>
+    </body>
+  </html>
+end
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/" => guarded(html(200, page(nil))),
+    GET "/datastar.js" => script(),
+  }
+end
+
+fn guarded(res: Response): Response
+  res.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'"
+  return res
+end
+
+fn main()
+  serve(answer)
+end

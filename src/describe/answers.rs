@@ -758,8 +758,10 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Html(parts) => {
                 for part in parts {
-                    if let crate::ast::Part::Hole(_, value) = part {
-                        out.add(self.expr(m, value));
+                    match part {
+                        crate::ast::Part::Ready(_) => {}
+                        crate::ast::Part::Hole(_, value) => out.add(self.expr(m, value)),
+                        crate::ast::Part::Browser(b) => b.exprs().for_each(|e| out.add(self.expr(m, e))),
                     }
                 }
             }

@@ -548,7 +548,7 @@ as the fallback: every program must run on both.
   console if there were none.
 - One change needs no stream: `html(200, <p id="a">...</p>)` and `json(200, record)` work
   as answers to Datastar.
-- **There is no new syntax.** The attributes are Datastar's own, and the compiler knows
+- **There is no new syntax** for what asks the server. The attributes are Datastar's own, and the compiler knows
   them by name in every program: `data-text`, `data-show`, `data-class` and so on can't
   be used for something else.
 - **Values:** in the JavaScript of an attribute, braces are JavaScript's. Inside a text
@@ -564,11 +564,39 @@ as the fallback: every program must run on both.
   which functions make up a page. One `data-signals` that isn't a plain object or a
   record turns this check off, because then the names aren't known.
 - `Vote.fromJson(signals(req))` checks that the pages have every signal that `Vote` needs.
-  Types aren't compared; `fromJson` does that when the program runs.
+  Types are compared only for those declared with `signal`; `fromJson` checks all of them when the
+  program runs.
 - Like the warnings about CSS, the checks on routes and signals need the whole program,
   so the editor doesn't show them. The same goes for links and forms.
-- The script turns text into code, so a page with a `Content-Security-Policy` must allow
-  `'unsafe-eval'`.
+- **`Content-Security-Policy`:** Datastar turns the JavaScript in quotes into code, which needs
+  `'unsafe-eval'`, or a nonce: a random text, new for each answer, both in the policy
+  (`script-src 'self' 'nonce-...'`) and in `<html data-nonce={nonce}>`. A page whose
+  attributes have LuaJoon in braces only, or JSON, needs neither: `script-src 'self'` is enough.
+
+### Code in the browser
+
+`data-on:click={$count += 1}` is LuaJoon that src/browser.rs turns into JavaScript.
+
+- **Datastar stays what runs it.** Its attributes, modifiers and signals are the same for both
+  kinds of code, so what the server sends and what the browser does work on one page. Only
+  where Datastar would turn a text into a function, it asks for ours first. That takes two
+  changes to its script; datastar_js.lua says which.
+- **Braces or quotes** decide the language, as elsewhere in HTML. The `$` decides where it runs,
+  so that nobody has to guess from the types.
+- **`signal $count = 0` is a declaration**, because types need a place that says them. Signals
+  that quotes or `data-bind:name` make work as before, but only in quotes.
+- **The page holds a hash and not the code:** `data-on:click="lj:2c4b... [3]"`. The hash comes
+  from the code, so a page that was open during an update can't call another function: it finds
+  none, and says so in the browser's console. The list holds the values from the server, as
+  JSON, so they can't become code.
+- **Whatever names a signal makes it**, with its first value, unless the page has it. So a page
+  has only the signals that something on it uses, and a request doesn't send the others.
+- **What differs from JavaScript** goes through `$lj` in browser.lua: what counts as true, `%`,
+  `#` in bytes, how numbers look as text, and the order of texts. `tests/browser.rs` runs the
+  same expressions in LuaJIT and in node, and compares them. `^` is left out, because JavaScript
+  gives other results in rare cases.
+- **Left for later:** functions, lists, records, requests with types, and errors that name the
+  line in the `.joon` file.
 
 ## Clients
 

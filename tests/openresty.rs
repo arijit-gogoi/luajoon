@@ -3,6 +3,9 @@
 
 #![cfg(unix)]
 
+#[path = "mail/mod.rs"]
+mod mail;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -872,4 +875,32 @@ fn says_that_background_work_needs_serve() {
     app.expect("POST", "/", "mail", 200, "added");
     app.expect("GET", "/mail", "", 200, "n=0 waiting=1");
     assert_eq!(app.log().matches("doesn't run the background work").count(), 1, "{}", app.log());
+}
+
+#[test]
+fn sends_mail() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let Some(server) = mail::MailServer::start("plain", &dir) else { return };
+    let Some(app) = App::start("mail", "tests/openresty/mail.joon") else { return };
+    mail::sends(&server, |path| app.send("GET", path, ""));
+}
+
+#[test]
+fn sends_mail_encrypted() {
+    for (mode, address) in [("starttls", "smtp://"), ("tls", "smtps://"), ("early", "")] {
+        let app = App::start_with(&format!("mail-{mode}"), "tests/openresty/mail.joon", |conf, dir| {
+            // nginx looks only for names, and these have the address as one.
+            assert!(mail::certificate(dir, "DNS:127.0.0.1"), "openssl isn't installed");
+            let own =
+                conf.lines().filter(|l| !l.contains("lua_ssl_trusted_certificate")).collect::<Vec<_>>().join("\n");
+            own.replace("http {\n", "http {\nlua_ssl_trusted_certificate cert.pem;\n")
+        });
+        let Some(app) = app else { return };
+        let Some(server) = mail::MailServer::start(mode, &app.dir) else { return };
+        let get = |path: &str| app.send("GET", path, "");
+        match mode {
+            "early" => mail::refuses_early_answers(&server, get),
+            _ => mail::logs_in(&server, address, get),
+        }
+    }
 }

@@ -9,7 +9,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::desks::Engines;
-use crate::{Options, Program};
+use crate::{mails, Options, Program};
 
 /// Paths that begin like this don't reach the program.
 pub const OWN: &str = "/_luajoon/";
@@ -103,6 +103,11 @@ impl Dev {
         let now = state.wait_for(|s| s.closed || !s.starting).await.map(|s| s.clone()).unwrap_or_default();
         let missing = || now.problem.clone().unwrap_or_else(|| "The server is stopping.".into());
         (self.name(now.program), now.engines.clone().ok_or_else(missing))
+    }
+
+    /// What there is for a path after `/_luajoon/mail`.
+    pub(crate) fn mail(&self, path: &str) -> Option<mails::Answer> {
+        self.options.mails.answer(path)
     }
 
     fn name(&self, number: u64) -> String {

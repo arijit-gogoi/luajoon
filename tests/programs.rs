@@ -56,7 +56,9 @@ fn run_program_on(targets: &[&str], entry: &Path, name: &str) {
     let expected: Vec<String> = read(entry)
         .expect("source")
         .lines()
-        .filter_map(|l| l.split_once("--> ").map(|(_, out)| out.trim_end().to_string()))
+        // An empty line that is printed is only an arrow.
+        .filter_map(|l| if l.trim() == "-->" { Some("") } else { l.split_once("--> ").map(|(_, out)| out.trim_end()) })
+        .map(str::to_string)
         .collect();
     let modules = compile(entry, &read).unwrap_or_else(|e| panic!("{name}:\n{}", e.join("\n")));
     let dir = out_dir(name);

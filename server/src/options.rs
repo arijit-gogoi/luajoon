@@ -86,6 +86,7 @@ impl Options {
             proxies,
             luas,
             dev: false,
+            mails: Default::default(),
         };
         Ok((options, rest))
     }

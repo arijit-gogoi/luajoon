@@ -137,6 +137,7 @@ An error that no handler answers doesn't compile. [examples/links](examples/link
 is a link shortener with a JSON API that keeps its links in Redis, its
 `nginx.conf`, and tests that run without either.
 
+`Mailer` sends mail that is written like a page, and `luajoon dev` shows it in the browser.
 `fetch` asks other servers, and Redis and SQLite are services, so tests can
 replace them:
 

@@ -1450,8 +1450,10 @@ end
   address in a variable for `redirect(other)`.
 - **Other websites** can't make a visitor's browser send `POST`, `PUT`, `PATCH` or `DELETE` to the app: `serve`
   and `route` answer 403. For a page that has to, such as a payment company's that sends the visitor back
-  with a form, write `POST "/paid" (sent: Paid) from anywhere => ...`. Such a request comes without the
-  app's cookies, and anyone can send it, so check its signature. Messages from another company's
+  with a form, name the website: `POST "/paid" (sent: Paid) from "https://pay.example.com" => ...`. For several, write
+  `from { "https://a.example", "https://b.example" }`, or `from paySites` with a list at the top of a
+  module. There is no way to allow all. The log names a website that was refused, unless it hides its name. Such a request comes without the
+  app's cookies, and any program can send it, so check its signature. Messages from another company's
   server (webhooks) aren't from a browser, so they need nothing, except a check of the signature too.
 - **Cookies** of `setCookie` can't be read by scripts, and `serve` sends them only over https if the visitor came that way.
   `req.https` says whether that is so.

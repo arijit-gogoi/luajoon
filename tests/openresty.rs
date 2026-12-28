@@ -213,7 +213,7 @@ fn refuses_other_websites() {
     let Some(app) = App::start("sites", "tests/openresty/sites.joon") else { return };
     sites::refuses(app.port);
     sites::secures(app.port, "127.0.0.1", true);
-    assert_eq!(app.log().matches("which another website sent").count(), 1, "{}", app.log());
+    sites::logged(&app.log());
     // From another computer the header means nothing, unless nginx trusts that one.
     let trusts = |name: &str, more: &'static str| {
         App::start_with(name, "tests/openresty/sites.joon", |conf, _| {

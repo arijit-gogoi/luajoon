@@ -258,8 +258,8 @@ extern module "luajoon.server"
     stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
   }
   -- Answers the current request with what `handler` gives. A `POST`, `PUT`, `PATCH` or `DELETE`
-  -- that another website made a browser send gets 403 instead, unless its line of a `route` says
-  -- `from anywhere`. Cookies get `Secure` if the visitor came over https.
+  -- that another website made a browser send gets 403 instead, unless its line of a `route` names
+  -- that website with `from`. Cookies get `Secure` if the visitor came over https.
   fn serve<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   -- The same, and `luajoon serve` also runs `background` once for the whole server, from its
   -- start, next to the requests: for regular work, and for `work` of `luajoon.jobs`. For that

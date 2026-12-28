@@ -682,7 +682,7 @@ fn refuses_other_websites() {
     let app = App::start_with(SITES, |c| c.args(["--threads", "1"]));
     sites::refuses(app.port);
     sites::secures(app.port, "127.0.0.1", true);
-    assert_eq!(app.log().matches("which another website sent").count(), 1, "{}", app.log());
+    sites::logged(&app.log());
 }
 
 /// A request that another server passes on for a visitor.

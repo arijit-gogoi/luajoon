@@ -1661,9 +1661,12 @@ it returns become members, such as `Signup.fromForm`.
   `Origin`, so forms need no hidden tokens.
 - **What another website sends is refused** without the app asking, if it can change something. `serve`
   does it, which also covers programs without a `route`. `route` does it once more for its own line, so that a test without
-  `serve` sees it, and because `POST /hooks/admin` can be closed next to `POST /hooks/:id` `from anywhere`.
-  A module tells `serve` its lines `from anywhere` when it is loaded.
-- **`from anywhere` is on the line of the `route`**, where a reader sees it, and not a list elsewhere. A request that says nothing about its
+  `serve` sees it, and because `POST /hooks/admin` can be closed next to `POST /hooks/:id` with `from`.
+  A module tells `serve` its lines with `from` when it is loaded, so what follows `from` can't belong to a function.
+- **`from "https://..."` is on the line of the `route`**, where a reader sees it, and names each website. There is
+  no word for all of them, since on the wrong line that would switch the check off for everyone. A website that hides its name
+  (`Origin: null`, as with `Referrer-Policy: no-referrer`) can't be allowed, because every website can do that.
+- A request that says nothing about its
   website is let through: every browser of today says it, and only browsers have a visitor's cookies.
   So webhooks need no mark. What needs one is a form that another website's page sends.
 - Another subdomain counts as another website, since someone else may have it.

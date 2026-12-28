@@ -1,0 +1,22 @@
+-- Names after `from` in a `route`.
+
+import { Request, Response, text } from "luajoon.server"
+
+local shops = {
+  "https://a.example",
+  "https://b.example/paid", --! browsers name only the website, as `https://b.example`, so write that
+}
+const bank = "bank.example" --! browsers name only the website, as `https://bank.example`, so write that
+local other = "not after from"
+local count = 3
+
+fn answer(req: Request, sites: string[]): Response
+  local mine = "https://a.example"
+  return route req {
+    POST "/a" from shops => text(200, other),
+    POST "/b" from { bank, "https://c.example" } => text(200, "b"),
+    POST "/c" from sites => text(200, "c"), --! `sites` belongs to a function, but `from` is read when the program starts
+    POST "/d" from { mine } => text(200, "d"), --! `mine` belongs to a function, but `from` is read when the program starts
+    POST "/e" from count => text(200, "e"), --! expected `read string[]`, found `integer`
+  }
+end

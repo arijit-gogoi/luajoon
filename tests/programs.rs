@@ -517,10 +517,27 @@ fn reports_mistakes_in_routes() {
         ("POST \"/\" (new: A, old: B) => 1", "a line of a `route` takes one form"),
         ("POST \"/:id\" (id: Request) => 1", "`id` is in this path already"),
         ("_ (new: Request) => 1", "expected `=>`"),
-        ("POST \"/\" from others => 1", "only `anywhere` can follow"),
-        ("GET \"/\" from anywhere => 1", "other websites can always send `GET`, so leave out `from anywhere`"),
-        ("_ from anywhere => 1", "`_` can't be `from anywhere`"),
-        ("POST \"/\" from anywhere (new: Request) => 1", "expected `=>`"),
+        ("POST \"/\" from anywhere => 1", "`anywhere` isn't defined"),
+        ("POST \"/\" from \"*\" => 1", "each website has to be named, so `*` can't stand here"),
+        ("POST \"/\" from \"https://*.example.com\" => 1", "each website has to be named"),
+        ("POST \"/\" from \"null\" => 1", "`null` isn't the address of a website"),
+        ("POST \"/\" from \"pay.example.com\" => 1", "as `https://pay.example.com`, so write that"),
+        ("POST \"/\" from \"http://pay.example.com\" => 1", "as `https://pay.example.com`, so write that"),
+        ("POST \"/\" from \"https://Pay.example.com/back?a=1\" => 1", "as `https://pay.example.com`, so write that"),
+        ("POST \"/\" from \"https://pay.example.com:443\" => 1", "as `https://pay.example.com`, so write that"),
+        ("POST \"/\" from \"https://pay.example.com:x\" => 1", "isn't the address of a website"),
+        ("POST \"/\" from \"https://ari@example.com\" => 1", "isn't the address of a website"),
+        ("POST \"/\" from \"https://पैसा.example\" => 1", "starts with `xn--`"),
+        ("POST \"/\" from { \"https://a.example\", \"b.example\" } => 1", "as `https://b.example`, so write that"),
+        ("POST \"/\" from {} => 1", "this names no website"),
+        ("POST \"/\" from { req.path } => 1", "a list after `from` has only addresses"),
+        ("POST \"/\" from req.path => 1", "after `from` comes a website"),
+        ("POST \"/\" from req => 1", "`Request`"),
+        ("POST \"/:x\" from x => 1", "`x` isn't defined"),
+        ("GET \"/\" from \"https://a.example\" => 1", "other websites can always send `GET`, so leave out `from`"),
+        ("QUERY \"/\" from \"https://a.example\" => 1", "other websites can always send `QUERY`"),
+        ("_ from \"https://a.example\" => 1", "`_` can't have `from`"),
+        ("POST \"/\" from \"https://a.example\" (new: Request) => 1", "expected `=>`"),
         ("", "`route` needs at least one path"),
         ("_ => 1, GET \"/\" => 2", "must come last"),
         ("GET \"/:x\" => x, _ => 2", "this gives `number`, but the result so far is `string`"),
@@ -534,6 +551,23 @@ fn reports_mistakes_in_routes() {
         let got = got.unwrap_or_default();
         assert!(got.starts_with("main.joon:3:") && got.contains(expected), "{routes}\n{got}");
     }
+}
+
+#[test]
+fn checks_websites_of_other_modules() {
+    let main = r#"import { Request, text } from "luajoon.server"
+import { shops } from "shops"
+export fn answer(req: Request): unknown
+  return route req { POST "/" from shops => text(200, "") }
+end
+"#;
+    let read = |p: &Path| {
+        let shops = "export local shops = \"https://a.example/x\"\n";
+        Some(if p.ends_with("shops.joon") { shops.to_string() } else { main.to_string() })
+    };
+    let got = compile(Path::new("main.joon"), &read).err().map(|e| e.join("\n")).unwrap_or_default();
+    assert!(got.contains("main.joon:4:") && got.contains("as `https://a.example`, so write that"), "{got}");
+    assert!(got.contains("it is written in the module `shops`"), "{got}");
 }
 
 /// Ctrl+C interrupts `main`, which still cleans up.

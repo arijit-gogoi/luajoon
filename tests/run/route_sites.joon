@@ -5,6 +5,9 @@ import { Form, FormError } from "luajoon.web"
 
 record Paid derives Form { order: integer }
 
+local bank = "https://bank.example.com"
+const paySites = { "https://pay.example.com", "https://checkout.example.org:8443" }
+
 -- The word `from` is still an ordinary name.
 local from = "the shop"
 
@@ -15,10 +18,10 @@ end
 fn answer(req: Request): Response fails FormError
   return route req {
     GET "/" => text(200, "home"),
-    POST "/paid" (paid: Paid) from anywhere => done(paid),
+    POST "/paid" (paid: Paid) from paySites => done(paid),
     POST "/orders" (paid: Paid) => done(paid),
     DELETE "/orders/:id(integer)" => text(200, `deleted {id}`),
-    PUT "/hooks/:name" from anywhere => text(200, name),
+    PUT "/hooks/:name" from "https://pay.example.com" => text(200, name),
     PUT "/hooks/admin" => text(200, "admin"),
     POST "/inside/*rest" => inside(req),
     _ => inside(req),
@@ -27,32 +30,44 @@ end
 
 fn inside(req: Request): Response
   return route req {
-    POST "/inside/open" from anywhere => text(200, "open"),
-    PATCH "/other" from anywhere => text(200, "other"),
+    POST "/inside/open" from { bank, "http://localhost:8080" } => text(200, "open"),
+    PATCH "/other" from { bank, "http://localhost:8080" } => text(200, "other"),
     PATCH "/closed" => text(200, "closed"),
   }
 end
 
 fn try(method: string, path: string, site: string?) requires Fiber
-  local headers: {[string]: string} = {}
-  headers["sec-fetch-site"] = site
+  local headers: {[string]: string} = { host = "shop.example" }
+  headers.origin = site
   local req = Request { method = method, path = path, query = {}, headers = headers, body = "order=7" }
   local res = match answer(req) { Ok res => res, FormError e => text(400, e.message) }
   print(res.status, (res.body:gsub("\n", "")))
 end
 
 fn main()
-  try("GET", "/", "cross-site") --> 200	home
-  try("POST", "/paid", "cross-site") --> 200	order 7 at the shop
-  try("POST", "/orders", "cross-site") --> 403	This came from another website.
-  try("POST", "/orders", "same-origin") --> 200	order 7 at the shop
+  local pay = "https://pay.example.com"
+  local evil = "https://evil.example"
+  try("GET", "/", evil) --> 200	home
+  try("POST", "/paid", pay) --> 200	order 7 at the shop
+  try("POST", "/paid", "https://checkout.example.org:8443") --> 200	order 7 at the shop
+  try("POST", "/paid", "https://checkout.example.org") --> 403	This came from another website.
+  try("POST", "/paid", evil) --> 403	This came from another website.
+  try("POST", "/paid", "https://pay.example.com.evil.example") --> 403	This came from another website.
+  try("POST", "/paid", "http://pay.example.com") --> 403	This came from another website.
+  -- A website that hides its name.
+  try("POST", "/paid", "null") --> 403	This came from another website.
+  try("POST", "/paid", "https://shop.example") --> 200	order 7 at the shop
+  try("POST", "/orders", pay) --> 403	This came from another website.
+  try("POST", "/orders", "https://shop.example") --> 200	order 7 at the shop
   -- Not from a browser.
   try("POST", "/orders") --> 200	order 7 at the shop
-  try("DELETE", "/orders/7", "same-site") --> 403	This came from another website.
-  try("PUT", "/hooks/tea", "cross-site") --> 200	tea
-  try("PUT", "/hooks/admin", "cross-site") --> 403	This came from another website.
+  try("DELETE", "/orders/7", pay) --> 403	This came from another website.
+  try("PUT", "/hooks/tea", pay) --> 200	tea
+  try("PUT", "/hooks/admin", pay) --> 403	This came from another website.
   -- Every line on the way has to allow it, but `_` leaves that to the next.
-  try("POST", "/inside/open", "cross-site") --> 403	This came from another website.
-  try("PATCH", "/other", "cross-site") --> 200	other
-  try("PATCH", "/closed", "cross-site") --> 403	This came from another website.
+  try("POST", "/inside/open", bank) --> 403	This came from another website.
+  try("PATCH", "/other", bank) --> 200	other
+  try("PATCH", "/other", "http://localhost:8080") --> 200	other
+  try("PATCH", "/other", pay) --> 403	This came from another website.
+  try("PATCH", "/closed", bank) --> 403	This came from another website.
 end

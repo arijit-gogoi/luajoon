@@ -3,9 +3,11 @@
 import { Request, Response, serve, text } from "luajoon.server"
 import { setCookie } from "luajoon.web"
 
+local bank = "https://bank.example.com"
+
 fn paid(req: Request): Response
   return route req {
-    POST "/paid/:id(integer)" from anywhere => text(200, `paid {id}`),
+    POST "/paid/:id(integer)" from { "https://pay.example.com", bank } => text(200, `paid {id}`),
     POST "/paid/:rest" => text(200, rest),
     PUT "/paid/:id" => text(200, id),
   }

@@ -47,7 +47,7 @@ pub enum Answer {
 pub const POLICY: &str = "sandbox allow-popups allow-popups-to-escape-sandbox \
                           allow-top-navigation-by-user-activation; script-src 'none'";
 
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 

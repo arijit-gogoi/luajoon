@@ -32,6 +32,7 @@ use crate::address;
 use crate::desks::{Engines, Seat};
 use crate::dev::{self, Dev};
 use crate::engine::Event;
+use crate::metrics::{self, Counted, Route};
 use crate::visitors::{self, Place, Places};
 use crate::{mails, uploads, Network, Options};
 
@@ -164,6 +165,7 @@ pub struct Request {
     pub incoming: Option<Incoming>,
     pub answer: oneshot::Sender<Answer>,
     pub seat: Arc<Seat>,
+    pub route: Route,
 }
 
 /// What follows the headers of an answer.
@@ -226,6 +228,7 @@ struct Parts {
     parts: mpsc::Receiver<Vec<u8>>,
     finished: Arc<AtomicBool>,
     watch: Watch,
+    counted: Option<Counted>,
 }
 
 impl StreamingBody for Parts {
@@ -238,7 +241,12 @@ impl StreamingBody for Parts {
             None => {
                 self.watch.ended = true;
                 // The connection then closes, so that nobody takes this for the whole.
-                (!self.finished.load(Ordering::Acquire)).then(|| Err("the answer broke off".into()))
+                let broken = !self.finished.load(Ordering::Acquire);
+                // It ends once, but can be asked again.
+                if let Some(counted) = self.counted.take().filter(|_| broken) {
+                    counted.broke();
+                }
+                broken.then(|| Err("the answer broke off".into()))
             }
         })
     }
@@ -420,7 +428,23 @@ impl Limits {
     }
 }
 
+/// Answer a request, and count it.
 async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &Limits) -> Response {
+    let mut counted = Some(Counted::new(engines.metrics().clone(), request.method().as_str()));
+    let response = respond_to(request, engines, limits, &mut counted).await;
+    if let Some(mut counted) = counted {
+        counted.answer(response.status().as_u16());
+    }
+    response
+}
+
+/// The same without counting. An answer in parts takes `counted` with it, and counts by itself.
+async fn respond_to(
+    request: rama::http::Request,
+    engines: Arc<Engines>,
+    limits: &Limits,
+    counted: &mut Option<Counted>,
+) -> Response {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let Some(peer) = request.extensions().get_ref::<SocketInfo>().map(|s| s.peer_addr().ip_addr()) else {
         return plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
@@ -472,8 +496,12 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
         incoming,
         answer: sender,
         seat,
+        route: counted.as_ref().map(|c| c.route.clone()).unwrap_or_default(),
     };
     let failed = || plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
+    if let Some(counted) = counted {
+        counted.give();
+    }
     watch.seat.send(Event::Request(Box::new(request)));
     let answer = answer.await;
     let Ok(Answer { status, headers, content }) = answer else {
@@ -482,7 +510,13 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
     };
     let length = if let Content::Whole(text) = &content { Some(text.len()) } else { None };
     let body = match content {
-        Content::Parts(parts, finished) => Body::new(Parts { parts, finished, watch }),
+        Content::Parts(parts, finished) => {
+            let mut counted = counted.take();
+            if let Some(counted) = &mut counted {
+                counted.answer(status.as_u16());
+            }
+            Body::new(Parts { parts, finished, watch, counted })
+        }
         content => {
             watch.ended = true;
             match content {
@@ -528,6 +562,13 @@ async fn respond_dev(mut request: rama::http::Request, dev: &Dev, limits: &Limit
                 }
                 None => return plain(StatusCode::NOT_FOUND, "There is no such mail.\n"),
             },
+            "metrics" | "metrics/text" => {
+                return match dev.engines().await.1 {
+                    Ok(engines) if own == "metrics" => metrics_page(&engines, "metrics/text"),
+                    Ok(engines) => metrics_text(&engines),
+                    Err(problem) => plain(StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
+                };
+            }
             _ => return plain(StatusCode::NOT_FOUND, "`luajoon dev` has nothing here.\n"),
         };
         let mut response = Response::new(body);
@@ -578,15 +619,77 @@ async fn respond_dev(mut request: rama::http::Request, dev: &Dev, limits: &Limit
     Response::from_parts(parts, Body::from(body))
 }
 
+/// Show what has been counted, on an address of its own. As a page, and at `/metrics` in the
+/// format of Prometheus.
+async fn show_metrics(request: rama::http::Request, source: &Source) -> Response {
+    let peer = request.extensions().get_ref::<SocketInfo>().map(|s| s.peer_addr().ip_addr());
+    let headers = request.headers();
+    let host = headers.get("host").and_then(|v| v.to_str().ok());
+    let passed_on = ["x-forwarded-for", "forwarded", "via"].iter().any(|name| headers.contains_key(*name));
+    if !peer.is_some_and(|peer| metrics::may_read(peer, host, passed_on)) {
+        return plain(
+            StatusCode::FORBIDDEN,
+            "Only computers in the server's own network can see this, by its address.\n",
+        );
+    }
+    if request.method() != Method::GET {
+        return plain(StatusCode::METHOD_NOT_ALLOWED, "This method isn't allowed.\n");
+    }
+    let engines = match source {
+        Source::Program(engines) => engines.clone(),
+        Source::Dev(dev) => match dev.engines().await.1 {
+            Ok(engines) => engines,
+            Err(problem) => return plain(StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
+        },
+    };
+    let whole = request.uri().as_str().into_owned();
+    match address::split(&whole).0 {
+        "/" => metrics_page(&engines, "metrics"),
+        "/metrics" => metrics_text(&engines),
+        _ => plain(StatusCode::NOT_FOUND, "There is only `/` and `/metrics`.\n"),
+    }
+}
+
+fn metrics_text(engines: &Engines) -> Response {
+    never_kept("text/plain; version=0.0.4; charset=utf-8", engines.metrics().text())
+}
+
+fn metrics_page(engines: &Engines, text: &str) -> Response {
+    never_kept("text/html; charset=utf-8", engines.metrics().page(text))
+}
+
+fn never_kept(kind: &'static str, body: String) -> Response {
+    let mut response = Response::new(Body::from(body));
+    response.headers_mut().insert("content-type", HeaderValue::from_static(kind));
+    response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    response
+}
+
 /// Answer visitors until a signal to stop, and then until the last request has ended, but
 /// not for long.
-pub async fn serve(listener: std::net::TcpListener, source: Source, options: &Options) -> Result<(), String> {
+pub async fn serve(
+    listener: std::net::TcpListener,
+    metrics: Option<std::net::TcpListener>,
+    source: Source,
+    options: &Options,
+) -> Result<(), String> {
     let limits = Arc::new(Limits::new(options));
     let scope = Scope::new().with_default_signal().with_grace(GRACE);
     let listener = TcpListener::try_from_std_tcp_listener(listener, scope.clone_weak()).map_err(|e| e.to_string())?;
     let mut http = HttpServer::new_http1(scope.clone_weak());
     http.http1_mut().set_max_header_size(MAX_HEADERS);
     http.http1_mut().try_set_max_buf_size(BUFFER).map_err(|e| e.to_string())?;
+    if let Some(metrics) = metrics {
+        let listener =
+            TcpListener::try_from_std_tcp_listener(metrics, scope.clone_weak()).map_err(|e| e.to_string())?;
+        let source = source.clone();
+        let answer = service_fn(move |request: rama::http::Request| {
+            let source = source.clone();
+            async move { Ok::<_, Infallible>(show_metrics(request, &source).await) }
+        });
+        let http = HttpServer::new_http1(scope.clone_weak()).service(Arc::new(answer));
+        tokio::spawn(listener.serve(Arc::new(http)));
+    }
     let (counted, all) = (limits.clone(), source.clone());
     let answer = service_fn(move |request: rama::http::Request| {
         let (source, limits) = (all.clone(), counted.clone());

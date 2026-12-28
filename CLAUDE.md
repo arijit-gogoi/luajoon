@@ -52,6 +52,7 @@ details; add to it when you make another choice.
 | Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
+| Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | A stability label on everything in `lib/`, shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |

@@ -138,6 +138,15 @@ unsafe extern "C-unwind" fn finish(state: *mut lua_State) -> c_int {
     push(state, given)
 }
 
+/// `route(id, number)`: a request has taken the route that `routeNumber` gave this number.
+unsafe extern "C-unwind" fn route(state: *mut lua_State) -> c_int {
+    let given = guard(|| {
+        host(state).take_route(ffi::lua_tonumber(state, 1) as u64, ffi::lua_tonumber(state, 2) as usize);
+        Ok(Given::Nil)
+    });
+    push(state, given)
+}
+
 /// `get(dictionary, key)`: the value, or nil and maybe a problem. The dictionary is what its
 /// `pointer()` gives. Those live as long as the server.
 unsafe extern "C-unwind" fn get(state: *mut lua_State) -> c_int {
@@ -227,8 +236,8 @@ unsafe extern "C-unwind" fn short(state: *mut lua_State) -> c_int {
 /// # Safety
 /// `host` must stay where it is for as long as Lua can call the functions.
 pub unsafe fn add(lua: &Lua, module: &Table, host: &Host) -> Result<()> {
-    let functions: [(&str, mlua::lua_CFunction); 5] =
-        [("answer", answer), ("finish", finish), ("get", get), ("escape", escape), ("short", short)];
+    let functions: [(&str, mlua::lua_CFunction); 6] =
+        [("answer", answer), ("finish", finish), ("route", route), ("get", get), ("escape", escape), ("short", short)];
     let pointer = std::ptr::from_ref(host).cast_mut().cast::<c_void>();
     for (name, function) in functions {
         let closure: mlua::Function = lua.exec_raw(LightUserData(pointer), |state| {

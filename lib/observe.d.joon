@@ -28,6 +28,50 @@ extern module "luajoon.log"
   fn capture<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber
 end
 
+-- Counters and timings: how often things happen and how long they take. `luajoon serve` counts all
+-- requests by itself, with their errors and times for each route, and adds up what all its Luas
+-- count. `luajoon serve --metrics 9090 main.joon` shows it on http://127.0.0.1:9090, where visitors
+-- can't see it, and at `/metrics` for Prometheus. `luajoon dev` shows it at `/_luajoon/metrics`.
+-- A restart begins again from 0.
+--
+--   local signups = newCounter("signups", "New accounts, by plan.")   -- at the top of a module
+--   signups:add(1, { plan = "free" })
+--
+-- Labels are for a few kinds of things. Never use what a visitor chooses, or a name or number of one
+-- person or page: after 1000 different ones, the rest is counted together.
+-- In OpenResty nothing shows the counts.
+-- Stability: unstable
+extern module "luajoon.metrics"
+  -- Only goes up. What it is called ends with `_total`, which is added to `name`.
+  record Counter {
+    -- Adds 1 unless `by` says otherwise.
+    fn add(by: number?, labels: {[string]: string}?),
+    -- What it is now with exactly these labels, such as for a test.
+    fn value(labels: {[string]: string}?): number,
+  }
+  -- Goes up and down, such as how many mails wait.
+  record Gauge {
+    fn set(value: number, labels: {[string]: string}?),
+    fn add(by: number, labels: {[string]: string}?),
+    fn value(labels: {[string]: string}?): number,
+  }
+  -- How long something takes. `_seconds` is added to `name`, since Prometheus wants seconds.
+  record Timing {
+    -- Runs `body` and gives its result. It counts however it ends.
+    fn measure<T, fails e, requires r>(body: fn(): T fails e requires r, labels: {[string]: string}?): T
+      fails e requires r & Fiber,
+    fn record(ms: number, labels: {[string]: string}?),
+    -- How many times there were.
+    fn count(labels: {[string]: string}?): number,
+  }
+  -- `about` says in a sentence what it counts. The same name gives the same metric.
+  fn newCounter(name: string, about: string): Counter
+  fn newGauge(name: string, about: string): Gauge
+  fn newTiming(name: string, about: string): Timing
+  -- Everything, as text for Prometheus. If a route gives it, put that behind a login.
+  fn report(): string
+end
+
 -- Settings from the environment, checked all at once, and values that must stay secret:
 --
 --   record Settings derives Config {

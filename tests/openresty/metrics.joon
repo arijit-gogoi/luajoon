@@ -1,0 +1,43 @@
+-- Counts in several Luas. tests/serve.rs reads what the server shows.
+import { newCounter, newTiming, report } from "luajoon.metrics"
+import { Response, serve, stream, text } from "luajoon.server"
+import { sleep } from "luajoon.std"
+import { worker } from "native"
+
+local orders = newCounter("orders", "Orders, by \"kind\".")
+local packing = newTiming("packing", "Packing.")
+
+fn order(kind: string): Response
+  orders:add(1, { kind = kind })
+  return text(200, "Lua " .. worker())
+end
+
+fn pack(): Response requires Fiber
+  packing:measure(fn() => sleep(60))
+  return text(200, "packed")
+end
+
+fn wait(): Response requires Fiber
+  sleep(20000)
+  return text(200, "late")
+end
+
+fn crash(): Response error("a bug") end
+
+fn main()
+  serve(fn(req) => route req {
+    GET "/order/:kind" => order(kind),
+    GET "/slow" => pack(),
+    GET "/wait" => wait(),
+    GET "/crash" => crash(),
+    GET "/open" => stream(200, "text/plain", fn(send)
+      send("open\n")
+      sleep(20000)
+    end),
+    GET "/breaks" => stream(200, "text/plain", fn(send)
+      send("some")
+      error("a bug in a stream")
+    end),
+    GET "/report" => text(200, report()),
+  })
+end

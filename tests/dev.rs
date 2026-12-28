@@ -121,6 +121,11 @@ fn shows_changes() {
     assert!(app.ask("GET", "/", "Accept: text/event-stream, text/html\r\n").ends_with("</h1></body></html>"));
     assert!(app.ask("GET", "/text", "").ends_with("\r\n\r\na < b"));
 
+    let metrics = app.ask("GET", "/_luajoon/metrics", "");
+    assert!(metrics.contains("<td>POST /</td><td>1</td>") && metrics.contains("href=\"metrics/text\""), "{metrics}");
+    let text = app.ask("GET", "/_luajoon/metrics/text", "");
+    assert!(text.contains("route=\"/text\",status=\"200\"} 2\n"), "{text}");
+
     // A page that waits hears of the change.
     std::thread::scope(|s| {
         let waiting = s.spawn(|| app.news(&state));

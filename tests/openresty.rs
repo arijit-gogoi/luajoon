@@ -501,6 +501,16 @@ fn lets_workers_communicate() {
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
 }
 
+/// Nothing shows the counts here, but a program that counts works.
+#[test]
+fn runs_programs_that_count() {
+    let Some(app) = App::start_with("metrics", "tests/openresty/metrics.joon", |conf, _| conf) else { return };
+    app.expect("GET", "/order/tea", "", 200, "Lua ");
+    app.expect("GET", "/slow", "", 200, "packed");
+    app.expect("GET", "/report", "", 500, "");
+    assert!(app.log().contains("`report` works only in `luajoon serve`, `run` and `test`"), "{}", app.log());
+}
+
 /// The same as in tests/serve.rs, through the memory that the workers share.
 #[test]
 fn tells_all_who_listen() {

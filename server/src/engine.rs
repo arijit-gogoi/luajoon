@@ -22,6 +22,7 @@ use tokio::task::AbortHandle;
 use crate::desks::{Desk, Turn};
 use crate::direct;
 use crate::mails::Mails;
+use crate::metrics::{Change, Kind, Metrics, Route};
 use crate::permits::Caps;
 use crate::pictures::{self, Picture};
 use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
@@ -163,6 +164,8 @@ pub struct Host {
     /// Tells what works with Postgres to stop, which then still takes a moment.
     stops: RefCell<Numbered<oneshot::Sender<()>>>,
     answers: RefCell<Numbered<Answering>>,
+    /// Where to write which route a request has taken.
+    routes: RefCell<Numbered<Route>>,
     /// Forms with files that no program has asked for yet, by request.
     incoming: RefCell<Numbered<Incoming>>,
     /// The files that requests have received. Lua doesn't know how large they are, so they go with
@@ -175,6 +178,7 @@ pub struct Host {
     shared: Arc<Shared>,
     caps: Arc<Caps>,
     topics: Arc<Topics>,
+    metrics: Arc<Metrics>,
     since: Instant,
     /// When SQLite began with a statement; see direct.rs.
     pub statement: Cell<Option<Instant>>,
@@ -255,9 +259,17 @@ impl Host {
         }))
     }
 
+    /// A request has taken the route with this number.
+    pub fn take_route(&self, id: u64, number: usize) {
+        if let Some(route) = self.routes.borrow().get(&id) {
+            route.store(number, Ordering::Relaxed);
+        }
+    }
+
     /// Forget a request. A stream that isn't `whole` closes the connection.
     pub fn finish(&self, id: u64, whole: bool) {
         self.desk.forget(id);
+        self.routes.borrow_mut().remove(&id);
         self.incoming.borrow_mut().remove(&id);
         for upload in self.uploads.borrow_mut().remove(&id).into_iter().flatten() {
             upload.clear();
@@ -539,6 +551,37 @@ fn add_files(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
     module.set("remove", lua.create_function(move |_, path: String| Ok(h.start(disk::remove(path.into()))))?)
 }
 
+/// What `luajoon.metrics` and `luajoon.route` need. Labels come as `metrics.lua` writes them.
+fn add_metrics(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
+    let metrics = host.metrics.clone();
+    let route = move |_: &Lua, path: LuaString| Ok(metrics.route(&path.to_string_lossy()));
+    module.set("routeNumber", lua.create_function(route)?)?;
+    let metrics = host.metrics.clone();
+    let declare = move |_: &Lua, (name, about, kind): (String, LuaString, String)| {
+        let kind = Kind::read(&kind).ok_or_else(|| wrong("no such kind of metric"))?;
+        Ok(match metrics.declare(&name, &about.to_string_lossy(), kind) {
+            Ok(number) => (Some(number), None),
+            Err(problem) => (None, Some(problem)),
+        })
+    };
+    module.set("metric", lua.create_function(declare)?)?;
+    for (name, change) in
+        [("addMetric", Change::Add as fn(f64) -> Change), ("setMetric", Change::Set), ("timeMetric", Change::Time)]
+    {
+        let metrics = host.metrics.clone();
+        let change = move |_: &Lua, (metric, labels, value): (usize, LuaString, f64)| {
+            metrics.change(metric, &labels.to_string_lossy(), change(value));
+            Ok(())
+        };
+        module.set(name, lua.create_function(change)?)?;
+    }
+    let metrics = host.metrics.clone();
+    let read = move |_: &Lua, (metric, labels): (usize, LuaString)| Ok(metrics.read(metric, &labels.to_string_lossy()));
+    module.set("readMetric", lua.create_function(read)?)?;
+    let metrics = host.metrics.clone();
+    module.set("metrics", lua.create_function(move |_, ()| Ok(metrics.text()))?)
+}
+
 /// The module `luajoon.host`, which programs have only in this server.
 fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let module = lua.create_table()?;
@@ -651,6 +694,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     };
     module.set("log", lua.create_function(log)?)?;
     add_files(lua, &module, host)?;
+    add_metrics(lua, &module, host)?;
     Ok(module)
 }
 
@@ -691,6 +735,7 @@ pub struct Common {
     shared: Arc<Shared>,
     caps: Arc<Caps>,
     topics: Arc<Topics>,
+    pub metrics: Arc<Metrics>,
     pool: Arc<Pool>,
     databases: Arc<Pools>,
     memory: usize,
@@ -725,6 +770,7 @@ impl Common {
             shared: Arc::new(Shared::new(shared)),
             caps: Arc::default(),
             topics: Arc::default(),
+            metrics: Arc::default(),
             pool: Arc::default(),
             databases: Arc::default(),
             memory,
@@ -736,8 +782,20 @@ impl Common {
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, caps, topics, pool, databases, memory, arguments, mails } =
-            common;
+        let Common {
+            program,
+            runtime,
+            threads,
+            shared,
+            caps,
+            topics,
+            metrics,
+            pool,
+            databases,
+            memory,
+            arguments,
+            mails,
+        } = common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite.
         let lua = unsafe { Lua::unsafe_new() };
@@ -773,6 +831,7 @@ impl Engine {
             tasks: RefCell::default(),
             stops: RefCell::default(),
             answers: RefCell::default(),
+            routes: RefCell::default(),
             incoming: RefCell::default(),
             uploads: RefCell::default(),
             pool,
@@ -782,6 +841,7 @@ impl Engine {
             shared,
             caps,
             topics,
+            metrics,
             since: Instant::now(),
             statement: Cell::new(None),
             status: Cell::new(0),
@@ -826,6 +886,7 @@ impl Engine {
     fn begin(&self, r: Request) -> mlua::Result<()> {
         let request = self.without_limit(|| direct::request_table(&self.lua, &r))?;
         self.host.answers.borrow_mut().insert(r.id, Answering::Waiting(r.answer));
+        self.host.routes.borrow_mut().insert(r.id, r.route);
         if let Some(incoming) = r.incoming {
             self.host.incoming.borrow_mut().insert(r.id, incoming);
         }

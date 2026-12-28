@@ -507,6 +507,90 @@ fn hear(app: &App) -> Vec<(String, Vec<String>)> {
     all.into_iter().map(|(worker, lines)| (worker, lines.collect())).collect()
 }
 
+/// The part of a server that shows metrics, and what it says at `path`.
+fn metrics(app: &App, path: &str, headers: &str) -> String {
+    app.wait_for("Metrics are on http://127.0.0.1:");
+    let log = app.log();
+    let port = log.split("Metrics are on http://127.0.0.1:").nth(1).and_then(|p| p.lines().next()?.parse().ok());
+    let port: u16 = port.expect("a port");
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let host = if headers.contains("Host:") { "" } else { "Host: localhost\r\n" };
+    write!(s, "GET {path} HTTP/1.1\r\n{host}Connection: close\r\n{headers}\r\n").expect("send");
+    read_all(s)
+}
+
+#[test]
+fn counts_over_all_luas() {
+    let app = App::start_with("tests/openresty/metrics.joon", |c| c.args(["--threads", "4", "--metrics", "0"]));
+    let workers: Mutex<HashSet<String>> = Mutex::default();
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..50 {
+                    let answer = app.expect("GET", "/order/tea", "", 200, "Lua ");
+                    workers.lock().expect("a set").insert(answer);
+                }
+            });
+        }
+    });
+    assert!(workers.lock().expect("a set").len() > 1, "only one Lua has answered");
+    app.expect("GET", "/slow", "", 200, "packed");
+    app.expect("GET", "/crash", "", 500, "");
+    app.expect("GET", "/nowhere", "", 404, "");
+    app.expect("GET", "/a%00b", "", 400, "");
+    app.send("GET", "/breaks", "");
+    let mut open = app.connect("GET", "/open", "");
+    assert!(open.read(&mut [0; 4096]).expect("a part") > 0);
+    let gone = app.connect("GET", "/wait", "");
+    std::thread::sleep(Duration::from_millis(100));
+    drop(gone);
+
+    let wanted = [
+        "# HELP orders_total Orders, by \"kind\".\n# TYPE orders_total counter\norders_total{kind=\"tea\"} 400\n",
+        "packing_seconds_bucket{le=\"0.05\"} 0\n",
+        "packing_seconds_count 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"/order/:kind\",status=\"200\"} 400\n",
+        "luajoon_requests_total{method=\"GET\",route=\"/crash\",status=\"500\"} 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"404\"} 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"none\",status=\"400\"} 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"/wait\",status=\"left\"} 1\n",
+        "luajoon_requests_total{method=\"GET\",route=\"/open\",status=\"200\"} 1\n",
+        "luajoon_answers_broken_total{method=\"GET\",route=\"/breaks\"} 1\n",
+        "luajoon_request_seconds_bucket{method=\"GET\",route=\"/slow\",le=\"0.05\"} 0\n",
+        "luajoon_request_seconds_count{method=\"GET\",route=\"/slow\"} 1\n",
+        "luajoon_requests_open 1\n",
+    ];
+    // The server hears a moment later that a visitor has left.
+    let begin = Instant::now();
+    let mut text = metrics(&app, "/metrics", "");
+    while !wanted.iter().all(|line| text.contains(line)) && begin.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+        text = metrics(&app, "/metrics", "");
+    }
+    for line in wanted {
+        assert!(text.contains(line), "no {line} in {text}");
+    }
+    // The page that asks is open itself.
+    app.expect("GET", "/report", "", 200, "luajoon_requests_open 2\n");
+    let page = metrics(&app, "/", "");
+    assert!(page.contains("<td>GET /crash</td><td>1</td><td class=\"bad\">1</td>"), "{page}");
+    assert!(page.contains("<td>kind=&quot;tea&quot;</td><td>400</td>"), "{page}");
+}
+
+#[test]
+fn hides_metrics_from_visitors() {
+    let app = App::start_with("tests/openresty/metrics.joon", |c| c.args(["--metrics", "0"]));
+    app.expect("GET", "/metrics", "", 404, "");
+    app.expect("GET", "/_luajoon/metrics", "", 404, "");
+    assert!(metrics(&app, "/metrics", "").starts_with("HTTP/1.1 200 "));
+    for headers in ["X-Forwarded-For: 203.0.113.5\r\n", "Host: evil.example\r\n"] {
+        assert!(metrics(&app, "/metrics", headers).starts_with("HTTP/1.1 403 "), "{headers}");
+    }
+    let app = App::start("tests/openresty/metrics.joon");
+    app.expect("GET", "/crash", "", 500, "");
+    assert!(!app.log().contains("Metrics"), "{}", app.log());
+}
+
 const LIMITS: &str = "tests/openresty/limits.joon";
 
 #[test]

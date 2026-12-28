@@ -1130,6 +1130,41 @@ end
 - With `luajoon serve`, set `LUAJOON_TRACE=tree` instead. In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
   `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
 
+## Counters and timings
+
+`luajoon serve` counts all requests by itself: how many there were for each route, with which
+status, and how long they took. `luajoon.metrics` counts what only the program knows:
+
+```joon
+import { newCounter, newTiming } from "luajoon.metrics"
+import { sleep } from "luajoon.std"
+
+-- At the top of a module. The second text says what it counts.
+local signups = newCounter("signups", "New accounts, by plan.")
+local resizing = newTiming("resizing", "Making pictures smaller.")
+
+fn main()
+  signups:add(1, { plan = "free" })
+  signups:add(1, { plan = "free" })
+  print(signups:value({ plan = "free" })) --> 2
+  print(resizing:measure(fn()
+    sleep(5)
+    return "small"
+  end)) --> small
+  print(resizing:count()) --> 1
+end
+```
+
+- Start with `luajoon serve --metrics 9090 main.joon` and open http://127.0.0.1:9090. Prometheus
+  reads http://127.0.0.1:9090/metrics. `luajoon dev` shows the same at `/_luajoon/metrics`.
+- Visitors can't see it: it isn't on the site's own address, and it answers only the server's
+  own network. Never put another server such as Caddy in front of that port.
+- `newGauge` is for what goes up and down, with `set` and `add`.
+- The counts of all Luas of a server are one. They begin again from 0 when it restarts.
+- Labels are for a few kinds of things, such as a plan. Never use an id, an address or
+  anything else that visitors choose. After 1000 different ones, the rest is counted together.
+- `report()` gives everything as text, for a page of your own. Put it behind a login.
+
 ### Rules and lists of mistakes
 
 ```joon

@@ -42,6 +42,8 @@ Each core's Lua can hold 512 MB, or what `--memory <MB>` says.
 One address can send 6000 requests a minute (`--requests <n>`) and have 1000 connections
 (`--connections <n>`). 0 is no limit. If another server such as Caddy is in front, name its
 address with `--proxy 127.0.0.1`, so that each visitor counts and not that server.
+`--metrics 9090` shows how many requests, errors and slow pages there were, on
+http://127.0.0.1:9090, where visitors can't see it.
 
 `dev` takes the options of `serve`. When you save a file that the program uses, the program
 starts again and open pages reload. If it doesn't compile, they show why.

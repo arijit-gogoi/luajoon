@@ -127,6 +127,16 @@ Caddy's. One address can send 6000 requests a minute and have 1000 connections, 
 `--requests` and `--connections` say otherwise. With Cloudflare in front as well, Caddy's
 `trusted_proxies` and `--proxy` both need [its addresses](https://www.cloudflare.com/ips/).
 
+`luajoon serve main.joon --metrics 9090` also shows how many requests and errors each route had and
+how slow it was, on http://127.0.0.1:9090. That is a page for you, which visitors can't reach, and
+Prometheus can read the same at `/metrics`. A program adds counts of its own with `luajoon.metrics`:
+
+```
+local signups = newCounter("signups", "New accounts, by plan.")
+
+signups:add(1, { plan = "free" })
+```
+
 The same program also runs in OpenResty, after `luajoon build main.joon -o build`:
 
 ```nginx

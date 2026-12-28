@@ -5,6 +5,7 @@
 //! - `syntax/*.joon` do the same for syntax errors, one per file.
 //! - `run/*.joon` and `modules/*/main.joon` must compile and print the lines
 //!   given in comments starting with `--> `, on both LuaJIT and Lua 5.4.
+//! - `loops/main.joon` compiles, and `--~ text` on a line expects a warning there that contains `text`.
 //! - `luajit/*.joon` do the same on LuaJIT only.
 
 use std::fs;
@@ -722,6 +723,24 @@ fn reports_what_a_derive_rejects() {
     assert!(got.contains("main.joon:4:3: error: a form can't hold a list"), "{got}");
     let got = run("import { Form } from \"form\"\nrecord A derives Form {\n  x: number with { mxa = 5 },\n}\n");
     assert!(got.contains("main.joon:3:20: error: nothing that `A` derives looks at the option `mxa`"), "{got}");
+}
+
+#[test]
+fn warns_of_questions_in_loops() {
+    let entry = root().join("tests/loops/main.joon");
+    let (_, warnings) = compile_warning(&entry, &read).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let text = read(&entry).expect("source");
+    let expected = text.lines().enumerate().filter_map(|(i, l)| Some((i + 1, l.split_once("--~ ")?.1)));
+    let expected: Vec<(usize, &str)> = expected.collect();
+    let shown = warnings.join("\n");
+    assert_eq!(warnings.len(), expected.len(), "{shown}");
+    for ((line, text), warning) in expected.iter().zip(&warnings) {
+        let first = warning.lines().next().unwrap_or("");
+        assert!(first.contains(&format!("main.joon:{line}:")) && first.contains(text), "line {line}: {text}\n{shown}");
+    }
+    // Where it asks, if that is elsewhere, and what to do.
+    assert!(shown.contains("writers.joon:11") && shown.contains("IN (SELECT value FROM json_each(?))"), "{shown}");
+    assert!(shown.contains("call it in `forEach` of `luajoon.std`"), "{shown}");
 }
 
 #[test]

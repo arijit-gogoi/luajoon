@@ -1005,6 +1005,7 @@ end
 - `INTEGER` columns, and what is compared with one or stored in it, are `integer`. For something else, write `CAST(? AS REAL)`, or `CAST(... AS INTEGER)` for what goes into the column. `count(*)` gives an `integer` too, and `avg` a `number`.
 - `BOOLEAN` columns are booleans, `DATE` is `Date`, `TIMESTAMP` and `DATETIME` are `Time`, and a `CHECK (column IN (...))` makes a column a choice.
 - A `?` is a list, such as `integer[]`, in `id IN (SELECT value FROM json_each(?))` and `NOT IN` for SQLite, and in `id = ANY(?)` for Postgres. No other use of `json_each` is known.
+- A question in a `for` loop, or in a function given to `map`, `filter`, `flatMap`, `sortBy`, `groupBy` or `fold`, is a warning if it depends on the item, also if a function that is called there asks it. So is a call of a function that `batched` made. Changes to the database, loops that `break` or `return`, and lists that are written out don't count. A comment that starts with `-- one by one`, above the loop or on its line, turns the warning off.
 - `transaction(body)` runs `body` as a whole, and `unchecked` takes SQL that the compiler doesn't know. A transaction inside another can fail alone.
 - `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
 - For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.

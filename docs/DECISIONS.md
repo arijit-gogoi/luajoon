@@ -193,6 +193,20 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   waits for its cleanup, as everywhere.
 - **Keys are texts, numbers or booleans.** Two equal dates are two tables, so the answer of one would never be found with the other.
   That is a defect, since the types can't say it.
+- **A loop that asks one by one is a warning**, since nothing else tells: the program works, only slowly. What
+  matters is found through functions, services and other modules, and `src/loops.rs` does it once the whole
+  program is checked, so only `check` and `build` show it.
+  - It counts for `for`, and for the methods that go over a whole list, such as `map`, if the question has
+    something in it that differs each time. Without that, as when waiting for a change, one question
+    can't stand for the others.
+  - Changes to the database don't count, nor does a function that also makes some: `batched` is for questions, and
+    many rows are usually inserted one by one in a transaction.
+  - A loop with `break` or `return`, and `find`, `any` and `all`, may stop early on purpose. A list that is written
+    out, or numbers such as `1, 3`, never get many. `while` and `repeat` often need the last answer for the next question.
+  - A function that `batched` made always counts, whatever it asks, since grouping is all it is for.
+  - `forEach` without `batched` doesn't count. It asks as often, but at once.
+  - `-- one by one` above the loop or at the end of its line, or of the question's, turns it off. It is a comment and no syntax,
+    because it changes nothing that the program does, and a reason can follow it.
 - **SQLite takes a list** only in `IN (SELECT value FROM json_each(?))`, its usual way to do this. The
   compiler knows just this form, and the runtime writes the list as JSON.
 
@@ -1641,8 +1655,8 @@ it returns become members, such as `Signup.fromForm`.
   do animations. Elements, ids and variables such as `--ink` stay as they are, and
   `:global(.name)` keeps a class as it is.
 - `Card.title` is a plain string that the compiler fills in.
-- A class that no code names is a warning, because it does no harm. It is the only
-  warning so far. The editor doesn't show it.
+- A class that no code names is a warning, because it does no harm. The editor
+  doesn't show it.
 - Browsers skip what they don't understand without a word, so missing braces and
   semicolons are errors. A property is an error only if it is one letter off a known
   one, because new properties appear all the time.
@@ -1798,7 +1812,7 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
   warning for that reason. A Lua file with a declaration can still use them inside.
 - **`--strict`** makes `check` and `build` fail for warnings. It is a flag and not a
   setting, since there is no project file, and whoever writes the command decides. A
-  warning is only for what works but is probably a leftover; what can't work is an error.
+  warning is only for what works but is probably a leftover, or much slower than it has to be; what can't work is an error.
 - `test` has no `--strict`, because a test can load a part of a program, whose CSS then
   looks unused.
 

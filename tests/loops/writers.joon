@@ -1,0 +1,44 @@
+-- What asks the database, for main.joon.
+
+import { SqliteError } from "luajoon.sqlite"
+import { batched } from "luajoon.std"
+
+export database Blog from "blog.sql"
+
+export record Post { id: integer, title: string, author: integer }
+
+export fn nameOf(id: integer): string fails SqliteError requires Blog
+  local row = Blog.first("SELECT name FROM writers WHERE id = ?", id)?
+  return row and row.name or "nobody"
+end
+
+-- Asks through another function.
+export fn line(post: Post): string fails SqliteError requires Blog
+  return `{post.title} by {nameOf(post.author)?}`
+end
+
+export fn save(post: Post) fails SqliteError requires Blog
+  Blog.execute("INSERT INTO posts (title, author) VALUES (?, ?)", post.title, post.author)?
+end
+
+-- Asks and makes changes.
+export fn authorOf(name: string): integer fails SqliteError requires Blog
+  local old = Blog.first("SELECT id FROM writers WHERE name = ?", name)?
+  if old then return old.id end
+  local new = Blog.first("INSERT INTO writers (name) VALUES (?) RETURNING id", name)?
+  return new and new.id or 0
+end
+
+fn names(ids: integer[]): {[integer]: string} fails SqliteError requires Blog
+  local out: {[integer]: string} = {}
+  for row in Blog.query("SELECT id, name FROM writers WHERE id IN (SELECT value FROM json_each(?))", ids)? do
+    out[row.id] = row.name
+  end
+  return out
+end
+
+export local writer: fn(id: integer): string? fails SqliteError requires Blog & Fiber = batched(names)
+
+export service Store
+  fn find(id: integer): string fails SqliteError requires Fiber
+end

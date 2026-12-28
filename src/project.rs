@@ -14,6 +14,7 @@ use crate::diag::{Diag, Source, Span};
 use crate::emit::{emit, lua_string, runtime_name, Want};
 use crate::json::{object, Json};
 use crate::lexer::{lex, Tok};
+use crate::loops;
 use crate::native::{self, Glue};
 use crate::openapi::generate;
 use crate::parser::{parse, parse_all};
@@ -404,6 +405,7 @@ fn compile_here(entry: &Path, read: Reader) -> Result<(Vec<Output>, Vec<Message>
         );
         out.push(Output { path: DESCRIPTION.into(), lua, runs: false, rust: None });
     }
+    warnings.extend(l.asked_in_loops());
     prune(&mut l.units);
     let mut sandbox = Sandbox::new(l.root.clone(), l.read);
     for u in &mut l.units {
@@ -770,6 +772,22 @@ impl<'a> Loader<'a> {
         for (source, diags) in found {
             self.report(&source, diags);
         }
+    }
+
+    /// Questions to a database that a loop asks one by one.
+    fn asked_in_loops(&self) -> Vec<Message> {
+        let units = self.units.iter();
+        let parts: Vec<loops::Part> = units
+            .map(|u| loops::Part {
+                name: &u.name,
+                source: &u.source,
+                ast: &u.ast,
+                facts: &u.facts,
+                lists: &u.notes.lists,
+            })
+            .collect();
+        let found = loops::questions(&parts, &self.world);
+        found.iter().map(|(at, d)| Message::at("warning", &self.units[*at].source, d)).collect()
     }
 
     /// Classes that no code names.

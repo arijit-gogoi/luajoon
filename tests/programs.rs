@@ -645,19 +645,21 @@ fn reports_problems_while_compiling() {
     let constant = |value: &str| {
         let main = format!(
             "import {{ readFile, writeFile }} from \"luajoon.fs\"\nimport {{ decode }} from \"luajoon.json\"\n\
+             import {{ run }} from \"luajoon.process\"\n\
              import {{ sleep }} from \"luajoon.std\"\nerror Odd {{ n: number }}\n\
              fn spin(): number\n  local n = 0\n  while true do\n    n = n + 1\n  end\n  return 1\nend\n\
              fn odd(n: number): number fails Odd\n  if n > 2 then\n    fail Odd {{ n = n }}\n  end\n  return n\nend\n\
              record Loop {{ next: Loop?, run: (fn())? }}\n\
              fn loop(): Loop\n  local l = Loop {{}}\n  l.next = l\n  return l\nend\n\
              fn slept(): number needs Fiber\n  sleep(5)\n  return 1\nend\n\
+             fn ran(): string needs Fiber\n  return (run(\"true\") expect \"x\").out\nend\n\
              fn wrote(): number fails FsError\n  writeFile(\"x\", \"y\")?\n  return 1\nend\n\
              const x = {value}\n"
         );
         run(&[("main.joon", &main.replace("readFile, writeFile", "FsError, readFile, writeFile")), ("data.txt", "{")])
     };
     for (value, expected) in [
-        ("odd(3)?", "main.joon:32:7: error: `x` can't be worked out: it fails with `Odd { n = 3 }`"),
+        ("odd(3)?", "main.joon:36:7: error: `x` can't be worked out: it fails with `Odd { n = 3 }`"),
         ("decode(readFile(\"data.txt\")?)?", "it fails with `JsonError`: "),
         ("readFile(\"none.txt\")?", "it fails with `FsError`: `none.txt`: there is no such text file"),
         ("readFile(\"../main.joon\")?", "only files in the program's directory can be read"),
@@ -665,6 +667,7 @@ fn reports_problems_while_compiling() {
         ("wrote()?", "files can't be written while compiling"),
         ("os.getenv(\"HOME\")", "`os.getenv` can't be used while compiling"),
         ("slept()", "waiting for something"),
+        ("ran()", "`run` works in `luajoon run`"),
         ("spin()", "it takes too long"),
         ("string.rep(\"x\", 1e10)", "resulting string too large"),
         ("loop()", "`next` contains itself, and only a tree of data can be kept"),

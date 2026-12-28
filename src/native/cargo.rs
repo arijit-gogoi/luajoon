@@ -138,6 +138,7 @@ pub fn library(root: &Path, all: &[Glue]) -> Result<PathBuf, String> {
 const SERVER: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../server/Cargo.toml")),
     ("src/address.rs", include_str!("../../server/src/address.rs")),
+    ("src/commands.rs", include_str!("../../server/src/commands.rs")),
     ("src/desks.rs", include_str!("../../server/src/desks.rs")),
     ("src/dev.js", include_str!("../../server/src/dev.js")),
     ("src/dev.rs", include_str!("../../server/src/dev.rs")),

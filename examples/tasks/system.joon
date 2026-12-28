@@ -1,69 +1,27 @@
--- The real services, on libuv.
+-- The real services.
 
-import { fs_mkdir, fs_rmdir, hrtime, kill, new_pipe, spawn, Process, SpawnOptions } from "luv"
 import { FsError, readFile, writeFile } from "luajoon.fs"
-import { asNumber } from "luajoon.json"
-import { acquireRelease, async, Scope } from "luajoon.std"
+import { CommandError, run } from "luajoon.process"
+import { acquireRelease, Scope } from "luajoon.std"
+import { now } from "luajoon.time"
 import { lines } from "list"
 import { Cache, Clock, Files, LockHeld, Log, Output, Shell, SpawnFailed } from "services"
 
-record Spawned { output: Output?, problem: string? }
-
--- Runs a command and collects what it prints. If the caller gives up, for
--- example because of a timeout, the process is stopped.
-fn run(command: string): Output fails SpawnFailed
-  local spawned = async(fn(resume: fn(Spawned)): (fn())?
-    local out = new_pipe(false)
-    local chunks: string[] = {}
-    local exitCode: integer? = nil
-    local ended = false
-    local process: Process? = nil
-
-    fn finish()
-      local code = exitCode
-      if code ~= nil and ended then
-        resume({ output = { code = code, text = table.concat(chunks) } })
-      end
-    end
-
-    -- `detached` gives the shell a process group of its own, so that stopping it
-    -- also stops what it started.
-    local options: SpawnOptions = {
-      args = { "-c", "exec 2>&1; " .. command }, stdio = { nil, out }, detached = true,
-    }
-    local child, pid = spawn("/bin/sh", options, fn(code)
-      exitCode = code
-      if process then process:close() end
-      finish()
-    end)
-    if child == nil then
-      out:close()
-      resume({ problem = tostring(pid) })
-      return nil
-    end
-    process = child
-    out:read_start(fn(_, chunk)
-      if chunk then
-        table.insert(chunks, chunk)
-      else
-        ended = true
-        out:close()
-        finish()
-      end
-    end)
-    return fn()
-      local group = asNumber(pid)
-      if group then kill(-group, "sigterm") end
-    end
-  end)
-  return spawned.output or fail SpawnFailed { reason = spawned.problem or "unknown" }
+-- Runs a command of a task file, and collects all that it prints in one text. If the caller gives
+-- up, for example because of a timeout, the command is stopped with what it has started.
+fn runShell(command: string): Output fails SpawnFailed needs Fiber
+  return match run("sh", { "-c", "exec 2>&1; " .. command }) {
+    Ok done => { code = 0, text = done.out },
+    CommandError { code = nil, message } => fail SpawnFailed { reason = message },
+    CommandError e => { code = e.code or 1, text = e.out },
+  }
 end
 
 export local system = layer {
-  layer Shell => { run = run },
+  layer Shell => { run = runShell },
   layer Files => { read = fn(path) => match readFile(path) { Ok text => text, FsError => nil } },
   layer Log => { line = fn(text) print(text) end },
-  layer Clock => { now = fn() => math.floor(hrtime() / 1000000) },
+  layer Clock => { now = fn() => math.floor(now():seconds() * 1000) },
 }
 
 -- A cache kept in one small file, rewritten after every success.
@@ -92,7 +50,6 @@ end
 -- works or fails, so two processes can't both succeed.
 export fn lock(path: string): string fails LockHeld needs Scope
   return acquireRelease(fn()
-    if not fs_mkdir(path, 493) then fail LockHeld { path = path } end
-    return path
-  end, fn(held) fs_rmdir(held) end)?
+    return match run("mkdir", { path }) { Ok => path, CommandError => fail LockHeld { path = path } }
+  end, fn(held) match run("rmdir", { held }) { Ok => nil, CommandError => nil } end)?
 end

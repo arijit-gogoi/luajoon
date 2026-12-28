@@ -4,8 +4,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::future::Future;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -19,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+use crate::commands::{self, Ran, Wanted};
 use crate::desks::{Desk, Turn};
 use crate::direct;
 use crate::mails::Mails;
@@ -59,6 +62,8 @@ pub enum Done {
     /// The visitor's form can't be taken.
     Unfit(uploads::Refusal),
     Picture(Picture),
+    /// Another program has ended.
+    Ran(Ran),
 }
 
 pub enum Event {
@@ -148,7 +153,7 @@ enum Answering {
     Streaming(mpsc::Sender<Vec<u8>>, Arc<AtomicBool>),
 }
 
-type Stop = oneshot::Receiver<()>;
+pub type Stop = oneshot::Receiver<()>;
 
 /// What waits for a queue: the dictionary, the queue, and the number it has there.
 type Waiting = (Arc<Dictionary>, Vec<u8>, u64);
@@ -213,6 +218,12 @@ impl Host {
             let _ = events.send(Event::Done(id, done));
         });
         id
+    }
+
+    fn stop(&self, id: u64) {
+        if let Some(stop) = self.stops.borrow_mut().remove(&id) {
+            let _ = stop.send(());
+        }
     }
 
     fn cancel(&self, id: u64) {
@@ -510,9 +521,7 @@ impl UserData for Database {
             }))
         });
         methods.add_method("stop", |_, d, id: u64| {
-            if let Some(stop) = d.host.stops.borrow_mut().remove(&id) {
-                let _ = stop.send(());
-            }
+            d.host.stop(id);
             Ok(())
         });
     }
@@ -549,6 +558,23 @@ fn add_files(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
     module.set("load", lua.create_function(move |_, path: String| Ok(h.start(disk::load(path.into()))))?)?;
     let h = host.clone();
     module.set("remove", lua.create_function(move |_, path: String| Ok(h.start(disk::remove(path.into()))))?)
+}
+
+/// What `luajoon.process` needs.
+fn add_commands(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
+    let h = host.clone();
+    type Given = (OsString, Vec<OsString>, Option<PathBuf>, HashMap<OsString, OsString>, LuaString, bool);
+    let run = move |_: &Lua, (command, arguments, dir, env, input, show): Given| {
+        let wanted = Wanted { command, arguments, dir, env, input: input.as_bytes().to_vec(), show };
+        Ok(h.start_stoppable(|_, stop| commands::run(wanted, stop)))
+    };
+    module.set("run", lua.create_function(run)?)?;
+    let h = host.clone();
+    let stop = move |_: &Lua, id: u64| {
+        h.stop(id);
+        Ok(())
+    };
+    module.set("stopRunning", lua.create_function(stop)?)
 }
 
 /// What `luajoon.metrics` and `luajoon.route` need. Labels come as `metrics.lua` writes them.
@@ -694,6 +720,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     };
     module.set("log", lua.create_function(log)?)?;
     add_files(lua, &module, host)?;
+    add_commands(lua, &module, host)?;
     add_metrics(lua, &module, host)?;
     Ok(module)
 }
@@ -954,6 +981,12 @@ impl Engine {
                 values.push_back(Value::Number(status.into()));
             }
             Done::Picture(picture) => values.push_back(Value::Table(self.without_limit(|| picture.table(lua))?)),
+            Done::Ran(Ran { code, out, err }) => {
+                values.push_back(Value::Number(code.into()));
+                for text in [out, err] {
+                    values.push_back(Value::String(self.without_limit(|| lua.create_string(text))?));
+                }
+            }
             Done::Lease(number) => values.push_back(Value::Number(number as f64)),
             Done::Subscribed(subscriber) => {
                 let subscription = Subscription(Some(subscriber), self.host.clone());

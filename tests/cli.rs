@@ -218,6 +218,68 @@ fn album_example() {
     );
 }
 
+/// Its tests make files, so they run in a directory of their own.
+#[cfg(all(unix, feature = "serve"))]
+#[test]
+fn runs_other_programs() {
+    let show = "import { CommandError, run } from \"luajoon.process\"
+fn main()
+  print(\"first\")
+  match run(\"sh\", { \"-c\", \"read x; echo got $x; echo oh >&2; exit 4\" }, { show = true }) {
+    Ok => nil,
+    CommandError e => print(e.message .. e.out),
+  }
+end
+";
+    let dir = dir("process", &[("test.joon", include_str!("process/test.joon")), ("show.joon", show)]);
+    let out = luajoon(&dir, &["test"]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+
+    std::fs::write(dir.join("input"), "hey\n").expect("write file");
+    let input = std::fs::File::open(dir.join("input")).expect("the input");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+    let out = command.args(["run", "show.joon"]).current_dir(&dir).stdin(input).output().expect("run luajoon");
+    assert_eq!(text(&out.stdout), "first\ngot hey\n`sh` ended with status 4\n");
+    assert_eq!(text(&out.stderr), "oh\n");
+
+    let out = luajoon(&dir, &["run", "--lua", "luajit", "show.joon"]);
+    assert!(text(&out.stderr).contains("`run` works in `luajoon run`, `test` and `serve`"), "{}", text(&out.stderr));
+}
+
+/// The task runner as one file, which stops its commands and gives back its lock on Ctrl+C.
+#[cfg(all(unix, feature = "serve"))]
+#[test]
+fn makes_a_task_runner() {
+    let list = "task hello\n  run echo \"hi there\"\ntask bad\n  needs hello\n  run echo no; exit 3\n";
+    let long = "task long\n  run echo > begun; sleep 1; echo > ended\n";
+    let dir = dir("tasks", &[("list.tasks", list), ("long.tasks", long)]);
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/tasks");
+    let to = dir.to_str().expect("a path");
+    let out = luajoon(&example, &["build", "--program", "main.joon", "-o", to]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let run = |args: &[&str]| Command::new(dir.join("main")).args(args).current_dir(&dir).output().expect("run it");
+    let out = run(&["list.tasks", "hello"]);
+    assert!(out.status.success() && text(&out.stdout).contains("hi there"), "{out:?}");
+    let out = run(&["list.tasks"]);
+    let said = text(&out.stdout);
+    assert!(out.status.code() == Some(1) && said.contains("= hello") && said.contains("exit code 3"), "{out:?}");
+
+    let mut busy = Command::new(dir.join("main")).arg("long.tasks").current_dir(&dir).spawn().expect("start it");
+    let begin = std::time::Instant::now();
+    while !dir.join("begun").exists() {
+        assert!(begin.elapsed().as_secs() < 20, "it didn't begin");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(text(&run(&["long.tasks"]).stdout).contains("another run is busy"));
+    let stopped = Command::new("kill").args(["-INT", &busy.id().to_string()]).status().expect("run kill");
+    assert!(stopped.success());
+    assert_eq!(busy.wait().expect("wait").code(), Some(130));
+    assert!(!dir.join("long.tasks.lock").exists());
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert!(!dir.join("ended").exists());
+}
+
 #[test]
 fn runs_tests() {
     let named = "fn twice(n: number): number return n * 2 end\n\ntest \"twice\"\n  assert(twice(2) == 4)\nend\n\n\

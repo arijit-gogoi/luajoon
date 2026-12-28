@@ -1627,6 +1627,25 @@ serves it. `src/describe/` works it out: `answers.rs` walks the program as a req
 - `strip` cuts off what is attached, and leaves a `luajoon`. The compiled Lua can be read in the
   file, so it is no place for secrets.
 
+## Other programs
+
+`run` of `luajoon.process` starts another program and waits for it (`server/src/commands.rs`).
+
+- **There is no shell in between.** With one, a file name with a space or a visitor's text with `;` in it would be
+  read as code. Who needs a shell starts `sh`, and sees that they do.
+- **A status other than 0 is an error**, so that nobody overlooks a failed command. For programs such as `grep`, whose
+  1 is an answer, `CommandError` has the `code`.
+- **Messages and traces name the program, never its arguments**, which may be passwords. A message has the last line
+  that the program wrote as a problem, since that mostly says what is wrong.
+- **An interrupt stops it with all that it has started**: SIGTERM for its whole session, and SIGKILL after 5 seconds. The
+  interrupted code goes on only when they have ended, so a cleanup can delete their files.
+- **It has no terminal, unless `show` is set.** Then a program that asks for a password fails, instead of waiting for an
+  answer to a question that nobody sees. With `show`, it shares the terminal and Ctrl+C reaches it directly; an
+  interrupt then stops only the program itself.
+- It has the environment of the program that starts it, with its settings and secrets, as everywhere else.
+- `out` and `err` are held in memory, without a limit.
+- Only the Lua in `luajoon` has it, as with files and mail. `luajoon run` and `test` choose that one by themselves.
+
 ## Values worked out while compiling
 
 `const primes = sieve(1000)` runs `sieve` while compiling and writes its result into

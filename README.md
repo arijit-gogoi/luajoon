@@ -451,12 +451,12 @@ end
 ## A bigger example
 
 [examples/tasks](examples/tasks) is a small task runner, like `make`. It runs
-commands in parallel with timeouts, retries and a cache, and needs luv.
+commands in parallel with timeouts, retries and a cache.
 
 ```sh
-luajoon build examples/tasks/main.joon -o build
 cd examples/tasks
-LUA_PATH="../../build/?.lua;../../build/?/init.lua" luajit ../../build/main.lua demo/demo.tasks
+luajoon build --program main.joon
+./main demo/demo.tasks
 ```
 
 Its `test.joon` runs the same code without running any command, by providing

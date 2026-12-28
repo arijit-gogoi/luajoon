@@ -178,7 +178,7 @@ impl Checker<'_> {
         Some(Shape { kind, of })
     }
 
-    fn keep_kind(&mut self, lua: String) -> usize {
+    pub(super) fn keep_kind(&mut self, lua: String) -> usize {
         self.notes.kinds.push(lua);
         self.notes.kinds.len()
     }

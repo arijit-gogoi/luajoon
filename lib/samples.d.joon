@@ -1,0 +1,18 @@
+-- Tests that make up their own data. LuaJoon knows from a record's types and rules which
+-- values it can have, so it can try hundreds of odd ones.
+-- Stability: unstable
+extern module "luajoon.samples"
+  -- Calls `holds` with 200 made-up values, or as many as `runs` says. It must give true for
+  -- all of them, and neither fail nor stop. If it doesn't, the program ends with the smallest
+  -- values that break it, and the seed that makes them up again: `luajoon test --seed 1234`.
+  --
+  -- The function says what to make up, by the types of its one to four parameters, as in
+  -- `forAll(fn(user: User) => user:greet() ~= "")`. Fields get values that their rules allow.
+  -- An opaque record needs a function `sample` that makes one, such as
+  -- `fn Email.sample(name: string): Email?`, where nil means that the name doesn't fit.
+  -- Any other record or enum can have one too.
+  fn forAll<A, B, C, D, fails e, requires r>(
+    holds: fn(a: A, b: B, c: C, d: D): boolean fails e requires r,
+    runs: number?,
+  ) requires r & Fiber
+end

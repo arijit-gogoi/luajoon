@@ -425,8 +425,12 @@ impl Checker<'_> {
     }
 
     /// The table with the members of a record that derives something.
-    fn made_record(&self, id: u32) -> String {
-        let decl = &self.world.records[id as usize];
+    pub(super) fn made_record(&self, id: u32) -> String {
+        self.made_table(&self.world.records[id as usize])
+    }
+
+    /// The same for a record or enum that has any functions.
+    pub(super) fn made_table(&self, decl: &Decl) -> String {
         if decl.module == self.module {
             decl.name.clone()
         } else {

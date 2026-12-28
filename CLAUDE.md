@@ -44,6 +44,7 @@ details; add to it when you make another choice.
 | Calls that can fail: `f()?`, `match f() { Ok v => ..., NotFound e => ... }`, `f() expect "why"` | Done |
 | For agents: `run`, `test`, `doc`, `guide`, `--json`, hints in errors | Done |
 | What a change would reach (`luajoon impact`), and an overview (`luajoon map`) | Done |
+| Tests that make up their own data (`forAll(fn(user: User) => ...)` of `luajoon.samples`), and show the smallest that breaks them | Done |
 | Benchmarks (`luajoon bench`, `luajoon.bench`) | Done |
 | Language server (`luajoon lsp`) | Done; not packaged for any editor |
 | `luajoon serve`, a server in Rust: one Lua for each core, with the waiting in Rust | Done |
@@ -77,6 +78,7 @@ src/check/attempt.rs              calls that can fail, and `?`, `match` and `exp
 src/check/lists.rs                methods of lists and iterators, which lib/lists.d.joon declares
 src/check/cast.rs                 what `x as T` checks, and types it refuses
 src/check/cached.rs               what a `cached` function may use; runtime/luajoon/cached.lua keeps the answers
+src/check/samples.rs              what `forAll` has to make up; runtime/luajoon/samples.lua does, and makes it smaller
 src/emit.rs                       syntax tree to Lua, keeping line numbers
 src/emit/fuse.rs                  writes chains of list and iterator methods as one loop
 src/sql/                          reads a schema or migrations and types queries; queries.txt has examples, postgres.txt those for Postgres

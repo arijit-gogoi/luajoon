@@ -725,6 +725,37 @@ end
 - Whatever reads a record applies the rules. Making one in the program doesn't, except that numbers and texts written out there are compared while compiling. `Signup.problems(value)` checks the rest.
 - Other names are options for the program's own derives. One that nothing asks for is an error.
 
+### Made-up values
+
+```joon
+import { forAll } from "luajoon.samples"
+
+error BadCode { text: string }
+opaque record Code { text: string }
+
+fn Code.new(text: string): Code fails BadCode
+  if not text:find("^%w+$") then fail BadCode { text = text } end
+  return Code { text = text:upper() }
+end
+
+fn Code.sample(text: string): Code? requires Fiber
+  return match Code.new(text) { Ok code => code, BadCode => nil }
+end
+
+fn main()
+  forAll(fn(code: Code, count: number) => code.text:rep(3):upper() == code.text:rep(3))
+  print("fine") --> fine
+end
+```
+
+`forAll(f, runs?)` of `luajoon.samples` calls `f` with made-up values of its parameters' types, 200 times unless `runs` says otherwise. If `f` gives false, fails or stops, the program stops with the simplest values for which it still does the same.
+
+- **It can make up** booleans, numbers, strings, choices, newtypes, dates, times, secrets, `unknown`, and lists, maps, records and enums of these, also with type arguments. Numbers without a rule are between -2³¹ and 2³¹. For anything else, `forAll` is an error.
+- **The rules on a field** hold for its values. If too few fit a `check` or a pattern, the program stops and says so.
+- **`fn T.sample(...): T`**, or `T?`, makes the values of a record or enum `T` instead, from parameters that are made up. Nil means that they don't fit. It can't fail or use services. An opaque record needs one everywhere, also in its own module.
+- **The types** must be known where `forAll` is called, by its name. A type parameter isn't.
+- **`luajoon test --seed 48213`**, or the variable `LUAJOON_SEED`, makes up the same values again, on both targets.
+
 ### Values worked out while compiling
 
 `const squares = build()`, at the top level of a module, runs `build` in the compiler and writes the result into the Lua.
@@ -1039,6 +1070,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `rt.is(value, tag, text)` | Whether a value that may be nil is this case |
 | `rt.view`, `rt.viewUnion` | Let a record or an enum find its methods, where it becomes an interface |
 | `rt.cast(kind, value)`, `rt.kinds(all)` | Check and copy a value for `as`, or fail with `CastError`; describe the types for that |
+| `rt.shaped(f, shapes)`, `rt.shapes()` | Tell a function such as `forAll` or `json` the types of its values |
 | `rt.cached(f, max, shared, waits)` | Gives `f` with a memory. `shared` means that nobody can change its answers, `waits` that it may wait. |
 | `rt.list`, `rt.iterator` | The methods of lists and iterators |
 | `rt.unmatched(value)` | Stops at a value that no case of a `match` takes, which only a wrong declaration can cause |
@@ -1053,7 +1085,7 @@ The output needs the module `luajoon.lang`. Everything else in the runtime is be
 | `check`, `build` | Report every error, and write Lua. `--strict` makes warnings errors, and `--json` prints for programs. |
 | `build --program` | Make one program of a web app, with its server |
 | `run`, `serve` | Run a program, or a web app |
-| `test`, `bench` | Run tests, which say what they print in `-->` comments, and measurements |
+| `test`, `bench` | Run tests, which say what they print in `-->` comments, and measurements. `test --seed` makes up the same data again. |
 | `doc`, `guide` | Show what the library offers, and how to write LuaJoon |
 | `impact`, `map` | Show what a change would reach, and what a program consists of |
 | `client`, `lsp` | Show what an API's description gives, and serve an editor |

@@ -283,6 +283,8 @@ pub struct RouteArm {
     /// `None` for `_`, which takes what no other line does.
     pub route: Option<Route>,
     pub form: Option<RouteForm>,
+    /// `from anywhere`, for what other websites may send too.
+    pub anywhere: bool,
     pub body: Expr,
 }
 

@@ -10,6 +10,7 @@ import { SqliteError } from "luajoon.sqlite"
 database Blog from "admin.sql"
 
 local cookie = ""
+local https = false
 local password: Secret? = secret("correct horse battery")
 
 fn decode(text: string): string
@@ -23,7 +24,7 @@ fn send(method: string, path: string, body: string, headers: {[string]: string})
   end
   headers.host = headers.host or "localhost:8080"
   headers.cookie = "luajoon_admin=" .. cookie
-  local req = Request { method = method, path = path:match("^[^?]*") or "", query = query, headers = headers, body = body }
+  local req = Request { method = method, path = path:match("^[^?]*") or "", query = query, headers = headers, body = body, https = https }
   local answer = Blog.admin(req, { password = password, hide = { "writers.born" }, show = { "writers.pin" } })?
   local set = answer.headers["Set-Cookie"]
   if set then cookie = set:match("^luajoon_admin=([^;]*)") or "" end
@@ -103,9 +104,9 @@ fn logins() fails SqliteError requires Blog
   local site = send("POST", "/admin/login", "password=correct+horse+battery", { origin = "https://evil.example" })?
   local open = send("POST", "/admin/login", "password=correct+horse+battery", { host = "blog.example" })?
   print(site.status, open.status, open.headers["Set-Cookie"]) --> 403	403	nil
-  local safe = send("POST", "/admin/login", "password=correct+horse+battery", {
-    host = "blog.example", ["x-forwarded-proto"] = "https",
-  })?
+  https = true
+  local safe = send("POST", "/admin/login", "password=correct+horse+battery", { host = "blog.example" })?
+  https = false
   print((safe.headers["Set-Cookie"] or ""):match("; .*"))
   --> ; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=43200; Secure
   -- Another password ends the session.

@@ -141,6 +141,8 @@ pub struct Notes {
     pub classes: HashMap<ExprId, String>,
     /// What each `route` matches, by the id of the expression; see route.lua.
     pub routes: HashMap<ExprId, String>,
+    /// The lines of all of them that are `from anywhere`.
+    pub anywhere: BTreeSet<String>,
     /// How to tell the cases of each `match` apart.
     pub matches: HashMap<ExprId, MatchNote>,
     /// Fields that a record needs and that can only hold one text, for tables

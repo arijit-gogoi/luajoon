@@ -66,6 +66,14 @@ pub fn find(peer: IpAddr, forwarded: &str, proxies: &[Network]) -> IpAddr {
     found
 }
 
+/// Whether the visitor came over https to a server in front, which says so in
+/// `X-Forwarded-Proto`. We believe the servers named, and any on this computer.
+pub fn is_https(peer: IpAddr, said: &str, proxies: &[Network]) -> bool {
+    let trusted = peer.to_canonical().is_loopback() || is_proxy(peer, proxies);
+    // With several servers in front, the first is the one that the visitor asked.
+    trusted && said.split(',').next().is_some_and(|s| s.trim().eq_ignore_ascii_case("https"))
+}
+
 /// What to count for an address. Someone with IPv6 has at least 2^64 addresses, which
 /// begin alike.
 pub fn group(address: IpAddr) -> IpAddr {
@@ -166,6 +174,24 @@ mod tests {
             ("127.0.0.1", "2001:db8::1", "2001:db8::1"),
         ] {
             assert_eq!(find(ip(peer), forwarded, &proxies), ip(visitor), "{peer} {forwarded}");
+        }
+    }
+
+    #[test]
+    fn believes_who_says_https() {
+        let proxies = [Network::read("10.0.0.0/8").expect("a network")];
+        for (peer, said, https) in [
+            ("127.0.0.1", "https", true),
+            ("::1", "HTTPS", true),
+            ("::ffff:10.0.0.7", "https, http", true),
+            ("10.0.0.7", "http", false),
+            ("10.0.0.7", "http, https", false),
+            ("10.0.0.7", "", false),
+            // Not from a server that we trust.
+            ("192.168.0.7", "https", false),
+            ("5.6.7.8", "https", false),
+        ] {
+            assert_eq!(is_https(ip(peer), said, &proxies), https, "{peer} {said}");
         }
     }
 

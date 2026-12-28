@@ -240,6 +240,9 @@ extern module "luajoon.server"
     -- The visitor's IP address, which many people can share. Behind another server it
     -- is that one's, unless `luajoon serve --proxy` or nginx's `set_real_ip_from` names it.
     address: string?,
+    -- Whether the visitor came over https. A server in front says so with `X-Forwarded-Proto`, which
+    -- counts from this computer, and from those that `--proxy` or `set_real_ip_from` names.
+    https: boolean?,
     -- For a parameter sent more than once, the first value.
     query: {[string]: string},
     -- The names are in lower case.
@@ -254,7 +257,9 @@ extern module "luajoon.server"
     -- a test can call it with a function that collects what is sent.
     stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
   }
-  -- Answers the current request with what `handler` gives.
+  -- Answers the current request with what `handler` gives. A `POST`, `PUT`, `PATCH` or `DELETE`
+  -- that another website made a browser send gets 403 instead, unless its line of a `route` says
+  -- `from anywhere`. Cookies get `Secure` if the visitor came over https.
   fn serve<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
   -- The same, and `luajoon serve` also runs `background` once for the whole server, from its
   -- start, next to the requests: for regular work, and for `work` of `luajoon.jobs`. For that

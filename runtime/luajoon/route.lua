@@ -1,11 +1,12 @@
 -- Finds the function for a request. The compiler lists the routes as lines such
 -- as `2 GET /notes/:id(integer)`, the most specific first, with the position of each
--- one's function.
+-- one's function. `2* POST /paid` is a line with `from anywhere`.
 
 local Effect = require("luajoon.effect")
 local host = require("luajoon.host")
 local integer = require("luajoon.integer")
 local log = require("luajoon.log")
+local web = require("luajoon.web")
 
 local route = {}
 
@@ -20,11 +21,11 @@ end
 
 local function parse(routes)
   local out = {}
-  for at, method, path in routes:gmatch("(%d+) (%S+) ([^\n]+)") do
+  for at, mark, method, path in routes:gmatch("(%d+)(%*?) (%S+) ([^\n]+)") do
     if method == "_" then
       out.rest = tonumber(at)
     else
-      local one = { at = tonumber(at), method = method, path = path }
+      local one = { at = tonumber(at), method = method, path = path, anywhere = mark == "*" }
       -- For the counts of requests.
       if host then one.number = host.routeNumber(path) end
       for i, part in ipairs(split(path)) do
@@ -87,7 +88,43 @@ local function sent(request, method)
     local message = "the form must be sent as application/x-www-form-urlencoded, not as " .. kind
     return Effect.run(Effect.fail({ _tag = "luajoon.web/FormError", message = message, problems = {} }))
   end
-  return require("luajoon.web").form(request)
+  return web.form(request)
+end
+
+---The routes of the whole program that other websites may send to.
+local open = {}
+
+---@param routes string the lines of a module that have `from anywhere`
+function route.open(routes)
+  open[routes] = parsed[routes] or parse(routes)
+end
+
+---Whether a route says that other websites may send this.
+function route.isOpen(request)
+  if next(open) == nil then return false end
+  local plain = not request.rawPath
+  local parts = split(request.rawPath or request.path)
+  for _, all in pairs(open) do
+    for _, one in ipairs(all) do
+      if one.method == request.method and match(one, parts, plain) then return true end
+    end
+  end
+  return false
+end
+
+local warned = false
+
+---The answer to a request that another website sent, and that no route allows it.
+function route.refuse(request)
+  local fiber = Effect.currentFiber()
+  -- Not in a test, which asks for this.
+  local serving = rawget(_G, "ngx") or host and fiber and fiber.scheduler.id
+  if serving and not warned then
+    warned = true
+    log.logWarning("refused `" .. request.method .. " " .. request.path .. "`, which another website sent. If that is right, "
+      .. "write `from anywhere` before the `=>` of its route. This is logged once.")
+  end
+  return { status = 403, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = "This came from another website.\n" }
 end
 
 ---@param request table
@@ -111,6 +148,7 @@ function route.run(request, routes, bodies, forms)
           local id = fiber and fiber.scheduler.id
           if id then host.route(id, one.number) end
         end
+        if not one.anywhere and not web.sameSite(request) then return route.refuse(request) end
         local read = forms and forms[one.at]
         if read then
           values[#values + 1] = read(sent(request, method))

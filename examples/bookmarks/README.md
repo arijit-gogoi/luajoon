@@ -55,7 +55,7 @@ You only need this to use the same bookmarks from several devices.
   the first visitor makes it.
 - Put a web server with HTTPS in front that passes requests on to `127.0.0.1:8080`, such as
   Caddy (see [Web apps](../../README.md#web-apps)). It must keep the `Host` header and set
-  `X-Forwarded-Proto` to `https`, as Caddy does.
+  `X-Forwarded-Proto` to `https`, as Caddy does. The login's cookie is then sent only over https.
 - After ten wrong passwords in a minute, an address has to wait. Start the app with
   `--proxy 127.0.0.1`, so that it knows each visitor's address. In OpenResty, add
   `set_real_ip_from 127.0.0.1;` and `real_ip_header X-Forwarded-For;` to `nginx.conf`.

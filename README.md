@@ -123,8 +123,8 @@ example.com {
 ```
 
 Then start the app with `--proxy 127.0.0.1`, so that it knows each visitor's address and not only
-Caddy's. One address can send 6000 requests a minute and have 1000 connections, unless
-`--requests` and `--connections` say otherwise. With Cloudflare in front as well, Caddy's
+Caddy's. Browsers then send the app's cookies only over https. One address can send 6000 requests
+a minute and have 1000 connections, unless `--requests` and `--connections` say otherwise. With Cloudflare in front as well, Caddy's
 `trusted_proxies` and `--proxy` both need [its addresses](https://www.cloudflare.com/ips/).
 
 `luajoon serve main.joon --metrics 9090` also shows how many requests and errors each route had and

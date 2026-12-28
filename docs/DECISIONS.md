@@ -1659,6 +1659,20 @@ it returns become members, such as `Signup.fromForm`.
 - `luajoon.web` has forms, cookies, redirects and `sameSite`. Cookies always get
   `HttpOnly` and `SameSite=Lax`. `sameSite` goes by `Sec-Fetch-Site`, or else
   `Origin`, so forms need no hidden tokens.
+- **What another website sends is refused** without the app asking, if it can change something. `serve`
+  does it, which also covers programs without a `route`. `route` does it once more for its own line, so that a test without
+  `serve` sees it, and because `POST /hooks/admin` can be closed next to `POST /hooks/:id` `from anywhere`.
+  A module tells `serve` its lines `from anywhere` when it is loaded.
+- **`from anywhere` is on the line of the `route`**, where a reader sees it, and not a list elsewhere. A request that says nothing about its
+  website is let through: every browser of today says it, and only browsers have a visitor's cookies.
+  So webhooks need no mark. What needs one is a form that another website's page sends.
+- Another subdomain counts as another website, since someone else may have it.
+- **Cookies get `Secure`** in `serve`, since `setCookie` doesn't have the request. That covers every
+  `Set-Cookie`, also one that the program writes itself.
+- **`Request.https`** is true if `X-Forwarded-Proto` says so and comes from a server that `--proxy` names, or from this
+  computer. The second is so that forgetting `--proxy` doesn't leave cookies unprotected. If a server on this
+  computer passes on what a visitor made up, only that visitor's own cookies change. In OpenResty it is nginx's own https,
+  or the header from this computer or from whoever `set_real_ip_from` names.
 - `luajoon.auth` hashes passwords with Argon2id, on threads. A session is a random token, of
   which the app keeps only a digest.
 - The numbers for Argon2id are those that OWASP recommends first: 19 MB, 2 passes, 1 lane. The hash is

@@ -227,7 +227,7 @@ extern module "luajoon.web"
   record CookieOptions {
     -- How long the browser keeps it. Otherwise until the browser is closed.
     seconds: number?,
-    -- Only over https, which is right wherever the app has it.
+    -- Only over https. `serve` adds this by itself when the visitor came over https.
     secure: boolean?,
   }
   -- Scripts can't read the cookie, and other sites can't send it with a form.
@@ -236,7 +236,8 @@ extern module "luajoon.web"
   -- Sends the browser to another page, also after a form.
   pure fn redirect(path: string): Response
   -- False if another site made the browser send this, for anything that can
-  -- change something. An app with cookies should refuse those.
+  -- change something. `serve` and `route` refuse those already, so this is only for a route
+  -- `from anywhere` that wants to know.
   fn sameSite(request: Request): boolean
 end
 

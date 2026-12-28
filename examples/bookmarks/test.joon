@@ -103,8 +103,6 @@ fn sites() fails SqliteError requires Db & Titles
   local from = send("POST", "/bookmarks/1/delete", "", { origin = "https://evil.example" })?
   local own = send("POST", "/bookmarks/1", "url=https%3A%2F%2Flua.org%2F&title=Lua", { origin = "https://app.example" })?
   print(from.status, own.status) --> 403	303
-  local safe = send("POST", "/login", "name=ari&password=correct+horse", { ["x-forwarded-proto"] = "https" })?
-  print((safe.headers["Set-Cookie"] or ""):match("; (Secure)$")) --> Secure
 end
 
 fn pages() fails SqliteError requires Db & Titles

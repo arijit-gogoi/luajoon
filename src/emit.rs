@@ -406,6 +406,12 @@ impl Emitter<'_> {
             self.runtime("browser");
             self.put(&format!("{}, {})", table(&self.notes.browser), table(&self.notes.starts)));
         }
+        if !self.notes.anywhere.is_empty() && matches!(want, Want::Module | Want::Entry) {
+            let lines: Vec<&str> = self.notes.anywhere.iter().map(String::as_str).collect();
+            self.put("; ");
+            self.runtime("anywhere");
+            self.put(&format!("{})", lua_string(&lines.join("\n"))));
+        }
         for (name, cases) in &self.notes.enums {
             self.put("; ");
             self.runtime("cases");

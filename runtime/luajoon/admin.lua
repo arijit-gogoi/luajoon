@@ -393,11 +393,10 @@ function admin.answer(tag, db, spec, req, options)
     return out
   end
   if not web.sameSite(req) then return answer(403, "this came from another site\n", "text/plain; charset=utf-8") end
-  -- What a server in front says; see `examples/bookmarks`.
-  ctx.https = req.headers["x-forwarded-proto"] == "https"
+  ctx.https = req.https == true
   if not (ctx.https or isLocal(req)) then
     return page(ctx, 403, "Admin", pages.message(ctx, "This page needs https",
-      "Otherwise others could read the password on its way. If the site has https, the server in front has to send `X-Forwarded-Proto: https`."))
+      "Otherwise others could read the password on its way. If the site has https, the server in front has to send `X-Forwarded-Proto: https`, and unless it runs on this computer, `luajoon serve` has to name it with `--proxy`."))
   end
   if req.method == "POST" and ctx.path == "/login" then return logIn(ctx) end
   if not loggedIn(ctx) then

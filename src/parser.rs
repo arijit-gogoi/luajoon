@@ -155,6 +155,8 @@ fn qualified(case: &Name) -> Diag {
 
 /// What a `route` can match. `GET` also answers `HEAD`.
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"];
+/// Those that are refused when another website sends them; see `sameSite` in web.lua.
+const CHANGES: &[&str] = &["POST", "PUT", "PATCH", "DELETE"];
 
 /// The parts of a path such as `/notes/:id(integer)`.
 fn segments(path: &str, span: Span) -> Res<Vec<Segment>> {
@@ -1809,8 +1811,9 @@ impl Parser<'_> {
                 Some(route) if self.is_op("(") => Some(self.route_form(route)?),
                 _ => None,
             };
+            let anywhere = self.anywhere(route.as_ref())?;
             self.op("=>")?;
-            arms.push(RouteArm { route, form, body: self.expr()? });
+            arms.push(RouteArm { route, form, anywhere, body: self.expr()? });
             if !self.eat_op(",") {
                 break;
             }
@@ -1820,6 +1823,27 @@ impl Parser<'_> {
             return Err(Diag::new(open, "`route` needs at least one path"));
         }
         Ok(self.expr_node(start.to(self.prev()), ExprKind::Route(Box::new(req), arms)))
+    }
+
+    /// `from anywhere` before the `=>` of a line that other websites may send to.
+    fn anywhere(&mut self, route: Option<&Route>) -> Res<bool> {
+        if !matches!(self.tok(), Tok::Name(n) if n == "from") {
+            return Ok(false);
+        }
+        let from = self.bump();
+        let what = self.name("`anywhere`")?;
+        if what.s != "anywhere" {
+            return Err(Diag::new(what.span, "after `from`, only `anywhere` can follow"));
+        }
+        let Some(route) = route else {
+            let d = Diag::new(from.to(what.span), "`_` can't be `from anywhere`");
+            return Err(d.note("write a line with the method and the path that other websites send to"));
+        };
+        if !CHANGES.contains(&route.method.as_str()) {
+            let msg = format!("other websites can always send `{}`, so leave out `from anywhere`", route.method);
+            return Err(Diag::new(from.to(what.span), msg));
+        }
+        Ok(true)
     }
 
     /// `(new: NewPost)` after a path, for a form that is read before the line runs.

@@ -258,7 +258,9 @@ pub fn request_table(lua: &Lua, r: &Request) -> Result<Table> {
             let push = |text: &[u8]| {
                 ffi::lua_pushlstring(state, text.as_ptr().cast(), text.len());
             };
-            ffi::lua_createtable(state, 0, 8);
+            ffi::lua_createtable(state, 0, 9);
+            ffi::lua_pushboolean(state, r.https.into());
+            ffi::lua_setfield(state, -2, c"https".as_ptr());
             for (name, value) in [
                 (c"method", r.method.as_bytes()),
                 (c"path", &r.path),

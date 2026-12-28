@@ -289,7 +289,7 @@ simple case.
 - A second clock in the same program goes on where the first ended, for caches and limits
   that both use. `now()` begins anew.
 - What outlives the clock, in a scope around it, goes on in real time.
-- Under a test clock, limits and caps count in this Lua and not in the server, which goes by real time.
+- Under a test clock, limits and semaphores count in this Lua and not in the server, which goes by real time.
   Jobs in Postgres use the test's time and not Postgres's.
 - `work` still looks for jobs once a second, so an hour is 3600 queries. With SQLite that takes
   about 50 ms.
@@ -892,7 +892,7 @@ message.
   anything up. It only fails, and never waits. For that, use `retry`.
 - Keys longer than 1000 bytes count by how they begin. When the memory is full, what was used
   longest ago is forgotten, as with every shared dictionary.
-- **`newCap`** is Effect's semaphore, with a name instead of a value, since the Luas can't
+- **`newSemaphore`** is Effect's `Semaphore`, with a name instead of a value, since the Luas can't
   share values. `run` is `withPermit` and `tryRun` fails with `Busy`, where Effect gives
   an `Option`. There are no permits of other sizes than one.
 - In `luajoon serve`, places are in Rust. A Lua that is stuck loses its places when another

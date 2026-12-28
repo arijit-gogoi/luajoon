@@ -190,18 +190,18 @@ unstable extern module "luajoon.limits"
   -- too, so allow far more for a visitor than for an account.
   fn visitor(request: Request): string
 
-  error Busy { cap: string }
-  record Cap {
+  error Busy { semaphore: string }
+  record Semaphore {
     -- Runs `body` as soon as there is a place, and gives that back whatever happens. In
-    -- `luajoon serve`, who has waited longest is next. Don't use the same cap again
+    -- `luajoon serve`, who has waited longest is next. Don't use the same semaphore again
     -- inside of `body`, which could then wait for itself.
     run: fn<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e needs r & Fiber,
     -- The same, but fails if there is no place now.
     tryRun: fn<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e | Busy needs r & Fiber,
   }
   -- At most `count` run at once, for all visitors together, such as calls to a payment
-  -- company. Caps with the same name share their places.
-  fn newCap(name: string, count: integer): Cap
+  -- company. Semaphores with the same name share their places.
+  fn newSemaphore(name: string, count: integer): Semaphore
 end
 
 -- What web pages need besides HTML.

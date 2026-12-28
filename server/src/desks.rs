@@ -61,7 +61,7 @@ pub struct Desk {
     pub turn: Turn,
     /// What the requests that haven't ended ask for, also if the visitor has left.
     about: Mutex<HashMap<u64, String>>,
-    /// Its places under the caps of `luajoon.limits`. They are here so that a Lua that is
+    /// Its places in the semaphores of `luajoon.limits`. They are here so that a Lua that is
     /// stuck doesn't keep them. `None` is one that is still waited for.
     permits: Mutex<HashMap<u64, Option<OwnedSemaphorePermit>>>,
     /// Its connections to Postgres, for the same reason.
@@ -99,7 +99,7 @@ impl Desk {
         self.open.fetch_sub(1, Ordering::Relaxed);
     }
 
-    /// Keep a place under a cap, unless this is still stuck.
+    /// Keep a place in a semaphore, unless this is still stuck.
     pub fn hold(&self, id: u64, permit: OwnedSemaphorePermit) {
         // Locked until it is kept, so that `give_back` can't miss it.
         let mut permits = lock(&self.permits);
@@ -366,30 +366,30 @@ mod tests {
     /// A visitor can leave at the moment that a place becomes free for them.
     #[test]
     fn keeps_no_place_for_who_has_left() {
-        let (desk, cap) = (Desk::new(), Arc::new(Semaphore::new(1)));
-        let place = || cap.clone().try_acquire_owned().expect("the place is free");
+        let (desk, semaphore) = (Desk::new(), Arc::new(Semaphore::new(1)));
+        let place = || semaphore.clone().try_acquire_owned().expect("the place is free");
         desk.wish(1);
         desk.grant(1, place());
-        assert_eq!(cap.available_permits(), 0);
+        assert_eq!(semaphore.available_permits(), 0);
         desk.release(1);
         desk.wish(2);
         let granted = place();
         desk.release(2);
         desk.grant(2, granted);
-        assert_eq!(cap.available_permits(), 1);
+        assert_eq!(semaphore.available_permits(), 1);
     }
 
     /// A Lua that was stuck and goes on still gets what it waited for.
     #[test]
     fn keeps_wishes_of_a_stuck_lua() {
-        let (desk, cap) = (Desk::new(), Arc::new(Semaphore::new(2)));
-        let place = || cap.clone().try_acquire_owned().expect("a place is free");
+        let (desk, semaphore) = (Desk::new(), Arc::new(Semaphore::new(2)));
+        let place = || semaphore.clone().try_acquire_owned().expect("a place is free");
         desk.hold(1, place());
         desk.wish(2);
         desk.give_back();
-        assert_eq!(cap.available_permits(), 2);
+        assert_eq!(semaphore.available_permits(), 2);
         desk.turn.next(0);
         desk.grant(2, place());
-        assert_eq!(cap.available_permits(), 1);
+        assert_eq!(semaphore.available_permits(), 1);
     }
 }

@@ -1,14 +1,14 @@
--- Limits and caps, for tests/openresty.rs and tests/serve.rs, which run several Luas.
+-- Limits and semaphores, for tests/openresty.rs and tests/serve.rs, which run several Luas.
 
-import { newCap, newLimit, TooMany, Busy, visitor } from "luajoon.limits"
+import { newLimit, newSemaphore, TooMany, Busy, visitor } from "luajoon.limits"
 import { Request, Response, serve, text } from "luajoon.server"
 import { dictionary, SharedFull } from "luajoon.shared"
 import { sleep } from "luajoon.std"
 
 local logins = newLimit("login", 5, 60)
 local short = newLimit("short", 1, 1)
-local work = newCap("work", 3)
-local single = newCap("single", 1)
+local work = newSemaphore("work", 3)
+local single = newSemaphore("single", 1)
 
 -- How many run at once, and the most there were.
 fn busy(ms: number): Response fails SharedFull needs Fiber

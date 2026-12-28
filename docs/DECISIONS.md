@@ -636,7 +636,39 @@ page of the app.
 - A missing dictionary, or using a queue as a text, is a bug and so a defect.
 - **`receive`**, in nginx, looks at the queue again after 1 ms, then less and less often, up
   to every 50 ms, because nginx can't wake one worker from another. Each value
-  reaches one receiver; there is no way to reach all workers at once.
+  reaches one receiver. `luajoon.pubsub` reaches all who listen.
+
+## Messages for all who listen
+
+`luajoon.pubsub` is Phoenix's `PubSub`: a topic and a key, and everyone who has subscribed gets each
+message.
+
+- **`Topic` is a type of the library and not a keyword.** The compiler already refuses a wrong message
+  because of the type. A keyword would only add that two topics can't have the same name.
+- **`write` and `read`, like `newJobs`**, because those who listen are in other Luas, or in another
+  program. Each gets a copy.
+- Phoenix has one text for topic and key, such as "comments:7". Here the key is apart, so that the type
+  belongs to all of them.
+- **A subscription is an iterator in a `Scope`.** So a visitor who leaves stops listening, and it needs
+  nothing new in a loop. It listens from `subscribe` on, and not from the first look, or what comes while
+  the page loads would be lost.
+- **Nobody waits for a slow listener**, and memory has a limit: whoever is 1000 messages or 1 MB behind
+  loses them all, and the loop ends. Leaving out some in silence would show a page that is wrong. Phoenix
+  has no limit. A message that can't be read, such as from a newer version of the program, counts as lost too.
+- In `luajoon serve`, subscriptions are in Rust (`server/src/topics.rs`), which wakes the Luas. All who listen
+  share the text of a message until they take it.
+- In nginx, which can't wake one worker from another, messages are in a shared dictionary for 30 seconds,
+  each with a number, and who listens looks ten times a second.
+- **Postgres has a module of its own**, `luajoon.postgres_pubsub`, for the same reasons as with jobs. It uses
+  `NOTIFY`, so a message belongs to its transaction and needs no other server.
+- Every server has one connection that listens, from the first `subscribe` on, and hears all
+  topics. Listening to each channel by itself would need a statement for every page that opens.
+- If it is lost, all loops end, since nobody knows what was missed. The next `subscribe` connects again.
+  It is asked every 30 seconds whether it is alive.
+- `NOTIFY` takes less than 8000 bytes, so longer messages go in several parts. Those of a transaction come one after the
+  other. Postgres also leaves out a text that a transaction has sent before, so each message has a number.
+- **Limits:** Postgres lets only one transaction with `NOTIFY` commit at a time, so for thousands of messages in a second
+  this isn't the way. There is no list of who is there, as Phoenix's `Presence` has.
 
 ## Limits
 

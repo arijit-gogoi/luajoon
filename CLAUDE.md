@@ -55,6 +55,7 @@ details; add to it when you make another choice.
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs` in SQLite, `luajoon.postgres_jobs`), background work in `luajoon serve` | Done |
 | Limits that all visitors share (`luajoon.limits`), and limits for each address in `luajoon serve` | Done |
+| Messages for all who listen (`luajoon.pubsub`), also between servers (`luajoon.postgres_pubsub`) | Done |
 | Mail (`luajoon.mail`): written like a page, by SMTP, to a file, or shown by `luajoon dev` | Done |
 | Clients (`luajoon.http`, `luajoon.redis`, `luajoon.sqlite`, `luajoon.postgres`, `luajoon.shared`) | Done |
 | Runtime M0 to M4 (effects, services, fibers, scopes, layers, luv) | Done |

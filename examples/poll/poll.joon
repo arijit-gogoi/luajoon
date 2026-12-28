@@ -1,16 +1,22 @@
 -- The poll itself: what people can choose, who chose what, and how many are looking.
 -- All of it is in memory that requests share, so it is gone when the server stops.
 
-import { sleep } from "luajoon.std"
+import { newTopic, Topic } from "luajoon.pubsub"
+import { Scope, sleep } from "luajoon.std"
 import { Dictionary, SharedFull } from "luajoon.shared"
 
 record Option { id: number, name: string, votes: number }
 
 export local mostOptions = 12
 
+-- Tells every open page that something has changed. They look for themselves what it is.
+local changes: Topic<string> = newTopic("poll", fn(version) => version, fn(version) => version)
+
 service Poll
   -- Changes whenever anything below does.
   fn version(): string
+  -- Gives the version after each change from now on, until the scope ends.
+  fn changes(): (fn(): string? requires Fiber) requires Scope & Fiber
   fn options(): Option[]
   -- How many have the page open.
   fn watching(): number
@@ -31,7 +37,7 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
   end
 
   fn changed() fails SharedFull
-    memory.increment("version")?
+    changes:publish("", tostring(memory.increment("version")?))
   end
 
   fn add(name: string) fails SharedFull
@@ -62,6 +68,7 @@ export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
 
   return {
     version = fn() => memory.get("version") or "",
+    changes = fn() => changes:subscribe(""),
     options = fn()
       local all: Option[] = {}
       for id = 1, number("options") do

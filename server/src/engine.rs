@@ -27,6 +27,7 @@ use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
 use crate::threads::{add_modules, Job, Threads};
+use crate::topics::{Next, Subscriber, Topics};
 use crate::value::Plain;
 use crate::web::{Answer, Content, Request};
 use crate::Program;
@@ -46,6 +47,8 @@ pub enum Done {
     Rows(Rows),
     /// Postgres has given a connection, which has this number from now on.
     Lease(u64),
+    /// What someone has subscribed to.
+    Subscribed(Subscriber),
     /// Postgres doesn't want to, or can't be reached.
     Refused(Refusal),
 }
@@ -159,6 +162,7 @@ pub struct Host {
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     caps: Arc<Caps>,
+    topics: Arc<Topics>,
     since: Instant,
     /// When SQLite began with a statement; see direct.rs.
     pub statement: Cell<Option<Instant>>,
@@ -379,6 +383,36 @@ impl UserData for Memory {
     }
 }
 
+/// What someone in this Lua has subscribed to, until it is closed or garbage.
+struct Subscription(Option<Subscriber>, Rc<Host>);
+
+impl UserData for Subscription {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        // The next message, or nil and whether some were lost.
+        methods.add_method("take", |lua, s, ()| {
+            Ok(match s.0.as_ref().map_or(Next::Lost, Subscriber::take) {
+                Next::Message(text) => (Some(lua.create_string(&*text)?), false),
+                Next::Nothing => (None, false),
+                Next::Lost => (None, true),
+            })
+        });
+        // Gives a number, like all that takes time. Done when there may be something to take.
+        methods.add_method("wait", |_, s, ()| {
+            let ready = s.0.as_ref().map(Subscriber::ready);
+            Ok(s.1.start(async move {
+                if let Some(ready) = ready {
+                    ready.await;
+                }
+                Done::Nothing
+            }))
+        });
+        methods.add_method_mut("close", |_, s, ()| {
+            s.0 = None;
+            Ok(())
+        });
+    }
+}
+
 /// A database on a Postgres server.
 struct Database {
     host: Rc<Host>,
@@ -437,6 +471,16 @@ impl UserData for Database {
             d.host.desk.give(lease, clean);
             Ok(())
         });
+        // Gives a subscription to a channel, once Postgres would tell of its messages.
+        methods.add_method("listen", |_, d, channel: LuaString| {
+            let (pool, channel) = (d.pool.clone(), channel.as_bytes().to_vec());
+            Ok(d.host.start(async move {
+                match pool.listen(&channel).await {
+                    Ok(subscriber) => Done::Subscribed(subscriber),
+                    Err(why) => Done::Refused(why),
+                }
+            }))
+        });
         methods.add_method("stop", |_, d, id: u64| {
             if let Some(stop) = d.host.stops.borrow_mut().remove(&id) {
                 let _ = stop.send(());
@@ -492,6 +536,16 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let h = host.clone();
     let dictionary = move |_: &Lua, name: String| Ok(Memory(h.shared.dictionary(name), h.clone()));
     module.set("dictionary", lua.create_function(dictionary)?)?;
+    let h = host.clone();
+    let publish = move |_: &Lua, (channel, text): (LuaString, LuaString)| {
+        h.topics.publish(&channel.as_bytes(), &text.as_bytes());
+        Ok(())
+    };
+    module.set("publish", lua.create_function(publish)?)?;
+    let h = host.clone();
+    let subscribe =
+        move |_: &Lua, channel: LuaString| Ok(Subscription(h.topics.subscribe(&channel.as_bytes()), h.clone()));
+    module.set("subscribe", lua.create_function(subscribe)?)?;
     // A database by its address, how many connections it can have, and how many seconds to wait for
     // one. Or nil, and what is wrong with the address.
     let h = host.clone();
@@ -586,6 +640,7 @@ pub struct Common {
     threads: Arc<Threads>,
     shared: Arc<Shared>,
     caps: Arc<Caps>,
+    topics: Arc<Topics>,
     pool: Arc<Pool>,
     databases: Arc<Pools>,
     memory: usize,
@@ -619,6 +674,7 @@ impl Common {
             runtime: runtime.clone(),
             shared: Arc::new(Shared::new(shared)),
             caps: Arc::default(),
+            topics: Arc::default(),
             pool: Arc::default(),
             databases: Arc::default(),
             memory,
@@ -630,7 +686,8 @@ impl Common {
 
 impl Engine {
     pub fn new(common: Common, desk: Arc<Desk>) -> mlua::Result<Engine> {
-        let Common { program, runtime, threads, shared, caps, pool, databases, memory, arguments, mails } = common;
+        let Common { program, runtime, threads, shared, caps, topics, pool, databases, memory, arguments, mails } =
+            common;
         // SAFETY: the program is trusted as much as one that runs by itself. The runtime
         // uses the FFI for SQLite.
         let lua = unsafe { Lua::unsafe_new() };
@@ -672,6 +729,7 @@ impl Engine {
             threads,
             shared,
             caps,
+            topics,
             since: Instant::now(),
             statement: Cell::new(None),
             status: Cell::new(0),
@@ -766,6 +824,10 @@ impl Engine {
                 values.push_back(Value::Number(rows.changed as f64));
             }
             Done::Lease(number) => values.push_back(Value::Number(number as f64)),
+            Done::Subscribed(subscriber) => {
+                let subscription = Subscription(Some(subscriber), self.host.clone());
+                values.push_back(Value::UserData(lua.create_userdata(subscription)?));
+            }
             Done::Refused(why) => {
                 values.push_back(Value::Nil);
                 for text in [Some(why.message), why.code, why.constraint] {

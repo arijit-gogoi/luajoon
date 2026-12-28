@@ -11,6 +11,7 @@
 //! - `secrets.rs` hashes passwords and makes tokens.
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
+//! - `topics.rs` passes messages to all who listen, whichever Lua they are in.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `dev.rs` has what `luajoon dev` adds, and `dev.js` what it adds to pages.
 //! - `mails.rs` keeps the mails that a program sends in `luajoon dev`, and shows them.
@@ -33,6 +34,7 @@ mod secrets;
 mod shared;
 mod socket;
 mod threads;
+mod topics;
 mod value;
 mod visitors;
 mod web;

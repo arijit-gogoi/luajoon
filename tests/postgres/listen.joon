@@ -1,0 +1,38 @@
+-- A page that shows what is said on any server, for tests/postgres.rs.
+
+import { open, Postgres, PostgresError } from "luajoon.postgres"
+import { newTopic, Topic } from "luajoon.postgres_pubsub"
+import { Request, Response, serve, stream, text } from "luajoon.server"
+import { scoped } from "luajoon.std"
+
+local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
+
+fn follow(send: fn(text: string) requires Fiber) fails PostgresError requires Postgres & Fiber
+  scoped(fn()
+    local new = words:subscribe("")?
+    send("ready\n")
+    for word in new do
+      send(word .. "\n")
+      if word == "end" then return end
+    end
+    send("lost\n")
+  end)?
+end
+
+fn handle(req: Request): Response fails PostgresError requires Postgres & Fiber
+  if req.path == "/listen" then
+    return stream(200, "text/plain", fn(send) match follow(send) { Ok => nil, PostgresError e => send(e.message) } end)
+  end
+  words:publish("", req.query.word or "")?
+  return text(200, "said")
+end
+
+fn main()
+  match run() { Ok => nil, PostgresError e => print(e.message) }
+end
+
+fn run() fails PostgresError requires Fiber
+  provide layer Postgres => open(os.getenv("DATABASE_URL") or "", { connections = 2 })? in
+    serve(fn(req) => match handle(req) { Ok v => v, PostgresError e => text(500, e.message) })
+  end
+end

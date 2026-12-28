@@ -1,0 +1,82 @@
+-- Messages for all who listen. tests/serve.rs, tests/openresty.rs and tests/postgres.rs have the
+-- same between several Luas and several servers.
+import { newTopic, Topic } from "luajoon.pubsub"
+import { forEach, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
+
+record Comment derives Json { id: number, text: string }
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
+
+fn say(key: string, id: number) comments:publish(key, Comment { id = id, text = "to " .. key }) end
+
+fn reaches()
+  say("7", 0) -- nobody listens
+  local got = scoped(fn()
+    fn listener(name: string, key: string, count: number): fn(): string requires Fiber
+      return fn()
+        return scoped(fn()
+          local out = name
+          for comment in comments:subscribe(key):take(count) do out ..= ` {comment.id} {comment.text}` end
+          return out
+        end)
+      end
+    end
+    local all = { listener("a", "7", 2), listener("b", "7", 2), listener("c", "8", 1) }
+    local wait = start(fn() => forEach(all, fn(f) => f()))
+    sleep(5)
+    say("7", 1)
+    say("8", 2)
+    say("7", 3)
+    return wait()
+  end)
+  for line in got do print(line) end
+  --> a 1 to 7 3 to 7
+  --> b 1 to 7 3 to 7
+  --> c 2 to 8
+end
+
+-- It listens from `subscribe` on, not from the first look, and to its own messages too.
+fn keeps()
+  scoped(fn()
+    local new = words:subscribe("")
+    words:publish("", "one")
+    words:publish("", "")
+    words:publish("", "two")
+    print(new(), new(), new()) --> one		two
+    -- Giving up loses nothing.
+    print(match timeout(5, fn() => new()) { Ok word => word, Timeout => "late" }) --> late
+    words:publish("", "three")
+    print(new()) --> three
+    -- A name and a key can't be mistaken for others.
+    local other: Topic<string> = newTopic("word", fn(word) => word, fn(word) => word)
+    other:publish("s", "wrong")
+    words:publish("", "right")
+    print(new()) --> right
+  end)
+end
+
+fn ends()
+  local new = scoped(fn() => words:subscribe("a"))
+  words:publish("a", "late")
+  print(new()) --> nil
+
+  scoped(fn()
+    local slow = words:subscribe("a")
+    local fast = words:subscribe("a")
+    for i = 1, 1001 do
+      words:publish("a", tostring(i))
+      fast()
+    end
+    -- The slow one is too far behind, and hears so.
+    print(slow(), slow()) --> nil	nil
+    words:publish("a", "more")
+    print(slow(), fast()) --> nil	more
+    print(words:subscribe("b") ~= nil) --> true
+  end)
+end
+
+fn main()
+  reaches()
+  keeps()
+  ends()
+end

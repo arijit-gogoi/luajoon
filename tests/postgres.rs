@@ -108,11 +108,13 @@ fn works_with_postgres() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    let urls = ["program", "together", "site", "jobs", "work", "leaves", "stops"].map(empty);
+    let urls = ["program", "together", "site", "jobs", "work", "leaves", "stops", "pubsub", "listen"].map(empty);
     std::thread::scope(|s| {
         s.spawn(|| runs_a_program("database.joon", &urls[0]));
         s.spawn(|| runs_a_program("jobs.joon", &urls[3]));
         s.spawn(|| runs_a_program("stops.joon", &urls[6]));
+        s.spawn(|| runs_a_program("pubsub.joon", &urls[7]));
+        s.spawn(|| servers_tell_each_other(&urls[8]));
         s.spawn(|| servers_share_jobs(&urls[4]));
         s.spawn(|| starts_many_at_once(&urls[1]));
         s.spawn(|| finishes_a_migration_alone(&urls[5]));
@@ -291,6 +293,29 @@ fn servers_share_jobs(url: &str) {
     assert!(ticks <= begin.elapsed().as_millis() / 600 + 5, "{ticks} ticks");
     let log = two.stop();
     assert!(!log.contains("secret") && !log.contains("problem"), "{log}");
+}
+
+/// What is said on either of two servers reaches those who listen on both, in the same order. There
+/// are more of them than connections for statements.
+fn servers_tell_each_other(url: &str) {
+    let servers = [Serving::start("listen.joon", url), Serving::start("listen.joon", url)];
+    let listen = |port: u16| {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        s.set_read_timeout(Some(Duration::from_secs(30))).expect("a limit");
+        write!(s, "GET /listen HTTP/1.0\r\nHost: x\r\n\r\n").expect("send");
+        let mut lines = BufReader::new(s).lines().map(|l| l.expect("a line"));
+        assert!(lines.any(|l| l == "ready"), "it doesn't listen");
+        lines
+    };
+    let all: Vec<_> = (0..10).map(|i| listen(servers[i % 2].port)).collect();
+    for i in 0..20 {
+        assert_eq!(get(servers[i % 2].port, &format!("/?word={i}")), "said");
+    }
+    assert_eq!(get(servers[0].port, "/?word=end"), "said");
+    let wanted = (0..20).map(|i| i.to_string()).chain(["end".to_string()]).collect::<Vec<_>>();
+    for lines in all {
+        assert_eq!(lines.collect::<Vec<_>>(), wanted);
+    }
 }
 
 fn serves_a_site(url: &str) {

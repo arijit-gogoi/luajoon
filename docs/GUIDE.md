@@ -765,6 +765,56 @@ end
 - `luajoon serve` also limits how much one address can ask, before any LuaJoon runs. If
   Caddy or nginx is in front, start it with `--proxy 127.0.0.1`.
 
+## Telling everyone who is listening
+
+A `Topic` passes a message to all who have subscribed at that moment, whichever processor core
+they are on. That is how a page that is open shows a new comment at once:
+
+```joon
+import { newTopic, Topic } from "luajoon.pubsub"
+import { scoped } from "luajoon.std"
+
+record Comment derives Json { id: number, text: string }
+
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+
+fn main()
+  scoped(fn()                                      -- listens until this ends
+    local new = comments:subscribe("7")            -- the key: here, the number of a post
+    comments:publish("7", Comment { id = 1, text = "Nice!" })
+    comments:publish("8", Comment { id = 2, text = "On another post" })
+    comments:publish("7", Comment { id = 3, text = "I agree" })
+    for comment in new:take(2) do print(comment.text) end
+    --> Nice!
+    --> I agree
+  end)
+end
+```
+
+In a page made with `live`, subscribe first and load after that, so that nothing falls in between:
+
+```
+live(fn(page)
+  while true do                                    -- starts again if messages were lost
+    scoped(fn()
+      local new = comments:subscribe(tostring(post))
+      page.patch(list(Comments.of(post)))
+      for _ in new do page.patch(list(Comments.of(post))) end
+    end)
+  end
+end)
+```
+
+- Nothing is kept. Save a comment in the database first, and then publish it.
+- What is published between `subscribe` and loading is in both, so adding each message to what is
+  there can show one twice. Show the whole again, as above, or compare the ids.
+- The loop ends if messages were lost, because the visitor was 1000 messages or 1 MB behind.
+- **Several servers** need a topic from `luajoon.postgres_pubsub`, which has the same names, with
+  `layer Postgres => Blog.postgres()`. Published inside `Blog.transaction`, a message goes out only if
+  that succeeds. The loop then also ends when the connection to Postgres is lost, and `subscribe`
+  fails until it is back, so `sleep` before you try again.
+- For work that has to be done, and only once, use [jobs](#regular-work-and-lasting-jobs).
+
 ## Data from outside
 
 ```joon
@@ -1169,8 +1219,8 @@ end
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
   A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
-  checks such addresses against the routes, and every `$signal`. `examples/poll` is a
-  whole app.
+  checks such addresses against the routes, and every `$signal`. To hear of changes that others make,
+  use [a topic](#telling-everyone-who-is-listening). `examples/poll` is a whole app.
 - SQL is checked against your tables, see [Databases](#databases).
 - `styles Card from "card.css"` makes `Card.title` out of `.title`.
 - In the compiler's repository, `examples/bookmarks` is a whole app with logins, and

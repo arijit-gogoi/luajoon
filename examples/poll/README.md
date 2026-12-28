@@ -26,7 +26,8 @@ On Windows, run `nu ../start.nu poll` instead of these two commands. The
 
 `luajoon test` runs `test.joon`, which needs no nginx.
 
-- `poll.joon` keeps the options and votes in memory that all requests share.
+- `poll.joon` keeps the options and votes in memory that all requests share, and tells every
+  open page of a change through a `Topic` of `luajoon.pubsub`.
 - `page.joon` is the page, with Datastar's attributes such as `data-on:click`.
 - `app.joon` has the routes. `follow` runs for as long as a page is open, and what it
   acquired is released when the visitor leaves.

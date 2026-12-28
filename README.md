@@ -190,6 +190,18 @@ logins.take(email)                                  -- fails with `TooMany`
 local receipt = payments.run(fn() => charge(order)) -- waits for a place
 ```
 
+A topic of `luajoon.pubsub` tells everyone who is listening, such as all who have a post open, and
+`luajoon.postgres_pubsub` does the same between several servers:
+
+```
+import { newTopic, Topic } from "luajoon.pubsub"
+
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+
+comments:publish(tostring(post.id), comment)
+for comment in comments:subscribe(tostring(post.id)) do show(comment) end
+```
+
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
 ## HTML

@@ -469,6 +469,42 @@ fn shares_memory() {
     app.expect("GET", "/count", "", 200, "\r\n\r\n40");
 }
 
+/// Everyone who listens hears everything in order, whichever Lua they are with.
+#[test]
+fn tells_all_who_listen() {
+    let app = App::start_with("tests/openresty/pubsub.joon", |c| c.args(["--threads", "4"]));
+    let (workers, answers): (HashSet<_>, Vec<_>) = hear(&app).into_iter().unzip();
+    assert_eq!(workers.len(), 4, "not every Lua has someone who listens");
+    let wanted = (0..30).map(|i| format!("a{i}")).chain(["end".to_string()]).collect::<Vec<_>>();
+    assert!(answers.iter().all(|a| *a == wanted), "{answers:?}");
+}
+
+/// Let 20 visitors listen, and give the Lua and the messages of each.
+fn hear(app: &App) -> Vec<(String, Vec<String>)> {
+    let listen = |key: &str| {
+        // Without the lengths of the parts.
+        let request = format!("GET /listen?key={key} HTTP/1.0\r\nHost: x\r\n\r\n");
+        let mut s = app.open();
+        s.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+        s.write_all(request.as_bytes()).expect("send");
+        let mut lines = BufReader::new(s).lines().map(|l| l.expect("a line"));
+        let ready = lines.find_map(|l| Some(l.strip_prefix("ready ")?.to_string()));
+        (ready.expect("someone who listens"), lines)
+    };
+    let all: Vec<_> = (0..20).map(|_| listen("a")).collect();
+    // Who leaves, and who listens to something else.
+    drop(listen("a"));
+    let (_, mut other) = listen("b");
+    for i in 0..30 {
+        app.expect("GET", &format!("/say?key=a&word=a{i}"), "", 200, "said");
+    }
+    for key in ["a", "b"] {
+        app.expect("GET", &format!("/say?key={key}&word=end"), "", 200, "said");
+    }
+    assert_eq!(other.next().as_deref(), Some("end"));
+    all.into_iter().map(|(worker, lines)| (worker, lines.collect())).collect()
+}
+
 const LIMITS: &str = "tests/openresty/limits.joon";
 
 #[test]

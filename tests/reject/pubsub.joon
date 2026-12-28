@@ -1,0 +1,22 @@
+-- What the declarations of luajoon.pubsub rule out.
+import { newTopic, Topic } from "luajoon.pubsub"
+import { scoped } from "luajoon.std"
+
+record Comment derives Json { id: number }
+record Other derives Json { id: number }
+local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+local mixed: Topic<Comment> = newTopic("mixed", Comment.toJson, Other.fromJson) --! expected `fn(string): Comment fails JsonError`
+
+fn tell()
+  comments:publish("1", Comment { id = 1 })
+  comments:publish("1", Other { id = 1 }) --! `Comment`
+  comments:publish("1", "hello") --! `Comment`
+  comments:publish(1, Comment { id = 1 }) --! expected `string`, found `number`
+end
+
+fn main()
+  scoped(fn()
+    for comment in comments:subscribe("1") do print(comment.text) end --! `Comment` has no field `text`
+  end)
+  comments:subscribe("1") --! `Scope`
+end

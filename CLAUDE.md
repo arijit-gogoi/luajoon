@@ -64,6 +64,7 @@ details; add to it when you make another choice.
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | How stable everything in `lib/` is (`unstable extern module`, `stable fn`), shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |
+| Channels between fibers (`luajoon.channels`), with a size and `close` | Done |
 | One question to a database for many who ask for one thing each (`batched` in `luajoon.std`), and a warning for loops that ask one by one | Done |
 | Dates, times and zones (`luajoon.time`), also as fields and columns | Done |
 | Schedules (`luajoon.schedule`), jobs that outlast the program (`luajoon.jobs` in SQLite, `luajoon.postgres_jobs`), background work in `luajoon serve` | Done |

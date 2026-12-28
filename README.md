@@ -223,6 +223,18 @@ comments:publish(tostring(post.id), comment)
 for comment in comments:subscribe(tostring(post.id)) do show(comment) end
 ```
 
+A channel of `luajoon.channels` hands values from one task of a program or request to others, each value once,
+and makes the sender wait while it is full:
+
+```
+import { Channel, newChannel } from "luajoon.channels"
+
+local found: Channel<string> = newChannel(100)
+
+found:send(url)?                                    -- in one task
+for url in found:each() do save(url)? end           -- in others, until `found:close()`
+```
+
 [lib/clients.d.joon](lib/clients.d.joon) lists everything the clients can do.
 
 ## HTML

@@ -1,5 +1,6 @@
 -- Questions that a loop asks one by one. The comments with a tilde say which warnings to expect; see programs.rs.
 
+import { Channel, newChannel } from "luajoon.channels"
 import { Cache, newCache } from "luajoon.collections"
 import { Html } from "luajoon.html"
 import { Sqlite, SqliteError } from "luajoon.sqlite"
@@ -51,7 +52,7 @@ fn list(posts: Post[]): Html fails SqliteError needs Blog
   return <ul>{posts:map(fn(post) => <li>{nameOf(post.author)?}</li>)?}</ul> --~ `nameOf` asks the database again for each `post`
 end
 
-fn fine(posts: Post[], groups: Post[][]) fails SqliteError needs Blog & Fiber
+fn fine(posts: Post[], groups: Post[][], later: Channel<Post>) fails SqliteError needs Blog & Fiber
   -- All at once.
   for name in forEach(posts, fn(post) => writer(post.author)?)? do print(name) end
   for group in groups do print(#forEach(group, line)?, #forEach(group, fn(post) => writer(post.author)?)?) end
@@ -77,6 +78,8 @@ fn fine(posts: Post[], groups: Post[][]) fails SqliteError needs Blog & Fiber
     if nameOf(post.author)? == "Ann" then break end
   end
   print(posts:find(fn(post) => nameOf(post.author)? == "Ann")?)
+  -- They come one by one.
+  for post in later:each() do print(nameOf(post.author)?) end
   -- Only what isn't there yet.
   local cache: Cache<integer, string> = newCache(100)
   for post in posts do print(cache:load(post.author, fn() => nameOf(post.author)?)?) end
@@ -96,7 +99,7 @@ fn main()
           local posts = { Post { id = 1, title = "One", author = 1 } }
           warned(posts, 1) expect "a database"
           print(list(posts) expect "a database")
-          fine(posts, { posts }) expect "a database"
+          fine(posts, { posts }, newChannel(1)) expect "a database"
         end
       end,
       SqliteError e => print(e.message),

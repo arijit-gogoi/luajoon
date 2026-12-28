@@ -860,6 +860,23 @@ end
 - `sqlite()` gives the plain `Sqlite` service, and `postgres()` the plain `Postgres` service.
 - For SQLite, `from` can also name one file, such as `"notes.sql"`. `open` then runs the statements of it that the database hasn't had yet, so changes go at its end.
 
+### Admin pages
+
+`Blog.admin(req, options)` answers a request with pages about the tables, and has the type
+
+```
+fn(req: Request, options: { password: Secret?, path: string?, hide: (...)[]?, show: (...)[]? }): Response fails SqliteError requires Blog
+```
+
+or `fails PostgresError` for Postgres. The types come from `luajoon.server` and `luajoon.config`.
+
+- The pages are at `path`, or else at `/admin`, and below it. A request for anything else is a defect.
+- `hide` and `show` take columns as `"table.column"`, and their types are choices of those that exist. `hide` offers the columns that are shown, and `show` those that are hidden because of their name, except passwords. Without any such column there is no such field.
+- A hidden column is never read from the database, except whether it is null. This also goes for a column that refers to a hidden one.
+- Nobody can log in without a `password`, and one with fewer than 12 characters is a defect.
+- The forms follow the columns: `NOT NULL` without a default is required, a choice or a boolean is a list to pick from, and so is a reference to a table with few rows. The database checks what the form can't.
+- A table without a primary key or another key that names its rows can only be looked at, and so can a view.
+
 ### Postgres
 
 ```

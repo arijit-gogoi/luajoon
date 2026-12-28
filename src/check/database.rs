@@ -26,9 +26,10 @@ fn library(dialect: Dialect) -> (&'static str, &'static str, &'static str) {
 
 /// What the runtime gets: the statements of a schema file, or the migrations.
 fn spec(schema: &Schema) -> String {
+    let tables = super::admin::tables(schema);
     if schema.steps.is_empty() {
         let all: Vec<String> = schema.statements.iter().map(|s| lua_string(s)).collect();
-        return format!("{{ {} }}", all.join(", "));
+        return format!("{{ {}, tables = {tables} }}", all.join(", "));
     }
     let postgres = schema.dialect == Dialect::Postgres;
     let steps = schema.steps.iter().map(|s| {
@@ -45,7 +46,8 @@ fn spec(schema: &Schema) -> String {
         out + " }"
     });
     let steps = steps.collect::<Vec<_>>().join(", ");
-    format!("{{ {}migrations = {{ {steps} }} }}", if postgres { "postgres = true, " } else { "" })
+    let kind = if postgres { "postgres = true, " } else { "" };
+    format!("{{ {kind}migrations = {{ {steps} }}, tables = {tables} }}")
 }
 
 fn lua_type(world: &Checker, v: Value, schema: &Schema) -> Ty {
@@ -108,6 +110,12 @@ impl Checker<'_> {
                 open.params.push(Ty::Rec(*id, Vec::new()).opt());
             }
             statics.push(("open".to_string(), Ty::Fn(Rc::new(open))));
+        }
+        if let Some(schema) = db.schema.as_ref().filter(|s| !s.is_empty()) {
+            let (module, _, error) = library(db.dialect);
+            let errs = self.library_error(module, error).into_iter().collect();
+            let admin = self.admin_type(id, schema, errs);
+            statics.push(("admin".to_string(), admin));
         }
         let decl = &mut self.world.services[id as usize];
         decl.fields = fields;

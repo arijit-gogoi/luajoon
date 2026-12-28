@@ -1276,6 +1276,45 @@ luajoon database setup             # creates the database, and runs them
   make that file `migrations/1_schema.sql`, write `from "migrations"`, and leave it as it is
   from then on. Files that the program made before keep what they have.
 
+### An admin page
+
+Every database can show its tables on private pages, where you search rows, and add, change and
+delete them in forms made from the migrations. A new column appears there by itself:
+
+```
+import { fromEnv, Secret } from "luajoon.config"
+import { PostgresError } from "luajoon.postgres"
+import { Request, Response } from "luajoon.server"
+import { redirect } from "luajoon.web"
+
+database Blog from postgres "migrations"
+
+record Settings derives Env { adminPassword: Secret? }
+
+fn admin(req: Request): Response fails PostgresError requires Blog
+  local settings = Settings.fromEnv() expect "the settings"
+  return Blog.admin(req, { password = settings.adminPassword, hide = { "users.born" } })?
+end
+
+fn handle(req: Request): Response fails PostgresError requires Blog
+  return route req {
+    GET "/admin" => redirect("/admin/"),
+    GET "/admin/*page" => admin(req)?,
+    POST "/admin/*page" => admin(req)?,
+  }
+end
+```
+
+- It has a login of its own: the one password from the settings, of at least 12 characters.
+  Without a password, the pages are "not found" and the log says why.
+- It needs https, except on `localhost`. A server in front has to send `X-Forwarded-Proto`.
+- Columns that sound secret, such as `password` and `token`, are never read. `hide` names more of
+  them. `show` names those that only sound so, but never a password.
+- `path = "/staff"` is for another address than `/admin`. The route has to fit it.
+- Whoever is logged in can change every row, past the rules in your code. Only the database's
+  own rules hold there, such as `NOT NULL`, `CHECK` and `REFERENCES`, so write them down.
+- nginx.conf needs `lua_shared_dict luajoon_limits 10m;`, as for limits.
+
 ## Mail
 
 A mail is written like a page, and `Mailer` sends it. This is a test, which keeps it instead:

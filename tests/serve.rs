@@ -3,6 +3,8 @@
 
 #![cfg(all(unix, feature = "serve"))]
 
+#[path = "admin/mod.rs"]
+mod admin;
 #[path = "mail/mod.rs"]
 mod mail;
 
@@ -717,6 +719,12 @@ fn runs_slow_queries_on_threads() {
 }
 
 /// Requests that compute don't hold up each other, or the ones that come later.
+#[test]
+fn opens_the_admin_page() {
+    let app = App::start_with("tests/openresty/admin.joon", |c| c.args(["--threads", "3"]));
+    admin::logs_in(app.port, &directory("admin").join("blog.db").display().to_string());
+}
+
 #[test]
 fn uses_several_cores() {
     let app = App::start_with("tests/openresty/cores.joon", |c| c.args(["--threads", "3"]));

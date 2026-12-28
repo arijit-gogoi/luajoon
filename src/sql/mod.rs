@@ -12,7 +12,7 @@ mod parse;
 mod schema;
 
 pub use check::{check, Checked, Use};
-pub use schema::{read_migrations, read_schema, Schema};
+pub use schema::{read_migrations, read_schema, Column, Schema};
 
 /// Whose SQL it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

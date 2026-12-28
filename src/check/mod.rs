@@ -5,6 +5,7 @@
 //! module is checked once in source order, which is when errors are reported and
 //! the [`Notes`] for the emitter are taken.
 
+mod admin;
 mod attempt;
 mod cast;
 mod consts;

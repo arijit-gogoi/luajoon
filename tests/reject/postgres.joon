@@ -7,7 +7,7 @@ database Empty from "empty_migrations" --! there are no migrations in
 database Double from "double_migrations" --! has the same number, 1
 database File from postgres "database.sql" --! isn't a directory with migrations
 
-fn sql(id: number, text: string, tags: string[]) fails PostgresError requires Users
+fn sql(id: number, text: string, tags: string[]) fails PostgresError needs Users
   Users.query("SELECT about FROM users")? --! there is no column `about` here
   Users.query("SELECT id FROM users WHERE id = ?", text)? --! expected `integer`, found `string`
   Users.query("SELECT id FROM users WHERE id = ANY(?)", id)? --! expected `integer[]`, found `number`
@@ -18,11 +18,11 @@ fn sql(id: number, text: string, tags: string[]) fails PostgresError requires Us
   Users.query("SELECT datetime('now') AS t")? --! Postgres has no `datetime`
 end
 
-fn catches() requires Users
+fn catches() needs Users
   Users.execute("DELETE FROM users")? --! can fail with `PostgresError`
 end
 
-fn opens(url: string) fails PostgresError requires Users & Scope
+fn opens(url: string) fails PostgresError needs Users & Scope
   Users.open(url, { connection = 5 })? --! `connection`
   Users.sqlite() --! `sqlite`
 end

@@ -18,7 +18,7 @@ fn size(req: Request): Response
   return text(200, "" .. #req.body - from)
 end
 
-export fn answer(req: Request): Response requires Fiber
+export fn answer(req: Request): Response needs Fiber
   if req.headers["x-stop"] then return text(503, "closed for today") end
   return route req {
     GET "/" => html(200, <p>{cookie(req, "name") or "Hello"}</p>),

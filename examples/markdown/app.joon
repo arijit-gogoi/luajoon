@@ -32,14 +32,14 @@ fn show(text: string): Response fails TooLong
   return html(200, page(text, <section>{trusted(done.html)}<p>{done.words} words</p></section>))
 end
 
-fn answer(req: Request): Response fails FormError | TooLong requires Fiber
+fn answer(req: Request): Response fails FormError | TooLong needs Fiber
   return route req {
     GET "/" => show(start)?,
     POST "/" (sent: Text) => show(sent.text)?,
   }
 end
 
-export fn handle(req: Request): Response requires Fiber
+export fn handle(req: Request): Response needs Fiber
   return match answer(req) {
     Ok res => res,
     FormError e => html(400, page("", <p>{e.message}</p>)),

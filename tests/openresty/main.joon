@@ -23,7 +23,7 @@ fn tags(req: Request): Response fails FormError
   }
 end
 
-fn handle(req: Request): Response requires Fiber
+fn handle(req: Request): Response needs Fiber
   if req.path == "/hello" then return text(200, "hello") end
   if req.path == "/echo/a b" then
     return json(200, Echo {
@@ -73,7 +73,7 @@ fn handle(req: Request): Response requires Fiber
   return streams(req)
 end
 
-fn streams(req: Request): Response requires Fiber
+fn streams(req: Request): Response needs Fiber
   return route req {
     GET "/datastar.js" => script(),
     -- Says each number as soon as it knows it.

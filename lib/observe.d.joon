@@ -19,12 +19,12 @@ unstable extern module "luajoon.log"
   -- Runs `body` as a step with a name, and gives its result. A step knows the one around
   -- it, how long it took and how it failed. Requests, SQL, `fetch` and Redis are steps
   -- already.
-  fn span<T, fails e, requires r>(name: string, body: fn(): T fails e requires r, fields: {[string]: unknown}?): T
-    fails e requires r & Fiber
+  fn span<T, fails e, needs r>(name: string, body: fn(): T fails e needs r, fields: {[string]: unknown}?): T
+    fails e needs r & Fiber
   -- Adds fields to the innermost step, such as what it found.
   fn annotate(fields: {[string]: unknown})
   -- For tests: what `body` logs and which steps it runs, as text without times.
-  fn capture<fails e, requires r>(body: fn() fails e requires r): string fails e requires r & Fiber
+  fn capture<fails e, needs r>(body: fn() fails e needs r): string fails e needs r & Fiber
 end
 
 -- Counters and timings: how often things happen and how long they take. `luajoon serve` counts all
@@ -56,8 +56,8 @@ unstable extern module "luajoon.metrics"
   -- How long something takes. `_seconds` is added to `name`, since Prometheus wants seconds.
   record Timing {
     -- Runs `body` and gives its result. It counts however it ends.
-    fn measure<T, fails e, requires r>(body: fn(): T fails e requires r, labels: {[string]: string}?): T
-      fails e requires r & Fiber,
+    fn measure<T, fails e, needs r>(body: fn(): T fails e needs r, labels: {[string]: string}?): T
+      fails e needs r & Fiber,
     fn record(ms: number, labels: {[string]: string}?),
     -- How many times there were.
     fn count(labels: {[string]: string}?): integer,

@@ -5,7 +5,7 @@ import { scoped } from "luajoon.std"
 
 local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
 
-fn tell() requires Postgres
+fn tell() needs Postgres
   words:publish("a", "b") --! can fail with `PostgresError`
 end
 

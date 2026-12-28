@@ -6,25 +6,25 @@ service Db
 end
 local guest = User { id = "0", name = "guest" }
 
-fn getUser(id: string): User fails NotFound requires Db
+fn getUser(id: string): User fails NotFound needs Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
-fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
+fn map<T, U, fails e, needs r>(xs: T[], f: fn(T): U fails e needs r): U[] fails e needs r
   local out: U[] = {}
   for i, x in ipairs(xs) do out[i] = f(x)? end
   return out
 end
 
 -- A call that can fail says what happens then.
-fn nameOf(id: string): string requires Db
+fn nameOf(id: string): string needs Db
   local user = getUser(id) --! `getUser` can fail with `NotFound`, and nothing here deals with that
   return user.name
 end
-fn passedOn(id: string): string requires Db
+fn passedOn(id: string): string needs Db
   return getUser(id)?.name --! `passedOn` can fail with `NotFound`, but its signature doesn't say so
 end
-fn declared(id: string): User fails NotFound requires Db
+fn declared(id: string): User fails NotFound needs Db
   if id == "" then getUser("a") end --! write `?` after `getUser(...)` to pass that on
   return getUser(id) --! `getUser` can fail with `NotFound`, and nothing here deals with that
 end
@@ -52,7 +52,7 @@ end
 
 -- A comparator that handles everything still can't run inside table.sort.
 fn late() fails Timeout fail Timeout {} end
-fn sorted(ids: string[]) requires Db
+fn sorted(ids: string[]) needs Db
   table.sort(ids, fn(a, b) --! this function needs `Db`, which isn't allowed here
     local x = Db.find(a) == nil
     return x
@@ -74,7 +74,7 @@ fn useless(): nil
   match x { Ok text => print(text), _ => nil } --! `Ok` is for a call that can fail
 end
 
-fn twice(id: string): nil fails NotFound requires Db
+fn twice(id: string): nil fails NotFound needs Db
   local x = getUser(id)?
   local y = tostring(x.name)?? "a" --! LuaJoon has no `??`
 end
@@ -86,7 +86,7 @@ fn some(n: number): string fails NotFound | Timeout
   return "some"
 end
 fn nothing() fails Timeout fail Timeout {} end
-fn cases() requires Fiber
+fn cases() needs Fiber
   match some(1) { Ok => nil, NotFound => nil } --! this `match` doesn't cover `Timeout`
   match some(1) { NotFound => nil, Timeout => nil } --! this `match` doesn't cover `Ok`
   match some(1) { Ok => nil, NotFound => nil, NotFound => nil, _ => nil } --! already matched
@@ -99,17 +99,17 @@ fn cases() requires Fiber
 end
 
 -- A failing step of a loop has no place for a `?`.
-fn steps() fails NotFound requires Db
+fn steps() fails NotFound needs Db
   for user in fn() => getUser("a")? do print(user.name) end --! can fail with `NotFound`
 end
 
-fn unknown<fails e>(f: fn() fails e): nil requires Fiber
+fn unknown<fails e>(f: fn() fails e): nil needs Fiber
   match f() { Ok => nil, _ err => fail err } --! can fail with the errors in `e`
   match f() { Ok => nil, _ err => print(err.id) } --! which errors `e` stands for isn't known here
 end
 
 -- An error parameter as a type: `accept` must take everything `f` can fail with.
-fn unless<fails e>(accept: fn(e): boolean, f: fn() fails e) fails e requires Fiber
+fn unless<fails e>(accept: fn(e): boolean, f: fn() fails e) fails e needs Fiber
   match f() { Ok => nil, _ err => accept(err) and nil or fail err }
 end
 fn onlyTimeout(e: Timeout): boolean return true end
@@ -118,7 +118,7 @@ fn mismatched(): nil fails NotFound | Timeout
 end
 
 -- A name leaves the variable alone, so its errors still need a case.
-fn leaves<fails e>(f: fn() fails e): nil requires Fiber
+fn leaves<fails e>(f: fn() fails e): nil needs Fiber
   match f() { Ok => nil, NotFound => nil } --! this `match` needs a `_`
 end
 

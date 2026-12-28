@@ -26,7 +26,7 @@ export fn codeFor(url: string): string
   return code
 end
 
-fn create(req: Request): Response fails BadRequest | Taken | Unavailable requires Links & Fiber
+fn create(req: Request): Response fails BadRequest | Taken | Unavailable needs Links & Fiber
   local new = match NewLink.fromJson(req.body) {
     Ok link => link,
     JsonError e => fail BadRequest { message = e.message },
@@ -49,7 +49,7 @@ fn create(req: Request): Response fails BadRequest | Taken | Unavailable require
   return json(201, link)
 end
 
-fn follow(code: string): Response fails NotFound | Unavailable requires Links & Fiber
+fn follow(code: string): Response fails NotFound | Unavailable needs Links & Fiber
   local link = Links.find(code)? or fail NotFound { what = "link `" .. code .. "`" }
   Links.visit(code)?
   return Response { status = 302, headers = { Location = link.url }, body = "" }
@@ -57,7 +57,7 @@ end
 
 -- Asks every address at the same time, and gives each one second. On a public
 -- server this would let strangers probe your network, so keep it private.
-fn check(): Response fails Unavailable requires Links & Web
+fn check(): Response fails Unavailable needs Links & Web
   local results = forEach(Links.all()?, fn(link)
     local up = match timeout(1000, fn() => Web.reachable(link.url)) { Ok yes => yes, Timeout => false }
     return Status { code = link.code, status = up and "up" or "down" }
@@ -65,7 +65,7 @@ fn check(): Response fails Unavailable requires Links & Web
   return json(200, results)
 end
 
-fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable requires Links & Web
+fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavailable needs Links & Web
   return route req {
     GET "/" => text(200, "POST /links with a url, then GET /its-code\n"),
     -- What this app offers, for other programs. The compiler works it out.
@@ -79,7 +79,7 @@ fn answer(req: Request): Response fails BadRequest | NotFound | Taken | Unavaila
 end
 
 -- Every error has an answer. Leaving one out doesn't compile.
-export fn handle(req: Request): Response requires Links & Web
+export fn handle(req: Request): Response needs Links & Web
   return match answer(req) {
     Ok res => res,
     BadRequest e => json(400, Problem { error = e.message }),

@@ -650,7 +650,7 @@ fn reports_problems_while_compiling() {
              fn odd(n: number): number fails Odd\n  if n > 2 then\n    fail Odd {{ n = n }}\n  end\n  return n\nend\n\
              record Loop {{ next: Loop?, run: (fn())? }}\n\
              fn loop(): Loop\n  local l = Loop {{}}\n  l.next = l\n  return l\nend\n\
-             fn slept(): number requires Fiber\n  sleep(5)\n  return 1\nend\n\
+             fn slept(): number needs Fiber\n  sleep(5)\n  return 1\nend\n\
              fn wrote(): number fails FsError\n  writeFile(\"x\", \"y\")?\n  return 1\nend\n\
              const x = {value}\n"
         );

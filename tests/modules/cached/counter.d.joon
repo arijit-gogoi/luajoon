@@ -1,6 +1,6 @@
 -- `ran` isn't pure at all, but shows when a cached function runs.
 unstable extern module "counter"
   stable pure fn ran(name: string)
-  pure fn pause() requires Fiber
+  pure fn pause() needs Fiber
   deprecated fn report(): string
 end

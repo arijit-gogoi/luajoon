@@ -8,6 +8,9 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   only the first wherever one value is wanted. So
   `table.insert(xs, s:gsub("a", "b"))` inserts a string, where plain Lua would
   pass a third argument.
+- **`needs` isn't reserved.** It is a common word for a variable, so it only has its meaning in a
+  signature, before the name of a service. At the end of a signature's line it counts too, so that the
+  error says that a service is missing.
 - **`as` binds tightly:** `x as number + 1` is `(x as number) + 1`.
 - **Order of definitions:** functions can call functions defined further down.
   Variables, and code outside functions, only see what is above them.
@@ -352,7 +355,7 @@ function call, kept until it succeeded.
 A layer is a recipe for building services.
 
 ```
-local database = layer Db => openDb()          -- layer Db fails Refused requires Config
+local database = layer Db => openDb()          -- layer Db fails Refused needs Config
 local storage: layer Db fails Refused = layer { database, config }
 
 provide database, config, fakeClock: Clock in
@@ -736,7 +739,7 @@ page of the app.
 - **The environment decides** how much is written, so a program needn't change. Without a
   trace, the runtime's own steps cost nothing; those of `serve` and `span` always exist,
   because errors and log messages name them.
-- **Logging needs no `requires Fiber`.** The fiber is found by its coroutine, so it also
+- **Logging needs no `needs Fiber`.** The fiber is found by its coroutine, so it also
   works in a callback of `table.sort`. Inside `blocking` there is no fiber, and a message
   there belongs to no step.
 - An error that nothing catches says which step it was in: `inside: GET /notes/:id > load`.
@@ -1676,7 +1679,7 @@ it returns become members, such as `Signup.fromForm`.
 
 - There is nothing special for middleware. It is a function that takes what comes
   next, as `loggedIn` in `examples/bookmarks/app.joon` does:
-  `fn loggedIn<fails e, requires r>(req: Request, next: fn(user: User): Response fails e requires r)`.
+  `fn loggedIn<fails e, needs r>(req: Request, next: fn(user: User): Response fails e needs r)`.
 - `luajoon.web` has forms, cookies, redirects and `sameSite`. Cookies always get
   `HttpOnly` and `SameSite=Lax`. `sameSite` goes by `Sec-Fetch-Site`, or else
   `Origin`, so forms need no hidden tokens.

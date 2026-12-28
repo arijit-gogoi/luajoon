@@ -18,22 +18,22 @@ service Poll
   -- Changes whenever anything below does.
   fn version(): string
   -- Gives the version after each change from now on, until the scope ends.
-  fn changes(): (fn(): string? requires Fiber) requires Scope & Fiber
+  fn changes(): (fn(): string? needs Fiber) needs Scope & Fiber
   fn options(): Option[]
   -- How many have the page open.
   fn watching(): integer
   -- What a voter chose.
   fn choice(voter: string): integer?
   -- Moves the voter's vote if there was one. Nothing happens without such an option.
-  fn vote(voter: string, option: integer) fails SharedFull requires Fiber
+  fn vote(voter: string, option: integer) fails SharedFull needs Fiber
   fn add(name: string) fails SharedFull
   fn arrive() fails SharedFull
-  fn leave() requires Fiber
+  fn leave() needs Fiber
 end
 
 -- Requests run on several processor cores, so others can come between two lines here.
 -- Each call of `memory` is done as a whole, though.
-export fn pollIn(memory: Dictionary, names: string[]): Poll requires Fiber
+export fn pollIn(memory: Dictionary, names: string[]): Poll needs Fiber
   fn number(key: string): integer
     return parseInteger(memory.get(key) or "") or 0
   end

@@ -8,7 +8,7 @@ record Note { id: number, title: string, about: string? }
 record Wrong { id: string }
 record More { id: number, color: string }
 
-fn sql(id: number, name: string?) fails SqliteError requires Notes
+fn sql(id: number, name: string?) fails SqliteError needs Notes
   Notes.query("SELECT nme FROM notes")? --! there is no column `nme` here
   Notes.query([[
     SELECT id
@@ -29,7 +29,7 @@ fn sql(id: number, name: string?) fails SqliteError requires Notes
   Notes.query("DROP TABLE notes")? --! tables can change only in the schema file
 end
 
-fn rows(): Note[] fails SqliteError requires Notes
+fn rows(): Note[] fails SqliteError needs Notes
   local wrong: Wrong[] = Notes.query("SELECT id FROM notes")? --! `id` of `Wrong` is `string`, but in these rows it is `integer`
   local more: More[] = Notes.query("SELECT id FROM notes")? --! `More` needs the field `color`
   local note = Notes.first("SELECT id, about FROM notes")?
@@ -40,24 +40,24 @@ fn rows(): Note[] fails SqliteError requires Notes
   return Notes.query("SELECT id, title FROM notes")?
 end
 
-fn members(): unknown requires Notes
+fn members(): unknown needs Notes
   local f = Notes.query --! can only be called
   local g = Notes.script --! has no `script`
   return Notes --! a service isn't a value
 end
 
-fn fake() fails SqliteError requires Fiber
+fn fake() fails SqliteError needs Fiber
   provide { transaction = nil }: Notes in --! a table can't stand in for it
     print(1)
   end
   Notes.open("x.db")? --! needs the service `Scope`
 end
 
-fn quiet() requires Notes
+fn quiet() needs Notes
   Notes.execute("DELETE FROM notes")? --! can fail with `SqliteError`
 end
 
-fn choices(text: string) fails SqliteError requires Notes
+fn choices(text: string) fails SqliteError needs Notes
   Notes.execute("INSERT INTO notes (title, state) VALUES (?, ?)", "a", text)? --! expected `"new" | "old"`, found `string`
   Notes.execute("UPDATE notes SET state = ?", "odl")? --! expected `"new" | "old"`, found `"odl"`
   Notes.execute("DELETE FROM notes WHERE state = ?", text)?
@@ -66,7 +66,7 @@ fn choices(text: string) fails SqliteError requires Notes
   end
 end
 
-fn admin(req: Request): Response fails SqliteError requires Notes
+fn admin(req: Request): Response fails SqliteError needs Notes
   if req.path == "/b" then return Notes.admin(req, { password = "open sesame, please" })? end --! expected `Secret?`
   if req.path == "/c" then return Notes.admin(req, { password = nil, hide = { "notes.abuot" } })? end --! notes.about
   return Notes.admin(req, { password = nil, show = { "notes.about" } })? --! has no field `show`

@@ -469,7 +469,7 @@ impl Checker<'_> {
                 let (msg, hint) = if self.resolving.contains(&name.s) {
                     (format!("the type `{}` refers to itself; use a `record` for that", name.s), None)
                 } else if name.s == "Fiber" {
-                    ("`Fiber` can only follow `requires`".to_string(), None)
+                    ("`Fiber` can only follow `needs`".to_string(), None)
                 } else {
                     (format!("there is no type `{}`", name.s), self.hint_type(&name.s))
                 };
@@ -520,7 +520,7 @@ impl Checker<'_> {
                 } else {
                     self.error(
                         name.span,
-                        format!("`{0}` isn't a service; declare the parameter as `requires {0}`", name.s),
+                        format!("`{0}` isn't a service; declare the parameter as `needs {0}`", name.s),
                     );
                 }
                 continue;

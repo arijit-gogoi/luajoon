@@ -2,8 +2,8 @@
 error E1 { n: number }
 error E2 {}
 record Node<T> { value: T, next: Node<T>? }
-record Handler { run: fn(x: number): number fails E1 requires Fiber }
-fn compose<A, B, C, fails e1, fails e2, requires r1, requires r2>(f: fn(A): B fails e1 requires r1, g: fn(B): C fails e2 requires r2): fn(A): C fails e1 | e2 requires r1 & r2
+record Handler { run: fn(x: number): number fails E1 needs Fiber }
+fn compose<A, B, C, fails e1, fails e2, needs r1, needs r2>(f: fn(A): B fails e1 needs r1, g: fn(B): C fails e2 needs r2): fn(A): C fails e1 | e2 needs r1 & r2
   return fn(a) => g(f(a)?)?
 end
 fn half(n: number): number fails E1
@@ -25,7 +25,7 @@ fn len<T>(n: Node<T>?): number
 end
 local h: Handler = { run = half }
 local ops: {[string]: fn(number): number} = { double = fn(x) => x * 2 }
-fn thunk<T, fails e, requires r>(f: fn(): T fails e requires r): fn(): T fails e requires r
+fn thunk<T, fails e, needs r>(f: fn(): T fails e needs r): fn(): T fails e needs r
   return fn() => f()?
 end
 fn try(n: number)

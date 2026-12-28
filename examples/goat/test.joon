@@ -6,7 +6,7 @@ import { Request, Response } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { Db } from "store"
 
-fn send(method: string, path: string, learner: string?): Response fails SqliteError requires Db & Fiber
+fn send(method: string, path: string, learner: string?): Response fails SqliteError needs Db & Fiber
   local headers: {[string]: string} = {}
   if learner then headers.cookie = "learner=" .. learner end
   return handle(Request { method = method, path = path, query = {}, headers = headers, body = "" })?
@@ -21,13 +21,13 @@ fn summary(html: string): string
   return `{where} | {sign} | {say}{ready}`
 end
 
-fn tap(...paths: string): string fails SqliteError requires Db & Fiber
+fn tap(...paths: string): string fails SqliteError needs Db & Fiber
   local body = ""
   for path in paths do body = send("POST", path, "ann")?.body end
   return summary(body)
 end
 
-fn play() fails SqliteError requires Fiber
+fn play() fails SqliteError needs Fiber
   provide layer Db => Db.open(":memory:")? in
     local first = send("GET", "/", nil)?
     assert(summary(first.body) == "1 | - | -")

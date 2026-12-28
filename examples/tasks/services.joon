@@ -11,13 +11,13 @@ service Shell
 end
 
 service Files
-  fn read(path: string): string? requires Fiber
+  fn read(path: string): string? needs Fiber
 end
 
 -- Remembers the fingerprint of each task's last success.
 service Cache
   fn get(task: string): string?
-  fn put(task: string, fingerprint: string) requires Fiber
+  fn put(task: string, fingerprint: string) needs Fiber
 end
 
 service Log

@@ -7,7 +7,7 @@ import { worker } from "native"
 
 local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
 
-fn listen(key: string): Response requires Fiber
+fn listen(key: string): Response needs Fiber
   return stream(200, "text/plain", fn(send)
     scoped(fn()
       local new = words:subscribe(key)
@@ -21,7 +21,7 @@ fn listen(key: string): Response requires Fiber
   end)
 end
 
-fn handle(req: Request): Response requires Fiber
+fn handle(req: Request): Response needs Fiber
   local key = req.query.key or ""
   if req.path == "/listen" then return listen(key) end
   words:publish(key, req.query.word or "")

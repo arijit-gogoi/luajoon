@@ -11,7 +11,7 @@ newtype NoteId = integer
 record Note { id: NoteId, title: string, about: string? }
 record Label { name: string, uses: integer }
 
-fn add(title: string, tags: string[]): integer fails SqliteError requires Notes & Fiber
+fn add(title: string, tags: string[]): integer fails SqliteError needs Notes & Fiber
   return Notes.transaction(fn()
     local new = Notes.first("INSERT INTO notes (title) VALUES (?) RETURNING id", title)?
     local id = new and new.id or 0
@@ -22,11 +22,11 @@ fn add(title: string, tags: string[]): integer fails SqliteError requires Notes 
   end)?
 end
 
-fn find(id: NoteId): Note? fails SqliteError requires Notes
+fn find(id: NoteId): Note? fails SqliteError needs Notes
   return Notes.first("SELECT id, title, about FROM notes WHERE id = ?", id)?
 end
 
-fn labels(): Label[] fails SqliteError requires Notes
+fn labels(): Label[] fails SqliteError needs Notes
   return Notes.query([[
     SELECT name, count(*) AS uses
     FROM tags
@@ -43,7 +43,7 @@ fn pair(): integer
   return 7
 end
 
-fn demo() fails SqliteError requires Notes & Fiber
+fn demo() fails SqliteError needs Notes & Fiber
   local welcome = find(NoteId(1))?
   assert(welcome ~= nil and string.gsub(welcome.about or "", "\n", "/") == "line one/line two")
   assert(add("Milk", { "shop", "food" })? == 2)
@@ -94,7 +94,7 @@ fn demo() fails SqliteError requires Notes & Fiber
   assert(encode(Notes.unchecked("SELECT count(*) AS n FROM luajoon_schema")?) == '[{"n":6}]')
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Notes => Notes.open(":memory:")? in
     demo()?
   end

@@ -958,7 +958,7 @@ impl<'a> Checker<'a> {
                     "luajoon.test_clock/TestClock" => "call it inside `withTestClock`, in a test",
                     _ => "provide it",
                 };
-                d = d.note(format!("the call to `{c}` needs `{s}`; {how}, or add `requires {s}` to the signature"));
+                d = d.note(format!("the call to `{c}` needs `{s}`; {how}, or add `needs {s}` to the signature"));
             }
             out.push(d);
         }
@@ -968,7 +968,7 @@ impl<'a> Checker<'a> {
         }
         if let (Some(o), false, true) = (&acc.fiber, declared.fiber, out.is_empty()) {
             let d = Diag::new(o.span, format!("{name} must run inside a fiber, {missing}"));
-            out.push(d.note("add `requires Fiber` to the signature"));
+            out.push(d.note("add `needs Fiber` to the signature"));
         }
         // The next errors would come one signature at a time.
         if let (Some(d), false, Some(name)) = (out.first_mut(), self.asked, name.strip_prefix('`')) {

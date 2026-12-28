@@ -280,7 +280,7 @@ fn show_ripple(g: &Graph, r: &Ripple, what: &str, word: &str, stop: &str) -> Str
         all.iter().take(LINES).map(|(file, line, text)| format!("  {file}:{line}  {text}\n")).collect()
     };
     for (all, head) in
-        [(&r.signatures, format!("add it to {word} of")), (&r.fibers, "add `Fiber` to `requires` of".to_string())]
+        [(&r.signatures, format!("add it to {word} of")), (&r.fibers, "add `Fiber` to `needs` of".to_string())]
     {
         let (own, tests) = split(all);
         let also = if tests > 0 { format!("{} in tests", count(tests, "function")) } else { String::new() };
@@ -307,10 +307,10 @@ fn show_ripples(g: &Graph, key: &Key) -> String {
     let service = g.ripple(key, Effect::Service, &read);
     if error == service {
         let what = "If it can fail with a new error, or needs a new service";
-        return show_ripple(g, &error, what, "`fails` or `requires`", "handle or provide it before it gets to");
+        return show_ripple(g, &error, what, "`fails` or `needs`", "handle or provide it before it gets to");
     }
     show_ripple(g, &error, "If it can fail with a new error", "`fails`", "handle it before it gets to")
-        + &show_ripple(g, &service, "If it needs a new service", "`requires`", "provide it before it gets to")
+        + &show_ripple(g, &service, "If it needs a new service", "`needs`", "provide it before it gets to")
 }
 
 fn show_impact(g: &Graph, key: &Key) -> String {
@@ -370,7 +370,7 @@ fn show_impact(g: &Graph, key: &Key) -> String {
             }
         }
         Kind::Service | Kind::Database => {
-            let all = effect(|n| &n.requires);
+            let all = effect(|n| &n.needs);
             if !all.is_empty() {
                 out += &format!("\nNeed it:\n  {}\n", by_file(g, all));
             }

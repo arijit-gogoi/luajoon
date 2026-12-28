@@ -18,7 +18,7 @@ end
 
 -- The area of a box.
 -- Fails if it is huge.
-export fn area(b: Box): number fails TooBig requires Log
+export fn area(b: Box): number fails TooBig needs Log
   Log.line(\"area\")
   if b.width > 100 then fail TooBig { size = b.width } end
   return b.width * b.height
@@ -193,12 +193,12 @@ fn describes_what_is_under_the_cursor() {
     let main = |body: &str| format!("{IMPORT}fn main()\n  {body}\nend\n");
     has(
         e.at("hover", &main("ar|ea(Box { width = 1, height = 2 })")),
-        &["fn area(Box): number fails TooBig requires Log", "The area of a box.\\nFails if it is huge."],
+        &["fn area(Box): number fails TooBig needs Log", "The area of a box.\\nFails if it is huge."],
     );
     // What isn't written is worked out.
     has(
         e.at("hover", &format!("{IMPORT}fn dou|ble(b: Box) return area(b) * 2 end\n")),
-        &["fn double(Box): number fails TooBig requires Log"],
+        &["fn double(Box): number fails TooBig needs Log"],
     );
     has(e.at("hover", &main("local b = B|ox { width = 1, height = 2 }")), &["record Box {", "A box with sides."]);
     // A check narrows the type.
@@ -207,7 +207,7 @@ fn describes_what_is_under_the_cursor() {
     has(e.at("hover", &main("local n = (\"a\"):up|per()")), &["fn upper(string): string"]);
     has(e.at("hover", &main("Log.li|ne(\"x\")")), &["fn line(string)", "Writes one line."]);
     has(e.at("hover", &main("L|og.line(\"x\")")), &["service Log\\n  fn line(string)\\nend"]);
-    has(e.at("hover", "import { sl|eep } from \"luajoon.std\"\n"), &["fn sleep(number) requires Fiber"]);
+    has(e.at("hover", "import { sl|eep } from \"luajoon.std\"\n"), &["fn sleep(number) needs Fiber"]);
     has(e.at("hover", "local x = 1 |\n"), &["\"result\":null"]);
 }
 

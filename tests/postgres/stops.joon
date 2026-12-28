@@ -5,13 +5,13 @@ import { open, Postgres, PostgresError } from "luajoon.postgres"
 import { args, timeout, Timeout } from "luajoon.std"
 
 -- Which connection it uses.
-fn connection(): string fails PostgresError requires Postgres
+fn connection(): string fails PostgresError needs Postgres
   local rows = Postgres.query("SELECT pg_backend_pid() AS id")?
   local row = rows[1]
   return row and tostring(row.id) or "none"
 end
 
-fn run(): integer fails PostgresError requires Fiber
+fn run(): integer fails PostgresError needs Fiber
   local stopped = 0
   provide layer Postgres => open(args()[1] or "", { connections = 1 })? in
     local first = connection()?

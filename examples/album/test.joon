@@ -10,11 +10,11 @@ import { printed } from "luajoon.testing"
 -- The smallest picture there is: a GIF of one pixel.
 local dot = "GIF89a\1\0\1\0\128\0\0\255\0\0\0\0\0,\0\0\0\0\1\0\1\0\0\2\2D\1\0;"
 
-fn get(path: string): Response requires Db & Files & Fiber
+fn get(path: string): Response needs Db & Files & Fiber
   return handle(Request { method = "GET", path = path, query = {}, headers = {}, body = "" })
 end
 
-fn send(files: Upload[]): Response requires Db & Files & Fiber
+fn send(files: Upload[]): Response needs Db & Files & Fiber
   return handle(newFormRequest("/pictures", { title = "A <dot>" }, files))
 end
 
@@ -23,7 +23,7 @@ fn problem(res: Response): string
 end
 
 -- Runs a test with an album that is empty.
-fn album(body: fn() requires Db & Files & Fiber) fails SqliteError requires Fiber
+fn album(body: fn() needs Db & Files & Fiber) fails SqliteError needs Fiber
   provide newMemoryFiles(): Files, layer Db => Db.open(":memory:")? in body() end
 end
 

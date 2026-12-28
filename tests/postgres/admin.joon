@@ -10,7 +10,7 @@ database Blog from postgres "migrations"
 
 local cookie = ""
 
-fn send(method: string, path: string, query: {[string]: string}, body: string): Response fails PostgresError requires Blog
+fn send(method: string, path: string, query: {[string]: string}, body: string): Response fails PostgresError needs Blog
   local headers: {[string]: string} = { host = "localhost", cookie = "luajoon_admin=" .. cookie }
   local req = Request { method = method, path = path, query = query, headers = headers, body = body }
   local answer = Blog.admin(req, { password = secret("correct horse battery"), path = "/staff" })?
@@ -19,7 +19,7 @@ fn send(method: string, path: string, query: {[string]: string}, body: string): 
   return answer
 end
 
-fn show(path: string, query: {[string]: string}): string fails PostgresError requires Blog
+fn show(path: string, query: {[string]: string}): string fails PostgresError needs Blog
   local page = send("GET", path, query, "")?.body
   local out: string[] = {}
   for text in (page:match("<main>(.*)</main>") or ""):gmatch(">([^<>]+)<") do
@@ -28,19 +28,19 @@ fn show(path: string, query: {[string]: string}): string fails PostgresError req
   return table.concat(out, "|")
 end
 
-fn post(path: string, query: {[string]: string}, body: string): string fails PostgresError requires Blog
+fn post(path: string, query: {[string]: string}, body: string): string fails PostgresError needs Blog
   local answer = send("POST", path, query, body)?
   return `{answer.status} {answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)") or ""}`
 end
 
 -- Sends the form of a row again with one field changed.
-fn change(path: string, query: {[string]: string}, field: string, value: string): string fails PostgresError requires Blog
+fn change(path: string, query: {[string]: string}, field: string, value: string): string fails PostgresError needs Blog
   local page = send("GET", path, query, "")?.body
   local mark = page:match("name=\"was%." .. field .. "\" value=\"([^\"]*)\"") or "none"
   return post(path, query, `f.{field}={value}&was.{field}={mark}`)?
 end
 
-fn test() fails PostgresError requires Blog
+fn test() fails PostgresError needs Blog
   assert(post("/staff/login", {}, "password=correct+horse+battery")? == "303 /staff/")
   assert(post("/staff/table/users/new", {}, "f.email=ann%40x&f.born=1990-01-02&f.tags={a,\"b+c\"}&f.joined=2026-12-24T21:31:52Z")? == "303 /staff/table/users/row?is.id=1&done=added")
   assert(post("/staff/table/users/new", {}, "f.email=ann%40x")? == "422 Another row has this already. duplicate key value violates unique constraint &quot;users_email_key&quot;")
@@ -75,7 +75,7 @@ fn main()
   run() expect "the database"
 end
 
-fn run() fails PostgresError requires Fiber
+fn run() fails PostgresError needs Fiber
   provide layer Blog => Blog.open(args()[1] or "")? in
     -- The log has times, so only what it says is compared, and tests/luajit/admin.joon does that.
     capture(fn() test()? end)?

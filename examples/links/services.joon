@@ -12,14 +12,14 @@ local urls = "links:urls"
 local visits = "links:visits"
 
 -- `call` runs one Redis command.
-fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fiber): Links
+fn redisLinks(call: fn(command: string[]): unknown fails RedisError needs Fiber): Links
   -- The rest of the app needn't know that Redis exists.
-  fn ask(command: string[]): unknown fails Unavailable requires Fiber
+  fn ask(command: string[]): unknown fails Unavailable needs Fiber
     return match call(command) { Ok reply => reply, RedisError e => fail Unavailable { message = e.message } }
   end
 
   -- Redis gives a hash as one list: a name, its value, the next name, and so on.
-  fn readHash(key: string): {[string]: string} fails Unavailable requires Fiber
+  fn readHash(key: string): {[string]: string} fails Unavailable needs Fiber
     local out: {[string]: string} = {}
     local all = asList(ask({ "HGETALL", key })?) or {}
     for i = 1, #all, 2 do
@@ -54,7 +54,7 @@ fn redisLinks(call: fn(command: string[]): unknown fails RedisError requires Fib
 end
 
 -- Any answer will do, even an error.
-fn reachable(url: string): boolean requires Fiber
+fn reachable(url: string): boolean needs Fiber
   return match fetch(url, { method = "HEAD" }) { Ok answer => answer.status > 0, HttpError => false }
 end
 
@@ -65,7 +65,7 @@ record Settings derives Config {
   redisPassword: Secret?,
 }
 
-fn connectRedis(): Redis fails ConfigError requires Fiber
+fn connectRedis(): Redis fails ConfigError needs Fiber
   local settings = Settings.fromEnv()?
   local password = settings.redisPassword
   return connect({

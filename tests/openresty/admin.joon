@@ -6,13 +6,13 @@ import { SqliteError } from "luajoon.sqlite"
 
 database Blog from "../luajit/admin.sql"
 
-fn admin(req: Request): Response fails SqliteError requires Fiber
+fn admin(req: Request): Response fails SqliteError needs Fiber
   provide layer Blog => Blog.open(req.headers["x-file"] or "")? in
     return Blog.admin(req, { password = secret("correct horse battery") })?
   end
 end
 
-fn handle(req: Request): Response requires Fiber
+fn handle(req: Request): Response needs Fiber
   return match admin(req) { Ok v => v, SqliteError e => text(500, e.message) }
 end
 

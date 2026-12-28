@@ -2,11 +2,11 @@ error NotFound { id: string }
 record User { id: string, name: string }
 service Db fn find(id: string): User? end
 
-export fn getUser(id: string): User fails NotFound requires Db
+export fn getUser(id: string): User fails NotFound needs Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
-export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
+export fn map<T, U, fails e, needs r>(xs: T[], f: fn(T): U fails e needs r): U[] fails e needs r
   local out: U[] = {}
   for i, x in ipairs(xs) do out[i] = f(x)? end
   return out

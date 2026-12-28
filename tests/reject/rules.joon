@@ -35,7 +35,7 @@ record B derives Json {
 }
 
 fn isGood(s: string): boolean return s ~= "" end
-fn isKnown(s: string): boolean requires Codes return Codes.known(s) end
+fn isKnown(s: string): boolean needs Codes return Codes.known(s) end
 fn count(s: string): number return #s end
 
 -- What the program writes itself is compared while compiling.

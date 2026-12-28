@@ -14,7 +14,7 @@ signal $size: number = 1
 signal $title = ""
 signal $kind: "a" | "b" = "a"
 
-fn wrong(page: Page, req: Request) fails JsonError requires Fiber
+fn wrong(page: Page, req: Request) fails JsonError needs Fiber
   page.signals(Good { count = 1, title = "a" })
   page.signals(State { count = "", size = 1, kind = "c" }) --! the signal `$count` is declared as `integer`, and this sets it to `string` --! the signal `$kind` is declared as
   Form.fromJson(signals(req))? --! the signal `$count` is a number, and this needs text

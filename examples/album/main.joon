@@ -18,7 +18,7 @@ fn main()
   run(Settings.fromEnv() expect "the settings") expect "the database"
 end
 
-fn run(settings: Settings) fails SqliteError requires Fiber
+fn run(settings: Settings) fails SqliteError needs Fiber
   provide openFiles(settings.filesUrl): Files, layer Db => Db.open(settings.albumDb)? in
     serve(handle)
   end

@@ -5,7 +5,7 @@ import { dictionary, SharedFull } from "luajoon.shared"
 import { sleep, timeout, Timeout } from "luajoon.std"
 import { worker } from "native"
 
-fn basics(): string fails SharedFull requires Fiber
+fn basics(): string fails SharedFull needs Fiber
   local d = dictionary("test")
   local out: string[] = {}
   fn show(value: unknown) table.insert(out, tostring(value)) end
@@ -32,7 +32,7 @@ fn basics(): string fails SharedFull requires Fiber
   return table.concat(out, " ") .. "\n"
 end
 
-fn handle(req: Request): Response fails SharedFull requires Fiber
+fn handle(req: Request): Response fails SharedFull needs Fiber
   if req.path == "/basics" then return text(200, basics()?) end
   if req.path == "/missing" then return text(200, dictionary("none").get("a") or "") end
   local d = dictionary("test")

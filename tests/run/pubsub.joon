@@ -13,7 +13,7 @@ fn say(key: string, id: number) comments:publish(key, Comment { id = id, text = 
 fn reaches()
   say("7", 0) -- nobody listens
   local got = scoped(fn()
-    fn listener(name: string, key: string, count: number): fn(): string requires Fiber
+    fn listener(name: string, key: string, count: number): fn(): string needs Fiber
       return fn()
         return scoped(fn()
           local out = name

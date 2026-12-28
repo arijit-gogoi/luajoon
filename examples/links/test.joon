@@ -28,12 +28,12 @@ fn memoryLinks(): Links
 end
 
 -- Addresses with "slow" in them take too long to answer.
-fn pretend(url: string): boolean requires Fiber
+fn pretend(url: string): boolean needs Fiber
   if url:find("slow", 1, true) then sleep(5000) end
   return url:find("gone", 1, true) == nil
 end
 
-fn send(method: string, path: string, body: string): string requires Links & Web
+fn send(method: string, path: string, body: string): string needs Links & Web
   local res = handle(Request { method = method, path = path, query = {}, headers = {}, body = body })
   return res.status .. " " .. (res.headers.Location or res.body)
 end

@@ -13,27 +13,27 @@ unstable extern module "luajoon.std"
   -- The whole number that a text such as "12" or "-3" is, or nil. Also nil if it is too
   -- large for an `integer`.
   pure fn parseInteger(text: string): integer?
-  fn sleep(ms: number) requires Fiber
+  fn sleep(ms: number) needs Fiber
   -- Waits for a callback. `start` begins the work and may return a function that
   -- cancels it. Only the first call of `resume` counts.
-  fn async<T>(start: fn(resume: fn(value: T)): (fn())?): T requires Fiber
-  fn timeout<T, fails e, requires r>(ms: number, body: fn(): T fails e requires r): T fails e | Timeout requires r & Fiber
+  fn async<T>(start: fn(resume: fn(value: T)): (fn())?): T needs Fiber
+  fn timeout<T, fails e, needs r>(ms: number, body: fn(): T fails e needs r): T fails e | Timeout needs r & Fiber
 
   -- Runs `body` again when it fails, at most `times` more, and then fails with
   -- its last error. `delay` gives the milliseconds to wait before each retry,
   -- counting from 1.
-  fn retry<T, fails e, requires r>(times: number, body: fn(): T fails e requires r, delay: (fn(attempt: integer): number)?): T
-    fails e requires r & Fiber
+  fn retry<T, fails e, needs r>(times: number, body: fn(): T fails e needs r, delay: (fn(attempt: integer): number)?): T
+    fails e needs r & Fiber
 
   -- Runs `body` next to the caller, from when the caller first waits. The result
   -- is a function that waits for it and gives its value, or fails with its error.
   -- The end of the scope stops a task that is still running.
-  fn start<T, fails e, requires r>(body: fn(): T fails e requires r): (fn(): T fails e requires Fiber) requires r & Scope
+  fn start<T, fails e, needs r>(body: fn(): T fails e needs r): (fn(): T fails e needs Fiber) needs r & Scope
 
   -- Runs every task and gives the results in order. At most `limit` run at once;
   -- without one, all do. The first failure stops the others.
-  pure fn all<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
-  pure fn forEach<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
+  pure fn all<T, fails e, needs r>(tasks: read (fn(): T fails e needs r)[], limit: number?): T[] fails e needs r & Fiber
+  pure fn forEach<T, U, fails e, needs r>(xs: read T[], f: fn(T): U fails e needs r, limit: number?): U[] fails e needs r & Fiber
 
   -- Makes one question of many. The result asks for one key, but those who call it at about the same
   -- moment, such as in `forEach`, wait together: `ask` runs once with all of their keys, each only once.
@@ -45,7 +45,7 @@ unstable extern module "luajoon.std"
   --
   -- Nothing is kept, so asking later asks again. A group never mixes requests, transactions or services,
   -- and has at most `limit` keys, or 1000. Make it once, at the top of a module.
-  fn batched<K, V, fails e, requires r>(ask: fn(keys: K[]): {[K]: V} fails e requires r, limit: number?): (fn(key: K): V? fails e requires r & Fiber)
+  fn batched<K, V, fails e, needs r>(ask: fn(keys: K[]): {[K]: V} fails e needs r, limit: number?): (fn(key: K): V? fails e needs r & Fiber)
   -- Gives back what it gets. `for post in oneByOne(posts) do` and `oneByOne(posts):map(f)` tell the compiler that the loop
   -- is meant to ask a database again for each item, so that it doesn't warn. It has to be written in the loop itself.
   pure fn oneByOne<T>(over: T): T
@@ -54,12 +54,12 @@ unstable extern module "luajoon.std"
   -- value fits `opaque`.
   service Scope opaque: never end
   -- Releases what `body` acquired when it ends, last first, whatever happens.
-  fn scoped<T, fails e, requires r>(body: fn(): T fails e requires r & Scope): T fails e requires r & Fiber
+  fn scoped<T, fails e, needs r>(body: fn(): T fails e needs r & Scope): T fails e needs r & Fiber
   -- `acquire` can't be interrupted, and `release` always runs once it succeeds.
-  fn acquireRelease<T, fails e, requires r, requires s>(
-    acquire: fn(): T fails e requires r,
-    release: fn(T) requires s
-  ): T fails e requires r & s & Scope
+  fn acquireRelease<T, fails e, needs r, needs s>(
+    acquire: fn(): T fails e needs r,
+    release: fn(T) needs s
+  ): T fails e needs r & s & Scope
 end
 
 unstable extern module "luajoon.fs"
@@ -156,7 +156,7 @@ unstable extern module "luajoon.collections"
     -- The entry or, if it is missing, what `body` gives, which is then kept as by `set`. Those
     -- who ask for it meanwhile, also in other requests, wait and get the same value or error.
     -- Errors aren't kept, so the next one to ask tries again.
-    fn load<fails e, requires r>(key: K, body: fn(): V fails e requires r, seconds: number?): V fails e requires r & Fiber,
+    fn load<fails e, needs r>(key: K, body: fn(): V fails e needs r, seconds: number?): V fails e needs r & Fiber,
     -- Doesn't count as use.
     fn has(key: K): boolean,
     -- Says whether it was there.
@@ -253,18 +253,18 @@ unstable extern module "luajoon.server"
     body: string,
     -- Sends the body bit by bit, instead of `body`. `stream` below makes these, and
     -- a test can call it with a function that collects what is sent.
-    stream: (fn(send: fn(text: string) requires Fiber) requires Fiber)?,
+    stream: (fn(send: fn(text: string) needs Fiber) needs Fiber)?,
   }
   -- Answers the current request with what `handler` gives. A `POST`, `PUT`, `PATCH` or `DELETE`
   -- that another website made a browser send gets 403 instead, unless its line of a `route` names
   -- that website, or a site with subdomains, with `from`. Cookies get `Secure` if the visitor came over https.
-  fn serve<fails e, requires r>(handler: fn(Request): Response fails e requires r) fails e requires r & Fiber
+  fn serve<fails e, needs r>(handler: fn(Request): Response fails e needs r) fails e needs r & Fiber
   -- The same, and `luajoon serve` also runs `background` once for the whole server, from its
   -- start, next to the requests: for regular work, and for `work` of `luajoon.jobs`. For that
   -- it runs `main` one more time, without a request, so `background` has the same services.
   -- After a crash it starts again. nginx doesn't run it.
-  fn serveAndRun<fails e, requires r, requires s>(handler: fn(Request): Response fails e requires r, background: fn() requires s)
-    fails e requires r & s & Fiber
+  fn serveAndRun<fails e, needs r, needs s>(handler: fn(Request): Response fails e needs r, background: fn() needs s)
+    fails e needs r & s & Fiber
   pure fn text(status: integer, body: string): Response
   pure fn html(status: integer, page: Html): Response
   -- The CSS of every `styles` in the program. Browsers keep it for a year, so link
@@ -284,9 +284,9 @@ unstable extern module "luajoon.server"
   -- is full. A visitor who leaves interrupts `body`, and its cleanup runs. `body`
   -- can't fail, because by then the status is sent. Resources belong in a `scoped`
   -- inside it.
-  fn stream<requires r>(status: integer, contentType: string, body: fn(send: fn(text: string) requires Fiber) requires r): Response
-    requires r & Fiber
+  fn stream<needs r>(status: integer, contentType: string, body: fn(send: fn(text: string) needs Fiber) needs r): Response
+    needs r & Fiber
   -- Runs Lua code that waits for the network, such as a `resty.redis` call, and
   -- lets other tasks of the same request go on meanwhile.
-  fn blocking<T>(body: fn(): T): T requires Fiber
+  fn blocking<T>(body: fn(): T): T needs Fiber
 end

@@ -4,7 +4,7 @@ service Db
   fn get(): number
 end
 
-fn fromDb(): number requires Db
+fn fromDb(): number needs Db
   return Db.get()
 end
 

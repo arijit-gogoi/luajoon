@@ -11,13 +11,13 @@ service Prefix
   fn get(): string,
 end
 
-fn load(id: number): string fails NotFound requires Prefix
+fn load(id: number): string fails NotFound needs Prefix
   if id > 2 then fail NotFound { id = id } end
   return Prefix.get() .. id
 end
 
 -- The effects of the callback are those of the call.
-fn loadAll(ids: read number[]): string[] fails NotFound requires Prefix
+fn loadAll(ids: read number[]): string[] fails NotFound needs Prefix
   return ids:map(load)?
 end
 

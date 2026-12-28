@@ -302,7 +302,7 @@ impl Function {
             out += &format!(" fails {}", names.join(" | "));
         }
         if self.slow {
-            out += " requires Fiber";
+            out += " needs Fiber";
         }
         out + "\n"
     }

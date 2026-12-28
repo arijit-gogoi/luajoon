@@ -12,14 +12,14 @@ fn mail(to: string): Mail
   return Mail { to = to, subject = "Hi", html = <p>Hello, <a href="https://x.example">you</a></p> }
 end
 
-fn show(): string fails SqliteError requires Sqlite & Fiber
+fn show(): string fails SqliteError needs Sqlite & Fiber
   return `{outbox:waiting()?} waiting, {#outbox:failed()?} failed`
 end
 
-fn test() fails SqliteError requires Sqlite & Fiber
+fn test() fails SqliteError needs Sqlite & Fiber
   local inbox = newInbox({ from = "a@b.c" })
   provide inbox.mailer: Mailer in
-    fn deliver(one: Mail) fails MailError requires Mailer & Fiber
+    fn deliver(one: Mail) fails MailError needs Mailer & Fiber
       Mailer.send(one)?
     end
     match Sqlite.transaction(fn()
@@ -45,7 +45,7 @@ fn test() fails SqliteError requires Sqlite & Fiber
   end
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Sqlite => open(":memory:")? in test()? end
 end
 

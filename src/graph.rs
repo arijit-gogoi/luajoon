@@ -85,7 +85,7 @@ pub struct Node {
     /// For functions, whether the signature is written out.
     pub written: bool,
     pub fails: BTreeSet<Key>,
-    pub requires: BTreeSet<Key>,
+    pub needs: BTreeSet<Key>,
 }
 
 /// One place where something is used.
@@ -265,7 +265,7 @@ impl Graph {
             library: false,
             written: false,
             fails: BTreeSet::new(),
-            requires: BTreeSet::new(),
+            needs: BTreeSet::new(),
         };
         // The last mark at a definition has its final type.
         let marks: HashMap<u32, &What> = m.facts.marks.iter().map(|mark| (mark.span.start, &mark.what)).collect();
@@ -436,7 +436,7 @@ impl Graph {
                         library: true,
                         written: true,
                         fails: BTreeSet::new(),
-                        requires: BTreeSet::new(),
+                        needs: BTreeSet::new(),
                     };
                     self.put(key.clone(), node);
                     key
@@ -556,7 +556,7 @@ fn effects(s: &Survey, t: &Ty, n: &mut Node) {
         ids.iter().map(|id| &decls[*id as usize]).map(|d| key(&d.module, &d.name)).collect()
     };
     n.fails = all(&f.eff.errs, &s.world.errors);
-    n.requires = all(&f.eff.svcs, &s.world.services);
+    n.needs = all(&f.eff.svcs, &s.world.services);
 }
 
 /// A function up to its body, with what the compiler worked out filled in.
@@ -582,7 +582,7 @@ pub struct Ripple {
     pub signatures: BTreeSet<Key>,
     /// The same for functions inside others: file, line and text.
     pub nested: BTreeSet<(String, u32, String)>,
-    /// Functions that would then wait, and only have to say `requires Fiber`.
+    /// Functions that would then wait, and only have to say `needs Fiber`.
     pub fibers: BTreeSet<Key>,
     /// Lines that can't pass it on: file, line and text.
     pub stops: BTreeSet<(String, u32, String)>,

@@ -1,0 +1,42 @@
+-- `needs` is a word of signatures, and an ordinary name everywhere else.
+service Db
+  fn get(): string
+end
+
+record Plan { needs: string[], done: boolean }
+
+fn read(): string
+  needs Db
+  return Db.get()
+end
+
+fn count(needs: string[]): integer
+  needs[#needs + 1] = "tea"
+  return #needs
+end
+
+fn first(): string
+  local needs = "milk"
+  needs = needs .. "!"
+  return needs
+end
+
+fn needs(what: string): string
+  return "needs " .. what
+end
+
+fn twice<T, needs r>(f: fn(): T needs r): T needs r
+  f()
+  return f()
+end
+
+fn main()
+  local plan = Plan { needs = { "milk" }, done = false }
+  assert(count(plan.needs) == 2 and #plan.needs == 2)
+  assert(first() == "milk!")
+  assert(needs("Db") == "needs Db")
+  provide { get = fn() => "found" }: Db in
+    assert(read() == "found")
+    assert(twice(read) == "found")
+  end
+end

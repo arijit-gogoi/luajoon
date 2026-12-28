@@ -12,7 +12,7 @@ fn main()
   run() expect "the database"
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Db => Db.open(path)?, titles in
     serve(handle)?
   end

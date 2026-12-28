@@ -6,7 +6,7 @@ import { forEach, scoped, sleep, start, timeout, Timeout } from "luajoon.std"
 
 error Stop {}
 
-fn names(): string fails SqliteError requires Sqlite
+fn names(): string fails SqliteError needs Sqlite
   local out: string[] = {}
   for _, row in ipairs(Sqlite.query("SELECT name FROM people ORDER BY id")?) do
     table.insert(out, asString(row.name) or "?")
@@ -14,15 +14,15 @@ fn names(): string fails SqliteError requires Sqlite
   return table.concat(out, " ")
 end
 
-fn add(name: string) fails SqliteError requires Sqlite
+fn add(name: string) fails SqliteError needs Sqlite
   Sqlite.execute("INSERT INTO people (name) VALUES (?)", { name })?
 end
 
-fn problem(sql: string, values: unknown[]?): string requires Sqlite & Fiber
+fn problem(sql: string, values: unknown[]?): string needs Sqlite & Fiber
   return match Sqlite.query(sql, values) { Ok v => encode(v), SqliteError e => e.message }
 end
 
-fn basics() fails SqliteError requires Sqlite
+fn basics() fails SqliteError needs Sqlite
   Sqlite.script("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, age REAL); -- a comment; here\n CREATE TABLE pets (owner REFERENCES people);;")?
   assert(Sqlite.execute("INSERT INTO people (name, age) VALUES (?, ?), (?, ?)", { "Ada", 36.5, "it's; \0 é" })? == 2)
   assert(encode(Sqlite.query("SELECT id, name, age FROM people WHERE id = ?;", { 1 })?) == '[{"age":36.5,"id":1,"name":"Ada"}]')
@@ -44,14 +44,14 @@ fn basics() fails SqliteError requires Sqlite
 end
 
 -- A statement that ran before sees what has changed since.
-fn changes() fails SqliteError requires Sqlite
+fn changes() fails SqliteError needs Sqlite
   Sqlite.script("CREATE TABLE grows (a); INSERT INTO grows VALUES (1)")?
   assert(encode(Sqlite.query("SELECT * FROM grows")?) == '[{"a":1}]')
   Sqlite.script("ALTER TABLE grows ADD COLUMN b DEFAULT 2")?
   assert(encode(Sqlite.query("SELECT * FROM grows")?) == '[{"a":1,"b":2}]')
 end
 
-fn transactions() fails SqliteError requires Sqlite
+fn transactions() fails SqliteError needs Sqlite
   assert(Sqlite.transaction(fn()
     add("Cy")?
     return "done"
@@ -109,7 +109,7 @@ fn transactions() fails SqliteError requires Sqlite
   assert(encode(Sqlite.query("SELECT age FROM people WHERE id = 1")?) == '[{"age":5}]')
 end
 
-fn all() fails SqliteError requires Fiber
+fn all() fails SqliteError needs Fiber
   provide layer Sqlite => open(":memory:")? in
     basics()?
     changes()?

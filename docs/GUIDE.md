@@ -4,7 +4,7 @@ For anyone who has never seen it, people and coding agents alike. `luajoon guide
 prints this. Every example here is compiled and run by the compiler's own tests.
 
 LuaJoon is Lua with types. The types also say how a function can fail (`fails`) and
-what it needs from outside (`requires`), and a program that forgets an error or a
+what it needs from outside (`needs`), and a program that forgets an error or a
 service doesn't compile. It becomes plain Lua for LuaJIT and Lua 5.4.
 
 ## Working with the compiler
@@ -184,7 +184,7 @@ end
 
 - Parameters need a type. A function that isn't exported can leave the rest of its
   signature out, and the compiler works it out. If you write any part, or `export` the
-  function, write all of it: result, `fails` and `requires`.
+  function, write all of it: result, `fails` and `needs`.
 - `a or b` needs both sides to have one type, so it is `user.age or 0` and not
   `user.age or "none"`.
 - An empty table needs a type: `local names: string[] = {}`.
@@ -316,7 +316,7 @@ end
 ```
 
 - Methods go at the top level of the module that declares the record or enum, not inside its braces. Their signatures are
-  complete, as for exported functions: result, `fails` and `requires`. Whoever has the
+  complete, as for exported functions: result, `fails` and `needs`. Whoever has the
   record can call them, without an import.
 - A record stays a plain table, so one that came from JSON or SQL has its methods too.
 - `fn Paid:refund()` belongs to one case only.
@@ -418,7 +418,7 @@ fn greet(id: string): string fails NotFound | Refused
 end
 
 -- `match` handles them. `Ok` is for a call that didn't fail, and names what it gave.
-fn show(id: string): string requires Fiber
+fn show(id: string): string needs Fiber
   return match greet(id) {
     Ok text => text,
     NotFound e => "no " .. e.id,
@@ -447,7 +447,7 @@ end
 - Use `expect` where a failure would be a mistake in the program or its setup, such as missing
   settings. Like `error("...")` and `assert`, it is for bugs: no signature shows it and no
   `match` sees it; the program stops with a trace.
-- Some functions need `requires Fiber`, which means that they can wait or fail. Lua's own
+- Some functions need `needs Fiber`, which means that they can wait or fail. Lua's own
   callbacks can't: a function given to `table.sort` must not fail or use a service.
 
 ## Services
@@ -465,7 +465,7 @@ service Notes
   fn add(text: string): Note,
 end
 
-export fn read(id: integer): string fails NotFound requires Notes
+export fn read(id: integer): string fails NotFound needs Notes
   local note = Notes.get(id) or fail NotFound { id = id }
   return note.text
 end
@@ -510,7 +510,7 @@ end
 
 `print` isn't in a signature. Signatures say what can go wrong and what must be supplied, and
 `print` has neither, so you can add one anywhere while looking for a mistake. It also means
-that a function without `fails` and `requires` may still print, or change a table it was given.
+that a function without `fails` and `needs` may still print, or change a table it was given.
 
 Use `print` for quick output. Where the output is part of what the program does, as in a
 command-line tool, make it a service. Then the signature shows it, and a test can check it:
@@ -518,7 +518,7 @@ command-line tool, make it a service. Then the signature shows it, and a test ca
 ```joon
 service Console fn write(text: string) end
 
-fn report(total: number) requires Console
+fn report(total: number) needs Console
   Console.write(`Total: {total}`)
 end
 
@@ -537,7 +537,7 @@ end
 ```joon
 import { all, forEach, retry, sleep, timeout, Timeout } from "luajoon.std"
 
-fn slow(n: number): number requires Fiber
+fn slow(n: number): number needs Fiber
   sleep(n)
   return n * 2
 end
@@ -572,7 +572,7 @@ will do, put it in [a Lua file](#calling-lua).
 ```joon
 import { scoped, sleep, start } from "luajoon.std"
 
-fn slow(n: number): number requires Fiber
+fn slow(n: number): number needs Fiber
   sleep(n)
   return n * 2
 end
@@ -616,7 +616,7 @@ end
 
 local writer = batched(writers)    -- at the top of a module
 
-fn line(post: Post): string requires Fiber
+fn line(post: Post): string needs Fiber
   return `{post.title} by {writer(post.author) or "nobody"}`
 end
 
@@ -695,7 +695,7 @@ fn send(mail: Mail)
   })
 end
 
-fn demo() fails SqliteError requires Sqlite & Fiber
+fn demo() fails SqliteError needs Sqlite & Fiber
   mails:add(Welcome { to = "Ann" })?
   mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?
   mails:add(Reminder { to = "Bo", days = 3 }, { key = "bo" })?  -- the first still waits
@@ -703,7 +703,7 @@ fn demo() fails SqliteError requires Sqlite & Fiber
   assert(table.concat(sent, "; ") == "welcome, Ann; Bo: 3 days left")
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Sqlite => open(":memory:")? in demo()? end
 end
 
@@ -851,12 +851,12 @@ fn logIn(email: string, password: string) fails TooMany | WrongPassword
   logins.reset(email)
 end
 
-fn pay(amount: number): string requires Fiber
+fn pay(amount: number): string needs Fiber
   return payments.run(fn() => `paid {amount}`)    -- waits for a place
 end
 
 fn main()
-  fn guess(): string requires Fiber
+  fn guess(): string needs Fiber
     return match logIn("ann@example.com", "guess") {
       Ok => "welcome",
       WrongPassword => "wrong",
@@ -1073,7 +1073,7 @@ end
   file with `pub` fields, which are records. A `Result` fails with a struct, or with one of
   the variants of an enum, such as `Missing` or `Bad { line: u32 }`.
 - A function holds up all other requests of its core until it returns. With the line
-  `/// luajoon: slow` above it, it runs on a thread and `requires Fiber`. Use that from about
+  `/// luajoon: slow` above it, it runs on a thread and `needs Fiber`. Use that from about
   a millisecond on. Interrupting it doesn't stop the Rust.
 - With the line `/// luajoon: pure`, a `cached` function can call it. Write that only if the result
   depends on nothing but the arguments. A function can have both lines.
@@ -1114,7 +1114,7 @@ import { annotate, capture, logInfo, span } from "luajoon.log"
 
 error NotFound { id: integer }
 
-fn load(id: integer): string fails NotFound requires Fiber
+fn load(id: integer): string fails NotFound needs Fiber
   return span("load", fn()
     if id > 1 then fail NotFound { id = id } end
     annotate({ size = 4 })
@@ -1292,7 +1292,7 @@ import { now, parseTime, utc } from "luajoon.time"
 error Down {}
 
 -- Waits 10 minutes, then 20, then 40.
-fn deliver(send: fn() fails Down) fails Down requires Fiber
+fn deliver(send: fn() fails Down) fails Down needs Fiber
   retryWith(growing(600000):times(3), send)?
 end
 
@@ -1322,7 +1322,7 @@ end
   at that very moment may still come.
 - The clock waits for files and databases, so a `timeout` around a query doesn't end early.
 - Create caches, and start what runs in the background, inside `withTestClock`.
-- A function that calls `advance` has `requires TestClock` in its signature.
+- A function that calls `advance` has `needs TestClock` in its signature.
 
 ### Tests that make up their own data
 
@@ -1365,7 +1365,7 @@ to try the same values again: luajoon test --seed 48213
   its rules can't say:
 
   ```
-  fn Email.sample(name: string): Email? requires Fiber
+  fn Email.sample(name: string): Email? needs Fiber
     return match Email.new(name .. "@a.example") { Ok email => email, BadEmail => nil }
   end
   ```
@@ -1410,7 +1410,7 @@ end
 
 ```
 $ luajoon impact find
-fn find(id: string): User fails NotFound requires Db
+fn find(id: string): User fails NotFound needs Db
   store.joon:12
 
 Used in 1 place:
@@ -1425,7 +1425,7 @@ Routes: GET /users/:id
 Tables behind it: reads users
 
 If it can fail with a new error, or needs a new service:
- add it to `fails` or `requires` of
+ add it to `fails` or `needs` of
   app.joon: show, answer
  or handle or provide it before it gets to
   main.joon:7  serve(answer)
@@ -1533,14 +1533,14 @@ import { json, openapi, Request, Response } from "luajoon.server"
 record NewNote derives Json { title: string with { min = 1, description = "Shown in lists" } }
 record Problem { error: string }
 
-fn create(req: Request): Response requires Fiber
+fn create(req: Request): Response needs Fiber
   return match NewNote.fromJson(req.body) {
     Ok note => json(201, note),
     JsonError e => json(400, Problem { error = e.message }),
   }
 end
 
-fn answer(req: Request): Response requires Fiber
+fn answer(req: Request): Response needs Fiber
   return route req {
     -- Adds a note.
     POST "/notes" => create(req),
@@ -1688,11 +1688,11 @@ database Blog from postgres "migrations"      -- without `postgres`, it is SQLit
 
 record Post { id: integer, title: string, tags: string[] }
 
-fn tagged(tag: string): Post[] fails PostgresError requires Blog
+fn tagged(tag: string): Post[] fails PostgresError needs Blog
   return Blog.query("SELECT id, title, tags FROM posts WHERE ? = ANY(tags)", tag)?
 end
 
-fn publish(author: integer, title: string): integer fails PostgresError requires Blog & Fiber
+fn publish(author: integer, title: string): integer fails PostgresError needs Blog & Fiber
   return Blog.transaction(fn()                -- all of it, or nothing
     Blog.execute("UPDATE users SET posts = posts + 1 WHERE id = ?", author)?
     local new = Blog.first("INSERT INTO posts (author, title) VALUES (?, ?) RETURNING id", author, title)?
@@ -1749,12 +1749,12 @@ database Blog from postgres "migrations"
 
 record Settings derives Env { adminPassword: Secret? }
 
-fn admin(req: Request): Response fails PostgresError requires Blog
+fn admin(req: Request): Response fails PostgresError needs Blog
   local settings = Settings.fromEnv() expect "the settings"
   return Blog.admin(req, { password = settings.adminPassword, hide = { "users.born" } })?
 end
 
-fn handle(req: Request): Response fails PostgresError requires Blog
+fn handle(req: Request): Response fails PostgresError needs Blog
   return route req {
     GET "/admin" => redirect("/admin/"),
     GET "/admin/*page" => admin(req)?,
@@ -1848,7 +1848,7 @@ import { Files, FilesError, PictureError, receive, sendFile, shrink, UploadError
   <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"><button>Send</button>
 </form>
 
-fn add(req: Request): Response fails UploadError | PictureError | FilesError requires Files & Fiber
+fn add(req: Request): Response fails UploadError | PictureError | FilesError needs Files & Fiber
   local sent = receive(req, { size = 20 * 1024 * 1024 })?    -- check the login before this
   local file = sent:file("picture")
   if file == nil then return text(400, "Choose a picture.") end

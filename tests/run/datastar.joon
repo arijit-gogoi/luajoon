@@ -11,7 +11,7 @@ record Menu { open: boolean }
 service Name fn get(): string end
 
 -- What a response sends, one piece per line, with `|` for each line break.
-fn show(res: Response): string requires Fiber
+fn show(res: Response): string needs Fiber
   local pieces: string[] = {}
   local run = res.stream
   if run then run(fn(text) table.insert(pieces, (text:gsub("\n", "|"))) end) end

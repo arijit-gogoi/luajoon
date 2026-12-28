@@ -21,7 +21,7 @@ use crate::types::{Decl, FnTy, Generic, Ty, World};
 
 const KEYWORDS: &[&str] = &[
     "and", "break", "do", "else", "elseif", "end", "expect", "export", "fail", "fails", "false", "fn", "for", "if",
-    "in", "layer", "local", "match", "nil", "not", "or", "provide", "repeat", "requires", "return", "then", "true",
+    "in", "layer", "local", "match", "needs", "nil", "not", "or", "provide", "repeat", "return", "then", "true",
     "until", "while",
 ];
 
@@ -444,7 +444,7 @@ fn generics(all: &[Generic]) -> String {
     let show = |g: &Generic| match g.kind {
         Type => g.name.clone(),
         Errors => format!("fails {}", g.name),
-        Services => format!("requires {}", g.name),
+        Services => format!("needs {}", g.name),
     };
     format!("<{}>", all.iter().map(show).collect::<Vec<_>>().join(", "))
 }

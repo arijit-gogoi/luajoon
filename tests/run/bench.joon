@@ -9,7 +9,7 @@ service Numbers
   fn next(): number,
 end
 
-fn check(n: number): number fails Broken requires Numbers
+fn check(n: number): number fails Broken needs Numbers
   if n + Numbers.next() > 2 then fail Broken { why = "too large" } end
   return n
 end

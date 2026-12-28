@@ -12,12 +12,12 @@ fn order(kind: string): Response
   return text(200, "Lua " .. worker())
 end
 
-fn pack(): Response requires Fiber
+fn pack(): Response needs Fiber
   packing:measure(fn() => sleep(60))
   return text(200, "packed")
 end
 
-fn wait(): Response requires Fiber
+fn wait(): Response needs Fiber
   sleep(20000)
   return text(200, "late")
 end

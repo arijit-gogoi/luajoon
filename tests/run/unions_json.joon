@@ -23,19 +23,19 @@ enum Event derives Json with { tag = "@type" } {
   Failed as "payment.failed",
 }
 
-fn link(text: string): string requires Fiber
+fn link(text: string): string needs Fiber
   return match Link.fromJson(text) { Ok v => Link.toJson(v), JsonError e => e.message }
 end
 
-fn shelf(text: string): string requires Fiber
+fn shelf(text: string): string needs Fiber
   return match Shelf.fromJson(text) { Ok v => Shelf.toJson(v), JsonError e => e.message }
 end
 
-fn page(row: {[string]: unknown}): string requires Fiber
+fn page(row: {[string]: unknown}): string needs Fiber
   return match Page.fromRow(row) { Ok v => Page.toJson(v), SqliteError e => e.message }
 end
 
-fn row(row: {[string]: unknown}): string requires Fiber
+fn row(row: {[string]: unknown}): string needs Fiber
   return match Link.fromRow(row) { Ok v => Link.toJson(v), SqliteError e => e.message }
 end
 

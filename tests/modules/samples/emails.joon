@@ -8,6 +8,6 @@ fn Email.new(text: string): Email fails BadEmail
 end
 
 -- Most names don't fit, and are tried again.
-fn Email.sample(name: string, host: "a" | "b"): Email? requires Fiber
+fn Email.sample(name: string, host: "a" | "b"): Email? needs Fiber
   return match Email.new(`{name}@{host}.org`) { Ok e => e, BadEmail => nil }
 end

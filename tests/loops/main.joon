@@ -6,7 +6,7 @@ import { Sqlite, SqliteError } from "luajoon.sqlite"
 import { forEach, oneByOne, scoped, sleep } from "luajoon.std"
 import { Blog, authorOf, line, nameOf, Post, save, Store, writer } from "writers"
 
-fn warned(posts: Post[], pages: integer) fails SqliteError requires Blog & Store & Sqlite & Fiber
+fn warned(posts: Post[], pages: integer) fails SqliteError needs Blog & Store & Sqlite & Fiber
   for post in posts do
     print(Blog.first("SELECT name FROM writers WHERE id = ?", post.author)?) --~ this asks the database again for each `post`
     print(Blog.unchecked("SELECT name FROM writers WHERE id = ?", { post.author })?) --~ this asks the database again for each `post`
@@ -22,7 +22,7 @@ fn warned(posts: Post[], pages: integer) fails SqliteError requires Blog & Store
       Ok name => print(name),
       SqliteError => {},
     }
-    Blog.transaction(fn() fails SqliteError requires Blog
+    Blog.transaction(fn() fails SqliteError needs Blog
       print(nameOf(id)?) --~ `nameOf` asks the database again for each `post`
     end)?
   end
@@ -38,7 +38,7 @@ fn warned(posts: Post[], pages: integer) fails SqliteError requires Blog & Store
 end
 
 -- A comment changes nothing.
-fn commented(posts: Post[]) fails SqliteError requires Blog
+fn commented(posts: Post[]) fails SqliteError needs Blog
   -- one by one
   for post in posts do print(nameOf(post.author)?) end --~ `nameOf` asks the database again for each `post`
   -- Only the loop that says so.
@@ -47,11 +47,11 @@ fn commented(posts: Post[]) fails SqliteError requires Blog
   end
 end
 
-fn list(posts: Post[]): Html fails SqliteError requires Blog
+fn list(posts: Post[]): Html fails SqliteError needs Blog
   return <ul>{posts:map(fn(post) => <li>{nameOf(post.author)?}</li>)?}</ul> --~ `nameOf` asks the database again for each `post`
 end
 
-fn fine(posts: Post[], groups: Post[][]) fails SqliteError requires Blog & Fiber
+fn fine(posts: Post[], groups: Post[][]) fails SqliteError needs Blog & Fiber
   -- All at once.
   for name in forEach(posts, fn(post) => writer(post.author)?)? do print(name) end
   for group in groups do print(#forEach(group, line)?, #forEach(group, fn(post) => writer(post.author)?)?) end

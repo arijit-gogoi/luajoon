@@ -42,13 +42,13 @@ fn waits()
   assert(printed(fn() all({ fn() say(3) end, fn() say(1) end, fn() say(2) end }) end) == "after 1\nafter 2\nafter 3\n")
 end
 
-fn say(hours: number) requires Fiber
+fn say(hours: number) needs Fiber
   sleep(hours * HOUR)
   print("after " .. hours)
 end
 
 -- `advance` comes after everything that is due at that moment, however it came about.
-fn steps() requires TestClock
+fn steps() needs TestClock
   scoped(fn()
     local count = 0
     start(fn() runOn(pause(HOUR), fn()
@@ -77,7 +77,7 @@ fn days()
   assert(table.concat(place, ", ") == "Fri 02:30, Sat 02:30, Sun 02:30")
 end
 
-fn keeps() requires TestClock
+fn keeps() needs TestClock
   local cache: Cache<string, number> = newCache(10, 60)
   cache:set("a", 1)
   advance(59000)
@@ -85,7 +85,7 @@ fn keeps() requires TestClock
   advance(1000)
   assert(cache:get("a") == nil)
   local limit = newLimit("tries", 2, 3600)
-  fn try(): string requires Fiber
+  fn try(): string needs Fiber
     return match limit.take("ann") { Ok left => "left " .. left, TooMany e => "wait " .. e.seconds }
   end
   assert(try() == "left 1" and try() == "left 0" and try() == "wait 3600")
@@ -99,7 +99,7 @@ fn keeps() requires TestClock
   assert(began:secondsUntil(now()) == 7200)
 end
 
-fn messages() requires TestClock
+fn messages() needs TestClock
   local topic = newTopic("notes", Note.toJson, Note.fromJson)
   local got: string[] = {}
   scoped(fn()

@@ -14,7 +14,7 @@ fn double(n: number): number
   return n * 2
 end
 
-fn find(id: number): string fails NotFound requires Fiber
+fn find(id: number): string fails NotFound needs Fiber
   return span("find", fn()
     sleep(1)
     if id == 2 then fail NotFound { id = id } end

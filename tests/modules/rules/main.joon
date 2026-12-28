@@ -11,7 +11,7 @@ fn isKey(s: string): boolean return s:find("^%l+$") ~= nil end
 const setting = Setting.fromJson('{"key":"a","short":"b"}')?
 const wrong = tried('{"key":"A","short":"long"}')
 
-fn tried(text: string): string requires Fiber
+fn tried(text: string): string needs Fiber
   return match Setting.fromJson(text) { Ok s => s.key, JsonError e => e.message }
 end
 

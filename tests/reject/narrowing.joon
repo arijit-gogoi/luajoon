@@ -125,7 +125,7 @@ fn entries(a: Box, key: string, all: {[string]: string})
   print(#a.tags.color) --! found `string?`
 end
 
-fn inCatch(a: Box): string requires Fiber
+fn inCatch(a: Box): string needs Fiber
   if a.name == nil then return "" end
   return match risky(a) { Ok s => s, _ => a.name } --! expected `string`, found `string?`
 end

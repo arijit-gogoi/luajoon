@@ -11,12 +11,12 @@ fn show(id: integer): Response fails NotFound
   return text(200, "note " .. id + 1)
 end
 
-fn made(): Response requires Fiber
+fn made(): Response needs Fiber
   sleep(1)
   return text(201, "made")
 end
 
-fn answer(req: Request): Response fails NotFound requires Fiber
+fn answer(req: Request): Response fails NotFound needs Fiber
   local seen = #req.path
   return route req {
     GET "/" => text(200, "home"),
@@ -37,7 +37,7 @@ fn request(method: string, path: string, rawPath: string?): Request
   return { method = method, path = path, rawPath = rawPath, query = {}, headers = {}, body = "" }
 end
 
-fn try(method: string, path: string, rawPath: string?): string requires Fiber
+fn try(method: string, path: string, rawPath: string?): string needs Fiber
   local res = match answer(request(method, path, rawPath)) { Ok v => v, NotFound e => text(404, "no " .. e.what) }
   return `{res.status} {(res.body:gsub("\n", ""))} {res.headers.Allow or "-"}`
 end

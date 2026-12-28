@@ -12,7 +12,7 @@ end
 const both = weight("s") + weight("l")
 const start: Link = Page { title = "const" }
 
-fn slow(link: Link): string requires Fiber
+fn slow(link: Link): string needs Fiber
   local a = match link {
     Page p => do_it(p.title),
     Video v => match v.minutes > 5 and "l" or "s" { "l" => "long", _ => "short" },
@@ -21,7 +21,7 @@ fn slow(link: Link): string requires Fiber
   return a
 end
 
-fn do_it(s: string): string requires Fiber
+fn do_it(s: string): string needs Fiber
   sleep(1)
   return s .. "!"
 end

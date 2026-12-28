@@ -29,7 +29,7 @@ fn inTable(): Dictionary
   }
 end
 
-fn send(method: string, path: string, voter: string?, body: string): Response requires Poll & Fiber
+fn send(method: string, path: string, voter: string?, body: string): Response needs Poll & Fiber
   local headers: {[string]: string} = {}
   if voter then headers.cookie = "voter=" .. voter end
   return handle(Request { method = method, path = path, query = {}, headers = headers, body = body })
@@ -50,7 +50,7 @@ fn summary(html: string): string
 end
 
 -- A new poll about drinks.
-fn drinks(): Poll requires Fiber return pollIn(inTable(), { "Tea", "Coffee" }) end
+fn drinks(): Poll needs Fiber return pollIn(inTable(), { "Tea", "Coffee" }) end
 
 test "a visitor is known by a cookie, and only then can vote"
   provide drinks(): Poll in
@@ -105,7 +105,7 @@ end
 
 test "only new options can be suggested"
   provide drinks(): Poll in
-    fn suggest(body: string): string requires Poll & Fiber
+    fn suggest(body: string): string needs Poll & Fiber
       return show(send("POST", "/options", "bob", body))
     end
     assert(suggest('{"suggestion":" Hot  <milk> ","problem":""}') == '200 {"problem":"","suggestion":""}')

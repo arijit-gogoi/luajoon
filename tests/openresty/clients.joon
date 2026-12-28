@@ -10,17 +10,17 @@ import { forEach, parseInteger, sleep, timeout, Timeout } from "luajoon.std"
 
 database Counts from "counts.sql"
 
-fn get(req: Request): Response fails HttpError requires Fiber
+fn get(req: Request): Response fails HttpError needs Fiber
   local headers = { ["X-Test"] = req.query.header or "yes", ["Connection"] = "ignored", ["Content-Type"] = "text/plain" }
   local answer = fetch(req.query.url or "", { method = req.query.method, headers = headers, body = req.query.body, limit = tonumber(req.query.limit or "") })?
   return Response { status = answer.status, headers = answer.headers, body = answer.body }
 end
 
-fn problem(commands: string[][]): string requires Redis & Fiber
+fn problem(commands: string[][]): string needs Redis & Fiber
   return match Redis.pipeline(commands) { Ok v => encode(v), RedisError e => e.message }
 end
 
-fn redis(): string[] fails RedisError requires Redis
+fn redis(): string[] fails RedisError needs Redis
   local out: string[] = {}
   fn show(value: unknown) table.insert(out, encode(value)) end
   Redis.call({ "FLUSHDB" })?
@@ -57,7 +57,7 @@ fn redis(): string[] fails RedisError requires Redis
 end
 
 -- Reads a number, waits, and writes the next one.
-fn count(path: string): integer fails SqliteError requires Fiber
+fn count(path: string): integer fails SqliteError needs Fiber
   provide layer Sqlite => open(path)? in
     return Sqlite.transaction(fn()
       Sqlite.script("CREATE TABLE IF NOT EXISTS counts (n)")?
@@ -70,7 +70,7 @@ fn count(path: string): integer fails SqliteError requires Fiber
 end
 
 -- The same with checked SQL, which also makes the table.
-fn visit(path: string): string fails SqliteError requires Fiber
+fn visit(path: string): string fails SqliteError needs Fiber
   provide layer Counts => Counts.open(path)? in
     Counts.execute("INSERT INTO visits (kept) VALUES (?)", true)?
     local row = Counts.first("SELECT count(*) AS n, min(kept) AS kept FROM visits")?
@@ -79,7 +79,7 @@ fn visit(path: string): string fails SqliteError requires Fiber
 end
 
 -- Counts to `n` in one query, after a write that a deadline should undo.
-fn slow(path: string, n: integer): Response fails SqliteError requires Fiber
+fn slow(path: string, n: integer): Response fails SqliteError needs Fiber
   provide layer Sqlite => open(path)? in
     Sqlite.script("CREATE TABLE IF NOT EXISTS slow (n)")?
     return match timeout(2000, fn() => Sqlite.transaction(fn()
@@ -91,7 +91,7 @@ fn slow(path: string, n: integer): Response fails SqliteError requires Fiber
   end
 end
 
-fn route(req: Request): Response fails HttpError | RedisError | SqliteError requires Fiber
+fn route(req: Request): Response fails HttpError | RedisError | SqliteError needs Fiber
   local port = parseInteger(req.query.port or "")
   if req.path == "/get" then return get(req)? end
   if req.path == "/late" then

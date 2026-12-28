@@ -246,7 +246,7 @@ impl Checker<'_> {
             } else {
                 let e = Eff { fiber: false, ..e.clone() };
                 let list = self.world.show_eff(&e);
-                format!("this {what} needs `{}`, which isn't allowed here", list.trim_start_matches(" requires "))
+                format!("this {what} needs `{}`, which isn't allowed here", list.trim_start_matches(" needs "))
             };
             return Diag::new(span, why).note(format!("expected `{w}`, found `{g}`"));
         }

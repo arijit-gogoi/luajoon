@@ -16,20 +16,20 @@ export local sessionLength = 60 * 60 * 24 * 90
 
 -- Accounts --------------------------------------------------------------------
 
-export fn hasUsers(): boolean fails SqliteError requires Db
+export fn hasUsers(): boolean fails SqliteError needs Db
   return Db.first("SELECT id FROM users LIMIT 1")? ~= nil
 end
 
 -- Makes the only account. Gives nil if there is one already.
-export fn createOwner(name: string, password: string): User? fails SqliteError requires Db & Fiber
+export fn createOwner(name: string, password: string): User? fails SqliteError needs Db & Fiber
   local hash = hashPassword(password)
-  return Db.transaction(fn(): User? fails SqliteError requires Db
+  return Db.transaction(fn(): User? fails SqliteError needs Db
     if hasUsers()? then return nil end
     return Db.first("INSERT INTO users (name, password) VALUES (?, ?) RETURNING id, name", name, hash)?
   end)?
 end
 
-export fn checkLogin(name: string, password: string): User? fails SqliteError requires Db & Fiber
+export fn checkLogin(name: string, password: string): User? fails SqliteError needs Db & Fiber
   local found = Db.first("SELECT id, name, password FROM users WHERE name = ?", name)?
   if not found then
     checkPassword(password, nil)
@@ -40,14 +40,14 @@ export fn checkLogin(name: string, password: string): User? fails SqliteError re
 end
 
 -- Gives the token for the cookie.
-export fn startSession(user: User, now: integer): string fails SqliteError requires Db
+export fn startSession(user: User, now: integer): string fails SqliteError needs Db
   local token = randomToken()
   Db.execute("DELETE FROM sessions WHERE expires <= ?", now)?
   Db.execute("INSERT INTO sessions (token, owner, expires) VALUES (?, ?, ?)", digest(token), user.id, now + sessionLength)?
   return token
 end
 
-export fn sessionUser(token: string, now: integer): User? fails SqliteError requires Db
+export fn sessionUser(token: string, now: integer): User? fails SqliteError needs Db
   return Db.first(
     "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.owner WHERE s.token = ? AND s.expires > ?",
     digest(token),
@@ -55,7 +55,7 @@ export fn sessionUser(token: string, now: integer): User? fails SqliteError requ
   )?
 end
 
-export fn endSession(token: string) fails SqliteError requires Db
+export fn endSession(token: string) fails SqliteError needs Db
   Db.execute("DELETE FROM sessions WHERE token = ?", digest(token))?
 end
 
@@ -84,7 +84,7 @@ fn wordsOf(draft: Draft): string
   return words:lower()
 end
 
-fn saveTags(bookmark: integer, tags: string[]) fails SqliteError requires Db
+fn saveTags(bookmark: integer, tags: string[]) fails SqliteError needs Db
   Db.execute("DELETE FROM tags WHERE bookmark = ?", bookmark)?
   for tag in tags do
     Db.execute("INSERT INTO tags (bookmark, name) VALUES (?, ?)", bookmark, tag)?
@@ -92,8 +92,8 @@ fn saveTags(bookmark: integer, tags: string[]) fails SqliteError requires Db
 end
 
 -- Gives the new bookmark's id, or nil if the address is saved already.
-export fn add(user: User, draft: Draft, now: integer): integer? fails SqliteError requires Db & Fiber
-  return Db.transaction(fn(): integer? fails SqliteError requires Db
+export fn add(user: User, draft: Draft, now: integer): integer? fails SqliteError needs Db & Fiber
+  return Db.transaction(fn(): integer? fails SqliteError needs Db
     local new = Db.first(
       "INSERT INTO bookmarks (owner, url, title, note, words, added) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
       user.id,
@@ -110,8 +110,8 @@ export fn add(user: User, draft: Draft, now: integer): integer? fails SqliteErro
 end
 
 -- False if there is no such bookmark.
-export fn change(user: User, id: integer, draft: Draft): boolean fails SqliteError requires Db & Fiber
-  return Db.transaction(fn(): boolean fails SqliteError requires Db
+export fn change(user: User, id: integer, draft: Draft): boolean fails SqliteError needs Db & Fiber
+  return Db.transaction(fn(): boolean fails SqliteError needs Db
     local changed = Db.execute(
       "UPDATE bookmarks SET url = ?, title = ?, note = ?, words = ? WHERE id = ? AND owner = ?",
       draft.url,
@@ -127,11 +127,11 @@ export fn change(user: User, id: integer, draft: Draft): boolean fails SqliteErr
   end)?
 end
 
-export fn remove(user: User, id: integer) fails SqliteError requires Db
+export fn remove(user: User, id: integer) fails SqliteError needs Db
   Db.execute("DELETE FROM bookmarks WHERE id = ? AND owner = ?", id, user.id)?
 end
 
-export fn find(user: User, id: integer): Bookmark? fails SqliteError requires Db
+export fn find(user: User, id: integer): Bookmark? fails SqliteError needs Db
   return Db.first([[
     SELECT id, url, title, note, added,
       (SELECT group_concat(name, ' ') FROM tags WHERE bookmark = b.id) AS tags
@@ -140,14 +140,14 @@ export fn find(user: User, id: integer): Bookmark? fails SqliteError requires Db
   ]], id, user.id)?
 end
 
-export fn idOf(user: User, url: string): integer? fails SqliteError requires Db
+export fn idOf(user: User, url: string): integer? fails SqliteError needs Db
   local row = Db.first("SELECT id FROM bookmarks WHERE owner = ? AND url = ?", user.id, url)?
   return row and row.id
 end
 
 -- The newest first. Each word of `text` must be somewhere in the bookmark, or be
 -- one of its tags if it starts with `#`. Only the first five words count.
-export fn search(user: User, text: string, limit: integer, skip: integer): Bookmark[] fails SqliteError requires Db
+export fn search(user: User, text: string, limit: integer, skip: integer): Bookmark[] fails SqliteError needs Db
   local words: string[] = {}
   for word in text:lower():gmatch("%S+") do
     if word then table.insert(words, word:sub(1, 1) == "#" and " " .. word .. " " or word) end
@@ -165,7 +165,7 @@ export fn search(user: User, text: string, limit: integer, skip: integer): Bookm
 end
 
 -- The tags in use, the most used first.
-export fn tags(user: User): Tag[] fails SqliteError requires Db
+export fn tags(user: User): Tag[] fails SqliteError needs Db
   return Db.query([[
     SELECT t.name, count(*) AS uses
     FROM tags t JOIN bookmarks b ON b.id = t.bookmark

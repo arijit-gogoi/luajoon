@@ -7,7 +7,7 @@ error LockHeld { path: string }
 record Output { code: integer, text: string }
 
 service Shell
-  fn run(command: string): Output fails SpawnFailed
+  fn run(command: string): Output fails SpawnFailed needs Fiber
 end
 
 service Files

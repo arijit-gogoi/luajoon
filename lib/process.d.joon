@@ -1,0 +1,32 @@
+-- Running other programs, which comes with the LuaJoon runtime.
+
+-- Runs a program, and gives what it wrote:
+--
+--   local changed = run("git", { "status", "--short" })?.out
+--   run("cargo", { "build" }, { show = true, dir = "server" })?
+--
+-- Each argument reaches the program as it is, also with spaces, quotes or `;` in it, because no shell
+-- reads them. So a visitor's text can't start anything, but one such as `--help` can still be an option.
+-- For pipes and `*`, start a shell, and give it texts from outside as arguments of their own:
+-- `run("sh", { "-c", "grep -c \"$1\" *.txt", "sh", word })`.
+--
+-- An interrupt, such as that of `timeout`, stops the program and all that it has started.
+-- It works in `luajoon run`, `test` and `serve` and in programs of `luajoon build --program`.
+unstable extern module "luajoon.process"
+  -- `out` is what the program wrote as its output, and `err` what it wrote as problems and progress.
+  record Finished { out: string, err: string }
+  -- The program couldn't start, or ended with a status other than 0. `code` is that status, or nil if
+  -- it never ran. A signal that ended it counts as 128 and its number.
+  error CommandError { command: string, code: integer?, message: string, out: string, err: string }
+  record RunOptions {
+    -- Where it runs. Otherwise where this program does.
+    dir: string?,
+    -- Added to the environment of this program.
+    env: {[string]: string}?,
+    -- What it reads as its input. Without it, there is nothing to read.
+    input: string?,
+    -- Let it use the terminal: people see what it writes at once, and can type. `out` and `err` are then empty.
+    show: boolean?,
+  }
+  fn run(command: string, arguments: read string[]?, options: RunOptions?): Finished fails CommandError needs Fiber
+end

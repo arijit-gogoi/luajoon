@@ -40,6 +40,7 @@ pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
 pub(crate) const FILES_LIB: &str = include_str!("../lib/files.d.joon");
 pub(crate) const PUBSUB_LIB: &str = include_str!("../lib/pubsub.d.joon");
+pub(crate) const PROCESS_LIB: &str = include_str!("../lib/process.d.joon");
 pub(crate) const MAIL_LIB: &str = include_str!("../lib/mail.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
@@ -94,6 +95,7 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/list.lua", include_str!("../runtime/luajoon/list.lua")),
     ("luajoon/mail.lua", include_str!("../runtime/luajoon/mail.lua")),
     ("luajoon/mail_message.lua", include_str!("../runtime/luajoon/mail_message.lua")),
+    ("luajoon/process.lua", include_str!("../runtime/luajoon/process.lua")),
     ("luajoon/smtp.lua", include_str!("../runtime/luajoon/smtp.lua")),
     ("luajoon/limits.lua", include_str!("../runtime/luajoon/limits.lua")),
     ("luajoon/server.lua", include_str!("../runtime/luajoon/server.lua")),
@@ -603,6 +605,7 @@ impl<'a> Loader<'a> {
             ("pubsub.d.joon", PUBSUB_LIB),
             ("mail.d.joon", MAIL_LIB),
             ("files.d.joon", FILES_LIB),
+            ("process.d.joon", PROCESS_LIB),
             ("bench.d.joon", BENCH_LIB),
             ("samples.d.joon", SAMPLES_LIB),
             ("datastar.d.joon", DATASTAR_LIB),

@@ -317,6 +317,24 @@ fn streams_responses() {
 }
 
 #[test]
+fn runs_other_programs() {
+    let app = App::start("tests/process/serve.joon");
+    app.expect("GET", "/upper/hello", "", 200, "HELLO");
+    // Other requests are answered while a program runs.
+    let begin = Instant::now();
+    let many: Vec<_> = (0..8).map(|_| app.connect("GET", "/many", "")).collect();
+    app.expect("GET", "/upper/quick", "", 200, "QUICK");
+    assert!(many.into_iter().map(read_all).all(|page| page.ends_with("ab")));
+    assert!(begin.elapsed() < Duration::from_secs(2), "{:?}", begin.elapsed());
+    // A visitor who leaves stops it.
+    let client = app.connect("GET", "/long", "");
+    app.wait_for("began");
+    drop(client);
+    app.wait_for("stopped");
+    app.expect("GET", "/upper/hello", "", 200, "HELLO");
+}
+
+#[test]
 fn stops_streams_when_clients_leave() {
     let app = App::start(MAIN);
     for (path, ended) in [("/live", "live ended"), ("/chatty", "chatty ended")] {

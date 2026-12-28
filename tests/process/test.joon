@@ -1,0 +1,94 @@
+-- Running other programs. tests/cli.rs runs this in a directory of its own.
+
+import { FsError, readFile } from "luajoon.fs"
+import { CommandError, Finished, run, RunOptions } from "luajoon.process"
+import { all, sleep, timeout, Timeout } from "luajoon.std"
+
+fn good(command: string, arguments: string[], options: RunOptions?): string needs Fiber
+  return (run(command, arguments, options) expect "it works").out
+end
+
+fn sh(script: string): Finished fails CommandError needs Fiber
+  return run("sh", { "-c", script })?
+end
+
+fn problem(command: string, arguments: string[]): CommandError needs Fiber
+  return match run(command, arguments) {
+    Ok => error("it should have failed"),
+    CommandError e => e,
+  }
+end
+
+-- Whether a file is there.
+fn made(path: string): boolean needs Fiber
+  return match readFile(path) { Ok => true, FsError => false }
+end
+
+test "gives what a program writes"
+  local done = sh("echo one; echo two >&2") expect "it works"
+  assert(done.out == "one\n" and done.err == "two\n")
+  assert(good("true", {}) == "")
+end
+
+test "passes arguments as they are"
+  local odd = "a b\"; touch hurt; $(touch hurt) 'é' *"
+  assert(good("printf", { "%s|", odd, "", "x\ny" }) == odd .. "||x\ny|")
+  assert(not made("hurt"))
+end
+
+test "says how a program failed"
+  local e = problem("sh", { "-c", "echo out; echo first >&2; echo 'no luck' >&2; echo >&2; exit 3" })
+  assert(e.code == 3 and e.out == "out\n" and e.message == "`sh` ended with status 3: no luck")
+  assert(problem("false", {}).message == "`false` ended with status 1")
+  assert(problem("sh", { "-c", "kill -9 $$" }).code == 137)
+end
+
+test "says why a program can't start"
+  local e = problem("no-such-program", {})
+  assert(e.code == nil and e.command == "no-such-program" and e.message == "there is no program `no-such-program`")
+  local why = match run("true", {}, { dir = "no/such/place" }) { Ok => "", CommandError e => e.message }
+  assert(why == "can't run `true`: there is no directory `no/such/place`")
+end
+
+test "takes a directory, settings and input"
+  assert(good("pwd", {}, { dir = "/" }) == "/\n")
+  local home = os.getenv("HOME") or ""
+  assert(good("sh", { "-c", "echo $ANIMAL $HOME" }, { env = { ANIMAL = "cat" } }) == "cat " .. home .. "\n")
+  -- More than fits in a pipe, both ways at once.
+  local big = ("0123456789"):rep(100000)
+  assert(good("cat", {}, { input = big }) == big)
+  -- One that doesn't read it, and one without any.
+  assert(good("true", {}, { input = big }) == "")
+  assert(good("cat", {}) == "")
+end
+
+test "keeps bytes as they are"
+  assert(good("printf", { "\\377\\000\\n" }) == "\255\0\n")
+end
+
+test "lets others go on meanwhile"
+  local order: string[] = {}
+  all({
+    fn()
+      good("sleep", { "0.2" })
+      table.insert(order, "slow")
+    end,
+    fn()
+      sleep(20)
+      table.insert(order, "quick")
+    end,
+  })
+  assert(table.concat(order, " ") == "quick slow")
+end
+
+test "an interrupt stops a program and what it has started"
+  local late = match timeout(100, fn() => sh("trap 'echo > stopped; exit' TERM; (sleep 0.6; echo > leftover) & wait")?) {
+    Ok => "done",
+    Timeout => "too slow",
+    CommandError e => e.message,
+  }
+  -- It has cleaned up before `timeout` ends.
+  assert(late == "too slow" and made("stopped"))
+  sleep(700)
+  assert(not made("leftover"))
+end

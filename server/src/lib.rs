@@ -10,6 +10,7 @@
 //! - `threads.rs` runs Lua code that would hold up the others, such as SQLite.
 //! - `secrets.rs` hashes passwords and makes tokens.
 //! - `uploads.rs` reads forms with files, `pictures.rs` makes pictures smaller, and `disk.rs` keeps files.
+//! - `commands.rs` runs other programs.
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `topics.rs` passes messages to all who listen, whichever Lua they are in.
@@ -24,6 +25,7 @@
 //! which fiber goes on when an event comes.
 
 mod address;
+mod commands;
 mod desks;
 mod dev;
 mod direct;

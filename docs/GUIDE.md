@@ -1880,6 +1880,35 @@ provide openFiles(settings.filesUrl): Files in serve(answer) end      -- filesUr
   and `newMemoryFiles()` stands in for `Files`. `examples/album` is a whole app.
 - Uploads are held in memory, so this is for pictures and documents, not for videos. It doesn't work in OpenResty.
 
+## Running other programs
+
+`run` of `luajoon.process` runs a program, and gives what it wrote:
+
+```
+import { CommandError, run } from "luajoon.process"
+
+fn changed(dir: string): boolean fails CommandError needs Fiber
+  return run("git", { "status", "--short" }, { dir = dir })?.out ~= ""
+end
+
+run("cargo", { "build" }, { show = true })?              -- its output goes to the terminal at once
+run("sort", {}, { input = "b\na\n", env = { LC_ALL = "C" } })?.out
+
+match run("grep", { "-c", word, "--", path }) {
+  Ok done => print(done.out),
+  CommandError { code = 1 } => print("not there"),       -- the program's own status
+  CommandError e => print(e.message),                    -- `grep` ended with status 2: ...
+}
+```
+
+- A status other than 0 is a `CommandError`, with `code`, `out` and `err`. `code` is nil if the program couldn't start.
+- Each argument arrives as it is, because no shell reads it. So write `{ "log", "-n", "5" }`, not `"log -n 5"`. A text from
+  outside that begins with `-` can still be an option; put `"--"` before it where the program knows that.
+- For pipes and `*`, start a shell, and give it texts from outside as arguments, never inside of the script:
+  `run("sh", { "-c", "ls *.txt | grep -- \"$1\"", "sh", word })`.
+- `timeout`, Ctrl+C and a visitor who leaves stop the program, with all that it has started.
+- It works in `luajoon run`, `test` and `serve` and in programs of `build --program`, not in OpenResty or in Lua files.
+
 ## In another project
 
 Put this in that project's CLAUDE.md or AGENTS.md:

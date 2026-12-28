@@ -1,8 +1,9 @@
 -- A small task runner, like `make`.
 --
---   luajit main.lua demo/demo.tasks [task...]
+--   luajoon run main.joon demo/demo.tasks [task...]
 --
--- The README says how to build it. Commands run in the current directory.
+-- `luajoon build --program main.joon` makes one file of it, to use as `./main demo/demo.tasks`.
+-- Commands run in the current directory.
 
 import { FsError, readFile } from "luajoon.fs"
 import { args, scoped } from "luajoon.std"

@@ -842,12 +842,12 @@ end
 ## Limits that all visitors share
 
 ```joon
-import { Busy, newCap, newLimit, TooMany } from "luajoon.limits"
+import { Busy, newLimit, newSemaphore, TooMany } from "luajoon.limits"
 
 error WrongPassword {}
 
 local logins = newLimit("login", 5, 60)       -- 5 for each account in 60 seconds
-local payments = newCap("payments", 10)       -- 10 at once, for everyone together
+local payments = newSemaphore("payments", 10) -- 10 at once, for everyone together
 
 fn logIn(email: string, password: string) fails TooMany | WrongPassword
   logins.take(email)?                          -- counts before the check, so nobody gets past

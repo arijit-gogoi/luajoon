@@ -26,7 +26,7 @@ use crate::desks::{Desk, Turn};
 use crate::direct;
 use crate::mails::Mails;
 use crate::metrics::{Change, Kind, Metrics, Route};
-use crate::permits::Caps;
+use crate::permits::Semaphores;
 use crate::pictures::{self, Picture};
 use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
 use crate::shared::{Dictionary, Item, Shared};
@@ -181,7 +181,7 @@ pub struct Host {
     queues: RefCell<Numbered<Waiting>>,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
-    caps: Arc<Caps>,
+    semaphores: Arc<Semaphores>,
     topics: Arc<Topics>,
     metrics: Arc<Metrics>,
     since: Instant,
@@ -675,12 +675,12 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
         })
     };
     module.set("postgres", lua.create_function(database)?)?;
-    // A place under a cap: its number, and whether it is there already. Otherwise it comes, like all
-    // that takes time. `release` gives it back, and also takes back the wish for one.
+    // A place in a semaphore: its number, and whether it is there already. Otherwise it comes, like
+    // all that takes time. `release` gives it back, and also takes back the wish for one.
     let h = host.clone();
     let permit = move |_: &Lua, (name, size, wait): (String, usize, bool)| {
-        let cap = h.caps.find(name, size).map_err(wrong)?;
-        if let Ok(permit) = cap.clone().try_acquire_owned() {
+        let semaphore = h.semaphores.find(name, size).map_err(wrong)?;
+        if let Ok(permit) = semaphore.clone().try_acquire_owned() {
             let id = h.number();
             h.desk.hold(id, permit);
             return Ok((Some(id), true));
@@ -691,7 +691,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
         let (id, desk) = (h.number(), h.desk.clone());
         desk.wish(id);
         let task = h.runtime.spawn(async move {
-            if let Ok(permit) = cap.acquire_owned().await {
+            if let Ok(permit) = semaphore.acquire_owned().await {
                 desk.grant(id, permit);
                 let _ = desk.events.send(Event::Done(id, Done::Nothing));
             }
@@ -760,7 +760,7 @@ pub struct Common {
     runtime: Handle,
     threads: Arc<Threads>,
     shared: Arc<Shared>,
-    caps: Arc<Caps>,
+    semaphores: Arc<Semaphores>,
     topics: Arc<Topics>,
     pub metrics: Arc<Metrics>,
     pool: Arc<Pool>,
@@ -795,7 +795,7 @@ impl Common {
             program,
             runtime: runtime.clone(),
             shared: Arc::new(Shared::new(shared)),
-            caps: Arc::default(),
+            semaphores: Arc::default(),
             topics: Arc::default(),
             metrics: Arc::default(),
             pool: Arc::default(),
@@ -814,7 +814,7 @@ impl Engine {
             runtime,
             threads,
             shared,
-            caps,
+            semaphores,
             topics,
             metrics,
             pool,
@@ -866,7 +866,7 @@ impl Engine {
             queues: RefCell::default(),
             threads,
             shared,
-            caps,
+            semaphores,
             topics,
             metrics,
             since: Instant::now(),

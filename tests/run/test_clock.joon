@@ -2,7 +2,7 @@
 
 import { Cache, newCache } from "luajoon.collections"
 import { FsError, readFile, writeFile } from "luajoon.fs"
-import { newCap, newLimit, TooMany } from "luajoon.limits"
+import { newLimit, newSemaphore, TooMany } from "luajoon.limits"
 import { capture, span } from "luajoon.log"
 import { newTopic } from "luajoon.pubsub"
 import { daily, growing, pause, retryWith, runOn } from "luajoon.schedule"
@@ -93,9 +93,9 @@ fn keeps() needs TestClock
   assert(try() == "wait 1800")
   advance(HOUR / 2)
   assert(try() == "left 1")
-  local cap = newCap("one", 1)
+  local semaphore = newSemaphore("one", 1)
   local began = now()
-  all({ fn() cap.run(fn() sleep(HOUR) end) end, fn() cap.run(fn() sleep(HOUR) end) end })
+  all({ fn() semaphore.run(fn() sleep(HOUR) end) end, fn() semaphore.run(fn() sleep(HOUR) end) end })
   assert(began:secondsUntil(now()) == 7200)
 end
 

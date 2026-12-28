@@ -12,7 +12,7 @@ local NAME = "luajoon_limits"
 ---Longer keys count by how they begin. nginx can't hold keys of any length.
 local MAX_KEY = 1000
 
--- In nginx, a worker that crashes can't give back its places under a cap. So a place lasts
+-- In nginx, a worker that crashes can't give back its places in a semaphore. So a place lasts
 -- only for a time, and the worker makes it last longer as long as it needs it. In seconds.
 local LEASE, RENEW = 20, 5
 ---The longest pause between two looks for a place in nginx, in milliseconds.
@@ -113,15 +113,15 @@ function limits.newLimit(name, count, seconds)
   }
 end
 
--- Caps ------------------------------------------------------------------------------
+-- Semaphores ------------------------------------------------------------------------
 --
 -- There are three kinds, each with `try()`, which gives a place or nil, `wait`, an effect
 -- that waits for one, and `release(place)`.
 
-local function hostCap(name, count)
-  local cap = {}
-  function cap.try() return (host.permit(name, count, false)) end
-  cap.wait = Effect.withFiber(function(fiber)
+local function hostSemaphore(name, count)
+  local semaphore = {}
+  function semaphore.try() return (host.permit(name, count, false)) end
+  semaphore.wait = Effect.withFiber(function(fiber)
     return Effect.async(function(resume)
       local id, granted = host.permit(name, count, true)
       if granted then return resume(Effect.succeed(id)) end
@@ -132,8 +132,8 @@ local function hostCap(name, count)
       end
     end)
   end)
-  function cap.release(id) host.release(id) end
-  return cap
+  function semaphore.release(id) host.release(id) end
+  return semaphore
 end
 
 ---The places that this worker of nginx has, by key, each with a text that no other has.
@@ -147,66 +147,66 @@ local function renew(premature)
   end
 end
 
-local function nginxCap(name, count)
-  local cap = {}
-  function cap.try()
+local function nginxSemaphore(name, count)
+  local semaphore = {}
+  function semaphore.try()
     if not renewing then
       renewing = assert(nginx().timer.every(RENEW, renew))
     end
     takes = takes + 1
     local mine = nginx().worker.pid() .. ":" .. takes
     for i = 1, count do
-      local key = "cap:" .. i .. ":" .. name
+      local key = "semaphore:" .. i .. ":" .. name
       local ok, problem = find():add(key, mine, LEASE)
       if ok then
         held[key] = mine
         return { key = key, mine = mine }
       end
-      if problem ~= "exists" then error("the cap `" .. name .. "`: " .. tostring(problem), 0) end
+      if problem ~= "exists" then error("the semaphore `" .. name .. "`: " .. tostring(problem), 0) end
     end
   end
   local function look(pause)
     return Effect.suspend(function()
-      local place = cap.try()
+      local place = semaphore.try()
       if place then return Effect.succeed(place) end
       return Effect.sleep(pause):flatMap(function() return look(math.min(pause * 2, MAX_PAUSE)) end)
     end)
   end
-  cap.wait = look(1)
-  function cap.release(place)
+  semaphore.wait = look(1)
+  function semaphore.release(place)
     if held[place.key] == place.mine then held[place.key] = nil end
     -- Another may have it, if this worker was stuck for longer than it lasts.
     if find():get(place.key) == place.mine then find():delete(place.key) end
   end
-  return cap
+  return semaphore
 end
 
 ---In this Lua, by name: the size, how many places are free, and who waits, in order.
-local caps = {}
+local semaphores = {}
 
-local function ownCap(name, count)
-  local all = caps[name]
+local function ownSemaphore(name, count)
+  local all = semaphores[name]
   if not all then
     all = { size = count, free = count, waiting = {} }
-    caps[name] = all
+    semaphores[name] = all
   end
   if all.size ~= count then
-    error("the cap `" .. name .. "` is " .. all.size .. " elsewhere in the program, not " .. count, 0)
+    error("the semaphore `" .. name .. "` is " .. all.size .. " elsewhere in the program, not " .. count, 0)
   end
-  local cap = {}
-  function cap.try()
+  local semaphore = {}
+  function semaphore.try()
     if all.free == 0 then return nil end
     all.free = all.free - 1
     return { all = all }
   end
-  function cap.release(place)
+  function semaphore.release(place)
     if not place.all then return end
     place.all = nil
     local nextOne = table.remove(all.waiting, 1)
     if nextOne then nextOne() else all.free = all.free + 1 end
   end
-  cap.wait = Effect.async(function(resume)
-    local place = cap.try()
+  semaphore.wait = Effect.async(function(resume)
+    local place = semaphore.try()
     if place then return resume(Effect.succeed(place)) end
     local function go()
       place = { all = all }
@@ -215,42 +215,45 @@ local function ownCap(name, count)
     all.waiting[#all.waiting + 1] = go
     return function()
       -- It may have just got its place.
-      if place then return cap.release(place) end
+      if place then return semaphore.release(place) end
       for i, other in ipairs(all.waiting) do
         if other == go then return table.remove(all.waiting, i) end
       end
     end
   end)
-  return cap
+  return semaphore
 end
 
 ---Run `body` with a place from the effect `take`, and give that back whatever happens.
-local function with(cap, take, body)
+local function with(semaphore, take, body)
   return Effect.run(Effect.uninterruptibleMask(function(restore)
     return restore(take):flatMap(function(place)
-      return restore(Effect.gen(body)):ensuring(Effect.sync(function() cap.release(place) end))
+      return restore(Effect.gen(body)):ensuring(Effect.sync(function() semaphore.release(place) end))
     end)
   end))
 end
 
 ---@param name string
 ---@param count integer
-function limits.newCap(name, count)
-  whole(count, "the size of the cap `" .. name .. "`")
-  local cap, tested
+function limits.newSemaphore(name, count)
+  whole(count, "the size of the semaphore `" .. name .. "`")
+  local semaphore, tested
   local function get()
     if clock.running then
       -- Waiting for a place outside would look as if there was something to wait for.
-      tested = tested or ownCap(name, count)
+      tested = tested or ownSemaphore(name, count)
       return tested
     end
-    if not cap then cap = (host and hostCap or nginx() and nginx().shared and nginxCap or ownCap)(name, count) end
-    return cap
+    if not semaphore then
+      local new = host and hostSemaphore or nginx() and nginx().shared and nginxSemaphore or ownSemaphore
+      semaphore = new(name, count)
+    end
+    return semaphore
   end
   local try = Effect.suspend(function()
     local place = get().try()
     if place then return Effect.succeed(place) end
-    return Effect.fail({ _tag = "luajoon.limits/Busy", cap = name })
+    return Effect.fail({ _tag = "luajoon.limits/Busy", semaphore = name })
   end)
   return {
     run = function(body) return with(get(), get().wait, body) end,

@@ -43,24 +43,24 @@ describe("newLimit", function()
     assert.has_error(function() limits.newLimit("a", 0, 1) end)
     assert.has_error(function() limits.newLimit("a", 1.5, 1) end)
     assert.has_error(function() limits.newLimit("a", 1, 0) end)
-    assert.has_error(function() limits.newCap("a", 0) end)
+    assert.has_error(function() limits.newSemaphore("a", 0) end)
   end)
 end)
 
-describe("newCap", function()
+describe("newSemaphore", function()
   local name = 0
   local function fresh(count)
     name = name + 1
-    return limits.newCap("cap" .. name, count)
+    return limits.newSemaphore("semaphore" .. name, count)
   end
   local function sleeper(ms) return function() E.run(E.sleep(ms)) end end
 
   it("runs only so many at once, in order", function()
-    local cap, most, now, order = fresh(2), 0, 0, {}
+    local semaphore, most, now, order = fresh(2), 0, 0, {}
     local tasks = {}
     for i = 1, 6 do
       tasks[i] = gen(function()
-        cap.run(function()
+        semaphore.run(function()
           now = now + 1
           most = math.max(most, now)
           order[#order + 1] = i
@@ -76,28 +76,28 @@ describe("newCap", function()
   end)
 
   it("gives a place back after an error, a bug and an interrupt", function()
-    local cap = fresh(1)
-    T.run(gen(function() cap.run(function() E.run(E.fail("no")) end) end))
-    T.run(gen(function() cap.run(function() error("bug") end) end))
-    T.run(gen(function() cap.run(sleeper(100)) end):timeout(10))
-    assert.equal("ok", T.value(gen(function() return cap.tryRun(function() return "ok" end) end)))
+    local semaphore = fresh(1)
+    T.run(gen(function() semaphore.run(function() E.run(E.fail("no")) end) end))
+    T.run(gen(function() semaphore.run(function() error("bug") end) end))
+    T.run(gen(function() semaphore.run(sleeper(100)) end):timeout(10))
+    assert.equal("ok", T.value(gen(function() return semaphore.tryRun(function() return "ok" end) end)))
   end)
 
   it("says when there is no place", function()
-    local cap = fresh(1)
+    local semaphore = fresh(1)
     local exit = T.run(gen(function()
-      E.run(E.fork(gen(function() cap.run(sleeper(100)) end)))
+      E.run(E.fork(gen(function() semaphore.run(sleeper(100)) end)))
       E.run(E.sleep(1))
-      cap.tryRun(function() error("it ran") end)
+      semaphore.tryRun(function() error("it ran") end)
     end))
     assert.equal("luajoon.limits/Busy", exit.cause.reasons[1].error._tag)
   end)
 
   it("loses no place when who waits is interrupted at any moment", function()
     for stop = 0, 12 do
-      local cap = fresh(1)
-      local fiber, s = T.start(gen(function() cap.run(sleeper(5)) end))
-      local waiting = T.L.Effect.runFork(gen(function() cap.run(sleeper(5)) end), s)
+      local semaphore = fresh(1)
+      local fiber, s = T.start(gen(function() semaphore.run(sleeper(5)) end))
+      local waiting = T.L.Effect.runFork(gen(function() semaphore.run(sleeper(5)) end), s)
       -- Interrupt it after so many tasks, wherever that is.
       for _ = 1, stop do
         if s.head > s.tail then
@@ -113,14 +113,14 @@ describe("newCap", function()
       s:runAll()
       assert.is_truthy(fiber.exit)
       assert.is_truthy(waiting.exit)
-      local ok = T.value(gen(function() return cap.tryRun(function() return "free" end) end))
+      local ok = T.value(gen(function() return semaphore.tryRun(function() return "free" end) end))
       assert.equal("free", ok, "after " .. stop)
     end
   end)
 
   it("refuses two sizes for one name", function()
-    T.value(gen(function() limits.newCap("same", 1).run(function() end) end))
-    local exit = T.run(gen(function() limits.newCap("same", 2).run(function() end) end))
+    T.value(gen(function() limits.newSemaphore("same", 1).run(function() end) end))
+    local exit = T.run(gen(function() limits.newSemaphore("same", 2).run(function() end) end))
     assert.equal("Die", T.reasons(exit))
   end)
 end)

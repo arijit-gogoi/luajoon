@@ -1,11 +1,11 @@
--- Limits and caps in a program without a server.
+-- Limits and semaphores in a program without a server.
 
-import { Busy, newCap, newLimit, TooMany, visitor } from "luajoon.limits"
+import { Busy, newLimit, newSemaphore, TooMany, visitor } from "luajoon.limits"
 import { Request } from "luajoon.server"
 import { all, sleep } from "luajoon.std"
 
 local logins = newLimit("login", 2, 60)
-local payments = newCap("payments", 2)
+local payments = newSemaphore("payments", 2)
 
 error Wrong {}
 
@@ -39,7 +39,7 @@ fn main()
   end
   assert(table.concat(all({ pay, pay, pay, pay }), " ") == "paid paid paid paid" and most == 2)
 
-  assert(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { Ok v => v, Busy b => b.cap })) == "payments")
+  assert(payments.run(fn() => payments.run(fn() => match payments.tryRun(fn() => "free") { Ok v => v, Busy b => b.semaphore })) == "payments")
 
   local req = Request { method = "GET", path = "/", query = {}, headers = {}, body = "" }
   assert(visitor(req) == "unknown")

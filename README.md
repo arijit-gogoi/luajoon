@@ -202,10 +202,10 @@ Requests can share memory, also between nginx's workers, for caches, counters an
 logins a minute for each account, and 10 calls to the payment company at once:
 
 ```
-import { newCap, newLimit } from "luajoon.limits"
+import { newLimit, newSemaphore } from "luajoon.limits"
 
 local logins = newLimit("login", 5, 60)
-local payments = newCap("payments", 10)
+local payments = newSemaphore("payments", 10)
 
 logins.take(email)                                  -- fails with `TooMany`
 local receipt = payments.run(fn() => charge(order)) -- waits for a place

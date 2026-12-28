@@ -137,7 +137,7 @@ fn runs_a_program(name: &str, url: &str) {
 fn starts_many_at_once(url: &str) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("postgres-together");
     std::fs::create_dir_all(dir.join("migrations")).expect("a directory");
-    let program = "database Shop from postgres \"migrations\"\n\nfn run() fails PostgresError requires Fiber\n  provide layer Shop => Shop.open(args()[1] or \"\")? in\n    \
+    let program = "database Shop from postgres \"migrations\"\n\nfn run() fails PostgresError needs Fiber\n  provide layer Shop => Shop.open(args()[1] or \"\")? in\n    \
         print(#Shop.query(\"SELECT id FROM things\")?)\n  end\nend\n\nfn main() match run() { Ok => nil, PostgresError e => print(e.message) } end\n";
     let program = format!(
         "import {{ PostgresError }} from \"luajoon.postgres\"\nimport {{ args }} from \"luajoon.std\"\n{program}"
@@ -162,7 +162,7 @@ fn finishes_a_migration_alone(url: &str) {
     std::fs::create_dir_all(dir.join("migrations")).expect("a directory");
     let program = "import { PostgresError } from \"luajoon.postgres\"\nimport { args, timeout } from \"luajoon.std\"\n\
         database Shop from postgres \"migrations\"\n\n\
-        fn count(): number fails PostgresError requires Fiber\n  provide layer Shop => Shop.open(args()[1] or \"\")? in\n    \
+        fn count(): number fails PostgresError needs Fiber\n  provide layer Shop => Shop.open(args()[1] or \"\")? in\n    \
         return #Shop.query(\"SELECT id FROM things\")?\n  end\nend\n\n\
         fn main()\n  match timeout(300, count) { Ok => nil, _ => nil }\n  print(match count() { Ok n => tostring(n), PostgresError e => e.message })\nend\n";
     std::fs::write(dir.join("main.joon"), program).expect("write");

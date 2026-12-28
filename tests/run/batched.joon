@@ -9,29 +9,29 @@ record Post { title: string, author: number }
 error Offline { asked: number }
 
 service Store
-  fn writers(ids: number[]): Writer[] fails Offline requires Fiber
+  fn writers(ids: number[]): Writer[] fails Offline needs Fiber
 end
 
-local writer = batched(fn(ids: number[]): {[number]: Writer} fails Offline requires Store
+local writer = batched(fn(ids: number[]): {[number]: Writer} fails Offline needs Store
   local out: {[number]: Writer} = {}
   for w in Store.writers(ids)? do out[w.id] = w end
   return out
 end)
 
 -- The result has a type that can be written, for another module.
-export local shout: fn(word: string): string? requires Fiber = batched(fn(words: string[]): {[string]: string}
+export local shout: fn(word: string): string? needs Fiber = batched(fn(words: string[]): {[string]: string}
   print("shouting", #words)
   local out: {[string]: string} = {}
   for word in words do out[word] = word:upper() end
   return out
 end, 2)
 
-fn line(post: Post): string fails Offline requires Store
+fn line(post: Post): string fails Offline needs Store
   local w = writer(post.author)?
   return `{post.title} by {w and w.name or "nobody"}`
 end
 
-fn show(posts: Post[]) requires Store & Fiber
+fn show(posts: Post[]) needs Store & Fiber
   match forEach(posts, line) {
     Ok lines => print(table.concat(lines, ", ")),
     Offline e => print("offline", e.asked),
@@ -41,7 +41,7 @@ end
 fn main()
   local names = { "Ann", "Bob" }
   provide {
-    writers = fn(ids: number[]): Writer[] fails Offline requires Fiber
+    writers = fn(ids: number[]): Writer[] fails Offline needs Fiber
       print("asked for", encode(ids))
       sleep(1)
       if ids[1] == 9 then fail Offline { asked = #ids } end

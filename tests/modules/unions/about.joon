@@ -2,7 +2,7 @@ import { ChoiceField, EnumField, Field, ListField, MapField, Shape, ShapeError, 
 
 export record Abouts<T> {
   about: fn(): string,
-  try: fn(status: string, kind: string): string requires Fiber,
+  try: fn(status: string, kind: string): string needs Fiber,
 }
 
 fn about(f: Field): string

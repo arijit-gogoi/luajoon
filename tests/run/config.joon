@@ -16,7 +16,7 @@ fn isLong(password: Secret): string?
   return nil
 end
 
-fn read(values: {[string]: string}): string requires Fiber
+fn read(values: {[string]: string}): string needs Fiber
   local s = Settings.fromMap(values) expect "the settings"
   return table.concat({ tostring(s.port), tostring(s.redisPassword), s.region or "nowhere", s.mode, tostring(s.verbose) }, " ")
 end

@@ -36,7 +36,7 @@ fn inside(req: Request): Response
   }
 end
 
-fn try(method: string, path: string, site: string?): string requires Fiber
+fn try(method: string, path: string, site: string?): string needs Fiber
   local headers: {[string]: string} = { host = "shop.example" }
   headers.origin = site
   local req = Request { method = method, path = path, query = {}, headers = headers, body = "order=7" }

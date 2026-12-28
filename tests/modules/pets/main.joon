@@ -7,7 +7,7 @@ import {
 } from "db.pets"
 import { inspect, version } from "inspect"
 
-fn show(name: string, years: string): string requires Fiber
+fn show(name: string, years: string): string needs Fiber
   local pet = match load(name, years) {
     Ok v => v,
     NotFound => Pet { name = "nobody", age = 0 },

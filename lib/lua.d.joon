@@ -10,7 +10,7 @@ unstable extern module "_G"
   pure fn error(message: unknown, level: number?): never
   pure fn assert<T>(value: T?, message: string?): T
   -- Catches defects only. A `fail` inside passes through it.
-  pure fn pcall<T, fails e, requires r>(f: fn(): T fails e requires r): (boolean, unknown) fails e requires r
+  pure fn pcall<T, fails e, needs r>(f: fn(): T fails e needs r): (boolean, unknown) fails e needs r
 end
 
 unstable extern module "string"

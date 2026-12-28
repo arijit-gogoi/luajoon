@@ -14,11 +14,11 @@ record Wild { x: number }
 fn Wild.sample(x: fn()): Wild return Wild { x = 1 } end
 
 fn anything<T>(x: T): boolean return true end
-fn each<T>(x: T) requires Fiber
+fn each<T>(x: T) needs Fiber
   forAll(fn(y: T) => true) --! `forAll` can't make up a `T`
 end
 
-fn tests() requires Fiber
+fn tests() needs Fiber
   forAll(fn() => true) --! `forAll` needs a function that takes what to make up
   forAll(anything) --! `forAll` needs a function that takes what to make up
   forAll(fn(x) => true) --! parameter `x` needs a type

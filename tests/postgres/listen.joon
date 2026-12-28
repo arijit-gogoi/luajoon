@@ -7,7 +7,7 @@ import { scoped } from "luajoon.std"
 
 local words: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
 
-fn follow(send: fn(text: string) requires Fiber) fails PostgresError requires Postgres & Fiber
+fn follow(send: fn(text: string) needs Fiber) fails PostgresError needs Postgres & Fiber
   scoped(fn()
     local new = words:subscribe("")?
     send("ready\n")
@@ -19,7 +19,7 @@ fn follow(send: fn(text: string) requires Fiber) fails PostgresError requires Po
   end)?
 end
 
-fn handle(req: Request): Response fails PostgresError requires Postgres & Fiber
+fn handle(req: Request): Response fails PostgresError needs Postgres & Fiber
   if req.path == "/listen" then
     return stream(200, "text/plain", fn(send) match follow(send) { Ok => nil, PostgresError e => send(e.message) } end)
   end
@@ -31,7 +31,7 @@ fn main()
   match run() { Ok => nil, PostgresError e => print(e.message) }
 end
 
-fn run() fails PostgresError requires Fiber
+fn run() fails PostgresError needs Fiber
   provide layer Postgres => open(os.getenv("DATABASE_URL") or "", { connections = 2 })? in
     serve(fn(req) => match handle(req) { Ok v => v, PostgresError e => text(500, e.message) })
   end

@@ -9,6 +9,6 @@ fn main()
   run() expect "the settings"
 end
 
-fn run() fails ConfigError requires Fiber
+fn run() fails ConfigError needs Fiber
   provide services? in serve(handle) end
 end

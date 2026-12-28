@@ -11,7 +11,7 @@ local work = newCap("work", 3)
 local single = newCap("single", 1)
 
 -- How many run at once, and the most there were.
-fn busy(ms: number): Response fails SharedFull requires Fiber
+fn busy(ms: number): Response fails SharedFull needs Fiber
   local d = dictionary("test")
   local now = d.increment("now")?
   d.push("seen", tostring(now))?
@@ -34,7 +34,7 @@ fn spin(): Response
   return text(200, "")
 end
 
-fn handle(req: Request): Response fails TooMany | Busy | SharedFull requires Fiber
+fn handle(req: Request): Response fails TooMany | Busy | SharedFull needs Fiber
   local key = req.query.key or ""
   return route req {
     GET "/take" => text(200, "left " .. logins.take(key)?),

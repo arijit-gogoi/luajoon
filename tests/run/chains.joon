@@ -105,7 +105,7 @@ fn names()
   assert(({ 5, 6 }):map(fn(x) => x):fold(0, fn() => 3) == 3)
 end
 
-fn loops(): string requires Fiber
+fn loops(): string needs Fiber
   assert(printed(fn()
     for x in ({ 1, 2, 3, 4, 5 }):iter():filter(odd):map(fn(x) => x * 10) do
       if x == 30 then continue end

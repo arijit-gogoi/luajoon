@@ -17,20 +17,20 @@ unstable extern module "luajoon.datastar"
     -- Puts elements in place of those with the same ids. Datastar changes only what
     -- differs, so what the visitor has typed or selected stays.
     -- To change a drawing, send its whole `<svg>`.
-    patch: fn(elements: Html, options: PatchOptions?) requires Fiber,
+    patch: fn(elements: Html, options: PatchOptions?) needs Fiber,
     -- `selector` is as in CSS, such as "#log". Every element it finds is changed.
-    place: fn(where: Place, selector: string, elements: Html, options: PatchOptions?) requires Fiber,
-    remove: fn(selector: string, options: PatchOptions?) requires Fiber,
+    place: fn(where: Place, selector: string, elements: Html, options: PatchOptions?) needs Fiber,
+    remove: fn(selector: string, options: PatchOptions?) needs Fiber,
     -- Sets the page's signals to the fields of a record or map. Others stay.
-    signals: fn(values: unknown) requires Fiber,
+    signals: fn(values: unknown) needs Fiber,
     -- The same, but only for signals that the page doesn't have yet.
-    defaults: fn(values: unknown) requires Fiber,
+    defaults: fn(values: unknown) needs Fiber,
   }
   -- Answers a request that Datastar made, such as `get("/feed")`, and can go on
   -- changing the page until `body` ends or the visitor leaves. See `stream` in
   -- `luajoon.server`. For a single change, `html(200, elements)` and
   -- `json(200, signals)` do as well.
-  fn live<requires r>(body: fn(page: Page) requires r): Response requires r & Fiber
+  fn live<needs r>(body: fn(page: Page) needs r): Response needs r & Fiber
   -- The signals that Datastar sent, as JSON. A record that derives `Json` reads
   -- them: `Vote.fromJson(signals(req))`.
   fn signals(request: Request): string

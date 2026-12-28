@@ -43,7 +43,7 @@ fn size(tree: Tree): integer
 end
 
 -- What a failed test says, without the line and the seed.
-fn shows(test: fn() requires Limit & Fiber): string requires Limit & Fiber
+fn shows(test: fn() needs Limit & Fiber): string needs Limit & Fiber
   local fine, why = pcall(test)
   if fine then return "fine" end
   local out: string[] = {}
@@ -65,12 +65,12 @@ fn sorts(xs: number[]): boolean
   return true
 end
 
-fn refuses(names: string[]): boolean fails Refused requires Limit
+fn refuses(names: string[]): boolean fails Refused needs Limit
   if #names > Limit.most then fail Refused { why = "too many" } end
   return true
 end
 
-fn tests() requires Limit & Fiber
+fn tests() needs Limit & Fiber
   -- What it makes up fits the rules, and comes back from JSON.
   assert(shows(fn() forAll(fn(user: User) => #User.problems(user) == 0) end) == "fine")
   assert(shows(fn() forAll(fn(user: User): boolean fails JsonError

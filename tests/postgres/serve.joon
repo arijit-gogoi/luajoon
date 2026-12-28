@@ -6,7 +6,7 @@ import { sleep } from "luajoon.std"
 
 database Blog from postgres "migrations"
 
-fn run() fails PostgresError requires Fiber
+fn run() fails PostgresError needs Fiber
   provide layer Blog => Blog.open(os.getenv("DATABASE_URL") or "", { connections = 5 })? in
     serve(fn(req)
       if req.path == "/stuck" then

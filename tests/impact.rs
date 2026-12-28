@@ -26,11 +26,11 @@ record Note { id: integer, title: string }
 error Missing { id: integer }
 
 -- One note. It must exist.
-export fn find(id: integer): Note fails Missing | SqliteError requires Db
+export fn find(id: integer): Note fails Missing | SqliteError needs Db
   return Db.first("SELECT id, title FROM notes WHERE id = ?", id)? or fail Missing { id = id }
 end
 
-export fn rename(id: integer, title: string) fails SqliteError requires Db
+export fn rename(id: integer, title: string) fails SqliteError needs Db
   Db.execute("UPDATE notes SET title = ? WHERE id = ?", title, id)?
 end
 "#;
@@ -49,17 +49,17 @@ import { SqliteError } from "luajoon.sqlite"
 import { Names } from "names"
 import { Db, find, Missing, rename } from "store"
 
-fn show(id: integer): Response fails Missing | SqliteError requires Db
+fn show(id: integer): Response fails Missing | SqliteError needs Db
   local note = find(id)?
   return text(200, note.title)
 end
 
-fn change(id: integer): Response fails SqliteError requires Db & Names
+fn change(id: integer): Response fails SqliteError needs Db & Names
   rename(id, Names.clean("a  b"))?
   return text(200, "")
 end
 
-export fn answer(req: Request): Response fails SqliteError requires Db & Names
+export fn answer(req: Request): Response fails SqliteError needs Db & Names
   return route req {
     GET "/notes/:id(integer)" => match show(id) { Ok res => res, Missing => text(404, ""), _ e => fail e },
     POST "/notes/:id(integer)" => change(id)?,
@@ -76,7 +76,7 @@ fn main()
   match run() { Ok => nil, SqliteError e => error(e.message) }
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide plain(): Names, layer Db => Db.open("notes.db")? in serve(answer)? end
 end
 "#;
@@ -87,7 +87,7 @@ fn main()
   match run() { Ok => nil, _ => print("none") }
 end
 
-fn run() fails Missing | SqliteError requires Fiber
+fn run() fails Missing | SqliteError needs Fiber
   provide layer Db => Db.open(":memory:")? in print(find(1)?.title) end
 end
 "#;
@@ -119,7 +119,7 @@ fn shows_what_a_function_reaches() {
     let dir = app("function");
     let shown = ask(&dir, &["impact", "find"]);
     let expected = "\
-fn find(id: integer): Note fails Missing | SqliteError requires Db
+fn find(id: integer): Note fails Missing | SqliteError needs Db
   store.joon:8
 
 Used in 1 place:
@@ -142,7 +142,7 @@ If it can fail with a new error:
   main.joon:8  match run() { Ok => nil, SqliteError e => error(e.message) }
 
 If it needs a new service:
- add it to `requires` of
+ add it to `needs` of
   app.joon: show, answer
   main.joon: run
   and 1 function in tests
@@ -184,7 +184,7 @@ fn follows_sql() {
     assert!(ask(&dir, &["impact", "Note.title"]).contains("store.joon:9  find  "));
     // A view reads the tables behind it.
     let more = STORE.to_string()
-        + "\nexport fn titles(): integer fails SqliteError requires Db\n  return #Db.query(\"SELECT title FROM titles\")?\nend\n";
+        + "\nexport fn titles(): integer fails SqliteError needs Db\n  return #Db.query(\"SELECT title FROM titles\")?\nend\n";
     std::fs::write(dir.join("store.joon"), more).expect("write file");
     assert!(ask(&dir, &["impact", "notes.title"]).contains("  titles reads it  "));
 }
@@ -193,7 +193,7 @@ fn follows_sql() {
 fn finds_names() {
     let dir = app("names");
     let of = |name: &str| ask(&dir, &["impact", name]).lines().take(2).collect::<Vec<_>>().join("\n");
-    let find = "fn find(id: integer): Note fails Missing | SqliteError requires Db\n  store.joon:8";
+    let find = "fn find(id: integer): Note fails Missing | SqliteError needs Db\n  store.joon:8";
     for name in ["find", "store.find", "store.joon:9", "./store.joon:8"] {
         assert_eq!(of(name), find, "{name}");
     }
@@ -312,8 +312,8 @@ fn finds_the_route_that_takes_a_form() {
     let app = APP
         .replace("fn show(", "record New derives Form { title: string }\n\nfn show(")
         .replace(
-            "fails SqliteError requires Db & Names\n  return route",
-            "fails FormError | SqliteError requires Db & Names\n  return route",
+            "fails SqliteError needs Db & Names\n  return route",
+            "fails FormError | SqliteError needs Db & Names\n  return route",
         )
         .replace("POST \"/notes/:id(integer)\" =>", "POST \"/notes/:id(integer)\" (new: New) =>");
     let app = format!("import {{ Form, FormError }} from \"luajoon.web\"\n{app}");

@@ -62,7 +62,7 @@ fn load(id: number): User fails NotFound | Busy
   return User { name = `u{id}`, admin = id == 1, role = "reader" }
 end
 
-fn try(id: number): string requires Fiber
+fn try(id: number): string needs Fiber
   return match load(id) {
     Ok { admin = true, name } => name .. "!",
     Ok user if id > 5 => user.name .. "+",

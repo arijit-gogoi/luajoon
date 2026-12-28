@@ -4,7 +4,7 @@ unstable extern module "luajoon.html"
   -- these, or nothing. Text is escaped.
   record Html {}
   -- The HTML of every item, one after the other.
-  pure fn each<T, fails e, requires r>(list: read T[], body: fn(item: T): Html fails e requires r): Html fails e requires r
+  pure fn each<T, fails e, needs r>(list: read T[], body: fn(item: T): Html fails e needs r): Html fails e needs r
   -- Joins the names of classes, leaving out nil: `classes(Card.box, extra)`.
   pure fn classes(...string?): string
   -- HTML as a string.

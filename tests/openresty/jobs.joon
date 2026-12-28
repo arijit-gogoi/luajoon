@@ -13,11 +13,11 @@ record Task derives Json { name: string, ms: number }
 local tasks: Jobs<Task> = newJobs("tasks", Task.toJson, Task.fromJson)
 
 -- Notes in the file that a task began or ended, so that this outlasts the server.
-fn count(name: string) fails SqliteError requires Counts
+fn count(name: string) fails SqliteError needs Counts
   Counts.execute("INSERT INTO counts (name, n) VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1", name)?
 end
 
-fn handle(req: Request): Response fails SqliteError requires Counts & Sqlite & Fiber
+fn handle(req: Request): Response fails SqliteError needs Counts & Sqlite & Fiber
   if req.method == "POST" then
     tasks:add(Task { name = req.body, ms = tonumber(req.query.ms or "") or 0 })?
     return text(200, "added")
@@ -26,7 +26,7 @@ fn handle(req: Request): Response fails SqliteError requires Counts & Sqlite & F
   return text(200, "n=" .. (row and row.n or 0) .. " waiting=" .. tasks:waiting()?)
 end
 
-fn background() requires Counts & Sqlite & Fiber
+fn background() needs Counts & Sqlite & Fiber
   local starts = match dictionary("test").increment("starts") { Ok v => v, SharedFull => 0 }
   print("background " .. starts)
   if os.getenv("CRASH") and starts == 1 then error("a bug at the start") end
@@ -45,7 +45,7 @@ fn main()
   run(path) expect "the database"
 end
 
-fn run(path: string) fails SqliteError requires Fiber
+fn run(path: string) fails SqliteError needs Fiber
   provide layer Counts => Counts.open(path)?, layer Sqlite => Counts.sqlite() in
     serveAndRun(fn(req) => match handle(req) { Ok v => v, SqliteError e => text(500, e.message) }, background)
   end

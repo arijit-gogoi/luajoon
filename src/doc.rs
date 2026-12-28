@@ -197,7 +197,7 @@ mod tests {
         assert!(std.contains("fn timeout<T") && std.contains("service Scope opaque: never end"), "{std}");
         let one = find("retry").expect("a function");
         assert!(one.starts_with("import { retry } from \"luajoon.std\"\n\n-- Runs `body` again"), "{one}");
-        assert!(one.trim_end().ends_with("fails e requires r & Fiber"), "{one}");
+        assert!(one.trim_end().ends_with("fails e needs r & Fiber"), "{one}");
         let request = find("Request").expect("a record");
         assert!(request.contains("rawPath: string?") && request.trim_end().ends_with('}'), "{request}");
         assert!(find("string.find").is_some_and(|t| t.contains("plain: boolean?")));

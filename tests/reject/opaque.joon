@@ -60,6 +60,6 @@ fn reads(text: string)
   local b = Tag.fromRow({}) --! `Tag` has no `fromRow`
 end
 
-fn rows(): Email[] requires Notes & Fiber
+fn rows(): Email[] needs Notes & Fiber
   return Notes.query("SELECT title AS text FROM notes") expect "rows" --! only `opaque.values` can make an `Email`
 end

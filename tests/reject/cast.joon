@@ -32,7 +32,7 @@ fn silent(x: unknown): Plain
   return (x as Plain)? --! add `fails CastError`
 end
 
-fn unhandled(x: unknown): string requires Fiber
+fn unhandled(x: unknown): string needs Fiber
   local n = x as number expect "a number"
   return tostring(n) .. (x as Plain).id --! write `(x as T)?`, with parentheses, to pass that on
 end

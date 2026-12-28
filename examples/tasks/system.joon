@@ -71,7 +71,7 @@ export fn fileCache(path: string): layer Cache
   return layer Cache => openCache(path)
 end
 
-fn openCache(path: string): Cache requires Fiber
+fn openCache(path: string): Cache needs Fiber
   local known: {[string]: string} = {}
   for line in lines(match readFile(path) { Ok text => text, FsError => "" }) do
     local task, print = line:match("^(%S+) (%S+)$")
@@ -90,7 +90,7 @@ end
 
 -- Keeps two runs from working in the same place. Making a directory either
 -- works or fails, so two processes can't both succeed.
-export fn lock(path: string): string fails LockHeld requires Scope
+export fn lock(path: string): string fails LockHeld needs Scope
   return acquireRelease(fn()
     if not fs_mkdir(path, 493) then fail LockHeld { path = path } end
     return path

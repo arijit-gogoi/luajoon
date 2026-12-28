@@ -26,11 +26,11 @@ error NotFound { id: string }
 record User { id: string, name: string }
 service Db fn find(id: string): User? end
 
-export fn getUser(id: string): User fails NotFound requires Db
+export fn getUser(id: string): User fails NotFound needs Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
-export fn map<T, U, fails e, requires r>(xs: T[], f: fn(T): U fails e requires r): U[] fails e requires r
+export fn map<T, U, fails e, needs r>(xs: T[], f: fn(T): U fails e needs r): U[] fails e needs r
   local out: U[] = {}
   for i, x in ipairs(xs) do out[i] = f(x)? end
   return out
@@ -63,7 +63,7 @@ import { getUser, map, User, NotFound, Db } from "users"
 local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
-fn nameOf(id: string): string requires Db
+fn nameOf(id: string): string needs Db
   local user = match getUser(id) { Ok user => user, NotFound => guest }
   return user.name
 end
@@ -135,12 +135,12 @@ named     = Name ":" type | "fn" Name fntype
 function  = "fn" Name [ generics ] [ ( ":" | "." ) Name [ generics ] ] "(" [ params ] ")" signature block "end"
 cached    = "cached" "fn" Name [ ( ":" | "." ) Name ] "(" [ params ] ")" signature [ "with" "{" "max" "=" Number "}" ] block "end"
 generics  = "<" generic { "," generic } ">"
-generic   = Name | "fails" Name | "requires" Name
+generic   = Name | "fails" Name | "needs" Name
 params    = param { "," param } [ "," rest ] | rest
 param     = Name ":" type [ "=" expr ]
 rest      = "..." Name ":" type
 signature = [ ":" result ] effects
-effects   = [ "fails" Name { "|" Name } ] [ "requires" Name { "&" Name } ]
+effects   = [ "fails" Name { "|" Name } ] [ "needs" Name { "&" Name } ]
 result    = type | "(" type "," type { "," type } ")"
 
 type      = opt { "|" opt }
@@ -197,11 +197,11 @@ stability = "stable" | "unstable" | "deprecated"
 - **Declarations** stand at the top level of a module, after the imports. Functions can also be defined inside others.
 - **`?`** stands right after a call or a closing parenthesis, without a space, and more can follow: `find(id)?.name`. After `as`, a `?` belongs to the type, so it takes parentheses, as in `(x as number)?`. So does one for an operator: `(a / b)?`.
 - **`expect`** and **`as`** bind tightly: `f() expect "why" + 1` is `(f() expect "why") + 1`. The text can also be in backticks. `expect` stands on the same line as the end of the call.
-- **Services** are joined with `&`, since a comma would be ambiguous in a parameter list, as in `f: fn() requires A, b: string`.
+- **Services** are joined with `&`, since a comma would be ambiguous in a parameter list, as in `f: fn() needs A, b: string`.
 - **Calls** need parentheses: `f"..."` isn't supported, and `Name{...}` makes a record or an error. The `(` must be on the same line as the function. A record that is written out needs parentheses before `:` or `.`, as in `(Box { value = 3 }):get()`.
 - **Short functions:** the body of `fn(x) => expr` extends as far as possible. It can't have a written result or effects.
 - **A statement** that is an expression must be a call, also with `?` or `expect` after it, a `fail` or a `match`.
-- **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn`, `provide` and `requires`. These six still work as names of fields.
+- **Reserved words** are Lua's, `goto` included, and `export`, `fail`, `fails`, `fn` and `provide`. These five still work as names of fields. Other words with a meaning, such as `needs`, `match` and `cookie`, are ordinary names wherever that meaning doesn't fit.
 - **All other words are names** except where they start something: `error("x")` and `type(x)` are calls, and variables can be called `match`, `expect`, `cached`, `cookie`, `read`, `layer`, `route` or `const`.
 - **`match`** is a keyword only before a name, a text or a number on the same line. So a table made on the spot goes in a `local` first.
 - **`|>`** binds more tightly than comparisons, and less than `..` and arithmetic: `a + b |> f == c` is `f(a + b) == c`. On its right stands one function or call, with what follows it, such as `?` or a method. It can start a line.
@@ -236,8 +236,8 @@ Checking is local: parameters are annotated, expected types flow inward to table
 | `{[K]: V}` | A map |
 | `read T[]`, `read {[K]: V}` | A list or map that can't be changed through this name |
 | A record, enum, case of an enum, error, service or interface | By name, such as `User` or `Box<number>` |
-| `fn(T, U): V fails E requires S` | A function |
-| `layer S fails E requires R` | A recipe for a service |
+| `fn(T, U): V fails E needs S` | A function |
+| `layer S fails E needs R` | A recipe for a service |
 
 - **Names count:** two records with the same fields are different types. A table literal is accepted where a record, an error or a service is expected, if its fields match.
 - **Lists and maps:** indexing gives `T?` or `V?`, while `ipairs` and `pairs` give the plain type. Setting an entry of a map to nil removes it.
@@ -402,7 +402,7 @@ end
 
 ## Functions
 
-- **Signatures:** if nothing of result, `fails` and `requires` is written, the compiler works them all out. If any part is written, all of it is checked. An exported function is always checked, so one with nothing written returns nothing and has no effects.
+- **Signatures:** if nothing of result, `fails` and `needs` is written, the compiler works them all out. If any part is written, all of it is checked. An exported function is always checked, so one with nothing written returns nothing and has no effects.
 - **Defaults:** `n: number = 1` can be left out or be nil, and is a `number` inside. The default is worked out at each call and may use the parameters before it.
 - **Any number of arguments:** `...parts: string` is a list inside the function. `f(...list)` passes a list on, as the last argument, to a function that takes any number.
 - **Several results:** `fn divide(a: number, b: number): (number, number)` ends with `return x, y`. Wherever one value is wanted, only the first counts. Where a function takes any number, as `print` does, a call as the last argument gives all of its results.
@@ -430,7 +430,7 @@ A `cached` function keeps its answers, and gives one again for the same argument
 - **`pure`** in a declaration file, as in `pure fn upper(s: string): string`, says that a function of Lua gives the same for the same arguments and does nothing else. What it returns, such as a `Set`, may have methods that are the same. This is trusted, not checked.
 - **Its parameters and results are data:** no functions, services, layers, interfaces, `unknown`, `Secret` or records with methods from Lua. It has at least one result, and no type parameters.
 - **Tables are copied** on the way in and out, unless nobody can change them, so the program runs as it would without `cached`.
-- **A failure isn't kept.** If the function `requires Fiber`, others who ask for the same answer meanwhile wait for the first.
+- **A failure isn't kept.** If the function `needs Fiber`, others who ask for the same answer meanwhile wait for the first.
 - It stands at the top level of a module, and can be exported or belong to a record, as in `cached fn Post:html(): Html`.
 
 ### Pipes
@@ -601,7 +601,7 @@ fn greet(id: string): string fails NotFound | Refused
 end
 
 -- Handle them.
-fn show(id: string): string requires Fiber
+fn show(id: string): string needs Fiber
   return match find(id) {
     Ok name, age => `{name}, {age}`,
     NotFound e => "no " .. e.id,
@@ -632,7 +632,7 @@ Where nothing can fail, `?`, `expect` and `Ok` are errors. So the places where a
 
 ## Effects
 
-Every function type has two sets: the errors it can fail with (`fails`), and the services it needs from outside (`requires`).
+Every function type has two sets: the errors it can fail with (`fails`), and the services it needs from outside (`needs`).
 
 | Expression | Errors | Services |
 |---|---|---|
@@ -649,14 +649,14 @@ Every function type has two sets: the errors it can fail with (`fails`), and the
 
 `Fiber` is a built-in service that means "this must run inside a LuaJoon fiber", a task that can wait. It exists because a function without errors and services isn't always safe as a callback from C: a `table.sort` comparator that handles all of its errors would still crash, because handling them suspends.
 
-- Any other error or service implies it. So it is written only when nothing else shows, as in `fn sleep(ms: number) requires Fiber`.
+- Any other error or service implies it. So it is written only when nothing else shows, as in `fn sleep(ms: number) needs Fiber`.
 - `match`, `expect` and `provide` never remove it. Only running `main` does, and no program can provide it.
 - `Scope`, for resources that are released at the end of a `scoped`, can't be provided by a program either. Nor can `TestClock`, which `advance` in `luajoon.test_clock` needs: only `withTestClock` gives it.
 
 ### Rules
 
 1. **Functions as values:** a function with fewer errors and services fits where more are allowed, never the reverse. A function type with nothing written takes only functions without effects.
-2. **Effect variables:** `fails e` and `requires r` in `<...>` stand for the sets of a callback or a layer. At each call they take the smallest sets that fit. A signature can have several, as in `fails e | f | Timeout`.
+2. **Effect variables:** `fails e` and `needs r` in `<...>` stand for the sets of a callback or a layer. At each call they take the smallest sets that fit. A signature can have several, as in `fails e | f | Timeout`.
 3. **Where they may appear:** each must be in the type of at least one callback or layer parameter, since nothing else determines it.
 4. **Recursion:** functions that call each other are worked out together, starting from empty sets, until nothing changes.
 5. **Cases by name** with a variable in the set leave the variable, so the `match` needs a `_` too.
@@ -673,18 +673,18 @@ error Refused { url: string }
 service Config fn get(key: string): string? end
 service Db fn find(id: string): string end
 
-fn connect(): Db fails Refused requires Config
+fn connect(): Db fails Refused needs Config
   local url = Config.get("db") or fail Refused { url = "" }
   return { find = fn(id) => `{id}@{url}` }
 end
 
-local database = layer Db => connect()?    -- a `layer Db fails Refused requires Config`
+local database = layer Db => connect()?    -- a `layer Db fails Refused needs Config`
 
-fn show(id: string): string requires Db
+fn show(id: string): string needs Db
   return Db.find(id)
 end
 
-fn run() fails Refused requires Fiber
+fn run() fails Refused needs Fiber
   provide database?, { get = fn(key) => key }: Config in
     assert(show("ann") == "ann@db")
   end
@@ -765,7 +765,7 @@ fn Code.new(text: string): Code fails BadCode
   return Code { text = text:upper() }
 end
 
-fn Code.sample(text: string): Code? requires Fiber
+fn Code.sample(text: string): Code? needs Fiber
   return match Code.new(text) { Ok code => code, BadCode => nil }
 end
 
@@ -947,7 +947,7 @@ fn posts(req: Request): Response fails FormError
 end
 
 -- Shows the page again, with what was typed.
-fn change(req: Request, id: integer): Response requires Fiber
+fn change(req: Request, id: integer): Response needs Fiber
   local sent = form(req)
   return match NewPost.fromForm(sent) {
     Ok new => text(200, `{id}: {new.title}`),
@@ -955,7 +955,7 @@ fn change(req: Request, id: integer): Response requires Fiber
   }
 end
 
-fn answer(req: Request): Response requires Fiber
+fn answer(req: Request): Response needs Fiber
   return match posts(req) { Ok res => res, FormError e => text(400, e.message) }
 end
 
@@ -1092,7 +1092,7 @@ import { SqliteError } from "luajoon.sqlite"
 
 database Notes from "migrations"
 
-fn titles(): string[] fails SqliteError requires Notes
+fn titles(): string[] fails SqliteError needs Notes
   local out: string[] = {}
   for row in Notes.query("SELECT title FROM notes WHERE state = ?", "open")? do
     table.insert(out, row.title)
@@ -1100,7 +1100,7 @@ fn titles(): string[] fails SqliteError requires Notes
   return out
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Notes => Notes.open(":memory:")? in
     Notes.execute("INSERT INTO notes (title) VALUES (?)", "milk")?
     assert(table.concat(titles()?, ", ") == "milk")
@@ -1127,7 +1127,7 @@ end
 `Blog.admin(req, options)` answers a request with pages about the tables, and has the type
 
 ```
-fn(req: Request, options: { password: Secret?, path: string?, hide: (...)[]?, show: (...)[]? }): Response fails SqliteError requires Blog
+fn(req: Request, options: { password: Secret?, path: string?, hide: (...)[]?, show: (...)[]? }): Response fails SqliteError needs Blog
 ```
 
 or `fails PostgresError` for Postgres. The types come from `luajoon.server` and `luajoon.config`.
@@ -1182,7 +1182,7 @@ end
 
 ### Rust
 
-`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `requires Fiber`, and one marked `/// luajoon: pure` can be used by a [cached function](#cached-functions). This needs LuaJIT.
+`import { count } from "native.words"` calls a `pub fn` of `native/src/words.rs`, in a crate next to the program. The LuaJoon types come from the Rust ones, and a `Result` becomes `fails`. A function marked `/// luajoon: slow` runs on another thread and `needs Fiber`, and one marked `/// luajoon: pure` can be used by a [cached function](#cached-functions). This needs LuaJIT.
 
 ### OpenAPI
 

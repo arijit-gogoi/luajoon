@@ -487,7 +487,7 @@ end
 
 fn wrong(problems: Problem[]): Response return json(400, problems) end
 
-fn answer(req: Request): Response requires Fiber
+fn answer(req: Request): Response needs Fiber
   return route req {
     GET "/a/:id(integer)" => again(1),
     GET "/a/:name" => json(200, name),

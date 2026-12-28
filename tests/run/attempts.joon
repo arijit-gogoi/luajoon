@@ -39,7 +39,7 @@ fn check(id: string) fails NotFound
   if id == "none" then fail NotFound { id = id } end
 end
 
-fn describe(id: string): string requires Fiber
+fn describe(id: string): string needs Fiber
   return match load(id) {
     Ok user => user,
     NotFound e => "no " .. e.id,
@@ -55,12 +55,12 @@ fn size(id: string): number fails NotFound | Busy
 end
 
 -- One error of several is handled, and the others go on.
-fn unlessBusy(id: string): string fails NotFound requires Fiber
+fn unlessBusy(id: string): string fails NotFound needs Fiber
   return match load(id) { Ok v => v, Busy => "later", NotFound e => fail e }
 end
 
 -- What a block returns leaves the function, and so does a `?` in a case.
-fn blocks(id: string): string fails NotFound requires Fiber
+fn blocks(id: string): string fails NotFound needs Fiber
   match pair(id) {
     Ok name, n => do
       if n == 3 then return name .. " " .. n end
@@ -74,7 +74,7 @@ fn blocks(id: string): string fails NotFound requires Fiber
 end
 
 -- The errors of an argument don't belong to the call around it.
-fn outside(id: string): string fails NotFound | Busy requires Fiber
+fn outside(id: string): string fails NotFound | Busy needs Fiber
   return match pair(load(id)?) { Ok name => name, NotFound => "inner" }
 end
 

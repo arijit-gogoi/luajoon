@@ -20,14 +20,14 @@ fn spin(seconds: number)
   while os.time() < stop do end
 end
 
-fn slow(): Response requires Fiber
+fn slow(): Response needs Fiber
   sleep(10)
   spin(7)
   sleep(10)
   return text(200, "done")
 end
 
-fn handle(req: Request): Response requires Fiber
+fn handle(req: Request): Response needs Fiber
   return route req {
     GET "/" => text(200, "fine"),
     GET "/forever" => forever(),

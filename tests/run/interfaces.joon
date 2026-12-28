@@ -58,7 +58,7 @@ fn chosen(known: Known): Shape
     Square s => Circle { radius = s.side },
   }
 end
-fn first(sources: Source[]): string requires Fiber
+fn first(sources: Source[]): string needs Fiber
   for _, s in ipairs(sources) do
     local text = match s:read() { Ok v => v, Empty => nil }
     if text then return text end

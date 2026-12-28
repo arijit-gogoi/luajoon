@@ -15,7 +15,7 @@ record Form derives Json { suggestion: string, problem: string }
 -- Who a vote is from, as a random text.
 cookie voter: string? with { days = 30 }
 
-fn index(req: Request): Response requires Poll
+fn index(req: Request): Response needs Poll
   local id = voter:get(req)
   local page = html(200, layout(results(Poll.options(), Poll.watching(), id and Poll.choice(id))))
   page.headers["Cache-Control"] = "no-store"
@@ -24,7 +24,7 @@ fn index(req: Request): Response requires Poll
 end
 
 -- Sends the results whenever they change, for as long as the page is open.
-fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
+fn follow(page: Page, voter: string) fails SharedFull needs Poll & Fiber
   scoped(fn()
     acquireRelease(fn() Poll.arrive()? end, fn(_) Poll.leave() end)?
     -- A page that is too slow for all the changes starts again.
@@ -32,10 +32,10 @@ fn follow(page: Page, voter: string) fails SharedFull requires Poll & Fiber
   end)?
 end
 
-fn showChanges(page: Page, voter: string) requires Poll & Scope & Fiber
+fn showChanges(page: Page, voter: string) needs Poll & Scope & Fiber
   local changes = Poll.changes()
   local seen = ""
-  fn show() requires Poll & Fiber
+  fn show() needs Poll & Fiber
     local version = Poll.version()
     -- After many votes at once, the page has them all from the first time.
     if version == seen then return end
@@ -46,7 +46,7 @@ fn showChanges(page: Page, voter: string) requires Poll & Scope & Fiber
   for _ in changes do show() end
 end
 
-fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
+fn suggest(req: Request): Response fails JsonError | SharedFull needs Poll
   local sent = Form.fromJson(signals(req))?
   local name = (sent.suggestion:gsub("%s+", " ")):match("^ ?(.-) ?$") or ""
   local options = Poll.options()
@@ -62,13 +62,13 @@ fn suggest(req: Request): Response fails JsonError | SharedFull requires Poll
   return json(200, Form { suggestion = "", problem = "" })
 end
 
-fn vote(voter: string, option: integer): Response fails SharedFull requires Poll
+fn vote(voter: string, option: integer): Response fails SharedFull needs Poll
   Poll.vote(voter, option)?
   -- Every open page hears of it from `follow`, this one too.
   return Response { status = 204, headers = {}, body = "" }
 end
 
-fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & Fiber
+fn answer(req: Request): Response fails JsonError | SharedFull needs Poll & Fiber
   local id = voter:get(req) or ""
   return route req {
     GET "/" => index(req),
@@ -80,7 +80,7 @@ fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & F
   }
 end
 
-export fn handle(req: Request): Response requires Poll & Fiber
+export fn handle(req: Request): Response needs Poll & Fiber
   return match answer(req) {
     Ok res => res,
     JsonError e => text(400, e.message .. "\n"),

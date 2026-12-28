@@ -72,7 +72,7 @@ local asked = newCounter("asked", "Questions for names.")
 local waits = newTiming("waits", "Waiting for names.")
 
 -- Keys that are whole numbers.
-local nameOf = batched(fn(ids: PostId[]): {[PostId]: string} requires Fiber
+local nameOf = batched(fn(ids: PostId[]): {[PostId]: string} needs Fiber
   asked:add()
   waits:measure(fn() => sleep(60000))
   local out: {[PostId]: string} = {}
@@ -80,7 +80,7 @@ local nameOf = batched(fn(ids: PostId[]): {[PostId]: string} requires Fiber
   return out
 end)
 
-fn together() requires Fiber
+fn together() needs Fiber
   local names = forEach({ 1, 2, 3 }, fn(i) => nameOf(PostId(i)) or "nobody")
   local times: integer = waits:count()
   assert(table.concat(names, ", ") == "post 1, post 2, post 3")

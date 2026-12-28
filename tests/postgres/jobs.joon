@@ -31,14 +31,14 @@ fn send(mail: Mail) fails Refused
   }
 end
 
-fn problems(jobs: Jobs<Mail>): string fails PostgresError requires Postgres & Fiber
+fn problems(jobs: Jobs<Mail>): string fails PostgresError needs Postgres & Fiber
   local out: string[] = {}
   for _, f in ipairs(jobs:failed()?) do table.insert(out, f.attempts .. " " .. f.text .. " " .. f.problem) end
   return table.concat(out, "; ")
 end
 
 -- A job belongs to the transaction that adds it.
-fn together() fails PostgresError requires Blog & Postgres & Fiber
+fn together() fails PostgresError needs Blog & Postgres & Fiber
   match Blog.transaction(fn()
     Blog.execute("INSERT INTO users (email) VALUES (?)", "a")?
     mails:add(Digest { page = 1 })?
@@ -52,7 +52,7 @@ fn together() fails PostgresError requires Blog & Postgres & Fiber
   assert(mails:waiting()? == 1)
 end
 
-fn all(url: string) fails PostgresError requires Fiber
+fn all(url: string) fails PostgresError needs Fiber
   provide layer Blog => Blog.open(url)?, layer Postgres => Blog.postgres() in
     -- The tables are made here, and stay although the transaction is undone.
     together()?
@@ -66,7 +66,7 @@ fn all(url: string) fails PostgresError requires Fiber
   end
 end
 
-fn basics() fails PostgresError requires Postgres & Fiber
+fn basics() fails PostgresError needs Postgres & Fiber
   assert(mails:waiting()? == 0 and runDue(mails, send)? == 0)
   assert(mails:add(Welcome { to = "Ann" })? == 1)
   others:add(Digest { page = 9 })?
@@ -81,7 +81,7 @@ fn basics() fails PostgresError requires Postgres & Fiber
   assert(mails:remove(id)? and not mails:remove(id)?)
 end
 
-fn failures() fails PostgresError requires Postgres & Fiber
+fn failures() fails PostgresError needs Postgres & Fiber
   local twice: WorkOptions<Mail> = { retries = pause(0):times(1) }
   local id = mails:add(Welcome { to = "" })? or 0
   assert(printed(fn() print(capture(fn() print(runDue(mails, send, twice)?) end)?) end)? == [[
@@ -107,7 +107,7 @@ error: a job has failed for the last time  attempts=2 id=7 jobs=mails problem="F
   assert((last and last.problem:match("^can't be read: `kind` must be one of")) == "can't be read: `kind` must be one of")
 end
 
-fn regular() fails PostgresError requires Postgres & Fiber
+fn regular() fails PostgresError needs Postgres & Fiber
   local options: WorkOptions<Mail> = { regular = { { name = "digest", when = every(3600000), job = Digest { page = 1 } } } }
   assert(runDue(mails, send, options)? == 0)
   -- Three were missed, and one makes up for them.
@@ -121,7 +121,7 @@ fn regular() fails PostgresError requires Postgres & Fiber
   assert(runDue(mails, send, options)? == 0)
 end
 
-fn working() fails PostgresError requires Postgres & Fiber
+fn working() fails PostgresError needs Postgres & Fiber
   local running, most, done = 0, 0, 0
   for i = 1, 5 do others:add(Digest { page = i })? end
   match timeout(400, fn() work(others, fn(_: Mail)
@@ -146,14 +146,14 @@ fn working() fails PostgresError requires Postgres & Fiber
 end
 
 -- Keeps the log out of the test's output.
-fn quietly<T, fails e, requires r>(body: fn(): T fails e requires r): T? fails e requires r & Fiber
+fn quietly<T, fails e, needs r>(body: fn(): T fails e needs r): T? fails e needs r & Fiber
   local result: T? = nil
   capture(fn() result = body()? end)?
   return result
 end
 
 -- Many take jobs at the same time, and each job is done once.
-fn shared() fails PostgresError requires Postgres & Fiber
+fn shared() fails PostgresError needs Postgres & Fiber
   forEach({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, fn(i) others:add(Digest { page = i })? end)?
   local pages: integer[] = {}
   local counts = forEach({ 1, 2, 3, 4 }, fn(_) => runDue(others, fn(mail: Mail)

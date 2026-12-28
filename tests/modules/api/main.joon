@@ -4,7 +4,7 @@ import { answer } from "app"
 import { Request, Response } from "luajoon.server"
 import { deleteNotesNote, getNotesId, getNotesIdExact, health, list, Label, NewNote, Own, OwnError, postNotes, queryNotes, queryNotesTitles, size, Titles } from "own"
 
-fn ask(method: string, address: string, body: string = "", headers: {[string]: string}?): Response requires Fiber
+fn ask(method: string, address: string, body: string = "", headers: {[string]: string}?): Response needs Fiber
   local path, rest = address:match("^([^?]*)%??(.*)$")
   local query: {[string]: string} = {}
   for name, value in (rest or ""):gmatch("(%w+)=(%w+)") do query[name] = value end
@@ -23,13 +23,13 @@ fn client(token: string?): Own
   }
 end
 
-fn description() requires Fiber
+fn description() needs Fiber
   local own = ask("GET", "/openapi.json")
   assert(own.status == 200 and own.headers["Content-Type"] == "application/json")
   assert(own.body:sub(1, 66) == '{"openapi":"3.2.0","info":{"title":"Notes","version":"2.1"},"paths')
 end
 
-fn try() fails OwnError requires Own
+fn try() fails OwnError needs Own
   local new = postNotes(NewNote { title = "Tea", due_date = "2027-01-02", mark = Label { text = "x" } })?
   assert(new.title == "Tea" and new.due_date == "2027-01-02")
   assert(getNotesId(3)?.made == 3 and getNotesIdExact(3)?.made == 3)

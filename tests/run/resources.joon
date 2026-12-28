@@ -5,7 +5,7 @@ error Broken { name: string }
 service Log fn write(text: string) end
 record Conn { name: string }
 
-fn open(name: string): Conn fails Broken requires Log & Scope
+fn open(name: string): Conn fails Broken needs Log & Scope
   return acquireRelease(fn()
     if name == "bad" then fail Broken { name = name } end
     Log.write("open " .. name)
@@ -14,11 +14,11 @@ fn open(name: string): Conn fails Broken requires Log & Scope
 end
 
 -- `scoped` takes care of Scope, and leaves the callback's other needs.
-fn withConn<T, fails e, requires r>(name: string, f: fn(Conn): T fails e requires r): T fails e | Broken requires r & Log
+fn withConn<T, fails e, needs r>(name: string, f: fn(Conn): T fails e needs r): T fails e | Broken needs r & Log
   return scoped(fn() => f(open(name)?)?)?
 end
 
-fn after<T>(ms: number, value: T): T requires Fiber
+fn after<T>(ms: number, value: T): T needs Fiber
   sleep(ms)
   return value
 end

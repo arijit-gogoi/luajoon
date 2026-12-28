@@ -2,25 +2,25 @@
 
 -- What every list can do. Each gives a new list, and the old one stays as it is.
 unstable extern module "luajoon.list"
-  pure fn map<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r): U[] fails e requires r
-  pure fn filter<T, fails e, requires r>(xs: read T[], keep: fn(T): boolean fails e requires r): T[] fails e requires r
+  pure fn map<T, U, fails e, needs r>(xs: read T[], f: fn(T): U fails e needs r): U[] fails e needs r
+  pure fn filter<T, fails e, needs r>(xs: read T[], keep: fn(T): boolean fails e needs r): T[] fails e needs r
   -- Like `map`, where each item gives a list, and the lists are joined into one.
-  pure fn flatMap<T, U, fails e, requires r>(xs: read T[], f: fn(T): read U[] fails e requires r): U[] fails e requires r
+  pure fn flatMap<T, U, fails e, needs r>(xs: read T[], f: fn(T): read U[] fails e needs r): U[] fails e needs r
   -- The first `count` items, or fewer if there aren't as many.
   pure fn take<T>(xs: read T[], count: number): T[]
   -- All but the first `count` items.
   pure fn drop<T>(xs: read T[], count: number): T[]
   -- From the smallest key to the largest. The keys are numbers, strings, dates or times. Items
   -- with the same key stay in their order.
-  pure fn sortBy<T, K, fails e, requires r>(xs: read T[], key: fn(T): K fails e requires r): T[] fails e requires r
-  pure fn groupBy<T, K, fails e, requires r>(xs: read T[], key: fn(T): K fails e requires r): {[K]: T[]} fails e requires r
+  pure fn sortBy<T, K, fails e, needs r>(xs: read T[], key: fn(T): K fails e needs r): T[] fails e needs r
+  pure fn groupBy<T, K, fails e, needs r>(xs: read T[], key: fn(T): K fails e needs r): {[K]: T[]} fails e needs r
   -- The first item that passes, or nil.
-  pure fn find<T, fails e, requires r>(xs: read T[], test: fn(T): boolean fails e requires r): T? fails e requires r
-  pure fn any<T, fails e, requires r>(xs: read T[], test: fn(T): boolean fails e requires r): boolean fails e requires r
+  pure fn find<T, fails e, needs r>(xs: read T[], test: fn(T): boolean fails e needs r): T? fails e needs r
+  pure fn any<T, fails e, needs r>(xs: read T[], test: fn(T): boolean fails e needs r): boolean fails e needs r
   -- Also true for an empty list.
-  pure fn all<T, fails e, requires r>(xs: read T[], test: fn(T): boolean fails e requires r): boolean fails e requires r
+  pure fn all<T, fails e, needs r>(xs: read T[], test: fn(T): boolean fails e needs r): boolean fails e needs r
   -- `prices:fold(0, fn(sum, price) => sum + price)`
-  pure fn fold<T, A, fails e, requires r>(xs: read T[], start: A, f: fn(A, T): A fails e requires r): A fails e requires r
+  pure fn fold<T, A, fails e, needs r>(xs: read T[], start: A, f: fn(A, T): A fails e needs r): A fails e needs r
   -- An iterator, whose methods take one item at a time and make no lists in between.
   pure fn iter<T>(xs: read T[]): fn(): T?
 end
@@ -30,21 +30,21 @@ end
 -- `take` and `drop` give another iterator, and nothing happens until that is used. What a
 -- callback fails with or needs shows where it is used too.
 unstable extern module "luajoon.iterator"
-  pure fn toList<T, fails e, requires r>(it: fn(): T? fails e requires r): T[] fails e requires r
-  pure fn map<T, U, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, f: fn(T): U fails f requires s): fn(): U? fails e | f requires r & s
-  pure fn filter<T, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, keep: fn(T): boolean fails f requires s): fn(): T? fails e | f requires r & s
+  pure fn toList<T, fails e, needs r>(it: fn(): T? fails e needs r): T[] fails e needs r
+  pure fn map<T, U, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, f: fn(T): U fails f needs s): fn(): U? fails e | f needs r & s
+  pure fn filter<T, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, keep: fn(T): boolean fails f needs s): fn(): T? fails e | f needs r & s
   -- Like `map`, where each value gives a list, whose items come one by one.
-  pure fn flatMap<T, U, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, f: fn(T): read U[] fails f requires s): fn(): U? fails e | f requires r & s
+  pure fn flatMap<T, U, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, f: fn(T): read U[] fails f needs s): fn(): U? fails e | f needs r & s
   -- Ends after `count` values, and never asks for more.
-  pure fn take<T, fails e, requires r>(it: fn(): T? fails e requires r, count: number): fn(): T? fails e requires r
+  pure fn take<T, fails e, needs r>(it: fn(): T? fails e needs r, count: number): fn(): T? fails e needs r
   -- Leaves out the first `count` values.
-  pure fn drop<T, fails e, requires r>(it: fn(): T? fails e requires r, count: number): fn(): T? fails e requires r
+  pure fn drop<T, fails e, needs r>(it: fn(): T? fails e needs r, count: number): fn(): T? fails e needs r
   -- Gives a list, since the last value may be the smallest.
-  pure fn sortBy<T, K, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, key: fn(T): K fails f requires s): T[] fails e | f requires r & s
-  pure fn groupBy<T, K, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, key: fn(T): K fails f requires s): {[K]: T[]} fails e | f requires r & s
+  pure fn sortBy<T, K, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, key: fn(T): K fails f needs s): T[] fails e | f needs r & s
+  pure fn groupBy<T, K, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, key: fn(T): K fails f needs s): {[K]: T[]} fails e | f needs r & s
   -- Stops at the first value that passes.
-  pure fn find<T, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, test: fn(T): boolean fails f requires s): T? fails e | f requires r & s
-  pure fn any<T, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, test: fn(T): boolean fails f requires s): boolean fails e | f requires r & s
-  pure fn all<T, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, test: fn(T): boolean fails f requires s): boolean fails e | f requires r & s
-  pure fn fold<T, A, fails e, fails f, requires r, requires s>(it: fn(): T? fails e requires r, start: A, f: fn(A, T): A fails f requires s): A fails e | f requires r & s
+  pure fn find<T, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, test: fn(T): boolean fails f needs s): T? fails e | f needs r & s
+  pure fn any<T, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, test: fn(T): boolean fails f needs s): boolean fails e | f needs r & s
+  pure fn all<T, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, test: fn(T): boolean fails f needs s): boolean fails e | f needs r & s
+  pure fn fold<T, A, fails e, fails f, needs r, needs s>(it: fn(): T? fails e needs r, start: A, f: fn(A, T): A fails f needs s): A fails e | f needs r & s
 end

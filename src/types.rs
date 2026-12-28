@@ -181,7 +181,7 @@ pub struct Eff {
     /// Error parameters such as `fails e`.
     pub err_vars: Set,
     pub svcs: Set,
-    /// Service parameters such as `requires r`.
+    /// Service parameters such as `needs r`.
     pub svc_vars: Set,
     /// Must run inside a fiber. Implied by any error or service.
     pub fiber: bool,
@@ -503,10 +503,10 @@ impl World {
             let _ = write!(out, " fails {}", self.list(&e.errs, &self.errors, &e.err_vars, " | "));
         }
         if !e.svcs.is_empty() || !e.svc_vars.is_empty() {
-            let _ = write!(out, " requires {}", self.list(&e.svcs, &self.services, &e.svc_vars, " & "));
+            let _ = write!(out, " needs {}", self.list(&e.svcs, &self.services, &e.svc_vars, " & "));
         }
         if e.fiber && e.errs.is_empty() && e.svcs.is_empty() {
-            out.push_str(if e.svc_vars.is_empty() { " requires Fiber" } else { " & Fiber" });
+            out.push_str(if e.svc_vars.is_empty() { " needs Fiber" } else { " & Fiber" });
         }
         out
     }

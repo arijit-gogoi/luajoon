@@ -1,0 +1,3 @@
+fn f(): number needs
+  return 1 --! expected a service
+end

@@ -3,17 +3,17 @@ import { async, all, sleep, timeout, Timeout } from "luajoon.std"
 
 service Config path: string end
 
-fn save(text: string) fails FsError requires Config
+fn save(text: string) fails FsError needs Config
   writeFile(Config.path, text)?
 end
 
-fn roundTrip(): string fails FsError requires Config
+fn roundTrip(): string fails FsError needs Config
   save("one\n")?
   appendFile(Config.path, "two\n")?
   return readFile(Config.path)?
 end
 
-fn busy(): string requires Fiber
+fn busy(): string needs Fiber
   while true do sleep(0) end
 end
 

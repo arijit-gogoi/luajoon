@@ -270,7 +270,7 @@ import {{ address, headerList }} from "luajoon.client"
 error {api}Error {{ operation: string, message: string, status: number?, body: string }}
 
 service {api}
-  fn send(method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails HttpError requires Fiber
+  fn send(method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails HttpError needs Fiber
 end
 
 -- `headers` go with every request, such as `Authorization`.
@@ -284,7 +284,7 @@ export fn {connect}(url: string?, headers: {{[string]: string}}?): {api}
   }}
 end
 
-fn request(operation: string, method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails {api}Error requires {api}
+fn request(operation: string, method: string, path: string, headers: {{[string]: string}}, body: string?): Answer fails {api}Error needs {api}
   local answer = match {api}.send(method, path, headers, body) {{
     Ok answer => answer,
     HttpError e => fail {api}Error {{ operation = operation, message = e.message, body = "" }},
@@ -817,7 +817,7 @@ end
         };
         let _ = writeln!(
             self.out,
-            "export fn {name}({}){result} fails {api}Error requires {api}\n{before}",
+            "export fn {name}({}){result} fails {api}Error needs {api}\n{before}",
             signature.join(", ")
         );
         self.out.pop();

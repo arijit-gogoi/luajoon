@@ -11,7 +11,7 @@ record Search derives Json { filter: Word, onlyNew as "only-new": boolean, page:
 record Word derives Json { word: string }
 record Progress { done: number }
 
-fn answer(req: Request): Response fails JsonError requires Fiber
+fn answer(req: Request): Response fails JsonError needs Fiber
   return route req {
     GET "/notes/:id(integer)" => text(200, "" .. id),
     DELETE "/notes/:id(integer)" => text(200, "" .. id),

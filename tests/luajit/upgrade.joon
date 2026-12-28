@@ -8,20 +8,20 @@ database First from "schemas/v1.sql"
 database Second from "schemas/v2.sql"
 database Third from "schemas/v3.sql"
 
-fn first() fails SqliteError requires Fiber
+fn first() fails SqliteError needs Fiber
   provide layer First => First.open("upgrade.db")? in
     First.execute("INSERT INTO items (name) VALUES (?)", "old")?
   end
 end
 
-fn second() fails SqliteError requires Fiber
+fn second() fails SqliteError needs Fiber
   provide layer Second => Second.open("upgrade.db")? in
     Second.execute("INSERT INTO items (name) VALUES (?)", "new")?
     assert(printed(fn() for _, row in ipairs(Second.query("SELECT name, count FROM items ORDER BY id")?) do print(row.name, row.count) end end)? == "old\t2\nnew\t1\n")
   end
 end
 
-fn third() fails SqliteError requires Fiber
+fn third() fails SqliteError needs Fiber
   provide layer Third => Third.open("upgrade.db")? in
     print(Third.execute("DELETE FROM items")?)
   end

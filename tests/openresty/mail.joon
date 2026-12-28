@@ -5,7 +5,7 @@ import { Mail, Mailer, mailer, MailError } from "luajoon.mail"
 import { Request, Response, serve, text } from "luajoon.server"
 import { forEach, timeout, Timeout } from "luajoon.std"
 
-fn send(req: Request): string requires Fiber
+fn send(req: Request): string needs Fiber
   local query = req.query
   local url = query.url
   provide mailer(url and secret(url), { from = query.from or "Site <site@notes.example>", site = "https://notes.example" }): Mailer in
@@ -18,7 +18,7 @@ fn send(req: Request): string requires Fiber
   end
 end
 
-fn answer(req: Request): Response requires Fiber
+fn answer(req: Request): Response needs Fiber
   return route req {
     GET "/send" => text(200, send(req)),
     GET "/many" => text(200, table.concat(forEach({ 1, 2, 3, 4, 5 }, fn(_) => send(req)), " ")),

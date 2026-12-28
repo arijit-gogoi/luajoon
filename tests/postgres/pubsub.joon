@@ -11,14 +11,14 @@ record Word derives Json { text: string }
 local words: Topic<Word> = newTopic("words", Word.toJson, Word.fromJson)
 local raw: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
 
-fn say(key: string, text: string) fails PostgresError requires Postgres & Fiber
+fn say(key: string, text: string) fails PostgresError needs Postgres & Fiber
   words:publish(key, Word { text = text })?
 end
 
-fn tells() fails PostgresError requires Postgres & Fiber
+fn tells() fails PostgresError needs Postgres & Fiber
   scoped(fn()
     local new = words:subscribe("a")?
-    fn hear(): string requires Fiber
+    fn hear(): string needs Fiber
       return match timeout(5000, fn() => new()) { Ok word => word and word.text or "lost", Timeout => "nothing" }
     end
     say("a", "one")?
@@ -55,7 +55,7 @@ error: a message can't be read  problem="expected a value at character 1" topic=
 end
 
 -- Everything is lost with the connection, and one can subscribe again.
-fn loses() fails PostgresError requires Postgres & Fiber
+fn loses() fails PostgresError needs Postgres & Fiber
   local heard: string[] = {}
   for i = 1, 2 do
     scoped(fn()
@@ -71,7 +71,7 @@ fn loses() fails PostgresError requires Postgres & Fiber
   assert(table.concat(heard, ", ") == "hello 1, hello 2")
 end
 
-fn run() fails PostgresError requires Fiber
+fn run() fails PostgresError needs Fiber
   provide layer Postgres => open(args()[1] or "", { connections = 1 })? in
     tells()?
     loses()?

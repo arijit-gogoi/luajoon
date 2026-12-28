@@ -17,11 +17,11 @@ record Book derives Json {
   grid: number[][],
 }
 
-fn read(text: string): string requires Fiber
+fn read(text: string): string needs Fiber
   return match Book.fromJson(text) { Ok v => Book.toJson(v), JsonError e => e.message }
 end
 
-fn note(text: string): string requires Fiber
+fn note(text: string): string needs Fiber
   return match Note.fromJson(text) { Ok v => Note.toJson(v), JsonError e => e.message }
 end
 

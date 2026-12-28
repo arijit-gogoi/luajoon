@@ -80,7 +80,7 @@ cached fn Note.untitled(tags: read string[]): Note
   return Note { title = "Untitled", tags = { tags[1] or "none" } }
 end
 
-cached fn slowly(n: number): number requires Fiber
+cached fn slowly(n: number): number needs Fiber
   ran("slowly")
   pause()
   return n

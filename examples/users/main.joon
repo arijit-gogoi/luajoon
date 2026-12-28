@@ -2,7 +2,7 @@ import { getUser, map, User, NotFound, Db } from "users"
 local guest: User = { id = "0", name = "guest" }
 local memoryDb: Db = { find = fn(id) if id == "a" then return { id = "a", name = "Ari" } end return nil end }
 
-fn nameOf(id: string): string requires Db
+fn nameOf(id: string): string needs Db
   local user = match getUser(id) { Ok user => user, NotFound => guest }
   return user.name
 end

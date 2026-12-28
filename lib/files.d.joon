@@ -9,7 +9,7 @@ import { Request, Response } from "luajoon.server"
 --     <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"><button>Send</button>
 --   </form>
 --
---   fn add(req: Request): Response fails UploadError | PictureError | FilesError requires Files & Fiber
+--   fn add(req: Request): Response fails UploadError | PictureError | FilesError needs Files & Fiber
 --     local sent = receive(req)?
 --     local file = sent:file("picture")
 --     if file == nil then return text(400, "Choose a picture.") end
@@ -55,7 +55,7 @@ unstable extern module "luajoon.files"
   -- Receives a form with `enctype="multipart/form-data"`. Until then nothing of it is taken, so check
   -- first who sends it. `form(req)` and `POST "/x" (new: X)` don't read such a form.
   -- Needs `luajoon serve`, `run` or `test`.
-  fn receive(request: Request, options: ReceiveOptions?): Received fails UploadError requires Fiber
+  fn receive(request: Request, options: ReceiveOptions?): Received fails UploadError needs Fiber
   -- A file that the program has itself, such as one from another server, or for a test.
   fn newUpload(field: string, name: string, content: string): Upload
   -- For tests: what a browser sends for such a form, as `POST`, for the function that answers.
@@ -77,17 +77,17 @@ unstable extern module "luajoon.files"
   -- `longest` pixels, or 1600, and without what cameras hide in it, such as the place. A GIF that moves
   -- keeps only its first picture. iPhones have another format, and send JPEG if `accept` of the
   -- `<input>` asks for that. Needs `luajoon serve`, `run` or `test`.
-  fn shrink(upload: Upload, longest: number?): Picture fails PictureError requires Fiber
+  fn shrink(upload: Upload, longest: number?): Picture fails PictureError needs Fiber
 
   error FilesError { message: string }
   -- Files by name, such as "posts/7/river.jpg". Names have letters, digits, `-`, `_`, `.` and `/`, and no
   -- part of one begins with a dot. There can't be both "a" and "a/b".
   service Files
     -- Takes the place of what had this name.
-    fn save(name: string, content: string) fails FilesError requires Fiber
-    fn load(name: string): string? fails FilesError requires Fiber
+    fn save(name: string, content: string) fails FilesError needs Fiber
+    fn load(name: string): string? fails FilesError needs Fiber
     -- Does nothing if there is no such file.
-    fn delete(name: string) fails FilesError requires Fiber
+    fn delete(name: string) fails FilesError needs Fiber
   end
   -- Where the files are, which is best a setting, such as FILES_URL:
   --   file:uploads                                         a directory
@@ -109,5 +109,5 @@ unstable extern module "luajoon.files"
   -- Answers with a file, or with 404. The ending of its name says what it is. Pictures, PDF and plain
   -- text are shown, and anything else is saved by the browser, since a page that a visitor has sent could
   -- act for whoever opens it.
-  fn sendFile(request: Request, name: string, options: SendOptions?): Response fails FilesError requires Files & Fiber
+  fn sendFile(request: Request, name: string, options: SendOptions?): Response fails FilesError needs Files & Fiber
 end

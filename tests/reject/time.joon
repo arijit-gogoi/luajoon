@@ -7,7 +7,7 @@ import { sleep } from "luajoon.std"
 record Bare derives Text { n: number } --! so it needs `fn Bare.fromText(text: string): Bare?` --! so it needs `fn Bare:toText(): string`
 record Odd derives Text { n: number }
 fn Odd.fromText(text: number): Odd? return nil end --! `fromText` has another type than `Text` needs
-fn Odd:toText(): string requires Fiber --! `toText` has another type than `Text` needs
+fn Odd:toText(): string needs Fiber --! `toText` has another type than `Text` needs
   sleep(1)
   return ""
 end

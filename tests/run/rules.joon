@@ -40,7 +40,7 @@ fn show(problems: Problem[])
   for _, p in ipairs(problems) do print(p.path .. ": " .. p.message) end
 end
 
-fn signup(text: string): string requires Fiber
+fn signup(text: string): string needs Fiber
   return match Signup.fromJson(text) { Ok v => Signup.toJson(v), JsonError e => e.message }
 end
 
@@ -48,7 +48,7 @@ fn order(text: string)
   match Order.fromJson(text) { Ok => nil, JsonError e => show(e.problems) }
 end
 
-fn fine(url: string): boolean requires Fiber
+fn fine(url: string): boolean needs Fiber
   return match Web.fromJson(Web.toJson(Web { url = url })) { Ok web => #web.url > 0, JsonError => false }
 end
 

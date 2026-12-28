@@ -28,7 +28,7 @@ fn main()
   assert(logins.left("ari") == 0 and logins.left("eve") == 2)
 
   local open, most = 0, 0
-  fn pay(): string requires Fiber
+  fn pay(): string needs Fiber
     return payments.run(fn()
       open += 1
       most = math.max(most, open)

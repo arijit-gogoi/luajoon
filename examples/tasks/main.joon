@@ -14,7 +14,7 @@ import { parse, SyntaxError } from "taskfile"
 
 local marks: {[string]: string} = { ok = "+", cached = "=", failed = "x", skipped = "-" }
 
-fn show(r: Result) requires Log
+fn show(r: Result) needs Log
   local mark = marks[r.status] or "?"
   local time = r.status == "ok" and r.ms .. " ms" or r.status
   Log.line(("%s %-10s %8s  %s"):format(mark, r.task, time, r.detail))
@@ -23,7 +23,7 @@ end
 -- Everything that can go wrong before a task runs is listed in the signature.
 fn build(path: string, goals: string[]): integer
     fails FsError | SyntaxError | UnknownTask | DuplicateTask | Cycle | LockHeld
-    requires Cache & Clock & Files & Log & Shell
+    needs Cache & Clock & Files & Log & Shell
   local waves = plan(parse(readFile(path)?)?, goals)?
   return scoped(fn()
     lock(path .. ".lock")?

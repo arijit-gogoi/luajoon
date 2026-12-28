@@ -25,11 +25,11 @@ fn load(text: string): Name fails Refused
   return named(text)
 end
 
-fn show() requires Name
+fn show() needs Name
   print(Name.get())
 end
 
-fn run() fails Refused requires Fiber
+fn run() fails Refused needs Fiber
   provide load("tried")?: Name in show() end
   provide load("")?: Name in show() end
 end

@@ -13,7 +13,7 @@ fn save(id: number, new: NewPost): Response
 end
 
 -- This one shows the page again, with what was sent.
-fn change(req: Request): Response requires Fiber
+fn change(req: Request): Response needs Fiber
   local sent = form(req)
   return match NewPost.fromForm(sent) {
     Ok new => text(200, new.title),
@@ -21,7 +21,7 @@ fn change(req: Request): Response requires Fiber
   }
 end
 
-fn answer(req: Request): Response fails FormError requires Fiber
+fn answer(req: Request): Response fails FormError needs Fiber
   return route req {
     GET "/" => text(200, "home"),
     -- The path's values come along, and `new` is an ordinary name.
@@ -35,7 +35,7 @@ fn answer(req: Request): Response fails FormError requires Fiber
   }
 end
 
-fn try(method: string, path: string, body: string = "", query: {[string]: string}?, kind: string?): string requires Fiber
+fn try(method: string, path: string, body: string = "", query: {[string]: string}?, kind: string?): string needs Fiber
   local req = Request { method = method, path = path, query = query or {}, headers = {}, body = body }
   if kind then req.headers["content-type"] = kind end
   local res = match answer(req) { Ok res => res, FormError e => text(400, e.message) }

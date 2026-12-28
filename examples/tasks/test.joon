@@ -38,12 +38,12 @@ fn describe(r: Result): string
   return r.task .. " " .. r.status
 end
 
-fn outcome(text: string): string fails SyntaxError | UnknownTask | DuplicateTask | Cycle requires Shell & Files & Cache & Log & Clock
+fn outcome(text: string): string fails SyntaxError | UnknownTask | DuplicateTask | Cycle needs Shell & Files & Cache & Log & Clock
   return table.concat(runAll(plan(parse(text)?, {})?, 2, fn(r) end):map(describe), ", ")
 end
 
 -- Plans and runs a task file, and gives one line per task.
-fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string requires Fiber
+fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): string needs Fiber
   provide
     fakeShell(calls): Shell,
     { read = fn(path) => files[path] }: Files,
@@ -61,7 +61,7 @@ fn try(text: string, files: {[string]: string}, cache: Cache, calls: string[]): 
   end
 end
 
-fn simple(text: string): string requires Fiber
+fn simple(text: string): string needs Fiber
   return try(text, {}, memoryCache(), {})
 end
 

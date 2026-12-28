@@ -20,7 +20,7 @@ const HOUR = 3600000
 fn at(): string return now():format("%a %T", utc) end
 
 -- A mail server that is away for an hour.
-fn retries() fails SqliteError requires Sqlite & TestClock
+fn retries() fails SqliteError needs Sqlite & TestClock
   local back = now():addSeconds(3600)
   local tries, sent = 0, ""
   scoped(fn()
@@ -38,7 +38,7 @@ fn retries() fails SqliteError requires Sqlite & TestClock
   end)?
 end
 
-fn regular() requires Sqlite & TestClock
+fn regular() needs Sqlite & TestClock
   local times: string[] = {}
   scoped(fn()
     start(fn() work(mails, fn(mail) table.insert(times, mail.to .. " " .. at()) end, { regular = {
@@ -50,7 +50,7 @@ fn regular() requires Sqlite & TestClock
   end)
 end
 
-fn both() fails SqliteError requires Sqlite & TestClock
+fn both() fails SqliteError needs Sqlite & TestClock
   capture(fn() retries()? end)?
   regular()
 end

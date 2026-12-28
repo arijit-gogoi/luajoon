@@ -40,7 +40,7 @@ fn maps()
   assert(table.concat(ages:keys(), " ") == "Zoe Mia" and #ages:values() == 2 and encode(ages) == '{"Zoe":40,"Mia":3}')
 end
 
-fn queues() requires Fiber
+fn queues() needs Fiber
   local jobs = newPriorityQueue(fn(a: Job, b: Job) => a.due < b.due)
   jobs:push({ name = "late", due = 9 })
   jobs:push({ name = "soon", due = 1 })
@@ -54,7 +54,7 @@ fn queues() requires Fiber
   -- Two fibers share a queue.
   local work: Queue<number> = newQueue({ 1, 2, 3 })
   local done: number[] = {}
-  fn worker() requires Fiber
+  fn worker() needs Fiber
     while true do
       local n = work:pop()
       if n == nil then return end
@@ -71,7 +71,7 @@ fn queues() requires Fiber
   assert(#done == 3 and work:peek() == nil and work:size() == 0)
 end
 
-fn caches() requires Fiber
+fn caches() needs Fiber
   local users: Cache<number, User> = newCache(2)
   fn find(id: number): User
     local known = users:get(id)
@@ -91,7 +91,7 @@ fn caches() requires Fiber
 
   -- Three ask at the same time, and one asks the database.
   local names: Cache<number, string> = newCache(10)
-  fn nameOf(id: number): string fails Missing requires Fiber
+  fn nameOf(id: number): string fails Missing needs Fiber
     return names:load(id, fn()
       print("ask for " .. id)
       sleep(5)
@@ -99,7 +99,7 @@ fn caches() requires Fiber
       return "name " .. id
     end, 60)?
   end
-  fn show(id: number) requires Fiber
+  fn show(id: number) needs Fiber
     local ask = fn() => nameOf(id)?
     print(table.concat(match all({ ask, ask, ask }) { Ok v => v, Missing e => { "no " .. e.id } }, ", "))
   end

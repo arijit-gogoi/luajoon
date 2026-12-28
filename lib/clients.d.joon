@@ -16,7 +16,7 @@ unstable extern module "luajoon.http"
   record Answer { status: integer, headers: {[string]: string}, body: string }
   -- Sends a request, `GET` unless `options` says otherwise. Redirects are
   -- answers like any other. For a deadline, put it inside `timeout`.
-  fn fetch(url: string, options: Options?): Answer fails HttpError requires Fiber
+  fn fetch(url: string, options: Options?): Answer fails HttpError needs Fiber
   -- Makes any text fit in an address, as in `"/search?q=" .. escape(words)`.
   pure fn escape(text: string): string
 end
@@ -38,19 +38,19 @@ unstable extern module "luajoon.redis"
     tls: boolean?,
   }
   service Redis
-    fn get(key: string): string? fails RedisError requires Fiber
+    fn get(key: string): string? fails RedisError needs Fiber
     -- With `seconds`, the key is gone after that time.
-    fn set(key: string, value: string, seconds: number?) fails RedisError requires Fiber
+    fn set(key: string, value: string, seconds: number?) fails RedisError needs Fiber
     -- Whether there was such a key.
-    fn delete(key: string): boolean fails RedisError requires Fiber
+    fn delete(key: string): boolean fails RedisError needs Fiber
     -- Adds `by`, or 1, and gives the new number. A missing key counts as 0.
-    fn increment(key: string, by: integer?): integer fails RedisError requires Fiber
+    fn increment(key: string, by: integer?): integer fails RedisError needs Fiber
     -- Any other command, as in `Redis.call({ "HGET", "user:1", "name" })`. The
     -- functions of `luajoon.json`, such as `asString`, check the reply.
-    fn call(command: string[]): unknown fails RedisError requires Fiber
+    fn call(command: string[]): unknown fails RedisError needs Fiber
     -- Sends several commands at once and gives their replies in order. If any
     -- fails, so does this, but the others have still run.
-    fn pipeline(commands: string[][]): unknown[] fails RedisError requires Fiber
+    fn pipeline(commands: string[][]): unknown[] fails RedisError needs Fiber
   end
   -- Doesn't connect until it is used. Connections are kept and shared.
   fn connect(options: Options?): Redis
@@ -67,15 +67,15 @@ unstable extern module "luajoon.sqlite"
     -- stands for the next of `values`: text, a number, a boolean, which is kept
     -- as 1 or 0, or nil. The functions of `luajoon.json`, such as `asString`,
     -- check what a row holds.
-    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError requires Fiber
+    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails SqliteError needs Fiber
     -- Runs one statement and gives how many rows it changed.
-    fn execute(sql: string, values: unknown[]?): integer fails SqliteError requires Fiber
+    fn execute(sql: string, values: unknown[]?): integer fails SqliteError needs Fiber
     -- Runs any number of statements, separated by `;`.
-    fn script(sql: string) fails SqliteError requires Fiber
+    fn script(sql: string) fails SqliteError needs Fiber
     -- Keeps what `body` changes only if it succeeds. Other fibers and programs
     -- can't write meanwhile. Inside another transaction, it undoes only its own
     -- part.
-    fn transaction<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | SqliteError requires r & Fiber
+    fn transaction<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e | SqliteError needs r & Fiber
   end
   -- For `open` of a database with migrations, as in `Notes.open(path, { migrate = false })`.
   record DatabaseOptions {
@@ -88,7 +88,7 @@ unstable extern module "luajoon.sqlite"
   }
   -- Opens a file, or creates it. `":memory:"` is a new database that is gone
   -- afterwards.
-  fn open(path: string): Sqlite fails SqliteError requires Scope
+  fn open(path: string): Sqlite fails SqliteError needs Scope
 end
 
 -- Postgres, only in `luajoon serve`, `run` and `test`. The connections to a database are
@@ -118,19 +118,19 @@ unstable extern module "luajoon.postgres"
   service Postgres
     -- Runs one statement and gives its rows, by the names of the columns. Each `?` stands
     -- for the next of `values`: text, a number, a boolean, a list of these or nil.
-    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError requires Fiber
+    fn query(sql: string, values: unknown[]?): {[string]: unknown}[] fails PostgresError needs Fiber
     -- Runs one statement and gives how many rows it changed.
-    fn execute(sql: string, values: unknown[]?): integer fails PostgresError requires Fiber
+    fn execute(sql: string, values: unknown[]?): integer fails PostgresError needs Fiber
     -- Runs any number of statements, separated by `;`. If one fails, none of them has
     -- changed anything.
-    fn script(sql: string) fails PostgresError requires Fiber
+    fn script(sql: string) fails PostgresError needs Fiber
     -- Keeps what `body` changes only if it succeeds. It has a connection for itself, which
     -- the fibers that it starts share. Inside another transaction, it undoes only its own part.
-    fn transaction<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | PostgresError requires r & Fiber
+    fn transaction<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e | PostgresError needs r & Fiber
   end
   -- `url` is such as "postgres://user:password@localhost:5432/shop". Fails if the server
   -- can't be reached.
-  fn open(url: string, options: PostgresOptions?): Postgres fails PostgresError requires Scope
+  fn open(url: string, options: PostgresOptions?): Postgres fails PostgresError needs Scope
 end
 
 -- Memory that requests share, in `luajoon serve` and in OpenResty, there also between
@@ -155,7 +155,7 @@ unstable extern module "luajoon.shared"
     -- Takes the first of a queue. Each value goes to one taker.
     pop: fn(queue: string): string?,
     -- The same, but waits until there is one.
-    receive: fn(queue: string): string requires Fiber,
+    receive: fn(queue: string): string needs Fiber,
   }
   -- In nginx, `name` is from nginx.conf, as in `lua_shared_dict cache 10m;`. `luajoon serve`
   -- makes one for each name.
@@ -194,9 +194,9 @@ unstable extern module "luajoon.limits"
     -- Runs `body` as soon as there is a place, and gives that back whatever happens. In
     -- `luajoon serve`, who has waited longest is next. Don't use the same cap again
     -- inside of `body`, which could then wait for itself.
-    run: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e requires r & Fiber,
+    run: fn<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e needs r & Fiber,
     -- The same, but fails if there is no place now.
-    tryRun: fn<T, fails e, requires r>(body: fn(): T fails e requires r): T fails e | Busy requires r & Fiber,
+    tryRun: fn<T, fails e, needs r>(body: fn(): T fails e needs r): T fails e | Busy needs r & Fiber,
   }
   -- At most `count` run at once, for all visitors together, such as calls to a payment
   -- company. Caps with the same name share their places.
@@ -268,10 +268,10 @@ end
 unstable extern module "luajoon.auth"
   -- What to keep instead of the password: an Argon2id hash in the usual format, about 100
   -- letters long. Slow on purpose, and it takes 19 MB of memory for a moment.
-  fn hashPassword(password: string): string requires Fiber
+  fn hashPassword(password: string): string needs Fiber
   -- Without a hash it takes as long and gives false, so that the time doesn't
   -- tell who has an account.
-  fn checkPassword(password: string, hash: string?): boolean requires Fiber
+  fn checkPassword(password: string, hash: string?): boolean needs Fiber
   -- 64 letters and digits that nobody can guess.
   fn randomToken(): string
   -- SHA-256, as 64 letters and digits. For tokens, never for passwords.

@@ -39,9 +39,9 @@ unstable extern module "luajoon.schedule"
 
   -- Runs `body` again when it fails, after each wait of the schedule, and then fails with its
   -- last error. With `again`, only for errors for which that is true.
-  fn retryWith<T, fails e, requires r>(schedule: Schedule, body: fn(): T fails e requires r, again: (fn(e): boolean)?): T
-    fails e requires r & Fiber
+  fn retryWith<T, fails e, needs r>(schedule: Schedule, body: fn(): T fails e needs r, again: (fn(e): boolean)?): T
+    fails e needs r & Fiber
   -- Waits for the schedule, runs `body`, and so on until the schedule ends, if ever. A
   -- failure ends it too. It forgets everything when the program stops; `luajoon.jobs` doesn't.
-  fn runOn<fails e, requires r>(schedule: Schedule, body: fn() fails e requires r) fails e requires r & Fiber
+  fn runOn<fails e, needs r>(schedule: Schedule, body: fn() fails e needs r) fails e needs r & Fiber
 end

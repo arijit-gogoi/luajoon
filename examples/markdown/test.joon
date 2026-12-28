@@ -3,7 +3,7 @@
 import { handle } from "app"
 import { Request } from "luajoon.server"
 
-fn show(method: string, body: string): string requires Fiber
+fn show(method: string, body: string): string needs Fiber
   local headers = { ["content-type"] = "application/x-www-form-urlencoded" }
   local res = handle(Request { method = method, path = "/", query = {}, headers = headers, body = body })
   local shown = (res.body:match("</form>%s*(.-)%s*</body>") or ""):gsub("\n", "")

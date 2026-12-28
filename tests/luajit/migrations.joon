@@ -13,16 +13,16 @@ fn fresh()
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do os.remove("migrations.db" .. suffix) end
 end
 
-fn problem<fails e, requires r>(body: fn(): string fails e | SqliteError requires r): string fails e requires r & Fiber
+fn problem<fails e, needs r>(body: fn(): string fails e | SqliteError needs r): string fails e needs r & Fiber
   return match body() { Ok text => text, SqliteError e => e.message, _ e => fail e }
 end
 
-fn notes(): string fails SqliteError requires Full
+fn notes(): string fails SqliteError needs Full
   local rows = Full.unchecked("SELECT version, description, success, length(checksum) AS size, execution_time >= 0 AS timed FROM _sqlx_migrations ORDER BY version")?
   return table.concat(rows:map(encode), "\n")
 end
 
-fn full(): string fails SqliteError requires Fiber
+fn full(): string fails SqliteError needs Fiber
   provide layer Full => Full.open("migrations.db")? in
     local rows = Full.query("SELECT name, count, color FROM items ORDER BY id")?
     -- The migration that turned this off is over.

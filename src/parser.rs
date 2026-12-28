@@ -1069,7 +1069,7 @@ impl Parser<'_> {
             self.old_words()?;
             let kind = if self.eat_kw("fails") {
                 GenericKind::Errors
-            } else if self.eat_kw("requires") {
+            } else if self.eat_needs() {
                 GenericKind::Services
             } else {
                 GenericKind::Type
@@ -1277,10 +1277,22 @@ impl Parser<'_> {
             sig.errors = Some(self.names("|", "an error")?);
         }
         self.old_words()?;
-        if self.eat_kw("requires") {
+        if self.eat_needs() {
             sig.services = Some(self.names("&", "a service")?);
         }
         Ok(sig)
+    }
+
+    /// `needs` before the name of a service. Anywhere else it is an ordinary name.
+    fn eat_needs(&mut self) -> bool {
+        // At the end of a line that it didn't begin, the service is still missing.
+        let line = self.span().line;
+        let unfinished = self.prev().line == line && self.after(1).span.line > line;
+        let yes = self.is_word("needs") && (unfinished || matches!(self.ahead(1), Tok::Name(_)));
+        if yes {
+            self.bump();
+        }
+        yes
     }
 
     /// Point out what signatures looked like before.
@@ -1289,7 +1301,7 @@ impl Parser<'_> {
             return Err(Diag::new(self.span(), "write `fails` instead of `!`"));
         }
         if self.is_word("uses") && matches!(self.ahead(1), Tok::Name(_)) {
-            return Err(Diag::new(self.span(), "write `requires` instead of `uses`"));
+            return Err(Diag::new(self.span(), "write `needs` instead of `uses`"));
         }
         Ok(())
     }

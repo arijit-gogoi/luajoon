@@ -9,7 +9,7 @@ import { add, all, Db, remove } from "store"
 
 styles Css from "album.css"
 
-fn page(problem: string?): Html fails SqliteError requires Db & Fiber
+fn page(problem: string?): Html fails SqliteError needs Db & Fiber
   local pictures = all()?
   return <html lang="en">
     <head>
@@ -39,7 +39,7 @@ fn page(problem: string?): Html fails SqliteError requires Db & Fiber
   </html>
 end
 
-fn addAll(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError requires Db & Files & Fiber
+fn addAll(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError needs Db & Files & Fiber
   local sent = receive(req, { size = 100 * 1024 * 1024, files = 20 })?
   if #sent.files == 0 then return html(400, page("Choose a picture first.")?) end
   -- One after the other, since each takes a while of the processor.
@@ -47,12 +47,12 @@ fn addAll(req: Request): Response fails UploadError | PictureError | FilesError 
   return redirect("/")
 end
 
-fn delete(id: integer): Response fails FilesError | SqliteError requires Db & Files & Fiber
+fn delete(id: integer): Response fails FilesError | SqliteError needs Db & Files & Fiber
   remove(id)?
   return redirect("/")
 end
 
-fn answer(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError requires Db & Files & Fiber
+fn answer(req: Request): Response fails UploadError | PictureError | FilesError | SqliteError needs Db & Files & Fiber
   return route req {
     GET "/" => html(200, page()?),
     GET "/album.css" => stylesheet(),
@@ -62,11 +62,11 @@ fn answer(req: Request): Response fails UploadError | PictureError | FilesError 
   }
 end
 
-fn failed(status: integer, problem: string): Response requires Db & Fiber
+fn failed(status: integer, problem: string): Response needs Db & Fiber
   return match page(problem) { Ok shown => html(status, shown), SqliteError e => text(500, e.message) }
 end
 
-export fn handle(req: Request): Response requires Db & Files & Fiber
+export fn handle(req: Request): Response needs Db & Files & Fiber
   return match answer(req) {
     Ok res => res,
     UploadError e => failed(e.status, `Sorry, {e.message}.`),

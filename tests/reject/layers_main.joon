@@ -1,6 +1,6 @@
 service A fn get(): string end
 service B fn get(): string end
-fn makeA(): A requires B
+fn makeA(): A needs B
   return { get = B.get }
 end
 

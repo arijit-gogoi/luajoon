@@ -90,7 +90,7 @@ fn show<T>(r: Result<T>, f: fn(T): string): string
 end
 
 -- Of a call that can fail, `Ok` is what it gave, also beside a record of that name.
-fn fetched(n: number): string requires Fiber
+fn fetched(n: number): string needs Fiber
   return match wrapped(n) { Ok r => show(r, fn(v) => "got " .. v), Refused e => e.why }
 end
 
@@ -109,7 +109,7 @@ fn risky(n: number): number fails Refused | Busy
   return n
 end
 
-fn explain(n: number): string requires Fiber
+fn explain(n: number): string needs Fiber
   local value = match risky(n) {
     Ok v => v,
     _ err => match err { Refused r => #r.why, Busy => 100 },
@@ -117,7 +117,7 @@ fn explain(n: number): string requires Fiber
   return "" .. value
 end
 
-fn effects(link: Link): number fails Refused requires Clock
+fn effects(link: Link): number fails Refused needs Clock
   return 1 + match link {
     Page => Clock.now(),
     _ => fail Refused { why = "not a page" },

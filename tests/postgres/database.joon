@@ -13,17 +13,17 @@ error Stop {}
 
 record User { id: integer, email: string, tags: string[], mood: "happy" | "sad", born: Date?, joined: Time, admin: boolean }
 
-fn add(email: string): integer fails PostgresError requires Blog
+fn add(email: string): integer fails PostgresError needs Blog
   local new = Blog.first("INSERT INTO users (email) VALUES (?) RETURNING id", email)?
   return new and new.id or 0
 end
 
-fn names(): string fails PostgresError requires Blog
+fn names(): string fails PostgresError needs Blog
   local row = Blog.first("SELECT string_agg(email, ' ' ORDER BY id) AS emails FROM users")?
   return row and row.emails or "nobody"
 end
 
-local emailOf = batched(fn(ids: integer[]): {[integer]: string} fails PostgresError requires Blog
+local emailOf = batched(fn(ids: integer[]): {[integer]: string} fails PostgresError needs Blog
   local out: {[integer]: string} = {}
   for row in Blog.query("SELECT id, email FROM users WHERE id = ANY(?)", ids)? do out[row.id] = row.email end
   print("asked", #ids)
@@ -31,7 +31,7 @@ local emailOf = batched(fn(ids: integer[]): {[integer]: string} fails PostgresEr
 end)
 
 -- Gives up after a while, so that a mistake can't stop the test forever.
-fn waitFor(ready: fn(): boolean) requires Fiber
+fn waitFor(ready: fn(): boolean) needs Fiber
   for _ = 1, 5000 do
     if ready() then return end
     sleep(1)
@@ -39,15 +39,15 @@ fn waitFor(ready: fn(): boolean) requires Fiber
 end
 
 -- What Postgres refused, by its code and the name of the rule.
-fn refused<fails e, requires r>(body: fn() fails e | PostgresError requires r): string fails e requires r & Fiber
+fn refused<fails e, needs r>(body: fn() fails e | PostgresError needs r): string fails e needs r & Fiber
   return match body() { Ok => "fine", PostgresError e => `{e.code or ""} {e.constraint or ""}`, _ e => fail e }
 end
 
-fn problem<fails e, requires r>(body: fn() fails e | PostgresError requires r): string fails e requires r & Fiber
+fn problem<fails e, needs r>(body: fn() fails e | PostgresError needs r): string fails e needs r & Fiber
   return match body() { Ok => "fine", PostgresError e => e.message, _ e => fail e }
 end
 
-fn checked() fails PostgresError requires Blog & Fiber
+fn checked() fails PostgresError needs Blog & Fiber
   local tags = { "a b", "c\"d\\", "NULL" }
   assert(Blog.execute("INSERT INTO users (email, tags) VALUES (?, ?)", "ann", tags)? == 1)
   assert(add("bob")? == 2)
@@ -75,7 +75,7 @@ fn checked() fails PostgresError requires Blog & Fiber
   assert(problem(fn() Blog.unchecked("SELECT '{1,NULL}'::int[] AS c")? end) == "the list in `c` has null or other lists in it; `array_remove(c, NULL)` leaves null out")
 end
 
-fn transactions() fails PostgresError requires Blog & Fiber
+fn transactions() fails PostgresError needs Blog & Fiber
   Blog.execute("DELETE FROM users")?
   match Blog.transaction(fn()
     add("lost")?
@@ -135,7 +135,7 @@ fn transactions() fails PostgresError requires Blog & Fiber
   assert(#waits == 4)
 end
 
-fn run(url: string) fails PostgresError requires Fiber
+fn run(url: string) fails PostgresError needs Fiber
   provide layer Blog => Blog.open(url)? in
     checked()?
     transactions()?
@@ -147,7 +147,7 @@ fn run(url: string) fails PostgresError requires Fiber
 end
 
 -- Many ask for one each, and a transaction sees its own changes.
-fn together() fails PostgresError requires Blog & Fiber
+fn together() fails PostgresError needs Blog & Fiber
   local first = add("dora")?
   local second = add("emil")?
   local ids = { first, second, first }
@@ -160,7 +160,7 @@ fn together() fails PostgresError requires Blog & Fiber
   assert(printed(fn() print(emailOf(second)?) end)? == "asked\t1\nemil\n")
 end
 
-fn busy(url: string) fails PostgresError requires Fiber
+fn busy(url: string) fails PostgresError needs Fiber
   provide layer Postgres => open(url .. "&application_name=small", { connections = 1, patience = 0.05 })? in
     Postgres.transaction(fn()
       all({ fn() => #Postgres.query("SELECT 1")?, fn() => #Postgres.query("SELECT 2")? })?

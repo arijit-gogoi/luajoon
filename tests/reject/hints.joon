@@ -11,7 +11,7 @@ fn note(): Note
   return Note { id = 1, titel = "x", title = "" } --! did you mean `title`?
 end
 
-fn names(xs: string[], n: Note) requires Notes
+fn names(xs: string[], n: Note) needs Notes
   local a = null --! write `nil`
   sleep(5) --! add `import { sleep } from "luajoon.std"`
   notee() --! did you mean `note`?
@@ -46,6 +46,6 @@ end
 
 fn risky() fails Missing fail Missing { id = 1 } end
 
-fn handlers() requires Fiber
+fn handlers() needs Fiber
   match risky() { Ok => nil, e => print("x") } --! there is no record or error `e`
 end

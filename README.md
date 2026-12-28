@@ -8,7 +8,7 @@ Lua 5.4.
 error NotFound { id: string }
 service Db fn find(id: string): string? end
 
-fn getName(id: string): string fails NotFound requires Db
+fn getName(id: string): string fails NotFound needs Db
   return Db.find(id) or fail NotFound { id = id }
 end
 
@@ -159,7 +159,7 @@ import { fetch, HttpError } from "luajoon.http"
 import { connect, Redis, RedisError } from "luajoon.redis"
 import { timeout, Timeout } from "luajoon.std"
 
-fn page(url: string): string fails HttpError | RedisError | Timeout requires Redis
+fn page(url: string): string fails HttpError | RedisError | Timeout needs Redis
   local known = Redis.get(url)
   if known then return known end
   local answer = timeout(2000, fn() => fetch(url))
@@ -175,7 +175,7 @@ SQLite also works outside a server, on LuaJIT:
 ```
 import { open, Sqlite, SqliteError } from "luajoon.sqlite"
 
-fn rename(id: integer, name: string) fails SqliteError requires Sqlite
+fn rename(id: integer, name: string) fails SqliteError needs Sqlite
   Sqlite.transaction(fn()
     Sqlite.execute("UPDATE users SET name = ? WHERE id = ?", { name, id })
     Sqlite.execute("INSERT INTO changes (user) VALUES (?)", { id })
@@ -241,7 +241,7 @@ end
 ## Routes
 
 ```
-fn answer(req: Request): Response fails SqliteError requires Notes
+fn answer(req: Request): Response fails SqliteError needs Notes
   return route req {
     GET "/" => home(),
     GET "/notes/:id(integer)" => show(id),
@@ -303,7 +303,7 @@ Many services describe their API in an OpenAPI file. Put it next to your program
 ```
 import { connectPets, getPet, Pets, PetsError } from "pets"
 
-fn name(id: integer): string fails PetsError requires Pets
+fn name(id: integer): string fails PetsError needs Pets
   return getPet(id).name
 end
 
@@ -397,7 +397,7 @@ import { SqliteError } from "luajoon.sqlite"
 
 database Notes from "migrations"      -- or `from postgres "migrations"`
 
-fn unfinished(after: number): string[] fails SqliteError requires Notes
+fn unfinished(after: number): string[] fails SqliteError needs Notes
   local titles: string[] = {}
   for note in Notes.query("SELECT title FROM notes WHERE NOT done AND id > ?", after) do
     table.insert(titles, note.title)

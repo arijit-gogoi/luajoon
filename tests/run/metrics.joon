@@ -8,7 +8,7 @@ local signups = newCounter("signups", "New accounts, by plan.")
 local waiting = newGauge("mails_waiting", "Mails that wait.")
 local resizing = newTiming("resizing", "Making pictures smaller.")
 
-fn resize(size: number): string fails Full requires Fiber
+fn resize(size: number): string fails Full needs Fiber
   sleep(1)
   if size > 10 then fail Full { size = size } end
   return "small"

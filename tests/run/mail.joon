@@ -28,7 +28,7 @@ c</pre>
   </html>
 end
 
-fn try(mail: Mail): string requires Mailer & Fiber
+fn try(mail: Mail): string needs Mailer & Fiber
   return match Mailer.send(mail) { Ok => "sent", MailError e => `{e.message} (final: {tostring(e.final)})` }
 end
 

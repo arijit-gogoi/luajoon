@@ -10,7 +10,7 @@ import { forEach } from "luajoon.std"
 import { printed } from "luajoon.testing"
 
 -- Rust says that `drawn` is pure.
-cached fn card(text: string): string requires Fiber with { max = 10 }
+cached fn card(text: string): string needs Fiber with { max = 10 }
   return drawn(text)
 end
 

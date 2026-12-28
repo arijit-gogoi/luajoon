@@ -32,7 +32,7 @@ unstable extern module "luajoon.pubsub"
     --
     -- The loop ends if messages were lost, because it was 1000 messages or 1 MB behind. Then
     -- subscribe and load again.
-    fn subscribe(key: string): (fn(): T? requires Fiber) requires Scope & Fiber,
+    fn subscribe(key: string): (fn(): T? needs Fiber) needs Scope & Fiber,
   }
   -- `write` and `read` turn a message into text and back. Topics with the same name are the
   -- same topic. Make it at the top of a module.
@@ -48,10 +48,10 @@ end
 unstable extern module "luajoon.postgres_pubsub"
   record Topic<T> {
     -- Inside `Blog.transaction`, the message goes out when that succeeds, and never if it fails.
-    fn publish(key: string, message: T) fails PostgresError requires Postgres & Fiber,
+    fn publish(key: string, message: T) fails PostgresError needs Postgres & Fiber,
     -- The loop also ends when the connection to Postgres is lost. Each server has one
     -- connection for this, besides those for statements. PgBouncer has to be in session mode.
-    fn subscribe(key: string): (fn(): T? requires Fiber) fails PostgresError requires Postgres & Scope & Fiber,
+    fn subscribe(key: string): (fn(): T? needs Fiber) fails PostgresError needs Postgres & Scope & Fiber,
   }
   -- `write` and `read` turn a message into text and back.
   fn newTopic<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Topic<T>

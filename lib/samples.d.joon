@@ -10,8 +10,8 @@ unstable extern module "luajoon.samples"
   -- An opaque record needs a function `sample` that makes one, such as
   -- `fn Email.sample(name: string): Email?`, where nil means that the name doesn't fit.
   -- Any other record or enum can have one too.
-  fn forAll<A, B, C, D, fails e, requires r>(
-    holds: fn(a: A, b: B, c: C, d: D): boolean fails e requires r,
+  fn forAll<A, B, C, D, fails e, needs r>(
+    holds: fn(a: A, b: B, c: C, d: D): boolean fails e needs r,
     runs: number?,
-  ) requires r & Fiber
+  ) needs r & Fiber
 end

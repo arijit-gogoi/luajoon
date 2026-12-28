@@ -55,7 +55,7 @@ unstable extern module "luajoon.mail"
   service Mailer
     -- Sends it to everyone in it, or fails and sends it to nobody. If the connection breaks at
     -- the very end, it can be sent although this fails.
-    fn send(mail: Mail) fails MailError requires Fiber
+    fn send(mail: Mail) fails MailError needs Fiber
   end
   record MailOptions {
     -- Who the mails are from, unless they say it themselves.

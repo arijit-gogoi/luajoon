@@ -8,7 +8,7 @@ import { follow, titleIn, Titles } from "titles"
 
 local session = ""
 
-fn send(method: string, path: string, body: string, headers: {[string]: string}): Response fails SqliteError requires Db & Titles
+fn send(method: string, path: string, body: string, headers: {[string]: string}): Response fails SqliteError needs Db & Titles
   local query: {[string]: string} = {}
   for name, value in (path:match("%?(.*)$") or ""):gmatch("(%w+)=([^&]*)") do
     if name and value then query[name] = (value:gsub("%%23", "#"):gsub("+", " ")) end
@@ -23,12 +23,12 @@ fn send(method: string, path: string, body: string, headers: {[string]: string})
   return answer
 end
 
-fn get(path: string): string fails SqliteError requires Db & Titles
+fn get(path: string): string fails SqliteError needs Db & Titles
   return send("GET", path, "", {})?.body
 end
 
 -- The status, and where to go or what is wrong.
-fn post(path: string, body: string): string fails SqliteError requires Db & Titles
+fn post(path: string, body: string): string fails SqliteError needs Db & Titles
   local answer = send("POST", path, body, {})?
   return `{answer.status} {answer.headers.Location or answer.body:match("role=\"alert\">([^<]*)") or "-"}`
 end
@@ -50,17 +50,17 @@ local pretend: Titles = {
 }
 
 -- Runs a test with a new database, and nobody logged in.
-fn fresh(body: fn() fails SqliteError requires Db & Titles) requires Fiber
+fn fresh(body: fn() fails SqliteError needs Db & Titles) needs Fiber
   session = ""
   start(body) expect "the database"
 end
 
-fn start(body: fn() fails SqliteError requires Db & Titles) fails SqliteError requires Fiber
+fn start(body: fn() fails SqliteError needs Db & Titles) fails SqliteError needs Fiber
   provide layer Db => Db.open(":memory:")?, pretend: Titles in body()? end
 end
 
 -- The same with an account, logged in.
-fn asAri(body: fn() fails SqliteError requires Db & Titles) requires Fiber
+fn asAri(body: fn() fails SqliteError needs Db & Titles) needs Fiber
   fresh(fn()
     post("/setup", "name=ari&password=correct+horse")?
     body()?

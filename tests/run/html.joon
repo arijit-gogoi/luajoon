@@ -19,7 +19,7 @@ fn card(note: Note): Html
 end
 
 -- Fibers can wait inside holes.
-fn slow(n: number): Html requires Fiber
+fn slow(n: number): Html needs Fiber
   sleep(1)
   return <b>{n}</b>
 end

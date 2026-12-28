@@ -7,7 +7,7 @@ import { async, sleep } from "luajoon.std"
 
 error Broken {}
 
-fn handle(req: Request): Response requires Fiber
+fn handle(req: Request): Response needs Fiber
   local by = req.query.by or ""
   local loaded = match slow:load(req.path, fn()
     logInfo("load " .. req.path .. " for " .. by)

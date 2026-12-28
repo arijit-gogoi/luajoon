@@ -494,7 +494,7 @@ pub enum TypeKind {
     /// `"done"`, without the quotes.
     Text(String),
     Fn(Box<FnType>),
-    /// `layer Db & Log fails E requires S`. The signature has no result type.
+    /// `layer Db & Log fails E needs S`. The signature has no result type.
     Layer(Vec<Name>, Box<Sig>),
 }
 

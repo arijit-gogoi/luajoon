@@ -18,7 +18,7 @@ fn decode(text: string): string
   return (text:gsub("%%20", " "):gsub("%%2C", ","):gsub("%%22", "\""):gsub("%%25", "%%"):gsub("%%3A", ":"):gsub("%%26", "&"))
 end
 
-fn send(method: string, path: string, body: string, headers: {[string]: string}): Response fails SqliteError requires Blog
+fn send(method: string, path: string, body: string, headers: {[string]: string}): Response fails SqliteError needs Blog
   local query: {[string]: string} = {}
   for name, value in (path:match("%?(.*)$") or ""):gmatch("([^&=]+)=([^&]*)") do
     if name and value then query[decode(name)] = decode(value) end
@@ -32,7 +32,7 @@ fn send(method: string, path: string, body: string, headers: {[string]: string})
   return answer
 end
 
-fn get(path: string): string fails SqliteError requires Blog
+fn get(path: string): string fails SqliteError needs Blog
   return send("GET", path, "", {})?.body
 end
 
@@ -45,7 +45,7 @@ fn texts(page: string): string
   return table.concat(out, "|")
 end
 
-fn show(path: string): string fails SqliteError requires Blog
+fn show(path: string): string fails SqliteError needs Blog
   return texts(get(path)?)
 end
 
@@ -71,7 +71,7 @@ fn filled(page: string, changes: {[string]: string}): string
 end
 
 -- The status, and where to go or what is wrong.
-fn post(path: string, body: string): string fails SqliteError requires Blog
+fn post(path: string, body: string): string fails SqliteError needs Blog
   local answer = send("POST", path, body, {})?
   local wrong: string[] = {}
   for text in answer.body:gmatch("role=\"alert\">([^<]*)") do
@@ -81,11 +81,11 @@ fn post(path: string, body: string): string fails SqliteError requires Blog
   return more == "" and `{answer.status}` or `{answer.status} {more}`
 end
 
-fn change(path: string, changes: {[string]: string}): string fails SqliteError requires Blog
+fn change(path: string, changes: {[string]: string}): string fails SqliteError needs Blog
   return post(path, filled(get(path)?, changes))?
 end
 
-fn logins() fails SqliteError requires Blog
+fn logins() fails SqliteError needs Blog
   assert(send("GET", "/admin/table/writers", "", {})?.status == 401)
   assert(send("GET", "/admin/nothing", "", {})?.status == 401)
   assert(show("/admin/table/writers?q=a")? == "Admin|Password|Log in")
@@ -125,7 +125,7 @@ fn logins() fails SqliteError requires Blog
   cookie = inside
 end
 
-fn secrets() fails SqliteError requires Blog
+fn secrets() fails SqliteError needs Blog
   -- `password` and `token` by their names, `legacy` by what is in it, and `born` because the
   -- program says so. `pin` is shown for the same reason.
   assert(show("/admin/table/writers")? == "writers|Search|id|name|email|password|legacy|pin|admin|born|photo|2|Bo|bo@x|hidden|–|–|false|–|–|1|Ann &lt;b&gt;|ann@x|hidden|hidden|1234|true|hidden|3 bytes")
@@ -143,7 +143,7 @@ fn secrets() fails SqliteError requires Blog
   assert(show("/admin/table/writers?is.password=plain&sort=password")? == "writers|Search|id|name|email|password|legacy|pin|admin|born|photo|2|Bo|bo@x|hidden|–|–|false|–|–|1|Ann &lt;b&gt;|ann@x|hidden|hidden|1234|true|hidden|3 bytes")
 end
 
-fn lists() fails SqliteError requires Blog
+fn lists() fails SqliteError needs Blog
   assert(show("/admin/table/posts")? == "posts|Search|New row|id|title|body|writer|state|price|at|3|Three|–|draft|–|–|2|Two|Ann &lt;b&gt;|draft|–|–|1|One|Ann &lt;b&gt;|draft|–|–")
   assert(show("/admin/table/posts?sort=title&is.writer=1")? == "posts|writer: 1|Show all|Search|New row|id|title ↑|body|writer|state|price|at|1|One|Ann &lt;b&gt;|draft|–|–|2|Two|Ann &lt;b&gt;|draft|–|–")
   assert(show("/admin/table/posts?q=thr")? == "posts|Search|New row|id|title|body|writer|state|price|at|3|Three|–|draft|–|–")
@@ -159,7 +159,7 @@ fn lists() fails SqliteError requires Blog
   assert(get("/admin/table/Odd%20%22one%22/row?is.a%20b=100%25")?:match("value=\"(9[^\"]*)\"") == "9007199254740993")
 end
 
-fn changes() fails SqliteError requires Blog
+fn changes() fails SqliteError needs Blog
   local one = "/admin/table/posts/row?is.id=1"
   assert(change(one, { ["f.title"] = "Uno", ["f.state"] = "published", ["f.body"] = "a\nb" })? == "303 /admin/table/posts/row?is.id=1&done=saved")
   local row = Blog.first("SELECT title, state, body, writer, price FROM posts WHERE id = 1")?
@@ -200,7 +200,7 @@ fn changes() fails SqliteError requires Blog
   assert(post("/admin/table/posts/row?is.id=77", "f.title=x")? == "404")
 end
 
-fn deletes() fails SqliteError requires Blog
+fn deletes() fails SqliteError needs Blog
   assert(show("/admin/table/posts/delete?is.id=4")? == "Delete Four?|This is from posts, and it can't be undone.|tags: 1 row by post, so the database will refuse until they are gone or changed|Delete|Keep it")
   assert(post("/admin/table/posts/delete?is.id=4", "")? == "422 Rows of other tables have to fit too. FOREIGN KEY constraint failed")
   assert(show("/admin/table/writers/delete?is.id=1")? == "Delete Ann &lt;b&gt;?|This is from writers, and it can't be undone.|sessions: 1 row will be deleted too, with everything that is deleted with them|posts: 2 rows will be deleted too, with everything that is deleted with them|Delete|Keep it")
@@ -210,7 +210,7 @@ fn deletes() fails SqliteError requires Blog
   assert(#Blog.query("SELECT token FROM sessions")? == 0 and #Blog.query("SELECT id FROM posts")? == 2)
 end
 
-fn pages() fails SqliteError requires Blog
+fn pages() fails SqliteError needs Blog
   for i = 1, 120 do Blog.execute("INSERT INTO posts (title) VALUES (?)", `n{i}`)? end
   local second = get("/admin/table/posts?q=n&page=2")?
   local _, rows = second:gsub("<tr>", "")
@@ -223,7 +223,7 @@ fn pages() fails SqliteError requires Blog
   assert(get("/admin/table/posts/row?is.id=3")?:match("<input id=\"c4\"[^>]*>") == '<input id="c4" name="f.writer" value="" placeholder="none">')
 end
 
-fn all() fails SqliteError requires Blog
+fn all() fails SqliteError needs Blog
   logins()?
   secrets()?
   lists()?
@@ -245,7 +245,7 @@ fn main()
   run() expect "the database"
 end
 
-fn run() fails SqliteError requires Fiber
+fn run() fails SqliteError needs Fiber
   provide layer Blog => Blog.open(":memory:")? in
     local hash = hashPassword("swordfish")
     Blog.execute("INSERT INTO writers (name, email, password, legacy, pin, admin, born, photo) VALUES ('Ann <b>', 'ann@x', ?, ?, '1234', 1, '1990-01-02', 'x')", hash, hash)?

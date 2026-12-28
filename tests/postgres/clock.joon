@@ -19,7 +19,7 @@ local news: Topic<string> = newTopic("news", fn(word) => word, fn(word) => word)
 
 const MINUTE = 60000
 
-fn retries() fails PostgresError requires Postgres & TestClock
+fn retries() fails PostgresError needs Postgres & TestClock
   local tries = 0
   scoped(fn()
     start(fn() work(mails, fn(_: Mail)
@@ -36,7 +36,7 @@ fn retries() fails PostgresError requires Postgres & TestClock
 end
 
 -- Statements take no time at all, so the time limit can't come first.
-fn waits() fails PostgresError requires Postgres
+fn waits() fails PostgresError needs Postgres
   assert((match timeout(1, fn() Postgres.query("SELECT pg_sleep(0.05)")? end) {
     Ok => "in time",
     Timeout => "too late",
@@ -45,7 +45,7 @@ fn waits() fails PostgresError requires Postgres
 end
 
 -- Time passes while someone listens.
-fn listens() fails PostgresError requires Postgres
+fn listens() fails PostgresError needs Postgres
   scoped(fn()
     local next = news:subscribe("a")?
     start(fn() next() end)
@@ -53,7 +53,7 @@ fn listens() fails PostgresError requires Postgres
   end)?
 end
 
-fn all() fails PostgresError requires Fiber
+fn all() fails PostgresError needs Fiber
   provide layer Blog => Blog.open(args()[1] or "")? in
     provide layer Postgres => Blog.postgres() in
       withTestClock(fn()

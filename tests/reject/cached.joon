@@ -47,7 +47,7 @@ interface Titled { fn name(): string }
 fn title(x: Titled): string return x:name() end
 
 fn faster() rate = 3 end
-fn viaDb(): number requires Db return Db.get() end
+fn viaDb(): number needs Db return Db.get() end
 fn ago(): number return now():seconds() end
 fn age(from: number): number return ago() - from end
 
@@ -66,7 +66,7 @@ cached fn a11(x: number) end --! `a11` can't be `cached`, because it returns not
 cached fn Handler:go(): number return self.run() end --! a cached function can't take a `Handler`
 
 -- Services
-cached fn b1(): number requires Db return Db.get() end --! `b1` can't be `cached`, because it needs the service `Db`
+cached fn b1(): number needs Db return Db.get() end --! `b1` can't be `cached`, because it needs the service `Db`
 cached fn b2() --! `b2` can't be `cached`, because it needs the service `Db`
   return viaDb()
 end

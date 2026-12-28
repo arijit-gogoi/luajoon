@@ -5,7 +5,7 @@ error Busy { try: number }
 error Broken {}
 service Log fn line(text: string) end
 
-fn failing(times: number): fn(): string fails Busy requires Log
+fn failing(times: number): fn(): string fails Busy needs Log
   local tries = 0
   return fn()
     tries = tries + 1
@@ -16,8 +16,8 @@ fn failing(times: number): fn(): string fails Busy requires Log
 end
 
 -- A retry written in LuaJoon: `e` stands for whatever `body` can fail with.
-fn retryIf<T, fails e, requires r>(times: number, again: fn(e): boolean, body: fn(): T fails e requires r): T fails e requires r & Fiber
-  fn failed(err: e): T fails e requires r & Fiber
+fn retryIf<T, fails e, needs r>(times: number, again: fn(e): boolean, body: fn(): T fails e needs r): T fails e needs r & Fiber
+  fn failed(err: e): T fails e needs r & Fiber
     if times > 0 and again(err) then return retryIf(times - 1, again, body)? end
     fail err
   end
@@ -25,12 +25,12 @@ fn retryIf<T, fails e, requires r>(times: number, again: fn(e): boolean, body: f
 end
 
 -- By name first, then the rest.
-fn quietly<fails e>(body: fn() fails Busy | e): string requires Fiber
+fn quietly<fails e>(body: fn() fails Busy | e): string needs Fiber
   match body() { Ok => nil, Busy b => print("busy " .. b.try), _ => print("other") }
   return "ok"
 end
 
-fn job(name: string, ms: number): string requires Log
+fn job(name: string, ms: number): string needs Log
   Log.line("start " .. name)
   sleep(ms)
   Log.line("end " .. name)
@@ -38,7 +38,7 @@ fn job(name: string, ms: number): string requires Log
 end
 
 -- `a` goes on until `c` has ended, so the order never depends on how fast this runs.
-fn together(): string requires Log
+fn together(): string needs Log
   return scoped(fn()
     local ended = false
     local a = start(fn()
@@ -59,7 +59,7 @@ fn together(): string requires Log
   end)
 end
 
-fn failsLater(): string fails Broken requires Fiber
+fn failsLater(): string fails Broken needs Fiber
   return scoped(fn()
     local wait = start(fn(): string fails Broken
       sleep(1)

@@ -33,6 +33,18 @@ extern module "luajoon.std"
   pure fn all<T, fails e, requires r>(tasks: read (fn(): T fails e requires r)[], limit: number?): T[] fails e requires r & Fiber
   pure fn forEach<T, U, fails e, requires r>(xs: read T[], f: fn(T): U fails e requires r, limit: number?): U[] fails e requires r & Fiber
 
+  -- Makes one question of many. The result asks for one key, but those who call it at about the same
+  -- moment, such as in `forEach`, wait together: `ask` runs once with all of their keys, each only once.
+  -- A key without an answer gives nil, and if `ask` fails, all of them fail with its error. Keys are
+  -- texts, numbers or booleans.
+  --
+  --   local writer = batched(writers)    -- fn writers(ids: number[]): {[number]: Writer}
+  --   local names = forEach(posts, fn(post) => writer(post.author))
+  --
+  -- Nothing is kept, so asking later asks again. A group never mixes requests, transactions or services,
+  -- and has at most `limit` keys, or 1000. Make it once, at the top of a module.
+  fn batched<K, V, fails e, requires r>(ask: fn(keys: K[]): {[K]: V} fails e requires r, limit: number?): (fn(key: K): V? fails e requires r & Fiber)
+
   -- Where acquired resources belong. Only `scoped` can provide it, because no
   -- value fits `opaque`.
   service Scope opaque: never end

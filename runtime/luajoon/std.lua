@@ -63,4 +63,7 @@ function std.all(tasks, limit)
   return run(Effect.forEach(tasks, gen, options(limit)))
 end
 
+-- Loaded only for programs that use it, since it brings the log.
+function std.batched(ask, limit) return require("luajoon.batched")(ask, limit) end
+
 return std

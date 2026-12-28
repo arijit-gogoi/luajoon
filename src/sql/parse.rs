@@ -171,7 +171,8 @@ pub enum ExprKind {
     Select(Box<Select>),
     Case(Option<Box<Expr>>, Vec<(Expr, Expr)>, Option<Box<Expr>>),
     Cast(Box<Expr>, Type),
-    /// `= ANY (list)` and the like, by the operator.
+    /// `= ANY (list)` and the like, by the operator. SQLite's `IN (SELECT value FROM json_each(?))`
+    /// is one too.
     Any(&'static str, Box<Expr>, Box<Expr>),
     /// `ARRAY[...]`
     List(Vec<Expr>),
@@ -1067,6 +1068,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The rest of `IN (SELECT value FROM json_each(?))`, which is how SQLite takes a list.
+    fn json_list(&mut self) -> Res<Expr> {
+        self.op("(")?;
+        let list = self.expr()?;
+        if !matches!(list.kind, ExprKind::Param(_)) {
+            return unknown(list.at, "`json_each` with anything but a `?`");
+        }
+        self.op(")")?;
+        self.op(")")?;
+        Ok(list)
+    }
+
     /// `IS`, `IN`, `BETWEEN` and others that aren't plain operators.
     fn special(&mut self, left: &Expr) -> Res<Option<ExprKind>> {
         let subject = || Box::new(left.clone());
@@ -1110,6 +1123,11 @@ impl<'a> Parser<'a> {
                 return self.unexpected("`(`");
             }
             self.bump();
+            if !self.postgres() && self.eat("SELECT VALUE FROM JSON_EACH") {
+                let list = self.json_list()?;
+                let op = if not { "NOT IN" } else { "=" };
+                return Ok(Some(ExprKind::Any(op, subject(), Box::new(list))));
+            }
             if self.is("SELECT") || self.is("WITH") || self.is("VALUES") {
                 let s = self.query()?;
                 self.op(")")?;

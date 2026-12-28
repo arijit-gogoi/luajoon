@@ -130,7 +130,7 @@ pub struct Value {
     pub null: bool,
     /// The only texts it can be, as a position in `Schema::choices`.
     pub texts: Option<u32>,
-    /// Whether it is a list of these, which only Postgres has.
+    /// Whether it is a list of these. In SQLite, only a `?` can be one.
     pub list: bool,
 }
 

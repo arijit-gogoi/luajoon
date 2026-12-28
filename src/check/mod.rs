@@ -29,6 +29,7 @@ mod probe;
 mod relate;
 mod route;
 mod rules;
+mod samples;
 mod sent;
 pub use sent::Shape;
 mod stat;
@@ -431,6 +432,8 @@ pub struct Checker<'a> {
     /// their starts.
     sites: HashMap<ExprId, sent::Site>,
     makers: BTreeMap<u32, sent::Maker>,
+    /// Calls of `forAll`; see samples.rs.
+    trials: Vec<samples::Trial>,
     /// The next call sets signals of a page.
     sends: bool,
     facts: Facts,
@@ -536,6 +539,7 @@ impl<'a> Checker<'a> {
             kinds: Vec::new(),
             sites: HashMap::new(),
             makers: BTreeMap::new(),
+            trials: Vec::new(),
             sends: false,
             asked: false,
             facts: Facts::default(),
@@ -682,6 +686,7 @@ impl<'a> Checker<'a> {
         self.check_rules(ast);
         self.check_texts(ast);
         self.finish_shapes();
+        self.finish_trials();
         self.note_natures(ast);
         self.check_cached(stats);
         self.plan_consts(ast);

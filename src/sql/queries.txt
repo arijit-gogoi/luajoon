@@ -208,3 +208,11 @@ SELECT due + 1 AS d FROM bills
  ! `+` needs a number, and this is a date [due]
 SELECT CAST(made AS DATE) AS d FROM bills
  ! SQLite would make this a number; write `date(...)` for a date [DATE]
+SELECT id, parent FROM posts WHERE parent IN (SELECT value FROM json_each(?)) AND at > ?
+ = num[], num | id num, parent num
+SELECT parent FROM posts WHERE title NOT IN (select value from json_each(?))
+ = str[] | parent num?
+SELECT id FROM bills WHERE due IN (SELECT value FROM json_each(?))
+ = date[] | id num
+SELECT id FROM posts WHERE id IN (SELECT value FROM json_each('[1]'))
+ ! LuaJoon can't check `json_each` with anything but a `?` yet ['[1]']

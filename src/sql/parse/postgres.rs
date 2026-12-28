@@ -273,6 +273,8 @@ impl Parser<'_> {
 
     /// `= ANY (...)`, after the operator.
     pub(super) fn any(&mut self, op: &'static str, left: Expr, start: At) -> Res<Expr> {
+        // Unlike the others, it is also true for null, if the list is empty.
+        let op = if self.is("ALL") { "ALL" } else { op };
         self.bump();
         self.op("(")?;
         let kind = if self.is("SELECT") || self.is("WITH") || self.is("VALUES") {

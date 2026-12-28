@@ -423,6 +423,25 @@ function derive.check(record, name, checkName, body)
   end
 end
 
+---The description of a field, for samples.lua.
+---@param record table
+---@param name string
+---@return table?
+function derive.field(record, name)
+  for _, field in ipairs(described[record] or {}) do
+    if field[1] == name then return field end
+  end
+end
+
+---What a value of the right type breaks of a field's rules, or nil.
+---@param field table
+---@return string?
+function derive.broken(field, value)
+  local found = {}
+  obey(found, field, value, "")
+  return found[1] and found[1].message
+end
+
 ---Turn columns of rows into what the program has for them. `columns` has the names of the
 ---booleans, which SQLite keeps as 1 and 0, and the types of others by their names.
 ---@param rows table[]
@@ -496,8 +515,8 @@ function derive.kinds(all)
   local function link(kind)
     if type(kind) == "number" then return all[kind] end
     if type(kind) ~= "table" then return kind end
-    for _, name in ipairs({ "optional", "list", "map" }) do kind[name] = link(kind[name]) end
-    for _, part in ipairs(kind.fields or kind.union or {}) do part[2] = link(part[2]) end
+    for _, name in ipairs({ "optional", "list", "map", "key", "named" }) do kind[name] = link(kind[name]) end
+    for _, part in ipairs(kind.fields or kind.union or kind.params or {}) do part[2] = link(part[2]) end
     return kind
   end
   for _, kind in ipairs(all) do link(kind) end

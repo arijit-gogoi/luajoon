@@ -31,6 +31,10 @@ end
 ---Hide `text` for as long as the program runs, even after its secret is gone.
 function secret.keep(text) kept[text] = true end
 
+---Stop hiding a secret that a test made up. Nothing can `reveal` it any more.
+---@param value luajoon.Secret
+function secret.forget(value) texts[value] = nil end
+
 function secret.is(value) return type(value) == "table" and getmetatable(value) == Secret end
 
 ---@param value luajoon.Secret

@@ -172,6 +172,30 @@ Why the language is as [SPEC.md](SPEC.md) describes it, and details that it leav
   fiber in Effect does. Waiting for a task that was stopped stops the waiter too.
 - **`retry(times, body, delay)`** runs `body` at most `times + 1` times.
 
+## One question for many
+
+`batched(ask)` in `luajoon.std` gives a function that asks for one key, while `ask` gets all the keys at once.
+
+- **From Effect's `RequestResolver`**, but only the grouping. Effect has a type for each request, a
+  resolver and a cache. Here a function goes in and a function comes out, as with `start`, so errors and
+  services show in its type and nothing new has to be learned. It is no syntax, since unlike for `cached`
+  there is nothing that the compiler would check.
+- **A group starts when nobody new has come for a turn.** There is no time to wait, so asking alone costs almost nothing.
+  Two turns in a row are looked at, because some take a step more before they ask.
+- **Only the same request and the same services share a group.** Services are compared one by one, so a transaction,
+  which is one of the values that belong to a fiber, keeps its questions apart. The step of a trace is left out
+  of this, or tracing would change how many questions there are. The question itself runs in the step
+  of who asked first.
+- **Nothing is kept**, not even for the rest of the request, which Facebook's DataLoader does. After a change, a
+  kept answer would be wrong, and one would have to remember to clear it. For what may be old there is `newCache`.
+- **At most 1000 keys**, and what is more goes into another group, which runs at the same time.
+- **Whoever stops waiting leaves the others alone.** When the last one goes, the question is interrupted, and that
+  waits for its cleanup, as everywhere.
+- **Keys are texts, numbers or booleans.** Two equal dates are two tables, so the answer of one would never be found with the other.
+  That is a defect, since the types can't say it.
+- **SQLite takes a list** only in `IN (SELECT value FROM json_each(?))`, its usual way to do this. The
+  compiler knows just this form, and the runtime writes the list as JSON.
+
 ## Schedules
 
 `luajoon.schedule` has what Effect calls a Schedule. `retry` in `luajoon.std` stays for the
@@ -1602,6 +1626,25 @@ tables to the runtime, and `runtime/luajoon/admin.lua`, `admin_rows.lua` and `ad
 - **`luajoon test`** needs no syntax and no library: a test is a program, and comments
   such as `--> 42` say what it prints, as in the compiler's own tests. It stops a test
   after 60 seconds.
+- **`forAll`** of `luajoon.samples` makes up data, as `Arbitrary` and `it.prop` do in Effect.
+  - It is a function in an ordinary test, so there is nothing new in the syntax. Its types say
+    what to make up; `src/check/samples.rs` describes them, in the way that `json` has.
+  - Values are made from a list of whole numbers, and only that list is made smaller, as in
+    Hypothesis. So no type needs code for that, and what comes out still fits the rules and
+    went through `sample`, like any other value.
+  - `sample` belongs to the type, like `fromText`, since a record can be deep inside another.
+    An opaque record needs one in its own module too: made from any fields, it would break
+    tests with values that can't exist.
+  - A new seed for each run finds more over time. The price is that a test can fail without a
+    change, so the message says how to repeat it.
+  - One seed is for all calls of `forAll` in a run. Each starts from it anew, so the same data
+    comes back when tests before it have changed.
+  - The random numbers are our own, since those of LuaJIT and Lua 5.4 differ.
+  - Strings are always valid UTF-8, and numbers never NaN or infinite, as in JSON. Without a
+    rule, numbers end at 32 bits: with larger ones, any test that multiplies would fail only
+    because doubles are rounded.
+  - A `check` or pattern is met by trying up to 20 values. A pattern is read to make texts that
+    fit it, so that only `%f` and rules on the length leave much to chance.
 - **`luajoon bench`** measures programs called `bench.joon` or `..._bench.joon`, with
   `bench(name, body)` from `luajoon.bench`. It is a function and not syntax, so `body` can
   fail and use services like any other.

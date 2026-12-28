@@ -1,0 +1,155 @@
+-- `forAll` makes up values, also with functions of other modules. What it finds is always the
+-- smallest, so this prints the same for every seed.
+
+import { Secret } from "luajoon.config"
+import { JsonError } from "luajoon.json"
+import { forAll } from "luajoon.samples"
+import { Date, Time } from "luajoon.time"
+import { Email } from "emails"
+
+newtype UserId = string
+error Refused { why: string }
+service Limit most: number end
+
+record User derives Json {
+  id: UserId,
+  name: string with { min = 1, max = 12 },
+  age: number with { min = 0, max = 150, whole = true },
+  code: string with { pattern = "%u%u%-%d+[abc]?" },
+  mail: string? with { format = "email" },
+  site: string with { format = "url", max = 40 },
+  key: string with { format = "uuid" },
+  even: string with { check = isEven, min = 2 },
+  state: "open" | "done",
+  born: Date,
+  seen: Time,
+  tags: string[] with { min = 1, max = 3 },
+  scores: {[string]: number} with { max = 4 },
+}
+
+enum Tree { Node { left: Tree, right: Tree }, Leaf { value: number }, Empty }
+record Letter { to: Email, copies: Email[], text: string? }
+record Pair<T> { a: T, b: T }
+record Login { password: Secret, more: unknown }
+record Loop { again: Loop }
+record Rare derives Json { text: string with { check = never } }
+
+fn isEven(text: string): boolean return #text % 2 == 0 end
+fn never(text: string): string? return "never fits" end
+
+fn size(tree: Tree): number
+  return match tree { Node { left, right } => 1 + size(left) + size(right), _ => 1 }
+end
+
+-- Prints what a failed test says, without the line and the seed.
+fn shows(test: fn() requires Limit & Fiber) requires Limit & Fiber
+  local fine, why = pcall(test)
+  if fine then return print("fine") end
+  for line in tostring(why):gmatch("[^\n]+") do
+    if line:find("^  ") or line:find("^it ") or line:find("the second time") then
+      print((line:gsub("^  ", ""):gsub("stopped: .*: ", "stopped: ")))
+    end
+    if line:find("made up") or line:find("make this up") then print((line:gsub("^[^`]*", ""))) end
+  end
+end
+
+fn sorts(xs: number[]): boolean
+  local last: number? = nil
+  for x in xs:sortBy(fn(x) => x) do
+    if last and last > x then return false end
+    last = x
+  end
+  return true
+end
+
+fn refuses(names: string[]): boolean fails Refused requires Limit
+  if #names > Limit.most then fail Refused { why = "too many" } end
+  return true
+end
+
+fn tests() requires Limit & Fiber
+  -- What it makes up fits the rules, and comes back from JSON.
+  shows(fn() forAll(fn(user: User) => #User.problems(user) == 0) end) --> fine
+  shows(fn() forAll(fn(user: User): boolean fails JsonError
+    local back = User.fromJson(User.toJson(user))?
+    return back.name == user.name and back.born == user.born and back.seen == user.seen and back.id == user.id
+  end) end) --> fine
+  shows(fn() forAll(fn(letter: Letter) => letter.to.text:find("^%w+@[ab]%.org$") ~= nil) end) --> fine
+
+  shows(fn() forAll(fn(user: User) => user.age < 18) end)
+  --> user = User { id = UserId(""), name = "a", age = 18, code = "AA-0", site = "http://a.aa", key = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", even = "aa", state = "done", born = date(2000, 1, 1), seen = parseTime("2000-01-01T00:00:00.000Z"), tags = { "" }, scores = {} }
+  --> it gave false
+  shows(fn() forAll(fn(tree: Tree) => size(tree) < 3) end)
+  --> tree = Node { left = Empty, right = Empty }
+  --> it gave false
+  shows(fn() forAll(fn(letter: Letter) => #letter.copies == 0) end)
+  --> letter = Letter { to = Email.sample("a", "a"), copies = { Email.sample("a", "a") } }
+  --> it gave false
+  shows(fn() forAll(fn(pair: Pair<boolean>) => not (pair.a and pair.b)) end)
+  --> pair = Pair { a = true, b = true }
+  --> it gave false
+  shows(fn() forAll(fn(login: Login) => login.more == nil) end)
+  --> login = Login { password = secret(""), more = false }
+  --> it gave false
+
+  -- Several values, and a function that has a name.
+  shows(fn() forAll(fn(age: number, limit: number) => age < 10 or limit < 20) end)
+  --> age = 10
+  --> limit = 20
+  --> it gave false
+  shows(fn() forAll(sorts) end) --> fine
+  shows(fn() forAll(fn(xs: string[]): boolean
+    local seen: {[string]: boolean} = {}
+    for x in xs do
+      if seen[x] then return false end
+      seen[x] = true
+    end
+    return true
+  end) end)
+  --> xs = { "", "" }
+  --> it gave false
+
+  -- A failure and a defect count too, and services come from outside.
+  shows(fn() forAll(refuses) end)
+  --> names = { "", "", "", "" }
+  --> it failed with main/Refused { why = too many }
+  shows(fn() forAll(fn(text: string): boolean
+    assert(text == "", "no text")
+    return true
+  end) end)
+  --> text = "a"
+  --> it stopped: no text
+
+  -- The function can change what it is given, and the message still has all of it.
+  shows(fn() forAll(fn(xs: string[]): boolean
+    local first = table.remove(xs, 1)
+    return first == nil
+  end) end)
+  --> xs = { "" }
+  --> it gave false
+
+  local count = 0
+  shows(fn() forAll(fn(x: number): boolean
+    count += 1
+    return count ~= 1
+  end) end)
+  --> x = 0
+  --> it gave false
+  --> the second time, the same values gave something else, so more than these decides it
+  count = 0
+  forAll(fn(x: boolean): boolean
+    count += 1
+    return true
+  end, 30)
+  print(count) --> 30
+
+  shows(fn() forAll(fn(rare: Rare) => true) end)
+  --> `forAll` made up 201 values, and none fits the rules. The problem is the field `text` of `Rare`; write a function `Rare.sample` that makes one that fits
+  shows(fn() forAll(fn(loop: Loop) => true) end)
+  --> `forAll` can't make this up, because `Loop` always contains another one
+  shows(fn() forAll(fn(loop: Loop?, all: Loop[]) => loop == nil and #all == 0) end) --> fine
+end
+
+fn main()
+  provide { most = 3 }: Limit in tests() end
+end

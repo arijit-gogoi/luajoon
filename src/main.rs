@@ -32,7 +32,8 @@ Usage:
 The file is the program's entry point; the modules it imports are found next to
 it. `check` also takes a module without `main`. `run` and `test` use LuaJIT, or else
 Lua 5.4; `--lua <command>` right after them names another. `run --trace` also writes
-every step with its time to stderr, when the program ends.
+every step with its time to stderr, when the program ends. `test --seed <n>` makes up the
+same values as before, for tests that call `forAll` of `luajoon.samples`.
 
 `serve` listens on 127.0.0.1:8080, unless `--listen <address or port>` names another.
 It uses every processor core, or as many as `--threads <n>` says.
@@ -101,6 +102,17 @@ fn main() -> ExitCode {
             lua = Some(args[at + 1]);
             args.drain(at..at + 2);
         }
+    }
+    if let (Some(&"test"), Some(at)) = (args.first(), args.iter().position(|a| *a == "--seed")) {
+        match args.get(at + 1).and_then(|n| n.parse::<u32>().ok()) {
+            // The tests are programs of their own.
+            Some(seed) => std::env::set_var("LUAJOON_SEED", seed.to_string()),
+            None => {
+                eprintln!("error: `--seed` takes the number that a failed test showed");
+                return ExitCode::from(2);
+            }
+        }
+        args.drain(at..at + 2);
     }
     match args.as_slice() {
         ["check", files @ ..] if !files.is_empty() && !files.iter().any(|f| f.starts_with('-')) => check(files, how),

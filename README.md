@@ -78,6 +78,7 @@ luajoon check examples/users/main.joon   # report errors
 luajoon run examples/users/main.joon     # compile and run
 luajoon run --trace examples/users/main.joon   # the same, and show each step with its time
 luajoon test examples                    # run every test.joon and ..._test.joon
+luajoon test --seed 48213                # with the same made-up data as before
 luajoon bench                            # run every bench.joon and ..._bench.joon
 luajoon doc luajoon.std                  # what a module offers
 luajoon build examples/users/main.joon   # write Lua and the runtime to build/

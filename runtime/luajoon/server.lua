@@ -126,6 +126,41 @@ local function secured(response)
   return out
 end
 
+---What a browser gets that loads a page before anyone wants to see it. Merely resting on a link
+---mustn't set a cookie, and a stream wouldn't end.
+local function ahead(response)
+  if response.stream then return route.notYet() end
+  for name in pairs(response.headers) do
+    if type(name) == "string" and name:lower() == "set-cookie" then return route.notYet() end
+  end
+  return response
+end
+
+local CHANGES = { POST = true, PUT = true, PATCH = true, DELETE = true }
+
+---The same response, which makes the browser forget the pages that it loaded early, in all tabs, if
+---they may be out of date now: after a change, or when a cookie says who the visitor is.
+local function refreshed(response, method)
+  local headers, changed, old = {}, CHANGES[method], nil
+  for name, value in pairs(response.headers) do
+    local lower = type(name) == "string" and name:lower()
+    changed = changed or lower == "set-cookie"
+    if lower == "clear-site-data" then old = value else headers[name] = value end
+  end
+  if not changed then return response end
+  headers["Clear-Site-Data"] = (old and old .. ", " or "") .. '"prefetchCache"'
+  local out = {}
+  for name, value in pairs(response) do out[name] = value end
+  out.headers = headers
+  return out
+end
+
+---The answer to the script of `prefetchLinks`, which only needs a header. The program doesn't see it.
+local function forget(request)
+  if not (route.prefetches() and request.headers[web.FORGET] and web.sameSite(request)) then return nil end
+  return { status = 204, headers = { ["Cache-Control"] = "no-store", ["Clear-Site-Data"] = '"prefetchCache"' }, body = "" }
+end
+
 function server.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
@@ -139,7 +174,14 @@ function server.serve(handler)
     -- `route` looks too, since a test calls the handler without `serve`, and since one path can fit
     -- several lines. Here it holds for programs without a `route`.
     local refused = not web.sameSite(request) and not route.isOpen(request)
-    local response = refused and route.refuse(request) or unclear(request) or handler(request)
+    local early = web.isPrefetch(request)
+    local response = refused and route.refuse(request) or unclear(request) or forget(request)
+      or early and not route.mayPrefetch(request) and route.notYet() or handler(request)
+    if early then
+      response = ahead(response)
+    elseif route.prefetches() then
+      response = refreshed(response, method)
+    end
     if request.https then response = secured(response) end
     log.annotate({ status = response.status })
     if host then return scheduler:respond(response, method) end

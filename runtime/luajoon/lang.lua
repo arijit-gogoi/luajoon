@@ -159,6 +159,9 @@ function rt.route(...) return require("luajoon.route").run(...) end
 ---Say which other websites may send to a route.
 function rt.from(...) require("luajoon.route").open(...) end
 
+---Say that browsers may load a route before someone clicks on a link to it.
+function rt.prefetch(...) require("luajoon.route").prefetch(...) end
+
 ---Add what a record derives; see derive.lua.
 function rt.derive(...) require("luajoon.derive").define(...) end
 

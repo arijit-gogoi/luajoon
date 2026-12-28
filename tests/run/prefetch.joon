@@ -1,0 +1,56 @@
+-- Lines of a `route` that browsers may load before a click.
+
+import { render } from "luajoon.html"
+import { Request, Response, text } from "luajoon.server"
+import { isPrefetch, prefetchLinks } from "luajoon.web"
+
+-- Still an ordinary name.
+local prefetch = "early"
+
+fn answer(req: Request): Response
+  return route req {
+    GET "/notes/:id" prefetch => text(200, `{prefetch} {tostring(isPrefetch(req))}`),
+    GET "/notes/new" => text(200, "new"),
+    GET "/notes/all" prefetch => text(200, "all"),
+    POST "/notes/:id" => text(200, "changed"),
+    GET "/n/:n(integer)/*rest" prefetch => text(200, rest),
+    GET "/inside/*rest" => inside(req),
+    _ => inside(req),
+  }
+end
+
+fn inside(req: Request): Response
+  return route req {
+    GET "/inside/a" prefetch => text(200, "a"),
+    GET "/b" prefetch => text(200, "b"),
+  }
+end
+
+fn get(path: string, purpose: string?, kind: string?): string
+  local headers: {[string]: string} = {}
+  headers["sec-purpose"] = purpose
+  headers["sec-fetch-dest"] = kind
+  local res = answer(Request { method = "GET", path = path, query = {}, headers = headers, body = "" })
+  return `{res.status} {(res.body:gsub("\n", ""))}`
+end
+
+fn main()
+  local no = "403 This page can't be loaded early."
+  assert(get("/notes/7") == "200 early false")
+  assert(get("/notes/7", "prefetch", "document") == "200 early true")
+  assert(get("/notes/new") == "200 new")
+  assert(get("/notes/new", "prefetch", "document") == no)
+  assert(get("/notes/new", "prefetch") == no)
+  assert(get("/notes/new", "prefetch", "script") == "200 new")
+  assert(get("/n/7/a/b", "prefetch") == "200 a/b")
+  -- Every line on the way has to allow it, but `_` leaves that to the next.
+  assert(get("/inside/a", "prefetch") == no)
+  assert(get("/b", "prefetch") == "200 b")
+
+  local script = render(prefetchLinks("a\"b"))
+  assert(script:sub(1, 25) == "<script nonce=\"a&quot;b\">")
+  assert(script:find('{"href_matches":"/n/(-?\\\\d+)/*"}', 1, true) ~= nil)
+  assert(script:find('"/notes/:p2"', 1, true) ~= nil)
+  -- Only the line that may not be loaded early is left out.
+  assert(script:find('{"not":{"href_matches":["/notes/new"]}}', 1, true) ~= nil)
+end

@@ -1,0 +1,6 @@
+import { Request, Response, text } from "luajoon.server"
+fn a(req: Request): Response
+  return route req {
+    POST "/a" prefetch => text(200, "a"), --! browsers never load `POST` early, so leave out `prefetch`
+  }
+end

@@ -64,6 +64,15 @@ fn compare(a: &[Segment], b: &[Segment]) -> Option<Result<Ordering, ()>> {
     Some(Ok(order))
 }
 
+/// The paths that take some of what line `i` fits away from it, unless they can be loaded early too.
+/// Links to those must be left out of what a page says about line `i`.
+pub fn besides(arms: &[RouteArm], i: usize) -> Vec<&str> {
+    let Some(own) = &arms[i].route else { return Vec::new() };
+    let others = arms.iter().filter(|a| a.prefetch.is_none()).filter_map(|a| a.route.as_ref());
+    let nearer = |r: &&Route| r.method == own.method && compare(&r.segments, &own.segments) == Some(Ok(Ordering::Less));
+    others.filter(nearer).map(|r| r.path.as_str()).collect()
+}
+
 /// Whether `:id(integer)` takes this text; see route.lua.
 pub fn is_integer(t: &str) -> bool {
     let digits = t.strip_prefix('-').unwrap_or(t);
@@ -165,6 +174,7 @@ impl Checker<'_> {
                 let route = a.route.as_ref();
                 self.facts.routes.push(RouteFact {
                     form: a.form.as_ref().map(|f| f.read.span),
+                    prefetch: a.prefetch,
                     method: route.map(|r| r.method.clone()),
                     path: route.map_or(String::new(), |r| r.path.clone()),
                     at: route.map_or(a.body.span, |r| r.path_span),

@@ -26,6 +26,7 @@ pub mod migrate;
 mod native;
 mod openapi;
 mod parser;
+mod prefetch;
 pub mod project;
 pub mod run;
 mod sandbox;

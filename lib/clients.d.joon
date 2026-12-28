@@ -1,6 +1,7 @@
 -- Clients for other servers, databases and nginx's shared memory, which come with the LuaJoon runtime.
 
 import { DeriveError, Shape } from "luajoon.derive"
+import { Html } from "luajoon.html"
 import { Problem } from "luajoon.json"
 import { Request, Response } from "luajoon.server"
 import { Scope } from "luajoon.std"
@@ -259,6 +260,14 @@ unstable extern module "luajoon.web"
   -- change something. `serve` and `route` refuse those already, so this is only for a route
   -- with `from` that wants to know. A subdomain counts as another site.
   fn sameSite(request: Request): boolean
+  -- For the `<head>` of a page: `{prefetchLinks()}`. Browsers then load what a link leads to when the
+  -- pointer rests on it, or as someone touches it, so that the click feels instant. Only for lines of a `route` with
+  -- `prefetch` before the `=>`, and only on the same subdomain. If the page has a
+  -- Content-Security-Policy, pass its nonce.
+  fn prefetchLinks(nonce: string?): Html
+  -- Whether a browser loads this page before anyone has clicked. `serve` and `route` refuse that already
+  -- for lines without `prefetch`.
+  fn isPrefetch(request: Request): boolean
 end
 
 -- Passwords and tokens. `luajoon serve`, `run` and `test` need nothing else for them.

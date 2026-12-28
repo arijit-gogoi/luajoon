@@ -51,6 +51,9 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const PATIENCE_SENDING: Duration = Duration::from_secs(60);
 /// How many addresses to count requests for. Any more aren't limited.
 const MAX_ADDRESSES: u64 = 256 * 1024;
+/// The part of an address's requests that can be for pages which nobody has asked for yet, so that
+/// links that a pointer has rested on never use up what a click needs.
+const EARLY_PART: u64 = 10;
 /// How often to log that someone is over a limit.
 const QUIET: Duration = Duration::from_secs(60);
 /// How long requests can go on after Ctrl+C.
@@ -300,6 +303,14 @@ fn boundary(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
     boundary.map(Some).ok_or((StatusCode::BAD_REQUEST, "The form has no valid boundary.\n"))
 }
 
+/// Whether a browser asks for a page before anyone has clicked; see `isPrefetch` in web.lua.
+fn is_early(headers: &HeaderMap) -> bool {
+    let has = |name: &str, what: &[u8]| {
+        headers.get(name).is_some_and(|v| v.as_bytes().windows(what.len()).any(|w| w.eq_ignore_ascii_case(what)))
+    };
+    has("sec-purpose", b"prefetch") && (has("sec-fetch-dest", b"document") || !headers.contains_key("sec-fetch-dest"))
+}
+
 /// Read all that a request sends, or say what to answer to one that can't be read.
 async fn read_body(headers: &HeaderMap, mut body: Body) -> Result<Sent, Refusal> {
     const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "That is too large.\n");
@@ -342,6 +353,8 @@ type Count = KeyedRatePolicy<fn(&IpAddr) -> Result<Option<IpAddr>, BoxError>, Ip
 /// What one address can do.
 struct Limits {
     requests: Option<Count>,
+    /// Those for pages that a browser loads early, which count in `requests` too.
+    early: Option<Count>,
     /// The connections, or behind another server the requests that haven't ended, since that
     /// has the connections.
     places: Option<Arc<Places>>,
@@ -358,6 +371,7 @@ impl Limits {
         };
         Limits {
             requests: options.requests.map(count),
+            early: options.requests.map(|n| count((n / EARLY_PART).max(1))),
             places: options.connections.map(Places::new),
             proxies: options.proxies.clone(),
             logged: Mutex::default(),
@@ -408,9 +422,15 @@ impl Limits {
     }
 
     /// Count a request, and give the place that it needs. Fails with the seconds to wait.
-    async fn request(&self, peer: IpAddr, visitor: IpAddr) -> Result<Option<Place>, u64> {
+    async fn request(&self, peer: IpAddr, visitor: IpAddr, early: bool) -> Result<Option<Place>, u64> {
         if !self.direct(visitor) {
             return Ok(None);
+        }
+        if let Some(count) = self.early.as_ref().filter(|_| early) {
+            // Nobody waits for it, so this isn't worth a line in the log.
+            if let PolicyOutput::Abort(_) = count.check(visitor).await.output {
+                return Err(1);
+            }
         }
         if let Some(count) = &self.requests {
             if let PolicyOutput::Abort(problem) = count.check(visitor).await.output {
@@ -432,7 +452,8 @@ impl Limits {
 
 /// Answer a request, and count it.
 async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &Limits) -> Response {
-    let mut counted = Some(Counted::new(engines.metrics().clone(), request.method().as_str()));
+    let mut counted =
+        Some(Counted::new(engines.metrics().clone(), request.method().as_str(), is_early(request.headers())));
     let response = respond_to(request, engines, limits, &mut counted).await;
     if let Some(mut counted) = counted {
         counted.answer(response.status().as_u16());
@@ -455,7 +476,7 @@ async fn respond_to(
     let address = limits.visitor(peer, &parts.headers);
     let said = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let https = visitors::is_https(peer, said, &limits.proxies);
-    let place = match limits.request(peer, address).await {
+    let place = match limits.request(peer, address, is_early(&parts.headers)).await {
         Ok(place) => place,
         Err(seconds) => {
             let mut response = plain(StatusCode::TOO_MANY_REQUESTS, "That is too much at once. Try again later.\n");

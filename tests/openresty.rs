@@ -229,6 +229,15 @@ fn refuses_other_websites() {
     sites::secures(app.port, &address, true);
 }
 
+#[path = "prefetch/mod.rs"]
+mod prefetch;
+
+#[test]
+fn guards_what_is_loaded_early() {
+    let Some(app) = App::start("prefetch", "tests/openresty/prefetch.joon") else { return };
+    prefetch::guards(app.port);
+}
+
 #[test]
 fn waits_without_holding_up_others() {
     let Some(app) = App::start("wait", "tests/openresty/main.joon") else { return };

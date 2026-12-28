@@ -168,12 +168,78 @@ function route.refuse(request)
   return { status = 403, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = "This came from another website.\n" }
 end
 
+---The routes of the whole program that browsers may load before someone clicks.
+local early = {}
+
+---@param key string which `prefetch` this is
+---@param path string
+---@param besides string[] paths of other lines that take some of what fits this one
+function route.prefetch(key, path, besides) early[key] = { line = (parsed["1 GET " .. path] or parse("1 GET " .. path))[1], besides = besides } end
+
+---Whether browsers may load anything early.
+function route.prefetches() return next(early) ~= nil end
+
+---Whether a page may be loaded before someone wants to see it.
+function route.mayPrefetch(request)
+  local parts = split(request.rawPath or request.path)
+  for _, one in pairs(early) do
+    if match(one.line, parts, not request.rawPath) then return true end
+  end
+  return false
+end
+
+---The answer to a browser that asks for a page early which it may not. It then asks again when
+---someone really clicks.
+function route.notYet()
+  local headers = { ["Content-Type"] = "text/plain; charset=utf-8", ["Cache-Control"] = "no-store" }
+  return { status = 403, headers = headers, body = "This page can't be loaded early.\n" }
+end
+
+---A path as a pattern for a URLPattern of the browser.
+local function pattern(path)
+  local out = {}
+  for i, part in ipairs(split(path)) do
+    local kind = part:sub(1, 1)
+    if kind == "*" then
+      out[i] = "*"
+    elseif kind ~= ":" then
+      out[i] = part:gsub("[{}()*+?:\\]", "\\%0")
+    elseif part:find("%(integer%)$") then
+      out[i] = "(-?\\d+)"
+    elseif part:find("%(number%)$") then
+      out[i] = "(-?\\d+(?:\\.\\d+)?)"
+    else
+      out[i] = ":p" .. i
+    end
+  end
+  return "/" .. table.concat(out, "/")
+end
+
+---Which links a browser may follow early, as a condition of Speculation Rules.
+function route.links()
+  local all, keys = {}, {}
+  for key in pairs(early) do keys[#keys + 1] = key end
+  table.sort(keys)
+  for i, key in ipairs(keys) do
+    local one = early[key]
+    local fits = { href_matches = pattern(one.line.path) }
+    if one.besides[1] then
+      local besides = {}
+      for j, path in ipairs(one.besides) do besides[j] = pattern(path) end
+      fits = { ["and"] = { fits, { ["not"] = { href_matches = besides } } } }
+    end
+    all[i] = fits
+  end
+  return { ["or"] = all }
+end
+
 ---@param request table
 ---@param routes string
 ---@param bodies function[] what each line does with the values in its path
 ---@param forms table<integer, function>? what reads the form that a line takes, as `fromForm` does
 ---@param sites table<integer, string|table>? the other websites that may send to a line
-function route.run(request, routes, bodies, forms, sites)
+---@param prefetch table<integer, boolean>? the lines that browsers may load early
+function route.run(request, routes, bodies, forms, sites, prefetch)
   local all = parsed[routes] or parse(routes)
   local plain = not request.rawPath
   local parts = split(request.rawPath or request.path)
@@ -191,6 +257,7 @@ function route.run(request, routes, bodies, forms, sites)
           if id then host.route(id, one.number) end
         end
         if not (web.sameSite(request) or isFrom(request, sites and sites[one.at])) then return route.refuse(request) end
+        if web.isPrefetch(request) and not (prefetch and prefetch[one.at]) then return route.notYet() end
         local read = forms and forms[one.at]
         if read then
           values[#values + 1] = read(sent(request, method))

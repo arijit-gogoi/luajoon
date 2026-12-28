@@ -163,6 +163,10 @@ fn trusted() -> Result<Arc<ClientConfig>, String> {
 
 pub async fn secure(connection: Option<Connection>, host: String, place: Place) -> Done {
     let Some(Connection(reader)) = connection else { return Done::Problem("closed".into(), None) };
+    if !reader.buffer().is_empty() {
+        // Anyone could have put that there.
+        return Done::Problem("the server said something before the encryption".into(), None);
+    }
     let Stream::Plain(tcp) = reader.into_inner() else { return Done::Problem("already secure".into(), None) };
     let name = host.trim_start_matches('[').trim_end_matches(']').to_string();
     let start = async {

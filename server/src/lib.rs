@@ -13,6 +13,7 @@
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `dev.rs` has what `luajoon dev` adds, and `dev.js` what it adds to pages.
+//! - `mails.rs` keeps the mails that a program sends in `luajoon dev`, and shows them.
 //! - `engine.rs` is the loop of a Lua thread, with the timers, and what Lua can call.
 //! - `direct.rs` has those functions for Lua that every request needs, made to be fast.
 //!
@@ -24,6 +25,7 @@ mod desks;
 mod dev;
 mod direct;
 mod engine;
+mod mails;
 mod options;
 mod permits;
 mod postgres;
@@ -92,6 +94,8 @@ pub struct Options {
     pub luas: usize,
     /// Whether someone works on the program, whose modules see this as `dev` in `luajoon.host`.
     pub dev: bool,
+    /// The mails that it has sent then. They outlast each version of the program.
+    pub(crate) mails: Arc<mails::Mails>,
 }
 
 /// Run a program that `luajoon build --program` made. Each module has its name, its file

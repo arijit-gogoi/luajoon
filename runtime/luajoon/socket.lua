@@ -1,4 +1,4 @@
--- What the network clients (http.lua, redis.lua) share: the server's sockets, on a
+-- What the network clients (http.lua, redis.lua, smtp.lua) share: the server's sockets, on a
 -- thread of their own, with problems thrown to `socket.run`.
 
 local Effect = require("luajoon.effect")
@@ -46,6 +46,20 @@ local function newTcp()
   return tcp
 end
 
+---Encrypt a new connection, and check that the server is the one it should be.
+---@param host string
+---@param port number
+function socket.secure(tcp, host, port)
+  local ok, problem = tcp:sslhandshake(nil, host, true)
+  if ok then return end
+  problem = tostring(problem)
+  if not require("luajoon.host") and problem:find("unable to get local issuer", 1, true) then
+    problem = problem .. " (does nginx.conf set `lua_ssl_trusted_certificate`?)"
+  end
+  tcp:close()
+  socket.stop("no secure connection to " .. host .. ":" .. port .. ": " .. problem)
+end
+
 ---Connect, or take an idle connection from the server's pool. Returns the socket and
 ---whether it was used before.
 ---@param host string
@@ -60,18 +74,21 @@ function socket.connect(host, port, tls, key)
   local ok, problem = tcp:connect(address, port, { pool = pool })
   if not ok then socket.stop("can't connect to " .. host .. ":" .. port .. ": " .. tostring(problem)) end
   local reused = (tcp:getreusedtimes() or 0) > 0
-  if tls and not reused then
-    ok, problem = tcp:sslhandshake(nil, host, true)
-    if not ok then
-      problem = tostring(problem)
-      if not host and problem:find("unable to get local issuer", 1, true) then
-        problem = problem .. " (does nginx.conf set `lua_ssl_trusted_certificate`?)"
-      end
-      tcp:close()
-      socket.stop("no secure connection to " .. host .. ":" .. port .. ": " .. problem)
-    end
-  end
+  if tls and not reused then socket.secure(tcp, host, port) end
   return tcp, reused
+end
+
+---Refuse what a server has said before the encryption begins, which could be from anyone. The
+---server of `luajoon serve` does so by itself, but nginx would take it for a later answer.
+function socket.expectSilence(tcp)
+  if host then return end
+  tcp:settimeout(1)
+  local early, problem = tcp:receive(1)
+  if early or problem ~= "timeout" then
+    tcp:close()
+    socket.stop(early and "the server said something before the encryption" or problem)
+  end
+  tcp:settimeout(60000)
 end
 
 ---Run `body` while other fibers go on, and give its result. A problem becomes

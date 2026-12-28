@@ -194,7 +194,7 @@ impl Engines {
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
         let mut common = Common::new(program, runtime, (options.memory, options.shared), None)
             .map_err(|e| format!("can't start a thread: {e}"))?;
-        common.dev = options.dev;
+        common.mails = options.dev.then(|| options.mails.clone());
         let background = common.has_background().then(Desk::new);
         let engines = Engines { common, desks: Mutex::default(), background, threads: Mutex::default() };
         let luas = options.luas + usize::from(engines.background.is_some());

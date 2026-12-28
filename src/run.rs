@@ -130,14 +130,14 @@ fn needs_server(modules: &[Output]) -> bool {
     modules.iter().any(|m| m.lua.contains("\"luajoon.postgres\"") || m.lua.contains("{ postgres = true, migrations"))
 }
 
-/// Whether to use the server's Lua: if a program needs it, or if it has passwords or tokens,
-/// which need libraries of the system on another Lua.
+/// Whether to use the server's Lua: if a program needs it, if it has passwords or tokens, which
+/// need libraries of the system on another Lua, or if it has mail, for the connections.
 fn runs_here(modules: &[Output], lua: Option<&str>) -> Result<bool, String> {
     if needs_server(modules) {
         return no_server(lua).map_or(Ok(true), Err);
     }
-    let auth = || modules.iter().any(|m| m.lua.contains("\"luajoon.auth\""));
-    Ok(cfg!(feature = "serve") && lua.is_none() && auth())
+    let better = |m: &Output| ["\"luajoon.auth\"", "\"luajoon.mail\""].iter().any(|name| m.lua.contains(name));
+    Ok(cfg!(feature = "serve") && lua.is_none() && modules.iter().any(better))
 }
 
 /// Why this can't run a program that needs the server.

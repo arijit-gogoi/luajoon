@@ -1,0 +1,29 @@
+-- Sends mail, for tests/serve.rs and tests/openresty.rs. The query says how.
+
+import { secret } from "luajoon.config"
+import { Mail, Mailer, mailer, MailError } from "luajoon.mail"
+import { Request, Response, serve, text } from "luajoon.server"
+import { forEach, timeout, Timeout } from "luajoon.std"
+
+fn send(req: Request): string requires Fiber
+  local query = req.query
+  local url = query.url
+  provide mailer(url and secret(url), { from = query.from or "Site <site@notes.example>", site = "https://notes.example" }): Mailer in
+    local mail = Mail {
+      to = query.to or "Zoë <zoe@example.com>", subject = query.subject or "Hello",
+      html = <p><a href="/notes/1">Read</a></p>,
+      text = query.text, cc = { "c@example.com" }, bcc = { "b@example.com", "c@example.com" },
+    }
+    return match Mailer.send(mail) { Ok => "sent", MailError e => `{e.message} (final: {tostring(e.final)})` }
+  end
+end
+
+fn answer(req: Request): Response requires Fiber
+  return route req {
+    GET "/send" => text(200, send(req)),
+    GET "/many" => text(200, table.concat(forEach({ 1, 2, 3, 4, 5 }, fn(_) => send(req)), " ")),
+    GET "/notes/:id" => text(200, id),
+  }
+end
+
+fn main() serve(answer) end

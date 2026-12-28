@@ -251,3 +251,28 @@ fn leaves_serve_alone() {
     assert!(app.page("/").ends_with("<h1>one</h1></body></html>"));
     assert!(app.page("/_luajoon/dev.js").starts_with("HTTP/1.1 404 "));
 }
+
+#[test]
+fn keeps_mails_when_the_program_changes() {
+    let main = r#"import { Mail, Mailer, mailer } from "luajoon.mail"
+import { Request, serve, text } from "luajoon.server"
+import { title } from "words"
+
+fn main()
+  provide mailer(nil, { from = "a@b.c" }): Mailer in
+    serve(fn(_: Request)
+      Mailer.send(Mail { to = "ann@example.com", subject = title(), html = <p>Hi</p> }) expect "it goes to the browser"
+      return text(200, "sent")
+    end)
+  end
+end
+"#;
+    let app = App::start("mails", &[("main.joon", main), ("words.joon", &words("\"one\""))]);
+    assert!(app.page("/").contains("sent"));
+    let (state, _, _) = app.news("");
+    app.write("words.joon", &words("\"two\""));
+    app.news(&state);
+    assert!(app.page("/").contains("sent"));
+    let mails = app.page("/_luajoon/mail");
+    assert!(mails.contains("<h2>two</h2>") && mails.contains("<b>one</b>"), "{mails}");
+}

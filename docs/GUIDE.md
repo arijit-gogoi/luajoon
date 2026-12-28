@@ -1270,6 +1270,66 @@ luajoon database setup             # creates the database, and runs them
   make that file `migrations/1_schema.sql`, write `from "migrations"`, and leave it as it is
   from then on. Files that the program made before keep what they have.
 
+## Mail
+
+A mail is written like a page, and `Mailer` sends it. This is a test, which keeps it instead:
+
+```joon
+import { Mail, Mailer, MailError, newInbox } from "luajoon.mail"
+
+record User { name: string, email: string }
+
+fn resetMail(user: User, link: string): Mail
+  return Mail {
+    to = `{user.name} <{user.email}>`,
+    subject = "Set a new password",
+    html = <div>
+      <p>Hello {user.name},</p>
+      <p><a href={"/reset/" .. link}>set a new password</a></p>
+    </div>,
+  }
+end
+
+fn main()
+  local inbox = newInbox({ from = "Notes <hello@notes.example>", site = "https://notes.example" })
+  provide inbox.mailer: Mailer in
+    match Mailer.send(resetMail(User { name = "Ann", email = "ann@example.com" }, "k3")) {
+      Ok => nil,
+      MailError e => print(e.message),
+    }
+  end
+  for sent in inbox.sent do print(sent.to, sent.text) end
+  --> Ann <ann@example.com>	Hello Ann,
+  -->
+  --> set a new password (https://notes.example/reset/k3)
+end
+```
+
+In a web app, write the link as `href="/reset/{link}"`, which the compiler checks against the routes.
+The mailer puts `site` in front. A real app has a mailer from its settings, with `mailUrl: Secret?` and
+`site: string`, and sends in the background, with jobs:
+
+```
+export local outbox: Jobs<Mail> = newJobs("mail", writeMail, readMail)
+
+outbox:add(resetMail(user, link))?          -- in the code that answers a visitor
+
+provide mailer(settings.mailUrl, { from = "Notes <hello@notes.example>", site = settings.site }): Mailer in
+  serveAndRun(answer, fn() work(outbox, fn(mail) Mailer.send(mail)? end) end)
+end
+```
+
+- `MAIL_URL` is such as `smtp://user:password@mail.example.com:587`, which every company that
+  sends mail has, or `file:mails.mbox`. Without one, `luajoon dev` shows each mail in the browser, at
+  http://127.0.0.1:8080/_luajoon/mail.
+- A job tries again when the mail server is down, but not after a `MailError` with `final = true`,
+  such as for an address that doesn't exist. `outbox:failed()` lists those.
+- For the link of a reset, use `randomToken()` of `luajoon.auth`, and keep only its `digest` in the
+  database. The answer to "I forgot my password" must be the same with and without an account.
+- For a newsletter, add one job for each reader, with `unsubscribe = "/unsubscribe/" .. token`. Mail
+  programs show a button for it, which sends a `POST` there without a login.
+- Mail programs know little CSS. Write it as `style="..."`, not with `styles`.
+
 ## In another project
 
 Put this in that project's CLAUDE.md or AGENTS.md:

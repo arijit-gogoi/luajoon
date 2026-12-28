@@ -1,0 +1,158 @@
+-- Mail without a mail server: what `newInbox` keeps, and what a file gets.
+
+import { reveal, secret } from "luajoon.config"
+import { FsError, readFile, writeFile } from "luajoon.fs"
+import { each, Html } from "luajoon.html"
+import { encode, JsonError } from "luajoon.json"
+import { Mail, Mailer, mailer, MailError, newInbox, readMail, writeMail } from "luajoon.mail"
+
+fn answer(path: string): string
+  return match path { "/" => "home", _ => "" }
+end
+
+fn body(token: string, names: string[]): Html
+  return <html lang="en">
+    <head><title>Hidden</title><style>p > b { color: red }</style></head>
+    <body>
+      <h1>Hello, Zoë &amp; "all"</h1>
+      <p>Set a <b>new</b> password <a href="/reset/{token}" title="a > b">right here</a>.<br>It works once.</p>
+      <ul>{each(names, fn(name) => <li>{name}</li>)}<li><p>last</p></li></ul>
+      <ol><li>a</li><li>b</li></ol>
+      <p><a href="https://x.example/?a=1&amp;b=2">https://x.example/?a=1&amp;b=2</a></p>
+      <p><a href="mailto:help@x.example">help@x.example</a> <img src="/logo.png" alt="Logo"></p>
+      <table><tr><td>Total</td><td>5</td></tr></table>
+      <pre>a  b
+c</pre>
+    </body>
+  </html>
+end
+
+fn try(mail: Mail): string requires Mailer & Fiber
+  return match Mailer.send(mail) { Ok => "sent", MailError e => `{e.message} (final: {tostring(e.final)})` }
+end
+
+fn main()
+  local inbox = newInbox({ from = "Notes <hello@notes.example>", site = "https://notes.example/" })
+  provide inbox.mailer: Mailer in
+    print(try(Mail { to = `Eve <x@evil.example> <ann@example.com>`, subject = "One\r\nBcc: all@example.com", html = body("a/b", { "<x>" }) })) --> sent
+    local sent = inbox.sent[1] or error("nothing")
+    print(sent.from, sent.to, sent.subject) --> Notes <hello@notes.example>	Eve <x@evil.example> <ann@example.com>	One Bcc: all@example.com
+    print(sent.html:match("<a href=\"[^\"]*\"")) --> <a href="https://notes.example/reset/a%2Fb"
+    print(sent.html:match("<img[^>]*>")) --> <img src="https://notes.example/logo.png" alt="Logo">
+    print(sent.text)
+    --> Hello, Zoë & "all"
+    -->
+    --> Set a new password right here (https://notes.example/reset/a%2Fb).
+    --> It works once.
+    -->
+    --> - <x>
+    --> - last
+    -->
+    --> 1. a
+    --> 2. b
+    -->
+    --> https://x.example/?a=1&b=2
+    -->
+    --> help@x.example Logo
+    -->
+    --> Total 5
+    -->
+    --> a  b
+    --> c
+
+    -- What can't be sent.
+    for to in { "ann", "a b@c.d", "ann@example.com, bo@example.com", "ann@example.com\r\nRCPT TO:<x@y.z>", "zoë@example.com", "a@-b.c", "a..b@c.d", "" } do
+      local problem = try(Mail { to = to, subject = "", html = <p></p> })
+      if problem ~= "`to` has something that isn't an address for mail (final: true)" then print(to, problem) end
+    end
+    print(try(Mail { to = "a@b.c", cc = { "x" }, subject = "", html = <p></p> })) --> `cc` has something that isn't an address for mail (final: true)
+    print(try(Mail { to = "a@b.c", subject = "", html = <p></p>, headers = { Subject = "x" } })) --> the header `Subject` comes from the mail's own fields (final: true)
+    print(try(Mail { to = "a@b.c", subject = "", html = <p></p>, headers = { ["A: b"] = "x" } })) --> `A: b` can't be the name of a header (final: true)
+    print(try(Mail { to = "a@b.c", subject = "", html = <p></p>, unsubscribe = "stop" }):match("^`unsubscribe` must be")) --> `unsubscribe` must be
+
+    -- What a newsletter has, and a mail with everything.
+    local news = Mail {
+      to = "a@b.c", subject = "News", html = <p>Hi</p>, text = "Hi there", from = "Ann <ann@notes.example>",
+      replyTo = "ann@example.com", cc = { "c@d.e" }, bcc = { "B <e@f.g>" }, unsubscribe = "/stop/1", headers = { ["X-Tag"] = "a\nb" },
+    }
+    print(try(news)) --> sent
+    print(encode(inbox.sent[2]))
+    --> {"bcc":["B <e@f.g>"],"cc":["c@d.e"],"from":"Ann <ann@notes.example>","headers":{"List-Unsubscribe":"<https://notes.example/stop/1>","List-Unsubscribe-Post":"List-Unsubscribe=One-Click","X-Tag":"a b"},"html":"<!doctype html><html><head><meta charset=\"utf-8\"></head><body><p>Hi</p></body></html>","replyTo":"ann@example.com","subject":"News","text":"Hi there","to":"a@b.c"}
+
+    -- As a job and back.
+    local text = writeMail(news)
+    print(text)
+    --> {"bcc":["B <e@f.g>"],"cc":["c@d.e"],"from":"Ann <ann@notes.example>","headers":{"X-Tag":"a\nb"},"html":"<p>Hi</p>","replyTo":"ann@example.com","subject":"News","text":"Hi there","to":"a@b.c","unsubscribe":"/stop/1"}
+    print(writeMail(readMail(text) expect "a mail") == text) --> true
+    match readMail('{"to":1,"cc":["a",2]}') { Ok => nil, JsonError e => print(e.message) }
+    --> `cc` isn't what a mail has there; `html` is missing; `subject` is missing; `to` isn't what a mail has there
+  end
+
+  print(pcall(fn() => newInbox({ from = "a@b.c", site = "notes.example" }))) --> false	`site` must be an address such as "https://notes.example"
+  print(pcall(fn() => mailer(secret("smtp://ann:pass/word@x"), { from = "a@b.c" })))
+  --> false	the address for mail must be such as "smtp://user:password@mail.example.com:587" or "file:mails.mbox"
+
+  local path = os.tmpname()
+  writeFile(path, "") expect "a file"
+  provide mailer(secret("file:" .. path), { from = "a@b.c" }): Mailer in
+    print(try(Mail { to = `Zoë "Z" Lee <zoe@example.com>`, subject = "Grüße", html = <p>é</p>, text = "From here\n>From there\nfrom" })) --> sent
+    print(try(Mail { to = `Lee, "Z" <zoe@example.com>`, bcc = { "b@c.d" }, subject = ("word "):rep(20), html = <p>2</p> })) --> sent
+  end
+  provide mailer(secret("file:/no/such/place"), { from = "a@b.c" }): Mailer in
+    print(try(Mail { to = "a@b.c", subject = "", html = <p></p> }):match("^can't write to `/no/such/place`.*%(final: false%)$") ~= nil) --> true
+  end
+  local kept = match readFile(path) { Ok text => text, FsError e => e.message }
+  os.remove(path)
+  kept = kept:gsub("%u%l%l %u%l%l %d%d %d%d:%d%d:%d%d %d%d%d%d", "NOW"):gsub("Date: [^\n]*", "Date: NOW")
+  kept = kept:gsub("[%x.]+@b.c>", "ID@b.c>"):gsub("=_[%x.]+", "=_B")
+  print(kept)
+  --> From luajoon NOW
+  --> Date: NOW
+  --> From: a@b.c
+  --> To: =?UTF-8?B?Wm/DqyAiWiIgTGVl?= <zoe@example.com>
+  --> Subject: =?UTF-8?B?R3LDvMOfZQ==?=
+  --> Message-ID: <ID@b.c>
+  --> MIME-Version: 1.0
+  --> Content-Type: multipart/alternative;
+  -->  boundary="=_B"
+  -->
+  --> --=_B
+  --> Content-Type: text/plain; charset=utf-8
+  --> Content-Transfer-Encoding: 8bit
+  -->
+  --> >From here
+  --> >>From there
+  --> from
+  --> --=_B
+  --> Content-Type: text/html; charset=utf-8
+  --> Content-Transfer-Encoding: 8bit
+  -->
+  --> <!doctype html><html><head><meta charset="utf-8"></head><body><p>é</p></body></html>
+  --> --=_B--
+  -->
+  --> From luajoon NOW
+  --> Date: NOW
+  --> From: a@b.c
+  --> To: "Lee, \"Z\"" <zoe@example.com>
+  --> Bcc: b@c.d
+  --> Subject: word word word word word word word word word word word word word
+  -->  word word word word word word word
+  --> Message-ID: <ID@b.c>
+  --> MIME-Version: 1.0
+  --> Content-Type: multipart/alternative;
+  -->  boundary="=_B"
+  -->
+  --> --=_B
+  --> Content-Type: text/plain; charset=utf-8
+  --> Content-Transfer-Encoding: 8bit
+  -->
+  --> 2
+  --> --=_B
+  --> Content-Type: text/html; charset=utf-8
+  --> Content-Transfer-Encoding: 8bit
+  -->
+  --> <!doctype html><html><head><meta charset="utf-8"></head><body><p>2</p></body></html>
+  --> --=_B--
+  -->
+  -->
+end

@@ -34,6 +34,7 @@ pub(crate) const OBSERVE_LIB: &str = include_str!("../lib/observe.d.joon");
 pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
 pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
+pub(crate) const MAIL_LIB: &str = include_str!("../lib/mail.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
 /// The runtime, copied next to compiled programs.
@@ -71,6 +72,9 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
     ("luajoon/iterator.lua", include_str!("../runtime/luajoon/iterator.lua")),
     ("luajoon/list.lua", include_str!("../runtime/luajoon/list.lua")),
+    ("luajoon/mail.lua", include_str!("../runtime/luajoon/mail.lua")),
+    ("luajoon/mail_message.lua", include_str!("../runtime/luajoon/mail_message.lua")),
+    ("luajoon/smtp.lua", include_str!("../runtime/luajoon/smtp.lua")),
     ("luajoon/limits.lua", include_str!("../runtime/luajoon/limits.lua")),
     ("luajoon/server.lua", include_str!("../runtime/luajoon/server.lua")),
     ("luajoon/lang.lua", include_str!("../runtime/luajoon/lang.lua")),
@@ -561,6 +565,7 @@ impl<'a> Loader<'a> {
             ("schedule.d.joon", SCHEDULE_LIB),
             ("jobs.d.joon", JOBS_LIB),
             ("postgres_jobs.d.joon", POSTGRES_JOBS_LIB),
+            ("mail.d.joon", MAIL_LIB),
             ("bench.d.joon", BENCH_LIB),
             ("datastar.d.joon", DATASTAR_LIB),
         ] {

@@ -1,0 +1,1 @@
+local a = <b data-on:click={post("/a", "b")}/> --! takes an address, and options if you need them

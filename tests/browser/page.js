@@ -44,6 +44,18 @@ const assert = require("assert");
   await page.fill("#size", "0.1");
   await wait("size-text", "0.2");
 
+  // Requests: what is in an address stays one part of it, and signals go along.
+  assert.equal(await text("gone"), "started");
+  const sent = page.waitForRequest(r => r.url().includes("/said/"));
+  await page.click("#ask");
+  assert.match((await sent).url(), /\/said\/a%2Fb%3F%C3%A9\/4\?name=x$/);
+  await page.waitForFunction(() => document.getElementById("gone").textContent.startsWith("a/b?é 4 x {"));
+  assert.match(await text("gone"), /"name":"x"/);
+  await page.click("#send");
+  await wait("gone", "A title");
+  await page.click("#delete");
+  await wait("deleted", "Deleted");
+
   // HTML that comes later works too, and code that the page doesn't have does nothing else.
   const attribute = await page.getAttribute("#count", "data-text");
   await page.evaluate(a => {

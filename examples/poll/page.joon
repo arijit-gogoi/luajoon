@@ -21,11 +21,11 @@ export fn layout(results: Html): Html
       <link rel="stylesheet" href={stylesheetUrl("/app.css")}>
       {scriptTag("/datastar.js")}
     </head>
-    <body data-init="@get('/live', {retryMaxCount: Infinity})">
+    <body data-init={get("/live", { retryMaxCount = math.huge })}>
       <main class={Poll.poll}>
         <h1 class={Poll.question}>What should we build next?</h1>
         {results}
-        <form class={Poll.suggest} data-on:submit="@post('/options')">
+        <form class={Poll.suggest} data-on:submit={post("/options")}>
           <input class={Poll.input} data-bind={$suggestion} data-on:input={$problem = ""} maxlength="60" placeholder="Something else" aria-label="Something else">
           <button class={Poll.button} data-attr:disabled={$suggestion == "" or #$suggestion > longest}>Suggest</button>
         </form>
@@ -43,7 +43,7 @@ end
 fn bar(option: Option, total: integer, chosen: boolean): Html
   local percent = total > 0 and math.floor(option.votes / total * 100 + 0.5) or 0
   return <li>
-    <button class={Poll.option} aria-pressed={chosen and "true" or "false"} data-on:click="@post('/votes/{option.id}')">
+    <button class={Poll.option} aria-pressed={chosen and "true" or "false"} data-on:click={post(`/votes/{option.id}`)}>
       <span class={Poll.bar} style="width: {percent}%"></span>
       <span class={Poll.name}>{option.name}</span>
       <span class={Poll.votes}>{option.votes}</span>

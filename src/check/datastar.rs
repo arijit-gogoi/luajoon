@@ -209,7 +209,8 @@ fn addresses(e: &Expr, out: &mut Vec<(String, Span)>) {
     }
 }
 
-fn written(e: &Expr, out: &mut String) {
+/// What is known of a text, with `VALUE` for the rest.
+pub(super) fn written(e: &Expr, out: &mut String) {
     match &e.bare().kind {
         ExprKind::Str(raw) => out.push_str(&unquote(raw).0),
         ExprKind::Text(parts) => {

@@ -1,4 +1,4 @@
-//! LuaJoon that runs in the browser: `data-on:click={$count += 1}`.
+//! LuaJoon that runs in the browser: `data-on:click={$count += 1; post("/votes")}`.
 //!
 //! In braces, an attribute of Datastar holds LuaJoon. If that names a signal, a variable of
 //! the page declared with `signal $count = 0`, this turns it into JavaScript. The page only
@@ -74,7 +74,7 @@ impl Compiled<'_> {
     /// The signals and the function, as browser.lua keeps them.
     pub fn entry(&self) -> String {
         let signals: Vec<String> = self.signals.iter().map(|s| js_string(s)).collect();
-        format!("[[{}],($,v)=>{}]", signals.join(","), self.js)
+        format!("[[{}],($,v,ask)=>{}]", signals.join(","), self.js)
     }
 }
 
@@ -90,13 +90,25 @@ pub fn value(e: &Expr, gives: Gives) -> Result<Compiled<'_>, Diag> {
     Ok(out)
 }
 
-/// `data-on:click={$count += 1; $open = false}`
-pub fn act<'e>(sets: &'e [(Name, Expr)]) -> Result<Compiled<'e>, Diag> {
+/// `data-on:click={$count += 1; post("/votes")}`
+pub fn act(steps: &[Step]) -> Result<Compiled<'_>, Diag> {
     let mut out = Compiled::default();
     let mut all = Vec::new();
-    for (name, e) in sets {
-        let js = out.expr(e, false)?;
-        all.push(format!("{}={js}", out.signal(&name.s)));
+    for step in steps {
+        all.push(match step {
+            Step::Set(name, e) => {
+                let js = out.expr(e, false)?;
+                format!("{}={js}", out.signal(&name.s))
+            }
+            Step::Ask(method, address, options) => {
+                let address = out.address(address)?;
+                let mut given = Vec::new();
+                for (name, e) in options {
+                    given.push(format!("{}:{}", name.s, out.expr(e, false)?));
+                }
+                format!("ask({},{address},{{{}}})", js_string(&method.s), given.join(","))
+            }
+        });
     }
     out.js = format!("{{{}}}", all.join(";"));
     Ok(out)
@@ -173,6 +185,25 @@ impl<'e> Compiled<'e> {
         let name = name.trim_start_matches('$');
         self.signals.insert(name.to_string());
         format!("$.{name}")
+    }
+
+    /// The address of a request. What is written out stays, and values can't add a `/` or `?`.
+    fn address(&mut self, e: &'e Expr) -> Result<String, Diag> {
+        Ok(match &e.bare().kind {
+            ExprKind::Str(raw) => js_string(&unquote(raw).0),
+            ExprKind::Text(parts) => {
+                let mut all = Vec::new();
+                for part in parts {
+                    all.push(match part {
+                        TextPart::Ready(raw) => js_string(&unquote(raw).0),
+                        TextPart::Value(e) => self.address(e)?,
+                    });
+                }
+                all.join("+")
+            }
+            ExprKind::Binary("..", a, b) => format!("{}+{}", self.address(a)?, self.address(b)?),
+            _ => format!("$lj.part({})", self.expr(e, false)?),
+        })
     }
 
     /// `later` is true on the right side of an `and` or `or` whose left side checks something of

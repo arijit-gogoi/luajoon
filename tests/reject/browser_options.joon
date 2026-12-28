@@ -1,0 +1,19 @@
+import { Html } from "luajoon.html"
+
+signal $open = false
+
+fn show(other: string, maybe: string?): Html
+  return <div>
+    <b data-show={post("/a")}/> --! `post`
+    <b data-on:click={post(other)}/> --! the address of a request starts with a written `/`
+    <b data-on:click={post(`//evil.example/{other}`)}/> --! starts with a written `/`
+    <b data-on:click={post(`/votes/{maybe}`)}/> --! string?
+    <b data-on:click={post(`/votes/{$open}`)}/> --! boolean
+    <b data-on:click={post("/votes/{other}")}/> --! between backquotes
+    <b data-on:click={post(1)}/> --! expected `string`
+    <b data-on:click={post("/a", { retry = "sometimes" })}/> --! "never"
+    <b data-on:click={post("/a", { retries = 3 })}/> --! a request has no option `retries`
+    <b data-on:click={post("/a", { retry = "auto", retry = "never" })}/> --! `retry` is given twice
+    <b data-on:click={post("/a", { openWhenHidden = 1 })}/> --! expected `boolean`
+  </div>
+end

@@ -1455,9 +1455,9 @@ end
   use `match NewNote.fromForm(sent) { Ok new => ..., FormError e => ... }` with `local sent = form(req)`.
 - For a page that changes while it is open, use `live` from `luajoon.datastar` and
   Datastar's attributes, not JavaScript of your own. Write `data-on:click` with a colon.
-  A value goes inside a text there: `data-on:click="@post('/votes/{id}')"`. The compiler
-  checks such addresses against the routes, and every `$signal`. What needs no server is LuaJoon in
-  braces, see [In the browser](#in-the-browser). To hear of changes that others make,
+  In braces they hold LuaJoon: `` data-on:click={post(`/votes/{id}`)} ``. The compiler
+  checks such addresses against the routes, and every `$signal`,
+  see [In the browser](#in-the-browser). To hear of changes that others make,
   use [a topic](#telling-everyone-who-is-listening). `examples/poll` is a whole app.
 - SQL is checked against your tables, see [Databases](#databases).
 - `styles Card from "card.css"` makes `Card.title` out of `.title`.
@@ -1531,9 +1531,13 @@ end
 ```
 
 - In braces it is LuaJoon, with the usual types. In quotes it is JavaScript, which the compiler
-  can't check, so use quotes only to ask the server: `data-on:click="@post('/notes')"`.
+  can't check, so use quotes only for what braces can't do.
+- `data-on:submit={post("/notes")}` asks the server, and so do `get`, `put`, `patch` and `delete`. A value
+  goes in a text between backquotes: `` delete(`/notes/{id}`) ``. The signals go along, for `signals(req)`.
+  `post("/pictures", { contentType = "form" })` sends the fields of the form instead, and its files with
+  `enctype="multipart/form-data"` on the form.
 - There are signals, literals, texts, `and or not`, comparisons, `#`, `..` and arithmetic, and in
-  attributes that act, changes such as `$count += 1`. A call can't take a signal yet.
+  attributes that act, changes such as `$count += 1` and requests. No other call can take a signal yet.
 - Parts without a signal, such as `longest`, come from the server, and the visitor can see them.
 - `data-signals:text={note.text}` sets a signal to a value of the server.
 

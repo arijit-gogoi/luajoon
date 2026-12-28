@@ -34,12 +34,13 @@ pub struct Claims {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
     Datastar,
+    Browser,
     Form,
     Link,
     Redirect,
 }
 
-/// `@post('/votes/{id}')`, `<form method="post" action="/votes/{id}">`, `<a href="/votes">`
+/// `@post('/votes/{id}')`, `post("/votes")`, `<form method="post" action="/votes/{id}">`, `<a href="/votes">`
 /// or `redirect("/votes")`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
@@ -83,7 +84,7 @@ const NAMING: &[&str] = &["bind", "indicator", "ref"];
 const ACTIONS: &[&str] =
     &["clipboard", "delete", "fit", "get", "intl", "patch", "peek", "post", "put", "query", "setAll", "toggleAll"];
 
-const METHODS: &[&str] = &["delete", "get", "patch", "post", "put", "query"];
+pub const METHODS: &[&str] = &["delete", "get", "patch", "post", "put", "query"];
 
 /// A name such as `data-on:click__once`, taken apart.
 pub struct Attribute {
@@ -617,7 +618,7 @@ pub struct Read {
     pub span: Span,
 }
 
-/// What a module says about Datastar outside of attributes, and where it redirects to.
+/// What a module says about Datastar outside of JavaScript, and where it redirects to.
 #[derive(Debug, Default)]
 pub struct Notes {
     /// Signals that the server sets, or that `data-signals={record}` makes.
@@ -786,7 +787,9 @@ impl Program {
             return None;
         }
         // Without a script, a page can only send these two, so one of them helps most.
-        let simple = fits.iter().find(|r| ask.by != By::Datastar && matches!(r.method.as_str(), "GET" | "POST"));
+        let simple = fits
+            .iter()
+            .find(|r| !matches!(ask.by, By::Datastar | By::Browser) && matches!(r.method.as_str(), "GET" | "POST"));
         if let Some(other) = simple.or(fits.first()) {
             let asked = ask.method.as_deref().unwrap_or("GET or POST");
             let d = Diag::new(ask.span, format!("no route takes {asked} for `{}`", ask.shown));
@@ -794,6 +797,7 @@ impl Program {
             let action = other.method.to_lowercase();
             return Some(d.note(match (ask.by, simple) {
                 (By::Datastar, _) => format!("{there}, so write `@{action}(...)`"),
+                (By::Browser, _) => format!("{there}, so write `{action}(...)`"),
                 (By::Form, Some(_)) => format!("{there}, so write `method=\"{action}\"`"),
                 (By::Form, None) => format!("{there}, but a form can only send GET and POST"),
                 (By::Link, Some(_)) => format!("{there}, which takes a `<form method=\"{action}\">`, not a link"),

@@ -1,2 +1,2 @@
 signal $open = false
-local a = <b data-on:click={$open = true; print("x")}/> --! only changes of signals can run in the browser yet
+local a = <b data-on:click={$open = true; print("x")}/> --! only changes of signals and requests can run in the browser yet

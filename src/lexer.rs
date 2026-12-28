@@ -1,7 +1,7 @@
 //! Turns source text into tokens. Comments are dropped; literals keep their
 //! source text, because Lua reads them the same way.
 
-use crate::datastar::Claims;
+use crate::datastar::{Claims, METHODS};
 use crate::diag::{Diag, Span};
 use crate::html::Hole;
 
@@ -289,7 +289,11 @@ impl Lexer<'_> {
             return Ok(Tok::Op(op));
         }
         let ch = rest.chars().next().unwrap_or(' ');
-        self.problems.push(Diag::new(self.here(ch.len_utf8()), format!("unexpected character `{ch}`")));
+        let mut d = Diag::new(self.here(ch.len_utf8()), format!("unexpected character `{ch}`"));
+        if let Some(m) = METHODS.iter().find(|m| rest.starts_with(&format!("@{m}("))) {
+            d = d.note(format!("in braces, write `{m}(\"/path\")` without the `@`"));
+        }
+        self.problems.push(d);
         self.guessed = true;
         // A run of them is one mistake.
         let known = |c: char| c.is_ascii() && !matches!(c, '@' | '$' | '`' | '\\' | '~' | '\0');

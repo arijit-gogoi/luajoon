@@ -53,7 +53,7 @@ details; add to it when you make another choice.
 | Web apps (`luajoon.server`, `luajoon.json`), for `luajoon serve` first and OpenResty as the fallback | Done |
 | Web pages (`luajoon.web`, `luajoon.auth`): forms (`derives Form`), cookies, passwords | Done |
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
-| Code in the browser (`signal $count = 0`, `data-on:click={$count += 1}`), so far only expressions and changes of signals | Done |
+| Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | A stability label on everything in `lib/`, shown by `luajoon doc` | Done |

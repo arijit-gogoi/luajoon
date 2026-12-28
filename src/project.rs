@@ -276,8 +276,8 @@ pub(crate) struct Surveyed {
     pub source: Rc<Source>,
     pub ast: Module,
     pub facts: Facts,
-    /// Where `redirect` leads.
-    pub redirects: Vec<Ask>,
+    /// Where `redirect` leads, and requests such as `post("/votes")` in attributes.
+    pub asks: Vec<Ask>,
     pub generated: bool,
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn survey(root: &Path, name: &str, source: Source, read: Reader, prob
         source: u.source,
         ast: u.ast,
         facts: u.facts,
-        redirects: u.notes.datastar.asks,
+        asks: u.notes.datastar.asks,
         generated: u.generated,
     });
     Survey { modules: modules.collect(), sources: l.sources, world: l.world, problems: l.problems }

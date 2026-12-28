@@ -6,7 +6,7 @@ import { JsonError } from "luajoon.json"
 import { html, json, Request, Response, stylesheet, text } from "luajoon.server"
 import { SharedFull } from "luajoon.shared"
 import { acquireRelease, Scope, scoped } from "luajoon.std"
-import { cookie, sameSite, setCookie } from "luajoon.web"
+import { cookie, setCookie } from "luajoon.web"
 import { layout, results } from "page"
 import { longest, mostOptions, Poll } from "poll"
 
@@ -67,7 +67,6 @@ fn vote(voter: string, option: integer): Response fails SharedFull requires Poll
 end
 
 fn answer(req: Request): Response fails JsonError | SharedFull requires Poll & Fiber
-  if not sameSite(req) then return text(403, "This came from another site.\n") end
   local voter = cookie(req, "voter") or ""
   return route req {
     GET "/" => index(req),

@@ -205,6 +205,30 @@ fn serves_requests() {
     app.expect("GET", "/other", "", 404, "no such path");
 }
 
+#[path = "sites/mod.rs"]
+mod sites;
+
+#[test]
+fn refuses_other_websites() {
+    let Some(app) = App::start("sites", "tests/openresty/sites.joon") else { return };
+    sites::refuses(app.port);
+    sites::secures(app.port, "127.0.0.1", true);
+    assert_eq!(app.log().matches("which another website sent").count(), 1, "{}", app.log());
+    // From another computer the header means nothing, unless nginx trusts that one.
+    let trusts = |name: &str, more: &'static str| {
+        App::start_with(name, "tests/openresty/sites.joon", |conf, _| {
+            conf.replace("127.0.0.1:", "0.0.0.0:").replace("http {\n", &format!("http {{\n{more}"))
+        })
+    };
+    let Some(address) = sites::own_address() else { return };
+    let Some(app) = trusts("sites-far", "") else { return };
+    sites::secures(app.port, &address, false);
+    let Some(app) = trusts("sites-trusted", "set_real_ip_from 0.0.0.0/0;\nreal_ip_header X-Forwarded-For;\n") else {
+        return;
+    };
+    sites::secures(app.port, &address, true);
+}
+
 #[test]
 fn waits_without_holding_up_others() {
     let Some(app) = App::start("wait", "tests/openresty/main.joon") else { return };

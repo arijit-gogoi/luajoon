@@ -157,6 +157,8 @@ pub struct Request {
     pub raw_path: String,
     /// Who sent it.
     pub address: IpAddr,
+    /// Whether that was over https, to a server in front of this one.
+    pub https: bool,
     pub query: Vec<(Vec<u8>, Vec<u8>)>,
     /// With names in lower case, each only once.
     pub headers: Vec<(String, Vec<u8>)>,
@@ -399,7 +401,7 @@ impl Limits {
             let peer = peer.to_canonical();
             eprintln!(
                 "luajoon: requests come through another server at {peer}. If that is yours, start with `--proxy {peer}`, \
-                 or every visitor seems to have that address"
+                 or every visitor seems to have that address, and cookies don't get `Secure`"
             );
         }
         visitors::find(peer, &all.join(","), &self.proxies)
@@ -451,6 +453,8 @@ async fn respond_to(
     };
     let (parts, body) = request.into_parts();
     let address = limits.visitor(peer, &parts.headers);
+    let said = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let https = visitors::is_https(peer, said, &limits.proxies);
     let place = match limits.request(peer, address).await {
         Ok(place) => place,
         Err(seconds) => {
@@ -490,6 +494,7 @@ async fn respond_to(
         path,
         raw_path: raw_path.to_string(),
         address,
+        https,
         query: address::query(query),
         headers: read_headers(&parts.headers),
         body,

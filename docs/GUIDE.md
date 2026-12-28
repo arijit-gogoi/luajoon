@@ -1448,6 +1448,13 @@ end
   the program, and so must the form's method, and `redirect("/notes/" .. id)`. For something else on
   the same site, such as a file that another server gives, write `href={"/other"}`, or put the
   address in a variable for `redirect(other)`.
+- **Other websites** can't make a visitor's browser send `POST`, `PUT`, `PATCH` or `DELETE` to the app: `serve`
+  and `route` answer 403. For a page that has to, such as a payment company's that sends the visitor back
+  with a form, write `POST "/paid" (sent: Paid) from anywhere => ...`. Such a request comes without the
+  app's cookies, and anyone can send it, so check its signature. Messages from another company's
+  server (webhooks) aren't from a browser, so they need nothing, except a check of the signature too.
+- **Cookies** of `setCookie` can't be read by scripts, and `serve` sends them only over https if the visitor came that way.
+  `req.https` says whether that is so.
 - `POST "/notes" (new: NewNote) => add(new)?` reads a form into a `record NewNote derives Form`
   before the line runs. After `GET` it reads what follows `?` in the address. `QUERY "/search" (filters: Filters)` is for
   a search too large for an address: it only reads, but has a body. Links and HTML forms can't send it. A wrong form fails
@@ -1632,7 +1639,8 @@ end
 
 - It has a login of its own: the one password from the settings, of at least 12 characters.
   Without a password, the pages are "not found" and the log says why.
-- It needs https, except on `localhost`. A server in front has to send `X-Forwarded-Proto`.
+- It needs https, except on `localhost`. A server in front has to send `X-Forwarded-Proto`, as Caddy does,
+  and if it isn't on the same computer, `--proxy` has to name it.
 - Columns that sound secret, such as `password` and `token`, are never read. `hide` names more of
   them. `show` names those that only sound so, but never a password.
 - `path = "/staff"` is for another address than `/admin`. The route has to fit it.

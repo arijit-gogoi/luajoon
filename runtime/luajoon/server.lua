@@ -7,7 +7,9 @@ local host = require("luajoon.host")
 local html = require("luajoon.html")
 local json = require("luajoon.json")
 local log = require("luajoon.log")
+local route = require("luajoon.route")
 local styles = require("luajoon.styles")
+local web = require("luajoon.web")
 
 local server = {}
 
@@ -35,12 +37,23 @@ local function plain(values, pick)
   return out
 end
 
+---Whether the visitor came over https, to nginx or to a server in front of it. nginx trusts the ones
+---that `set_real_ip_from` names, and then has another address for the visitor than for who asks.
+local function isHttps(ngx)
+  if ngx.var.scheme == "https" then return true end
+  local said = ngx.var.http_x_forwarded_proto
+  if not said or said:match("^%s*(%a*)"):lower() ~= "https" then return false end
+  local peer = ngx.var.realip_remote_addr or ngx.var.remote_addr
+  return peer ~= ngx.var.remote_addr or peer == "::1" or peer == "unix:" or peer:find("^127%.") ~= nil
+end
+
 local function readRequest(ngx)
   return {
     method = ngx.req.get_method(),
     path = ngx.var.uri,
     rawPath = ngx.var.request_uri:gsub("^%a[%w+.-]*://[^/?]*", ""):match("^[^?]*"),
     address = ngx.var.remote_addr,
+    https = isHttps(ngx),
     query = plain(ngx.req.get_uri_args(), function(all) return all[1] end),
     headers = plain(ngx.req.get_headers(), function(all) return table.concat(all, ", ") end),
     body = readBody(ngx),
@@ -96,6 +109,23 @@ local function unclear(request)
   return server.text(400, "A QUERY request needs a Content-Type.\n")
 end
 
+---The same response, whose cookies the browser sends only over https.
+local function secured(response)
+  local headers = {}
+  for name, value in pairs(response.headers) do
+    if type(name) == "string" and type(value) == "string" and name:lower() == "set-cookie" then
+      value = value:gsub("[^\n]+", function(line)
+        return (line:lower() .. ";"):find(";%s*secure%s*;") and line or line .. "; Secure"
+      end)
+    end
+    headers[name] = value
+  end
+  local out = {}
+  for name, value in pairs(response) do out[name] = value end
+  out.headers = headers
+  return out
+end
+
 function server.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
@@ -106,7 +136,11 @@ function server.serve(handler)
   local method = request.method
   -- `route` puts the route in place of the path.
   log.within(method .. " " .. request.path, function()
-    local response = unclear(request) or handler(request)
+    -- `route` looks too, since a test calls the handler without `serve`, and since one path can fit
+    -- several lines. Here it holds for programs without a `route`.
+    local refused = not web.sameSite(request) and not route.isOpen(request)
+    local response = refused and route.refuse(request) or unclear(request) or handler(request)
+    if request.https then response = secured(response) end
     log.annotate({ status = response.status })
     if host then return scheduler:respond(response, method) end
     writeResponse(ngx, response, method, scheduler)

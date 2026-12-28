@@ -102,7 +102,12 @@ impl Checker<'_> {
         let mut lines: Vec<String> = Vec::new();
         for i in order {
             let route = arms[i].route.as_ref().expect("filtered above");
-            lines.push(format!("{} {} {}", i + 1, route.method, route.path));
+            let mark = if arms[i].anywhere { "*" } else { "" };
+            let line = format!("{}{mark} {} {}", i + 1, route.method, route.path);
+            if arms[i].anywhere {
+                self.notes.anywhere.insert(line.clone());
+            }
+            lines.push(line);
         }
         let rest = arms.iter().position(|a| a.route.is_none());
         lines.extend(rest.map(|i| format!("{} _ _", i + 1)));

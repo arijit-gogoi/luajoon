@@ -6,7 +6,7 @@ import { newLimit, TooMany, visitor } from "luajoon.limits"
 import { html, Request, Response, stylesheet } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { parseInteger } from "luajoon.std"
-import { clearCookie, cookie, form, redirect, sameSite, setCookie } from "luajoon.web"
+import { clearCookie, cookie, form, redirect, setCookie } from "luajoon.web"
 import { editor, layout, list, Listing, login, message } from "pages"
 import {
   add, change, checkLogin, createOwner, Db, Draft, endSession, find, hasUsers, idOf, readTags, remove, search,
@@ -40,10 +40,9 @@ end
 -- owner out.
 local guesses = newLimit("bookmarks-login", 10, 60)
 
-fn enter(req: Request, user: User): Response fails SqliteError requires Db
+fn enter(user: User): Response fails SqliteError requires Db
   local token = startSession(user, os.time())?
-  local secure = req.headers["x-forwarded-proto"] == "https"
-  return setCookie(redirect("/"), "session", token, { seconds = sessionLength, secure = secure })
+  return setCookie(redirect("/"), "session", token, { seconds = sessionLength })
 end
 
 fn logIn(req: Request): Response fails SqliteError | TooMany requires Db & Fiber
@@ -53,7 +52,7 @@ fn logIn(req: Request): Response fails SqliteError | TooMany requires Db & Fiber
   local user = checkLogin(name, sent.password or "")?
   if not user then return page(401, "Log in", nil, login(false, name, "The name or password is wrong.")) end
   guesses.reset(visitor(req))
-  return enter(req, user)?
+  return enter(user)?
 end
 
 fn waitFirst(problem: TooMany): Response
@@ -72,7 +71,7 @@ fn setUp(req: Request): Response fails SqliteError requires Db & Fiber
   end
   local user = createOwner(name, password)?
   if not user then return redirect("/login") end
-  return enter(req, user)?
+  return enter(user)?
 end
 
 fn logOut(req: Request): Response fails SqliteError requires Db
@@ -184,7 +183,6 @@ fn inside(req: Request, user: User): Response fails Missing | SqliteError requir
 end
 
 fn answer(req: Request): Response fails Missing | SqliteError requires Db & Titles
-  if not sameSite(req) then return page(403, "Refused", nil, message("This came from another site.")) end
   return route req {
     GET "/app.css" => stylesheet(),
     GET "/login" => page(200, "Log in", nil, login(false, "", nil)),

@@ -4,7 +4,7 @@ import { Files, FilesError, PictureError, receive, sendFile, UploadError } from 
 import { each, Html } from "luajoon.html"
 import { html, Request, Response, stylesheet, stylesheetUrl, text } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
-import { redirect, sameSite } from "luajoon.web"
+import { redirect } from "luajoon.web"
 import { add, all, Db, remove } from "store"
 
 styles Css from "album.css"
@@ -67,7 +67,6 @@ fn failed(status: integer, problem: string): Response requires Db & Fiber
 end
 
 export fn handle(req: Request): Response requires Db & Files & Fiber
-  if not sameSite(req) then return text(403, "This came from another site.") end
   return match answer(req) {
     Ok res => res,
     UploadError e => failed(e.status, `Sorry, {e.message}.`),

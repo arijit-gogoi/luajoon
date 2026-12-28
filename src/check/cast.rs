@@ -52,6 +52,10 @@ impl Checker<'_> {
             self.error(ty.span, "this is `unknown` already");
             return to;
         }
+        if let Some(id) = self.finds_sealed(&to, &mut Set::new()) {
+            self.sealed(ty.span, id);
+            return to;
+        }
         let before = self.kinds.len();
         let mut kinds = Kinds {
             types: std::mem::take(&mut self.kinds),
@@ -88,6 +92,29 @@ impl Checker<'_> {
             self.ran(e.id, &eff, Origin::new(e.span, None));
         }
         to
+    }
+
+    /// An opaque record of another module in this type. Whether a table is one can't be seen,
+    /// so `as` would make one of any that has its fields.
+    fn finds_sealed(&self, t: &Ty, seen: &mut Set) -> Option<u32> {
+        match t {
+            Ty::Opt(t) | Ty::Array(t) | Ty::Read(t) => self.finds_sealed(t, seen),
+            Ty::Map(k, v) => self.finds_sealed(k, seen).or_else(|| self.finds_sealed(v, seen)),
+            Ty::Rec(..) | Ty::Union(_) => t.members().iter().find_map(|(id, args)| {
+                if self.is_sealed(*id) {
+                    return Some(*id);
+                }
+                // The arguments change when a record contains itself, but its own fields don't.
+                if let Some(found) = args.iter().find_map(|t| self.finds_sealed(t, seen)) {
+                    return Some(found);
+                }
+                if !seen.insert(*id) {
+                    return None;
+                }
+                self.world.records[*id as usize].fields.iter().find_map(|(_, t)| self.finds_sealed(t, seen))
+            }),
+            _ => None,
+        }
     }
 
     /// A type as `derive.cast` reads it: what `describe_type` writes, or the number of a

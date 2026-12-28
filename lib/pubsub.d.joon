@@ -1,0 +1,60 @@
+-- Messages for everyone who is listening right now, which come with the LuaJoon runtime.
+
+import { JsonError } from "luajoon.json"
+import { Postgres, PostgresError } from "luajoon.postgres"
+import { Scope } from "luajoon.std"
+
+-- Everyone who has subscribed to a key of a topic gets each message published there, such as
+-- the new comments on one post:
+--
+--   record Comment derives Json { id: number, author: string, text: string }
+--   export local comments: Topic<Comment> = newTopic("comments", Comment.toJson, Comment.fromJson)
+--
+--   comments:publish(tostring(post.id), comment)
+--
+--   scoped(fn()
+--     for comment in comments:subscribe(tostring(post.id)) do show(comment) end
+--   end)
+--
+-- Nothing is kept: who subscribes later doesn't get it, so save first what has to last, and
+-- then publish. For work that has to be done once, use `luajoon.jobs`.
+--
+-- This reaches all of one `luajoon serve`. For servers on several computers, import the same
+-- functions from `luajoon.postgres_pubsub`. In OpenResty it works too, within a tenth of a
+-- second, and nginx.conf needs `lua_shared_dict luajoon_pubsub 10m;`.
+-- Stability: unstable
+extern module "luajoon.pubsub"
+  record Topic<T> {
+    -- Never waits for those who listen.
+    fn publish(key: string, message: T),
+    -- Listens from now on until the scope ends, and gives the messages in order, for a `for` loop.
+    -- Load what the page shows after this and not before, so that nothing falls in between.
+    -- What comes meanwhile can then be in both.
+    --
+    -- The loop ends if messages were lost, because it was 1000 messages or 1 MB behind. Then
+    -- subscribe and load again.
+    fn subscribe(key: string): (fn(): T? requires Fiber) requires Scope & Fiber,
+  }
+  -- `write` and `read` turn a message into text and back. Topics with the same name are the
+  -- same topic. Make it at the top of a module.
+  fn newTopic<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Topic<T>
+end
+
+-- The same as `luajoon.pubsub`, which explains it, but through a Postgres database, so that it
+-- reaches every server that uses the database:
+--
+--   provide layer Blog => Blog.open(url)?, layer Postgres => Blog.postgres() in ... end
+--
+-- Only in `luajoon serve`, `run` and `test`.
+-- Stability: unstable
+extern module "luajoon.postgres_pubsub"
+  record Topic<T> {
+    -- Inside `Blog.transaction`, the message goes out when that succeeds, and never if it fails.
+    fn publish(key: string, message: T) fails PostgresError requires Postgres & Fiber,
+    -- The loop also ends when the connection to Postgres is lost. Each server has one
+    -- connection for this, besides those for statements. PgBouncer has to be in session mode.
+    fn subscribe(key: string): (fn(): T? requires Fiber) fails PostgresError requires Postgres & Scope & Fiber,
+  }
+  -- `write` and `read` turn a message into text and back.
+  fn newTopic<T>(name: string, write: fn(T): string, read: fn(string): T fails JsonError): Topic<T>
+end

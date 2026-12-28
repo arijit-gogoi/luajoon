@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::attempt::Failures;
+use super::expr::unwrap_parens;
 use super::lists::gives_values;
 use super::narrow::State;
 use super::probe::nested;
@@ -373,6 +374,15 @@ impl Checker<'_> {
                 let t = self.check(base, None);
                 let t = self.shallow(&t);
                 self.see_fixed(e, base, &t, &name.s);
+                if let Some((id, _)) = t.members().iter().find(|(id, _)| self.is_sealed(*id)) {
+                    self.see_field(name, &t);
+                    if self.field_of(&t, base, name) != Ty::Bad {
+                        let of = &self.world.records[*id as usize];
+                        let msg = format!("`{}` can't be changed here, because `{}` is opaque", name.s, of.name);
+                        self.report(Diag::new(name.span, msg).note(format!("only `{}` can change it", of.module)));
+                    }
+                    return Ty::Bad;
+                }
                 let reads = |(id, _): &&(u32, Vec<Ty>)| self.world.records[*id as usize].reads(&name.s);
                 if let Some((id, _)) = t.members().iter().find(reads) {
                     let decl = &self.world.records[*id as usize];
@@ -388,7 +398,7 @@ impl Checker<'_> {
                     return Ty::Bad;
                 }
                 match t {
-                    Ty::Read(_) => self.only_read(e.span),
+                    Ty::Read(_) => self.only_read(e.span, base),
                     Ty::Map(k, v) if !matches!(&*k, Ty::Texts(all) if !all.contains(&name.s)) => {
                         self.in_map(e);
                         (*v).clone().opt()
@@ -418,7 +428,7 @@ impl Checker<'_> {
                 let t = self.check(base, None);
                 if let Ty::Read(_) = self.shallow(&t) {
                     self.check(index, None);
-                    return self.only_read(e.span);
+                    return self.only_read(e.span, base);
                 }
                 let removable = matches!(self.shallow(&t), Ty::Map(..));
                 if removable {
@@ -435,7 +445,18 @@ impl Checker<'_> {
         }
     }
 
-    fn only_read(&mut self, span: Span) -> Ty {
+    fn only_read(&mut self, span: Span, of: &Expr) -> Ty {
+        if let ExprKind::Field(record, name) = &unwrap_parens(of).kind {
+            let record = self.known_ty(record);
+            let all = self.shallow(&record).members();
+            if let Some((id, _)) = all.iter().find(|(id, _)| self.is_sealed(*id)) {
+                let of = &self.world.records[*id as usize];
+                let msg =
+                    format!("this can't be changed here, because `{}` belongs to an opaque `{}`", name.s, of.name);
+                self.report(Diag::new(span, msg).note(format!("only `{}` can change it", of.module)));
+                return Ty::Bad;
+            }
+        }
         let d = Diag::new(span, "this can't be changed, because its type says `read`");
         self.report(d.note("make a new list or map, or leave `read` out of the type"));
         Ty::Bad

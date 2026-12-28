@@ -42,6 +42,12 @@ impl Diag {
     }
 }
 
+/// ``an `Email` ``
+pub fn with_article(name: &str) -> String {
+    let an = name.starts_with(['a', 'e', 'i', 'o', 'A', 'E', 'I', 'O']);
+    format!("{} `{name}`", if an { "an" } else { "a" })
+}
+
 pub struct Source {
     pub path: String,
     pub text: String,

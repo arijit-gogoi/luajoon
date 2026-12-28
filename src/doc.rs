@@ -6,7 +6,7 @@
 
 use crate::project::{
     BENCH_LIB, CLIENTS_LIB, DATASTAR_LIB, FILES_LIB, HTML_LIB, JOBS_LIB, JSON_LIB, LISTS_LIB, LUA_LIB, MAIL_LIB,
-    OBSERVE_LIB, POSTGRES_JOBS_LIB, SCHEDULE_LIB, STD_LIB, TIME_LIB,
+    OBSERVE_LIB, POSTGRES_JOBS_LIB, PUBSUB_LIB, SCHEDULE_LIB, STD_LIB, TIME_LIB,
 };
 
 /// How to write programs, for someone who has never seen LuaJoon.
@@ -70,6 +70,7 @@ fn modules() -> Vec<Module> {
         SCHEDULE_LIB,
         JOBS_LIB,
         POSTGRES_JOBS_LIB,
+        PUBSUB_LIB,
         MAIL_LIB,
         FILES_LIB,
         HTML_LIB,
@@ -95,7 +96,10 @@ fn modules() -> Vec<Module> {
                     above.push(text);
                 } else if first {
                     let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-                    let word = words.next().unwrap_or("");
+                    let mut word = words.next().unwrap_or("");
+                    if text.starts_with("opaque record ") {
+                        word = words.next().unwrap_or("");
+                    }
                     let named = matches!(
                         word,
                         "fn" | "record" | "enum" | "interface" | "error" | "service" | "type" | "newtype"

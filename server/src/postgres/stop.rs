@@ -16,7 +16,7 @@ use tokio_postgres::{CancelToken, Client, Config, Error, Socket};
 
 use super::tls::{Secure, Tls};
 
-type Connecting = tokio_postgres::Connection<Socket, Secure<Socket>>;
+pub type Connecting = tokio_postgres::Connection<Socket, Secure<Socket>>;
 
 /// Where a connection went.
 #[derive(Clone)]

@@ -3,11 +3,13 @@
 //!
 //! - `tls.rs` makes them secure.
 //! - `stop.rs` stops a statement.
+//! - `listen.rs` hears what others publish.
 //! - `values.rs` turns Lua's values into Postgres's and back.
 //!
 //! Whatever is interrupted asks Postgres to stop too, and waits for that. A connection in an
 //! unknown state is closed, and never used again, which also undoes its transaction.
 
+mod listen;
 mod stop;
 mod tls;
 mod values;
@@ -26,6 +28,7 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::error::ErrorPosition;
 use tokio_postgres::{Client, Config, Statement};
 
+use crate::topics::{Subscriber, Topics};
 use crate::value::Plain;
 use stop::Stopper;
 use tls::{Check, Tls};
@@ -219,33 +222,43 @@ struct Connection {
     used: Instant,
 }
 
+/// Connect, and run the first statement. `drive` gets the part that has to keep running.
+async fn connect(
+    config: &Config,
+    tls: &Tls,
+    first: &str,
+    drive: impl FnOnce(stop::Connecting),
+) -> Result<(Client, Option<stop::Place>), Refusal> {
+    let target = || {
+        let host = config.get_hosts().first().map(|h| match h {
+            tokio_postgres::config::Host::Tcp(name) => name.clone(),
+            #[cfg(unix)]
+            tokio_postgres::config::Host::Unix(path) => path.display().to_string(),
+        });
+        let port = config.get_ports().first().map_or(String::new(), |p| format!(":{p}"));
+        let name = config.get_dbname().or(config.get_user()).unwrap_or_default();
+        format!("can't connect to {}{port}/{name}", host.unwrap_or_default())
+    };
+    let connect = async {
+        let (client, connection, place) = stop::connect(config, tls).await?;
+        drive(connection);
+        client.batch_execute(first).await?;
+        Ok::<_, tokio_postgres::Error>((client, place))
+    };
+    match timeout(CONNECT, connect).await {
+        Ok(Ok(made)) => Ok(made),
+        Ok(Err(e)) => {
+            let r = refusal(&e, None);
+            Err(Refusal { message: format!("{}: {}", target(), r.message), ..r })
+        }
+        Err(_) => Err(format!("{}: there was no answer", target()).into()),
+    }
+}
+
 impl Connection {
     async fn open(config: &Config, tls: &Tls) -> Result<Connection, Refusal> {
-        let target = || {
-            let host = config.get_hosts().first().map(|h| match h {
-                tokio_postgres::config::Host::Tcp(name) => name.clone(),
-                #[cfg(unix)]
-                tokio_postgres::config::Host::Unix(path) => path.display().to_string(),
-            });
-            let port = config.get_ports().first().map_or(String::new(), |p| format!(":{p}"));
-            let name = config.get_dbname().or(config.get_user()).unwrap_or_default();
-            format!("can't connect to {}{port}/{name}", host.unwrap_or_default())
-        };
-        let connect = async {
-            let (client, connection, place) = stop::connect(config, tls).await?;
-            tokio::spawn(connection);
-            // Then a time looks the same whatever the server's zone is.
-            client.batch_execute("SET TIME ZONE 'UTC'").await?;
-            Ok::<_, tokio_postgres::Error>((client, place))
-        };
-        let (client, place) = match timeout(CONNECT, connect).await {
-            Ok(Ok(made)) => made,
-            Ok(Err(e)) => {
-                let r = refusal(&e, None);
-                return Err(Refusal { message: format!("{}: {}", target(), r.message), ..r });
-            }
-            Err(_) => return Err(format!("{}: there was no answer", target()).into()),
-        };
+        // Then a time looks the same whatever the server's zone is.
+        let (client, place) = connect(config, tls, "SET TIME ZONE 'UTC'", |c| drop(tokio::spawn(c))).await?;
         let now = Instant::now();
         let tls = tls.clone();
         Ok(Connection { client, tls, place, prepared: HashMap::new(), uses: 0, made: now, used: now })
@@ -332,6 +345,8 @@ pub struct Pool {
     size: Mutex<usize>,
     free: Arc<Semaphore>,
     idle: Mutex<Vec<Connection>>,
+    /// Who listens, once anyone has. They have a connection of their own, for as long as it lasts.
+    listening: tokio::sync::Mutex<Option<Arc<Topics>>>,
 }
 
 /// A connection for one user at a time. It is closed when this is dropped, unless it goes back.
@@ -422,7 +437,7 @@ impl Pool {
     fn new(url: &str, size: usize) -> Result<Pool, String> {
         let (config, tls) = settings(url)?;
         let free = Arc::new(Semaphore::new(size));
-        Ok(Pool { config, tls, size: Mutex::new(size), free, idle: Mutex::default() })
+        Ok(Pool { config, tls, size: Mutex::new(size), free, idle: Mutex::default(), listening: Default::default() })
     }
 
     /// Get a connection, at the latest after `patience`.
@@ -465,6 +480,19 @@ impl Pool {
             lease.back();
         }
         done
+    }
+
+    /// Subscribe to what anyone publishes in this database.
+    pub async fn listen(&self, channel: &[u8]) -> Result<Subscriber, Refusal> {
+        // Locked while it connects, so that all who come meanwhile share the connection.
+        let mut listening = self.listening.lock().await;
+        if let Some(subscriber) = listening.as_ref().and_then(|topics| topics.subscribe(channel)) {
+            return Ok(subscriber);
+        }
+        let topics = listen::start(&self.config, &self.tls).await?;
+        let subscriber = topics.subscribe(channel);
+        *listening = Some(topics);
+        subscriber.ok_or_else(|| "the connection to Postgres was lost".to_string().into())
     }
 
     /// Get a connection to keep, and begin a transaction on it if asked to.

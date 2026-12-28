@@ -35,6 +35,7 @@ pub(crate) const SCHEDULE_LIB: &str = include_str!("../lib/schedule.d.joon");
 pub(crate) const POSTGRES_JOBS_LIB: &str = include_str!("../lib/postgres_jobs.d.joon");
 pub(crate) const JOBS_LIB: &str = include_str!("../lib/jobs.d.joon");
 pub(crate) const FILES_LIB: &str = include_str!("../lib/files.d.joon");
+pub(crate) const PUBSUB_LIB: &str = include_str!("../lib/pubsub.d.joon");
 pub(crate) const MAIL_LIB: &str = include_str!("../lib/mail.d.joon");
 pub(crate) const DATASTAR_LIB: &str = include_str!("../lib/datastar.d.joon");
 
@@ -71,6 +72,8 @@ pub const RUNTIME: &[(&str, &str)] = &[
     ("luajoon/init.lua", include_str!("../runtime/luajoon/init.lua")),
     ("luajoon/job_queue.lua", include_str!("../runtime/luajoon/job_queue.lua")),
     ("luajoon/postgres_jobs.lua", include_str!("../runtime/luajoon/postgres_jobs.lua")),
+    ("luajoon/postgres_pubsub.lua", include_str!("../runtime/luajoon/postgres_pubsub.lua")),
+    ("luajoon/pubsub.lua", include_str!("../runtime/luajoon/pubsub.lua")),
     ("luajoon/jobs.lua", include_str!("../runtime/luajoon/jobs.lua")),
     ("luajoon/json.lua", include_str!("../runtime/luajoon/json.lua")),
     ("luajoon/iterator.lua", include_str!("../runtime/luajoon/iterator.lua")),
@@ -568,6 +571,7 @@ impl<'a> Loader<'a> {
             ("schedule.d.joon", SCHEDULE_LIB),
             ("jobs.d.joon", JOBS_LIB),
             ("postgres_jobs.d.joon", POSTGRES_JOBS_LIB),
+            ("pubsub.d.joon", PUBSUB_LIB),
             ("mail.d.joon", MAIL_LIB),
             ("files.d.joon", FILES_LIB),
             ("bench.d.joon", BENCH_LIB),

@@ -121,6 +121,17 @@ impl Ty {
         }
     }
 
+    /// The same, and for the lists and maps inside it.
+    pub fn read_all(&self) -> Ty {
+        match self {
+            Ty::Array(t) => t.read_all().array().read(),
+            Ty::Map(k, v) => Ty::Map(k.clone(), Rc::new(v.read_all())).read(),
+            Ty::Read(t) => t.read_all(),
+            Ty::Opt(t) => t.read_all().opt(),
+            t => t.clone(),
+        }
+    }
+
     /// The list or map behind a `read`, for code that only looks at it.
     pub fn readable(&self) -> Ty {
         match self {
@@ -235,6 +246,8 @@ pub struct Decl {
     pub interface: bool,
     /// Lua code provides it, so its methods are found by the running program.
     pub native: bool,
+    /// `opaque record`: other modules can read one, but not make or change it.
+    pub opaque: bool,
     /// The tables behind a `database`, which is a service.
     pub schema: Option<Rc<Schema>>,
     /// Where each field is.

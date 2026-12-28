@@ -1,0 +1,83 @@
+-- Messages for all who listen on any server, for tests/postgres.rs. The argument is the address
+-- of an empty database.
+
+import { capture } from "luajoon.log"
+import { open, Postgres, PostgresError } from "luajoon.postgres"
+import { newTopic, Topic } from "luajoon.postgres_pubsub"
+import { args, scoped, sleep, timeout, Timeout } from "luajoon.std"
+
+record Word derives Json { text: string }
+local words: Topic<Word> = newTopic("words", Word.toJson, Word.fromJson)
+local raw: Topic<string> = newTopic("words", fn(word) => word, fn(word) => word)
+
+fn say(key: string, text: string) fails PostgresError requires Postgres & Fiber
+  words:publish(key, Word { text = text })?
+end
+
+fn tells() fails PostgresError requires Postgres & Fiber
+  scoped(fn()
+    local new = words:subscribe("a")?
+    fn hear(): string requires Fiber
+      return match timeout(5000, fn() => new()) { Ok word => word and word.text or "lost", Timeout => "nothing" }
+    end
+    say("a", "one")?
+    say("b", "for others")?
+    -- Both go out at the end, though they are the same.
+    Postgres.transaction(fn()
+      say("a", "two")?
+      say("a", "two")?
+      sleep(20)
+      print(hear()) --> one
+      print(match timeout(20, fn() => hear()) { Ok word => word, Timeout => "late" }) --> late
+    end)?
+    print(hear(), hear()) --> two	two
+    -- What is undone was never said.
+    match Postgres.transaction(fn()
+      say("a", "undone")?
+      Postgres.execute("SELECT 1 / 0")?
+    end) { Ok => nil, PostgresError e => print(e.message) } --> division by zero
+    -- More than Postgres takes at once, and no letter is cut in half.
+    local long = ("অসমীয়া 😀 "):rep(20000)
+    say("a", long)?
+    print(hear() == long, #long) --> true	540000
+    say("a", "")?
+    print(hear() == "") --> true
+
+    -- One that can't be read counts as lost.
+    raw:publish("a", "no JSON")?
+    say("a", "after")?
+    print(capture(fn() print(hear(), hear()) end))
+    --> lost	lost
+    --> error: a message can't be read  problem="expected a value at character 1" topic=words
+  end)?
+end
+
+-- Everything is lost with the connection, and one can subscribe again.
+fn loses() fails PostgresError requires Postgres & Fiber
+  for i = 1, 2 do
+    scoped(fn()
+      local new, other = words:subscribe("a")?, words:subscribe("c")?
+      say("c", "hello " .. i)?
+      for word in other do
+        print(word.text)
+        Postgres.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")?
+      end
+      print(new())
+    end)?
+  end
+  --> hello 1
+  --> nil
+  --> hello 2
+  --> nil
+end
+
+fn run() fails PostgresError requires Fiber
+  provide layer Postgres => open(args()[1] or "", { connections = 1 })? in
+    tells()?
+    loses()?
+  end
+end
+
+fn main()
+  match run() { Ok => nil, PostgresError e => print(e.message) }
+end

@@ -13,6 +13,7 @@
 //! - `visitors.rs` finds out who a request comes from, and what each address takes up.
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `topics.rs` passes messages to all who listen, whichever Lua they are in.
+//! - `metrics.rs` counts requests, and what the program counts.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `dev.rs` has what `luajoon dev` adds, and `dev.js` what it adds to pages.
 //! - `mails.rs` keeps the mails that a program sends in `luajoon dev`, and shows them.
@@ -29,6 +30,7 @@ mod direct;
 mod disk;
 mod engine;
 mod mails;
+mod metrics;
 mod options;
 mod permits;
 mod pictures;
@@ -96,6 +98,8 @@ pub struct Options {
     pub connections: Option<usize>,
     /// Servers in front of this one, which say who the visitor is.
     pub proxies: Vec<Network>,
+    /// Where to show what the server has counted, if anywhere. Not for visitors.
+    pub metrics: Option<SocketAddr>,
     /// How many Luas answer requests, each on a thread of its own.
     pub luas: usize,
     /// Whether someone works on the program, whose modules see this as `dev` in `luajoon.host`.
@@ -212,10 +216,12 @@ fn allow_many_connections() {
 /// port the system chose if `options` has port 0.
 pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)) -> Result<(), String> {
     let (listener, runtime) = listen(options)?;
+    let metrics = listen_for_metrics(options)?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let engines = Engines::start(program, runtime.handle(), options)?;
     ready(address);
-    let served = runtime.block_on(web::serve(listener, web::Source::Program(engines.clone()), options));
+    tell_of_metrics(metrics.as_ref());
+    let served = runtime.block_on(web::serve(listener, metrics, web::Source::Program(engines.clone()), options));
     // What is left can still clean up.
     engines.stop();
     runtime.shutdown_background();
@@ -231,21 +237,38 @@ pub fn develop(
 ) -> Result<(), String> {
     options.dev = true;
     let (listener, runtime) = listen(&options)?;
+    let metrics = listen_for_metrics(&options)?;
     ready(listener.local_addr().map_err(|e| e.to_string())?);
+    tell_of_metrics(metrics.as_ref());
     let dev = Arc::new(Dev::new(runtime.handle(), options.clone()));
     let given = dev.clone();
     let worker = std::thread::Builder::new().name("luajoon-dev".into()).spawn(move || work(&given));
     worker.map_err(|e| format!("can't start a thread: {e}"))?;
-    let served = runtime.block_on(web::serve(listener, web::Source::Dev(dev.clone()), &options));
+    let served = runtime.block_on(web::serve(listener, metrics, web::Source::Dev(dev.clone()), &options));
     dev.stop();
     runtime.shutdown_background();
     served
 }
 
-fn listen(options: &Options) -> Result<(TcpListener, tokio::runtime::Runtime), String> {
-    let problem = |e: std::io::Error| format!("can't listen on {}: {e}", options.address);
-    let listener = TcpListener::bind(options.address).map_err(problem)?;
+fn bind(address: SocketAddr) -> Result<TcpListener, String> {
+    let problem = |e: std::io::Error| format!("can't listen on {address}: {e}");
+    let listener = TcpListener::bind(address).map_err(problem)?;
     listener.set_nonblocking(true).map_err(problem)?;
+    Ok(listener)
+}
+
+fn listen_for_metrics(options: &Options) -> Result<Option<TcpListener>, String> {
+    options.metrics.map(bind).transpose()
+}
+
+fn tell_of_metrics(listener: Option<&TcpListener>) {
+    if let Some(address) = listener.and_then(|l| l.local_addr().ok()) {
+        eprintln!("Metrics are on http://{address}");
+    }
+}
+
+fn listen(options: &Options) -> Result<(TcpListener, tokio::runtime::Runtime), String> {
+    let listener = bind(options.address)?;
     allow_many_connections();
     let runtime = runtime().map_err(|e| format!("can't start: {e}"))?;
     Ok((listener, runtime))

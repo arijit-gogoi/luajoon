@@ -642,7 +642,34 @@ page of the app.
   is written only when the stream ends. A program that is killed writes no trace.
 - In nginx, times are exact to 1 ms. Its log level hides messages below `notice`, and then a
   warning says so once.
-- There are no counters or other metrics yet.
+
+## Metrics
+
+`luajoon.metrics` has Effect's counters, gauges and timers, with labels for its attributes.
+
+- **The server counts requests by itself**, in `web.rs`, where every answer passes: also those of a
+  Lua that crashed or is stuck, and those that no Lua got, such as too many from one address.
+- **Values are in Rust**, in `server/src/metrics.rs`, one for all Luas. So they add up, and stay
+  when a stuck Lua is replaced. A shared dictionary would forget the oldest when it is full.
+- **A request counts by its route**, such as `/notes/:id`, and never by its path. Visitors choose
+  paths, so each could be a new entry. Without a route it is `none`, and a made-up method is `other`.
+- The time is from when the program gets a request until its answer begins, so a page that stays
+  open for a day isn't slow, and neither is a visitor who sends slowly. One who leaves before the
+  answer counts with the time until then, or the slowest pages would look fast.
+- **Nobody sees them by default.** `--metrics` opens an address of its own, by default on this
+  computer only. A path on the site itself would be one forgotten rule in Caddy away from everyone.
+  It also refuses addresses from outside of private networks, requests that another server
+  passed on, and names with a dot in `Host`, with which a page elsewhere could read it through
+  the browser of someone here (DNS rebinding).
+- **1000 different labels** for each metric, and the rest is counted together as
+  `overflow="true"`, as in OpenTelemetry. Otherwise one label with an id would fill the memory.
+- Times are counted in fixed parts, from 1 ms to 60 s, as Prometheus wants. So "95% within" on
+  the page is rounded up to the end of a part.
+- The format is Prometheus's, which most tools read. Nothing is sent over the network, and
+  nothing is kept over a restart.
+- Effect's `frequency` is a counter with a label here, and its `summary` is left out, since those of
+  several servers can't be added up.
+- In OpenResty the functions work and nothing shows the counts. nginx has modules for that.
 
 ## Settings and secrets
 

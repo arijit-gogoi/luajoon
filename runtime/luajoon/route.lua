@@ -2,6 +2,8 @@
 -- as `2 GET /notes/:id(number)`, the most specific first, with the position of each
 -- one's function.
 
+local Effect = require("luajoon.effect")
+local host = require("luajoon.host")
 local log = require("luajoon.log")
 
 local route = {}
@@ -22,6 +24,8 @@ local function parse(routes)
       out.rest = tonumber(at)
     else
       local one = { at = tonumber(at), method = method, path = path }
+      -- For the counts of requests.
+      if host then one.number = host.routeNumber(path) end
       for i, part in ipairs(split(path)) do
         local kind = part:sub(1, 1)
         if kind == "*" then
@@ -84,6 +88,11 @@ function route.run(request, routes, bodies, forms)
       local values = match(one, parts, plain)
       if values then
         log.nameRequest(request.method .. " " .. one.path)
+        if host then
+          local fiber = Effect.currentFiber()
+          local id = fiber and fiber.scheduler.id
+          if id then host.route(id, one.number) end
+        end
         local read = forms and forms[one.at]
         if read then
           -- A form that asks with GET puts its fields into the address.

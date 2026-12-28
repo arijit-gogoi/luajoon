@@ -15,6 +15,7 @@ use tokio::runtime::Handle;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::engine::{message, Common, Engine, Event, GRACE};
+use crate::metrics::Metrics;
 use crate::postgres::{self, Lease, Place};
 use crate::web::Request;
 use crate::{Options, Program};
@@ -219,6 +220,10 @@ impl Engines {
         let watch = std::thread::Builder::new().name("luajoon-watch".into()).spawn(move || watch(&watched));
         watch.map_err(|e| format!("can't start a thread: {e}"))?;
         Ok(engines)
+    }
+
+    pub fn metrics(&self) -> &Arc<Metrics> {
+        &self.common.metrics
     }
 
     /// Start an engine for a desk. `ready` then hears whether it could load the program.

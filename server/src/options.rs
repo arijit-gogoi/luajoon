@@ -22,6 +22,8 @@ pub const OPTIONS: &str = "  --listen <address or port>  Where visitors connect 
   --memory <MB>               The most that each Lua can hold (default: 512)
   --requests <n>              The most requests a minute from one address, 0 for any (default: 6000)
   --connections <n>           The most connections at once from one address, 0 for any (default: 1000)
+  --metrics <address or port> Where to show how many requests, errors and slow pages there were
+                              (default: nowhere)
   --proxy <addresses>         Servers in front of this one, whose `X-Forwarded-For` says who the
                               visitor is, such as `127.0.0.1` or `10.0.0.0/8,10.1.2.3`";
 
@@ -50,10 +52,16 @@ impl Options {
             let wrong = || format!("`{option}` takes a number, or 0 for no limit, not `{count}`");
             count.parse().ok().filter(fits).ok_or_else(wrong)
         };
+        let mut metrics = None;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match *arg {
                 "--listen" => listen = args.next().ok_or(None)?,
+                "--metrics" => {
+                    let place = args.next().ok_or(None)?;
+                    let wrong = || format!("`--metrics` takes an address to listen on or a port, not `{place}`");
+                    metrics = Some(address(place).ok_or_else(wrong)?);
+                }
                 "--threads" => {
                     let count = args.next().ok_or(None)?;
                     let fits = |n: &usize| (1..=MAX_THREADS).contains(n);
@@ -84,6 +92,7 @@ impl Options {
             requests: (requests > 0).then_some(requests),
             connections: (connections > 0).then_some(connections as usize),
             proxies,
+            metrics,
             luas,
             dev: false,
             mails: Default::default(),

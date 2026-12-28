@@ -1,0 +1,17 @@
+-- What the declarations of luajoon.metrics rule out.
+import { newCounter, newTiming } from "luajoon.metrics"
+
+local signups = newCounter("signups", "New accounts.")
+local work = newTiming("work", "Work.")
+
+cached fn double(n: number): number
+  signups:add() --! signups
+  return n * 2
+end
+
+fn main()
+  signups:add(1, { plan = 1 }) --! `string`
+  signups:set(3) --! `set`
+  print(work:measure(fn() => "a") + 1) --! `string`
+  double(1)
+end

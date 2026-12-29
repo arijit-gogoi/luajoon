@@ -250,9 +250,10 @@ fn draws_a_map() {
     ] {
         assert!(shown.contains(part), "{part}\n{shown}");
     }
-    // A large program gets names only, and each file can still be shown in full.
+    // A large program gets names only, and each file can still be shown in full. The limit is a
+    // little above what the examples take, so raise it when they grow.
     let all = ask(&example(""), &["map"]);
-    assert!(all.contains("only names are shown") && all.lines().count() < 200, "{all}");
+    assert!(all.contains("only names are shown") && all.lines().count() < 250, "{all}");
     let one = ask(&example(""), &["map", "bookmarks/titles.joon"]);
     assert!(one.contains("fn read(") && !one.contains("store.joon"), "{one}");
 }

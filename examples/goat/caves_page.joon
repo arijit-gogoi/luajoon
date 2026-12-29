@@ -1,0 +1,82 @@
+-- The page of the lesson on binary search.
+
+import { begin, Best, canQuit, Code, Edge, Hunt, optionsOf, possible, Quiz, Recap, restore, State, Step, stepOf, steps } from "caves"
+import { Card, choices, claim, counts, frame, gapIn, programClass, recap } from "frame"
+import { Html } from "luajoon.html"
+import { climb, ladder, matchbox, mountain } from "mountain"
+import { Option } from "shared"
+
+local lesson = "caves"
+
+fn tally(step: Step, state: State): Html
+  return counts(<>Matches {matchbox(step, state)}</>, <>Caves still possible <b>{#possible(state)}</b></>)
+end
+
+fn program(gaps: Option[][], filled: integer): Html
+  -- They are filled in the order that is easiest to learn, not from the top.
+  fn gap(i: integer): Html return gapIn(gaps, filled, i) end
+  return <pre class={programClass()} tabindex="0" aria-label="Python code">def find_cave(row, home):
+    low = 0
+    high = len(row) - 1
+    while {gap(3)}:
+        mid = (low + high) // 2
+        if row[mid] == home:
+            return mid
+        if row[mid] &lt; home:
+            {gap(1)}
+        else:
+            {gap(2)}
+    return None</pre>
+end
+
+fn task(step: Step, state: State): Html?
+  return match step.task {
+    Quiz q => <div>
+      {q.ladder and ladder(state.done)}
+      {choices(lesson, q.options, state.wrong, state.done)}
+    </div>,
+    Hunt => <div>
+      {tally(step, state)}
+      {canQuit(step) and claim(lesson, "There's no cave 50", state.done)}
+    </div>,
+    Edge => tally(step, state),
+    Best => #state.lit > 0 and counts(<>Caves still possible <b>{#possible(state)}</b></>, <></>) or nil,
+    Code c => <div>
+      {program(c.gaps, state.filled)}
+      {choices(lesson, optionsOf(state), state.wrong, state.done, true)}
+    </div>,
+    Recap => recap({
+      { name = "The move", text = "Look in the middle. Too small, forget the lower half. Too big, forget the upper half." },
+      { name = "Why it's safe", text = "The list is sorted, so whatever is below something too small is even smaller." },
+      {
+        name = "When to use it",
+        text = "The list is sorted, or you have a question whose answer changes only once along the way, like where the snow starts.",
+      },
+      { name = "What it costs", text = "One more look each time the list doubles. A million items take 20." },
+    }, "/", "All trips"),
+    _ => nil,
+  }
+end
+
+-- `kept` is what the database has of this learner.
+export fn cavesPage(kept: string?): Html needs Fiber
+  local state = restore(kept)
+  local step = stepOf(state)
+  local named = match step.task { Hunt => true, _ => false }
+  local button = state.step == #steps and "Play it again" or "Continue"
+  if state.lost then button = "Try again" end
+  return frame({
+    lesson = lesson, night = true, step = state.step, steps = #steps, turn = state.turn,
+    title = step.title, lead = step.lead, task = task(step, state) or <></>,
+    scene = step.task:showsMountain() and climb(state, lesson, named) or nil,
+    mood = state.mood, say = state.say, ready = state.done or state.lost, button = button,
+  })
+end
+
+export fn cavesCard(kept: string?): Card needs Fiber
+  return Card {
+    href = "/caves", night = true, scene = mountain(begin(#steps)), name = "The dark mountain",
+    about = "Get home with 4 matches for 15 caves. The idea is called binary search.",
+    step = restore(kept).step, steps = #steps,
+  }
+end

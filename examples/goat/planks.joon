@@ -1,12 +1,12 @@
--- The lesson: its steps, and what happens when a learner taps something. Nothing here
--- knows about pages or the database.
+-- The lesson on two pointers: its steps, and what happens when a learner taps something.
+-- Nothing here knows about pages or the database.
 
 import { Html } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+import { answer, Back, Choose, has, miss, Mood, Move, Next, Option, Quit, Tap } from "shared"
 
 -- One test of two planks, by their places in the row.
 record Test { a: integer, b: integer }
-
-record Option { text: string, reply: string, right: boolean }
 
 -- Every pair as a square: the tests made, and the planks thrown away once it is answered.
 record Squares { tests: Test[], out: integer[], won: boolean }
@@ -35,8 +35,6 @@ end
 
 record Step { title: string, lead: Html, row: integer[], gap: integer, task: Task }
 
-type Mood = "none" | "info" | "bad" | "good"
-
 -- Where a learner is. This is what the database keeps.
 record State derives Json {
   step: integer,
@@ -56,12 +54,8 @@ local pile: integer[] = { 2, 6, 7, 9, 13, 15, 16, 19 }
 local jumble: integer[] = { 9, 16, 4, 15, 7, 11 }
 local lastPile: integer[] = { 4, 8, 11, 14, 17, 21, 25 }
 
-export fn has(list: read integer[], wanted: integer): boolean
-  return list:any(fn(n) => n == wanted)
-end
-
 -- What the lesson teaches: the tests that find a pair in a sorted row.
-export fn search(row: read integer[], gap: integer): Test[]
+export fn findPair(row: read integer[], gap: integer): Test[]
   local tests: Test[] = {}
   local left, right = 1, #row
   while left < right do
@@ -72,9 +66,6 @@ export fn search(row: read integer[], gap: integer): Test[]
   end
   return tests
 end
-
-fn answer(text: string, reply: string): Option return Option { text = text, reply = reply, right = true } end
-fn miss(text: string, reply: string): Option return Option { text = text, reply = reply, right = false } end
 
 fn quiz(options: Option[], laid: integer[], showRow: boolean, squares: Squares?, crossed: boolean = false): Task
   return Quiz { options = options, laid = laid, showRow = showRow, squares = squares, crossed = crossed }
@@ -167,7 +158,7 @@ export local steps: Step[] = {
         "499,500",
         "That's trying every pair. Each of your tests removed a whole plank. How many planks are there to remove?"
       ),
-    }, { 4, 6 }, false, Squares { tests = search(pile, 24), out = {}, won = true }, true),
+    }, { 4, 6 }, false, Squares { tests = findPair(pile, 24), out = {}, won = true }, true),
   },
   Step {
     title = "A jumbled row",
@@ -299,6 +290,13 @@ export fn begin(number: integer, turn: integer = 0): State
   return state
 end
 
+-- What the database kept, or the first step for someone new.
+export fn restore(kept: string?): State needs Fiber
+  if kept == nil then return begin(1) end
+  -- After an update of the lesson, an old state may not fit any more.
+  return match State.fromJson(kept) { Ok state => state, JsonError => begin(1) }
+end
+
 fn pick(step: Step, task: Pick, state: State, i: integer)
   if #state.laid == 2 then
     state.laid = { i }
@@ -360,7 +358,7 @@ end
 
 -- What a learner can do ----------------------------------------------------------
 
-export fn tapPlank(state: State, i: integer)
+fn tapPlank(state: State, i: integer)
   local step = stepOf(state)
   if state.done or step.row[i] == nil then return end
   state.turn += 1
@@ -380,7 +378,7 @@ export fn optionsOf(state: State): Option[]
   }
 end
 
-export fn choose(state: State, i: integer)
+fn choose(state: State, i: integer)
   local option = optionsOf(state)[i]
   if state.done or option == nil or has(state.wrong, i) then return end
   state.turn += 1
@@ -400,7 +398,7 @@ export fn choose(state: State, i: integer)
 end
 
 -- "It can't be crossed."
-export fn quit(state: State)
+fn quit(state: State)
   local step = stepOf(state)
   if state.done then return end
   match step.task {
@@ -419,11 +417,24 @@ export fn quit(state: State)
   }
 end
 
-export fn next(state: State): State
+fn next(state: State): State
   if not state.done then return state end
   return begin(state.step == #steps and 1 or state.step + 1, state.turn + 1)
 end
 
-export fn back(state: State): State
+fn back(state: State): State
   return begin(state.step - 1, state.turn + 1)
+end
+
+-- Makes the move, starting from what the database kept, and gives what it should keep now.
+export fn movePlanks(kept: string?, move: Move): string needs Fiber
+  local state = restore(kept)
+  match move {
+    Tap { place } => tapPlank(state, place),
+    Choose { option } => choose(state, option),
+    Quit => quit(state),
+    Next => do state = next(state) end,
+    Back => do state = back(state) end,
+  }
+  return State.toJson(state)
 end

@@ -1,0 +1,19 @@
+-- The goat, who is in every lesson. It is 56 wide and stands 43 below its middle.
+
+import { Html } from "luajoon.html"
+
+styles Goat from "goat.css"
+
+export fn goat(): Html
+  return <g>
+    <g class={Goat.legs}><path d="M12 30v13M31 30v13"/><path d="M17 30v13M36 30v13"/></g>
+    <path d="M7 18q-5-2-5-7 5 0 8 5z" fill="#fff"/>
+    <rect x="6" y="15" width="34" height="19" rx="9.5" fill="#fff"/>
+    <path d="M7 27q14 5 32 0-2 7-9 7H15q-6 0-8-7z" fill="#d8d0ea"/>
+    <path d="M30 20 38 3q2-3 6-2l9 6q3 3 0 6l-9 2-3 12z" fill="#fff"/>
+    <path d="M41 2Q38-8 29-8q7 3 7 12z" fill="#f6ab3c"/>
+    <path d="M45 14l1 9 4-9z" fill="#d8d0ea"/>
+    <path d="M38 6q-6 0-8 4 5 2 9-1z" fill="#d8d0ea"/>
+    <circle cx="46" cy="7" r="1.7" fill="#2b2145"/>
+  </g>
+end

@@ -27,17 +27,11 @@
   stroke-width: 2;
 }
 
-.legs {
-  stroke: light-dark(#2b2145, #a99bd0);
-  stroke-width: 3.4;
-  stroke-linecap: round;
-}
-
 .plank { animation: drop 0.38s cubic-bezier(0.3, 1.3, 0.5, 1) backwards; }
 .sign { animation: show 0.2s 0.35s backwards; }
 
 .crossing { animation: cross 1.7s 0.75s linear backwards; }
-.crossing .goat { animation: hop 0.34s 0.75s 5; }
+.crossing > g { animation: hop 0.34s 0.75s 5; }
 
 @keyframes drop {
   from { transform: translateY(-70px); opacity: 0; }
@@ -60,5 +54,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .plank, .sign, .crossing, .crossing .goat { animation: none; }
+  .plank, .sign, .crossing, .crossing > g { animation: none; }
 }

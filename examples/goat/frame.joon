@@ -1,0 +1,147 @@
+-- What every lesson's page has around its own part: the way back, how far the learner is,
+-- the picture, the answer to the last tap, and the button that goes on.
+
+import { scriptTag } from "luajoon.datastar"
+import { classes, each, Html } from "luajoon.html"
+import { stylesheetUrl } from "luajoon.server"
+import { has, Mood, Option } from "shared"
+
+styles Page from "frame.css"
+
+record View {
+  lesson: string,     -- the start of its addresses, such as `planks`
+  night: boolean,     -- whether the picture is dark, also in the light theme
+  step: integer,
+  steps: integer,
+  turn: integer,
+  title: string,
+  lead: Html,
+  scene: Html?,
+  task: Html,
+  mood: Mood,
+  say: string,
+  ready: boolean,     -- whether the button at the bottom works
+  button: string,
+}
+
+export fn layout(title: string, body: Html): Html
+  return <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>{title}</title>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&amp;family=Mukta:wght@400;600;700&amp;display=swap">
+      <link rel="stylesheet" href={stylesheetUrl("/app.css")}>
+      {scriptTag("/datastar.js")}
+    </head>
+    <body>{body}</body>
+  </html>
+end
+
+fn moodOf(mood: Mood): string
+  if mood == "good" then return Page.good end
+  if mood == "bad" then return Page.bad end
+  return Page.info
+end
+
+fn arrow(): Html return <svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg> end
+
+export fn frame(v: View): Html
+  local night = v.night and Page.night or nil
+  return <div id="lesson" class={Page.lesson}>
+    <header class={classes(Page.top, night)}>
+      {v.step == 1 and <a href="/" class={Page.back} aria-label="All lessons">{arrow()}</a>}
+      {v.step > 1 and <button type="button" class={Page.back} aria-label="Previous step" data-on:click="@post('/{v.lesson}/back'); scrollTo(0, 0)">{arrow()}</button>}
+      <div class={Page.progress}><span style="width: {v.step / v.steps * 100}%"></span></div>
+      <span class={Page.where}>{v.step} of {v.steps}</span>
+    </header>
+    {v.scene and <div class={classes(Page.scene, night)}>{v.scene}</div>}
+    <main id="step-{v.step}" class={Page.step}>
+      <h1>{v.title}</h1>
+      {v.lead}
+      {v.task}
+    </main>
+    <footer class={Page.foot}>
+      <div>
+        <div role="status">{v.say ~= "" and <p id="say-{v.turn}" class={classes(Page.say, moodOf(v.mood))}>{v.say}</p>}</div>
+        <button type="button" class={Page.next} disabled={not v.ready} data-on:click="@post('/{v.lesson}/next'); scrollTo(0, 0)">{v.button}</button>
+      </div>
+    </footer>
+  </div>
+end
+
+-- The answers to choose from. Once `done`, the right one is marked.
+export fn choices(lesson: string, options: Option[], wrong: integer[], done: boolean, code: boolean = false): Html
+  local places: integer[] = {}
+  local longest = 0
+  for i, o in ipairs(options) do
+    table.insert(places, i)
+    longest = math.max(longest, #o.text)
+  end
+  local inRow: string? = nil
+  if longest < 15 then inRow = (code or #options == 2) and Page.two or Page.three end
+  return <div class={classes(Page.choices, inRow, code and Page.mono or nil)}>{each(places, fn(i)
+    local option = options[i]
+    if option == nil then return <span></span> end
+    local missed = has(wrong, i)
+    local right = done and option.right
+    return <button type="button" class={missed and Page.wrong or right and Page.right or nil} disabled={missed or done} data-on:click="@post('/{lesson}/options/{i}')">{option.text}</button>
+  end)}</div>
+end
+
+-- One button of its own, for "that's impossible".
+export fn claim(lesson: string, text: string, done: boolean): Html
+  return <div class={Page.choices}>
+    <button type="button" class={done and Page.right} disabled={done} data-on:click="@post('/{lesson}/quit')">{text}</button>
+  </div>
+end
+
+-- What stands in a gap of the code: the right answer once it's found. Gap 1 is the first to
+-- fill, wherever it is in the code.
+export fn gapIn(gaps: Option[][], filled: integer, i: integer): Html
+  if i > filled then return <mark class={i == filled + 1 and Page.now}>   ?   </mark> end
+  for option in gaps[i] or {} do
+    if option.right then return <mark class={Page.set}>{option.text}</mark> end
+  end
+  return <mark></mark>
+end
+
+export fn programClass(): string return Page.program end
+
+record Fact { name: string, text: string }
+
+-- What the lesson comes down to, and the lesson after it.
+export fn recap(facts: Fact[], after: string, name: string): Html
+  return <div>
+    <ul class={Page.recap}>{each(facts, fn(f) => <li><b>{f.name}</b>{f.text}</li>)}</ul>
+    <a class={Page.after} href={after}>{name}</a>
+  </div>
+end
+
+-- A line of numbers above the picture's planks or caves.
+export fn counts(first: Html, second: Html): Html
+  return <p class={Page.counts}><span>{first}</span><span>{second}</span></p>
+end
+
+record Card { href: string, night: boolean, scene: Html, name: string, about: string, step: integer, steps: integer }
+
+fn progressOf(card: Card): string
+  if card.step == card.steps then return "Done" end
+  if card.step == 1 then return `{card.steps} steps` end
+  return `Step {card.step} of {card.steps}`
+end
+
+export fn home(cards: Card[]): Html
+  return <main class={Page.home}>
+    <h1>One goat, many ways home</h1>
+    <p>Each trip hides an idea that programmers use every day. Tap, guess, and find it for yourself.</p>
+    <ol>{each(cards, fn(card) => <li>
+      <a href={card.href}>
+        <div class={classes(Page.scene, card.night and Page.night or nil)}>{card.scene}</div>
+        <h2>{card.name}</h2>
+        <p>{card.about}</p>
+        <small>{progressOf(card)}</small>
+      </a>
+    </li>)}</ol>
+  </main>
+end

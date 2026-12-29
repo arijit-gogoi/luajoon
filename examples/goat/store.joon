@@ -1,33 +1,28 @@
--- Where every learner is, so that closing the page loses nothing.
+-- Where every learner is in each lesson, so that closing the page loses nothing.
 
-import { begin, State } from "lesson"
 import { digest } from "luajoon.auth"
-import { JsonError } from "luajoon.json"
 import { SqliteError } from "luajoon.sqlite"
 
 export database Db from "schema.sql"
 
--- `learner` is the random text in the cookie.
-export fn load(learner: string): State fails SqliteError needs Db
-  local row = Db.first("SELECT state FROM learners WHERE id = ?", digest(learner))?
-  if row == nil then return begin(1) end
-  -- After an update of the lesson, an old state may not fit any more.
-  return match State.fromJson(row.state) { Ok state => state, JsonError => begin(1) }
-end
+type Lesson = "planks" | "caves"
 
-fn save(learner: string, state: State) fails SqliteError needs Db
-  Db.execute(
-    "INSERT INTO learners (id, state) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
-    digest(learner),
-    State.toJson(state)
-  )?
+-- The state as JSON, or nil for someone new. `learner` is the random text in the cookie.
+export fn load(learner: string, lesson: Lesson): string? fails SqliteError needs Db
+  local row = Db.first("SELECT state FROM places WHERE learner = ? AND lesson = ?", digest(learner), lesson)?
+  return row and row.state
 end
 
 -- Two quick taps are two requests, and the second has to see what the first did.
-export fn update(learner: string, change: fn(state: State): State): State fails SqliteError needs Db & Fiber
-  return Db.transaction(fn(): State fails SqliteError needs Db
-    local state = change(load(learner)?)
-    save(learner, state)?
+export fn update(learner: string, lesson: Lesson, change: fn(state: string?): string needs Fiber): string fails SqliteError needs Db & Fiber
+  return Db.transaction(fn(): string fails SqliteError needs Db
+    local state = change(load(learner, lesson)?)
+    Db.execute(
+      "INSERT INTO places (learner, lesson, state) VALUES (?, ?, ?) ON CONFLICT (learner, lesson) DO UPDATE SET state = excluded.state",
+      digest(learner),
+      lesson,
+      state
+    )?
     return state
   end)?
 end

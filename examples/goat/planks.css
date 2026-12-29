@@ -1,0 +1,60 @@
+.rack { display: flex; align-items: flex-end; gap: 5px; margin-top: 8px; }
+.named { margin-bottom: 24px; }
+.slot { position: relative; flex: 1 1 0; text-align: center; }
+
+.slot button {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 126px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--woodink);
+}
+
+.slot small { position: absolute; inset: 100% 0 auto; font-size: 14px; font-weight: 700; line-height: 22px; }
+
+.bar {
+  width: 100%;
+  padding-top: 7px;
+  border-radius: 6px 6px 3px 3px;
+  background: linear-gradient(90deg, var(--wood) 72%, var(--wood2) 72%);
+  font: 700 19px/1 "Baloo 2", system-ui, sans-serif;
+  transition: transform 0.15s;
+}
+
+.slot button:not(:disabled):active .bar { transform: translateY(-4px); }
+.on .bar { outline: 3px solid var(--ink); outline-offset: 1px; }
+.gone .bar { border: 2px dashed var(--line); background: none; color: var(--soft); }
+
+.squares {
+  display: grid;
+  grid-template-columns: 26px repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 440px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 19px;
+  text-align: center;
+}
+
+.squares b { color: var(--soft); font-weight: 600; }
+.squares i { height: 19px; border-radius: 4px; background: var(--wave); font-style: normal; font-weight: 600; transition: background 0.3s; }
+.squares .out { background: var(--line); opacity: 0.65; }
+.squares .tested { background: var(--wood); color: var(--woodink); }
+.squares .won { background: var(--good); color: var(--bg); }
+
+@media (max-height: 700px) {
+  .slot button { height: 108px; }
+  .squares { line-height: 16px; }
+  .squares i { height: 16px; }
+}
+
+@media (min-width: 700px) {
+  .slot button { height: 160px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar { transition: none; }
+}

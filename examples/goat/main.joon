@@ -1,4 +1,4 @@
--- A playable lesson on two pointers. `luajoon serve main.joon` runs `main` for every request.
+-- Playable lessons with a goat. `luajoon serve main.joon` runs `main` for every request.
 
 import { handle } from "app"
 import { serve } from "luajoon.server"

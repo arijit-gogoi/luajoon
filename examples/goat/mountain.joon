@@ -1,0 +1,159 @@
+-- The drawing of the mountain at night, its caves, and the goat on the ridge above them.
+-- The caves are buttons of their own on top of the drawing, so that a keyboard and a screen
+-- reader find them.
+
+import { Edge, matchesOf, possible, State, Step, stepOf } from "caves"
+import { goat } from "goat"
+import { classes, each, Html } from "luajoon.html"
+import { has } from "shared"
+
+styles Mountain from "mountain.css"
+
+-- The drawing is 360 wide, and the mountain goes on to both sides for wide screens.
+local width, height, foot, top = 360, 200, 146, 64
+
+-- Where one cave is: its left edge and its ridge, and the size of the opening.
+record Cave { place: integer, x: number, ridge: number, column: number, w: number, h: number }
+
+fn caveAt(i: integer, n: integer): Cave
+  local column = (width - 6) / n
+  local w = math.min(30, column * 0.82)
+  return Cave {
+    place = i, column = column, w = w, h = w * 1.15 + 3,
+    x = 3 + (i - 1) * column,
+    ridge = foot - (foot - top) * (i - 1) / math.max(1, n - 1),
+  }
+end
+
+-- What the learner knows of a cave.
+type Look = "dark" | "lit" | "home" | "shut" | "snow" | "drift"
+
+fn lookOf(step: Step, state: State, i: integer): Look
+  local lit = has(state.lit, i)
+  match step.task {
+    Edge e => do
+      if i >= e.first and has(state.shut, i) then return lit and "snow" or "drift" end
+    end,
+    _ => do end,
+  }
+  if lit then return step.row[i] == step.home and "home" or "lit" end
+  return has(state.shut, i) and "shut" or "dark"
+end
+
+fn hasNumbers(step: Step): boolean
+  return match step.task { Edge => false, _ => true }
+end
+
+fn opening(c: Cave, look: Look, n: integer?, step: integer): Html
+  local x, y = c.x + (c.column - c.w) / 2, c.ridge + 7
+  local r = c.w / 2
+  local class = match look {
+    "lit" => Mountain.lit, "home" => Mountain.lit, "shut" => Mountain.shut, "snow" => Mountain.snow, "drift" => Mountain.drift,
+    "dark" => Mountain.dark,
+  }
+  local shape = `M{x} {y + c.h}V{y + r}a{r} {r} 0 0 1 {c.w} 0V{y + c.h}z`
+  local glows = look == "lit" or look == "home" or look == "snow"
+  return <g id="cave-{step}-{c.place}-{look}" class={class}>
+    {glows and <circle cx={x + r} cy={y + c.h / 2} r={c.h * 0.95} class={Mountain.glow}/>}
+    <path d={shape}/>
+    {n and glows and c.w > 15 and <text x={x + r} y={y + c.h - 6} font-size={math.min(17, c.w * 0.74)}>{n}</text>}
+  </g>
+end
+
+-- `low` and `high` under the ends of what is still possible.
+fn ends(caves: Cave[], state: State): Html
+  local open = possible(state)
+  local low, high = caves[open[1] or 0], caves[open[#open] or 0]
+  if low == nil or high == nil or state.done then return <g></g> end
+  local down = low.place == high.place and 12 or 0
+  return <g class={Mountain.ends}>
+    <text x={low.x + low.column / 2} y={low.ridge + low.h + 19}>low</text>
+    <text x={high.x + high.column / 2} y={high.ridge + high.h + 19 + down}>high</text>
+  </g>
+end
+
+fn describe(step: Step, state: State): string
+  local rest = #possible(state)
+  return `A dark mountain with {#step.row} caves, and a goat at cave {state.at} from the bottom. {rest} are still possible.`
+end
+
+export fn mountain(state: State, named: boolean = false): Html
+  local step = stepOf(state)
+  local n = #step.row
+  local caves: Cave[] = {}
+  for i = 1, n do table.insert(caves, caveAt(i, n)) end
+  local here = caveAt(state.at, n)
+  -- On the first of many caves, the goat would stand outside of the picture.
+  local at = math.max(18, here.x + here.column / 2)
+
+  local ridge = `M-2000 {foot + 8}H3`
+  for c in caves do ridge ..= `V{c.ridge}H{c.x + c.column}` end
+  ridge ..= `H372L470 6L560 40L700 -40L900 60L1200 20H2400V400H-2000z`
+
+  return <svg id="mountain" class={Mountain.mountain} viewBox="0 0 {width} {height}" role="img" aria-label={describe(step, state)}>
+    <g fill="#f2ecd2">
+      <circle cx="52" cy="40" r="17"/>
+      <circle cx="59" cy="35" r="15" fill="var(--sky)"/>
+      <path d="M120 24h2v2h-2zM166 52h2v2h-2zM212 16h2v2h-2zM96 74h2v2h-2zM254 34h2v2h-2zM18 84h2v2h-2zM-90 40h2v2h-2zM-160 90h2v2h-2zM-240 30h2v2h-2zM-330 70h2v2h-2zM296 12h2v2h-2z"/>
+    </g>
+    <path class={Mountain.rock} d={ridge}/>
+    {each(caves, fn(c) => opening(c, lookOf(step, state, c.place), hasNumbers(step) and step.row[c.place] or nil, state.step))}
+    {named and ends(caves, state)}
+    <g class={Mountain.walk} style="transform: translate({at - 15}px, {here.ridge - 24.5}px)">
+      <g id="goat-{state.step}-{state.lit[#state.lit] or 0}-{#state.lit}" class={#state.lit > 0 and Mountain.hop or nil}><g transform="scale(.57)">{goat()}</g></g>
+    </g>
+    {step.board ~= "" and <g class={Mountain.board}>
+      <path d="M262 178v24M330 178v24"/>
+      <rect x="240" y="150" width="112" height="32" rx="6"/>
+      <text x="296" y="172">{step.board}</text>
+    </g>}
+  </svg>
+end
+
+fn nameOf(step: Step, state: State, i: integer): string
+  local name = `Cave {i} from the bottom`
+  return match lookOf(step, state, i) {
+    "lit" => hasNumbers(step) and `{name}, number {step.row[i] or 0}` or name .. ", dry",
+    "home" => `{name}, number {step.row[i] or 0}, home`,
+    "shut" => name .. ", ruled out",
+    "snow" => name .. ", snow",
+    "drift" => name .. ", surely snow",
+    "dark" => name .. ", dark",
+  }
+end
+
+-- The mountain with a button over each cave.
+export fn climb(state: State, lesson: string, named: boolean = false): Html
+  local step = stepOf(state)
+  local n = #step.row
+  local caves: Cave[] = {}
+  if step.task:usesCaves() and not state.done and not state.lost then
+    for i = 1, n do table.insert(caves, caveAt(i, n)) end
+  end
+  return <div class={Mountain.climb}>
+    {mountain(state, named)}
+    {each(caves, fn(c) => <button type="button" id="tap-{c.place}" class={Mountain.tap}
+      style="left: {c.x / width * 100}%; width: {c.column / width * 100}%; top: {(c.ridge - 26) / height * 100}%; height: {(c.h + 52) / height * 100}%"
+      aria-label={nameOf(step, state, c.place)} data-on:click="@post('/{lesson}/tap/{c.place}')"></button>)}
+  </div>
+end
+
+-- The matches of a step, the used ones burnt.
+export fn matchbox(step: Step, state: State): Html
+  local sticks: integer[] = {}
+  for i = 1, matchesOf(step) or 0 do table.insert(sticks, i) end
+  return <span class={Mountain.matchbox} role="img" aria-label="{#sticks - state.used} of {#sticks}">{each(sticks, fn(i) =>
+    <i class={classes(Mountain.stick, i > #sticks - state.used and Mountain.burnt or nil)}></i>
+  )}</span>
+end
+
+-- How many caves a number of matches is enough for.
+export fn ladder(solved: boolean): Html
+  return <table class={Mountain.ladder}>
+    <tr><th>Matches</th><th>Caves</th></tr>
+    <tr><td>4</td><td>15</td></tr>
+    <tr><td>5</td><td>31</td></tr>
+    <tr><td>10</td><td>1,023</td></tr>
+    <tr><td>{solved and "20" or "?"}</td><td>{solved and "1,048,575" or "1,000,000"}</td></tr>
+  </table>
+end

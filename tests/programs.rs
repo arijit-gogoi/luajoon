@@ -167,7 +167,7 @@ fn poll_example() {
     run_program_on(&["luajit"], &root().join("examples/poll/test.joon"), "example-poll");
 }
 
-/// The lesson's tests play it from start to finish.
+/// The lessons' tests play them from start to finish.
 #[test]
 fn goat_example() {
     run_program_on(&["luajit"], &root().join("examples/goat/test.joon"), "example-goat");

@@ -1,0 +1,5 @@
+.legs {
+  stroke: light-dark(#2b2145, #a99bd0);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}

@@ -1159,7 +1159,7 @@ fn servers_share_jobs() {
     two.expect("GET", "/mail-began", "", 200, "n=30");
 }
 
-/// The lesson, which keeps where each learner is in a file. Two taps at once both count.
+/// The lessons, which keep where each learner is in a file. Two taps at once both count.
 #[test]
 fn goat_example() {
     let file = directory("goat").join("goat.db");
@@ -1169,14 +1169,16 @@ fn goat_example() {
             "{method} {path} HTTP/1.1\r\nHost: x\r\nCookie: learner=ann\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         ))
     };
-    assert!(app.expect("GET", "/", "", 200, "Get the goat across").contains("Set-Cookie: learner="));
+    assert!(app.expect("GET", "/planks", "", 200, "Get the goat across").contains("Set-Cookie: learner="));
     std::thread::scope(|s| {
-        for path in ["/planks/3", "/planks/6"] {
+        for path in ["/planks/tap/3", "/planks/tap/6"] {
             s.spawn(move || assert!(send("POST", path).starts_with("HTTP/1.1 200 ")));
         }
     });
-    let page = send("GET", "/");
+    let page = send("GET", "/planks");
     assert!(page.contains("Perfect fit") && page.contains("on your first try"), "{page}\n{}", app.log());
+    assert!(send("POST", "/caves/tap/5").contains("Home on the first match"), "{}", app.log());
+    assert!(send("GET", "/").contains("The dark mountain"), "{}", app.log());
 }
 
 const MAIL: &str = "tests/openresty/mail.joon";

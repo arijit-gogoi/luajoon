@@ -1,0 +1,22 @@
+-- What the lessons have in common, without pages or the database.
+
+-- One of the answers to a question, and what the learner hears after choosing it.
+record Option { text: string, reply: string, right: boolean }
+
+type Mood = "none" | "info" | "bad" | "good"
+
+export fn answer(text: string, reply: string): Option return Option { text = text, reply = reply, right = true } end
+export fn miss(text: string, reply: string): Option return Option { text = text, reply = reply, right = false } end
+
+export fn has(list: read integer[], wanted: integer): boolean
+  return list:any(fn(n) => n == wanted)
+end
+
+-- What a learner can do in any lesson.
+enum Move {
+  Tap { place: integer },     -- a plank or a cave
+  Choose { option: integer },
+  Quit,                       -- "that's impossible"
+  Next,
+  Back,
+}

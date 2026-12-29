@@ -45,8 +45,14 @@ button:not(:disabled) { cursor: pointer; }
   background: var(--sky);
 }
 
-.back { width: 44px; height: 44px; padding: 10px; border: 0; background: none; color: inherit; }
-.back:disabled { visibility: hidden; }
+/* A picture that is dark in both themes, and the bar above it. */
+.night {
+  color-scheme: dark;
+  --sky: #232a63;
+  color: var(--ink);
+}
+
+.back { display: block; width: 44px; height: 44px; padding: 10px; border: 0; background: none; color: inherit; }
 
 .back svg {
   display: block;
@@ -66,36 +72,6 @@ button:not(:disabled) { cursor: pointer; }
 .step { flex: 1; width: 100%; max-width: 680px; margin: 0 auto; padding: 14px 16px 10px; }
 .step h1 { margin: 0 0 4px; font: 700 27px/1.08 "Baloo 2", system-ui, sans-serif; text-wrap: balance; }
 .step p { margin: 0 0 10px; text-wrap: pretty; }
-
-.rack { display: flex; align-items: flex-end; gap: 5px; margin-top: 8px; }
-.named { margin-bottom: 24px; }
-.slot { position: relative; flex: 1 1 0; text-align: center; }
-
-.slot button {
-  display: flex;
-  align-items: flex-end;
-  width: 100%;
-  height: 126px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--woodink);
-}
-
-.slot small { position: absolute; inset: 100% 0 auto; font-size: 14px; font-weight: 700; line-height: 22px; }
-
-.bar {
-  width: 100%;
-  padding-top: 7px;
-  border-radius: 6px 6px 3px 3px;
-  background: linear-gradient(90deg, var(--wood) 72%, var(--wood2) 72%);
-  font: 700 19px/1 "Baloo 2", system-ui, sans-serif;
-  transition: transform 0.15s;
-}
-
-.slot button:not(:disabled):active .bar { transform: translateY(-4px); }
-.on .bar { outline: 3px solid var(--ink); outline-offset: 1px; }
-.gone .bar { border: 2px dashed var(--line); background: none; color: var(--soft); }
 
 .step .counts { display: flex; gap: 18px; margin: 0; color: var(--soft); font-size: 15px; }
 .counts b { color: var(--ink); font-size: 17px; }
@@ -120,23 +96,6 @@ button:not(:disabled) { cursor: pointer; }
 .choices .right { border-color: var(--good); background: var(--goodbg); }
 .mono button { padding-inline: 6px; font: 600 15px/1.3 ui-monospace, Menlo, Consolas, monospace; }
 
-.squares {
-  display: grid;
-  grid-template-columns: 26px repeat(7, minmax(0, 1fr));
-  gap: 3px;
-  max-width: 440px;
-  margin-top: 8px;
-  font-size: 13px;
-  line-height: 19px;
-  text-align: center;
-}
-
-.squares b { color: var(--soft); font-weight: 600; }
-.squares i { height: 19px; border-radius: 4px; background: var(--wave); font-style: normal; font-weight: 600; transition: background 0.3s; }
-.squares .out { background: var(--line); opacity: 0.65; }
-.squares .tested { background: var(--wood); color: var(--woodink); }
-.squares .won { background: var(--good); color: var(--bg); }
-
 .program {
   margin: 8px 0 0;
   padding: 12px;
@@ -154,6 +113,8 @@ button:not(:disabled) { cursor: pointer; }
 .recap { margin: 8px 0 14px; padding: 0; list-style: none; }
 .recap li { padding: 10px 0; border-top: 1px solid var(--line); }
 .recap b { display: block; font: 700 19px/1.2 "Baloo 2", system-ui, sans-serif; }
+
+.after { display: block; margin-bottom: 14px; color: var(--good); font-weight: 700; }
 
 .foot { position: sticky; bottom: 0; border-top: 1px solid var(--line); background: var(--bg); }
 .foot > div { max-width: 680px; margin: 0 auto; padding: 10px 16px 12px; }
@@ -179,13 +140,33 @@ button:not(:disabled) { cursor: pointer; }
 
 .next:disabled { background: light-dark(#e6e1f0, #332a50); color: var(--soft); }
 
+.home { max-width: 760px; margin: 0 auto; padding: 28px 16px 40px; }
+.home h1 { margin: 0 0 6px; font: 700 34px/1.08 "Baloo 2", system-ui, sans-serif; text-wrap: balance; }
+.home p { margin: 0; text-wrap: pretty; }
+.home ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; margin: 22px 0 0; padding: 0; list-style: none; }
+
+.home a {
+  display: block;
+  height: 100%;
+  padding-bottom: 14px;
+  border: 2px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+}
+
+.home a:hover { border-color: var(--ink); }
+.home a > :not(.scene) { margin-inline: 16px; }
+.home .scene { height: 170px; }
+.home .scene svg { height: 100%; max-width: none; }
+.home h2 { margin-block: 12px 2px; font: 700 23px/1.15 "Baloo 2", system-ui, sans-serif; }
+.home small { display: block; margin-top: 8px; color: var(--soft); font-size: 15px; font-weight: 600; }
+
 @media (max-height: 700px) {
   .step { padding-top: 8px; }
   .step h1 { font-size: 25px; }
   .step p { margin-bottom: 6px; line-height: 1.38; }
-  .slot button { height: 108px; }
-  .squares { line-height: 16px; }
-  .squares i { height: 16px; }
   .choices { gap: 6px; margin-top: 8px; }
   .say { margin-bottom: 8px; padding: 7px 12px; }
 }
@@ -193,10 +174,9 @@ button:not(:disabled) { cursor: pointer; }
 @media (min-width: 700px) {
   body { font-size: 18px; }
   .step h1 { font-size: 36px; }
-  .slot button { height: 160px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar, .progress span { transition: none; }
+  .progress span { transition: none; }
   .say { animation: none; }
 }

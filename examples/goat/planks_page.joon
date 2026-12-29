@@ -1,0 +1,140 @@
+-- The page of the lesson on two pointers. Each tap sends a request, and the answer is the
+-- whole lesson, of which Datastar changes only what differs.
+
+import { Card, choices, claim, counts, frame, gapIn, programClass, recap } from "frame"
+import { classes, each, Html } from "luajoon.html"
+import {
+  begin, Code, left, optionsOf, pairsOf, Pick, Quiz, Recap, restore, Squares, State, Step, stepOf, steps, Walk
+} from "planks"
+import { river } from "river"
+import { has, Option } from "shared"
+
+styles Planks from "planks.css"
+
+local lesson = "planks"
+
+-- `named` marks the two ends as `left` and `right`.
+fn rack(step: Step, state: State, named: boolean = false): Html
+  local canTap = not state.done and step.task:usesPlanks()
+  local all = left(step, state)
+  local top = math.max(1, ...step.row)
+  local places: integer[] = {}
+  for i in ipairs(step.row) do table.insert(places, i) end
+  return <div class={classes(Planks.rack, named and Planks.named or nil)}>{each(places, fn(i)
+    local n = step.row[i] or 0
+    local gone = has(state.gone, i)
+    local name: string? = nil
+    if named and #all > 1 then
+      if i == all[1] then name = "left" elseif i == all[#all] then name = "right" end
+    end
+    return <div class={classes(Planks.slot, gone and Planks.gone or nil, has(state.laid, i) and not gone and Planks.on or nil)}>
+      <button type="button" disabled={gone or not canTap} aria-label={`{n} metre plank{gone and ", thrown away" or ""}`} data-on:click="@post('/planks/tap/{i}')">
+        <span class={Planks.bar} style="height: {28 + n / top * 70}%">{n}</span>
+      </button>
+      {name and <small>{name}</small>}
+    </div>
+  end)}</div>
+end
+
+fn tally(step: Step, state: State): Html
+  local all = pairsOf(#step.row)
+  local open = #state.gone == #step.row and 0 or pairsOf(#left(step, state))
+  local rest = state.done and open > 0
+  return counts(
+    <>Tests <b>{state.tests}</b></>,
+    <>{rest and "Pairs you could have tried" or "Pairs still possible"} <b>{rest and all or open}</b></>
+  )
+end
+
+-- Row `a` and column `b` hold the pair of these planks.
+fn squares(step: Step, all: Squares, done: boolean): Html
+  local cells: Html[] = {}
+  local n = #step.row
+  table.insert(cells, <b></b>)
+  for b = 2, n do table.insert(cells, <b>{step.row[b] or 0}</b>) end
+  for a = 1, n - 1 do
+    table.insert(cells, <b>{step.row[a] or 0}</b>)
+    for b = 2, n do
+      local test: integer? = nil
+      for i, t in ipairs(all.tests) do
+        if t.a == a and t.b == b then test = i end
+      end
+      if b <= a then
+        table.insert(cells, <span></span>)
+      elseif test then
+        table.insert(cells, <i class={all.won and test == #all.tests and Planks.won or Planks.tested}>{test}</i>)
+      else
+        local out = all.won or done and (has(all.out, a) or has(all.out, b))
+        table.insert(cells, <i class={out and Planks.out}></i>)
+      end
+    end
+  end
+  return <div class={Planks.squares}>{cells}</div>
+end
+
+fn program(gaps: Option[][], filled: integer): Html
+  -- They are filled in the order that is easiest to learn, not from the top.
+  fn gap(i: integer): Html return gapIn(gaps, filled, i) end
+  return <pre class={programClass()} tabindex="0" aria-label="Python code">def find_pair(row, gap):
+    left = 0
+    right = len(row) - 1
+    while {gap(3)}:
+        total = row[left] + row[right]
+        if total == gap:
+            return left, right
+        if total &lt; gap:
+            {gap(1)}
+        else:
+            {gap(2)}
+    return None</pre>
+end
+
+fn task(step: Step, state: State): Html
+  return match step.task {
+    Pick => rack(step, state),
+    Quiz q => <div>
+      {q.showRow and rack(step, state)}
+      {q.squares and squares(step, q.squares, state.done)}
+      {choices(lesson, q.options, state.wrong, state.done)}
+    </div>,
+    Walk w => <div>
+      {w.counts and tally(step, state)}
+      {rack(step, state, w.counts)}
+      {w.canQuit and claim(lesson, "It can't be crossed", state.done)}
+    </div>,
+    Code c => <div>
+      {program(c.gaps, state.filled)}
+      {choices(lesson, optionsOf(state), state.wrong, state.done, true)}
+    </div>,
+    Recap => recap({
+      { name = "The move", text = "Test the two ends. Too small, drop the smallest. Too big, drop the largest." },
+      { name = "Why it's safe", text = "The one you drop has already failed with its best possible partner." },
+      {
+        name = "When to use it",
+        text = "You want a pair, and the list is sorted. If it isn't, sort it first, or remember the numbers you've seen in a set.",
+      },
+      { name = "What it costs", text = "At most one test fewer than the number of items, and no extra memory." },
+    }, "/caves", "Next trip: the dark mountain"),
+  }
+end
+
+-- `kept` is what the database has of this learner.
+export fn planksPage(kept: string?): Html needs Fiber
+  local state = restore(kept)
+  local step = stepOf(state)
+  return frame({
+    lesson = lesson, night = false, step = state.step, steps = #steps, turn = state.turn,
+    title = step.title, lead = step.lead, task = task(step, state),
+    scene = step.task:showsRiver() and river(state) or nil,
+    mood = state.mood, say = state.say, ready = state.done,
+    button = state.step == #steps and "Play it again" or "Continue",
+  })
+end
+
+export fn planksCard(kept: string?): Card needs Fiber
+  return Card {
+    href = "/planks", night = false, scene = river(begin(5)), name = "Two planks, one goat",
+    about = "Cross a river with exactly two planks. The idea is called two pointers.",
+    step = restore(kept).step, steps = #steps,
+  }
+end

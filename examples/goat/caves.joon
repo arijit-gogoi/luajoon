@@ -1,0 +1,469 @@
+-- The lesson on binary search: its steps, and what happens when a learner taps something.
+-- Nothing here knows about pages or the database.
+
+import { Html } from "luajoon.html"
+import { JsonError } from "luajoon.json"
+import { answer, Back, Choose, has, miss, Mood, Move, Next, Option, Quit, Tap } from "shared"
+
+enum Task {
+  -- Light caves until the home is found. Nothing is ruled out for the learner.
+  Find { nudge: string, won: fn(tries: integer): string },
+  -- Answer a question. `out` are the caves that close once it's answered.
+  Quiz { options: Option[], out: integer[], ladder: boolean },
+  -- Choose the cave that leaves the fewest, however unlucky one is.
+  Best,
+  -- Find the home with a few matches. Without a home, prove that there is none.
+  Hunt { matches: integer },
+  -- Find the first cave with snow in it.
+  Edge { matches: integer, first: integer },
+  -- Fill in the code, one gap after the other.
+  Code { gaps: Option[][] },
+  Recap,
+}
+
+-- Whether the learner taps the caves.
+fn Task:usesCaves(): boolean
+  return match self { Find | Best | Hunt | Edge => true, _ => false }
+end
+
+-- Whether the mountain is above the text.
+fn Task:showsMountain(): boolean
+  return match self { Code => false, _ => true }
+end
+
+record Step {
+  title: string,
+  lead: Html,
+  row: integer[],     -- the number of each cave, going up
+  home: integer?,     -- the number that the goat looks for
+  board: string,      -- what the sign at the foot of the mountain says
+  lit: integer[],     -- the caves that are lit from the start, by their places
+  task: Task,
+}
+
+-- Where a learner is. This is what the database keeps.
+record State derives Json {
+  step: integer,
+  lit: integer[],     -- the caves lit so far, by their places
+  shut: integer[],    -- the caves ruled out, lit or not
+  at: integer,        -- the cave where the goat stands
+  wrong: integer[],   -- the wrong answers tried
+  used: integer,      -- matches used
+  filled: integer,    -- gaps filled in the code
+  turn: integer,      -- counts every tap, so that the page can tell two answers apart
+  done: boolean,
+  lost: boolean,      -- out of matches
+  mood: Mood,
+  say: string,
+}
+
+local few: integer[] = { 8, 15, 23, 34, 45, 52, 67 }
+local path: integer[] = { 4, 9, 13, 18, 22, 27, 35, 41, 46, 52, 57, 63, 70, 78, 85 }
+local jumble: integer[] = { 35, 9, 57, 22, 41, 13, 70, 4, 63 }
+local other: integer[] = { 3, 7, 12, 19, 24, 31, 36, 44, 49, 55, 61, 68, 74, 83, 90 }
+
+-- Every place from `a` to `b`.
+export fn places(a: integer, b: integer): integer[]
+  local out: integer[] = {}
+  for i = a, b do table.insert(out, i) end
+  return out
+end
+
+-- What the lesson teaches: the places it lights while looking for `home` in a sorted row.
+export fn findCave(row: read integer[], home: integer): integer[]
+  local lit: integer[] = {}
+  local low, high = 1, #row
+  while low <= high do
+    local mid = math.floor((low + high) / 2)
+    table.insert(lit, mid)
+    local n = row[mid] or 0
+    if n == home then return lit end
+    if n < home then low = mid + 1 else high = mid - 1 end
+  end
+  return lit
+end
+
+fn quiz(options: Option[], out: integer[] = {}, ladder: boolean = false): Task
+  return Quiz { options = options, out = out, ladder = ladder }
+end
+
+export local steps: Step[] = {
+  Step {
+    title = "Find the way home",
+    lead = <p>It's dark, and the goat lives in cave <b>45</b>. The numbers get bigger as you climb. Tap a cave to light a match and read its number.</p>,
+    row = few, home = 45, board = "Home: 45", lit = {},
+    task = Find {
+      nudge = "Where would you look next?",
+      won = fn(tries)
+        if tries == 1 then return "Home on the first match! That was luck. Let's see how to do without it." end
+        return `Home, after {tries} matches. Did you use the numbers to choose where to look next?`
+      end,
+    },
+  },
+  Step {
+    title = "A longer path",
+    lead = <p>Now there are 15 caves. The goat starts at the bottom and lights <b>every</b> cave on its way up. If it's unlucky, how many matches does it need?</p>,
+    row = path, home = 57, board = "Home: 57", lit = {},
+    task = quiz({
+      miss("4", "Only if its home is among the first 4. What if it's at the very top?"),
+      miss("8", "That's about the average. Being unlucky means that the home is the last cave it lights."),
+      answer("15", "Yes, one for each cave. The goat has a better idea: start somewhere else."),
+    }),
+  },
+  Step {
+    title = "What does one match tell you?",
+    lead = <p>The goat lit a cave in the middle and read 41. Its home is 57. Which caves can it <b>forget</b> now?</p>,
+    row = path, home = 57, board = "Home: 57", lit = { 8 },
+    task = quiz({
+      miss("Only the one it lit", "It knows more than that. Can a cave further down have a bigger number than 41?"),
+      miss("That one, and all above it", "Those numbers are bigger than 41, and so is 57. The home could be up there."),
+      answer(
+        "That one, and all below it",
+        "Right. Everything below 41 is even smaller. One match, and 8 caves are gone, 7 of them without a look."
+      ),
+    }, places(1, 8)),
+  },
+  Step {
+    title = "Which cave first?",
+    lead = <p>You have <b>one match</b>, and you're always unlucky: the home is on the side with more caves. Tap the cave that leaves the fewest to search.</p>,
+    row = path, home = nil, board = "Home: ?", lit = {},
+    task = Best {},
+  },
+  Step {
+    title = "Four matches",
+    lead = <p>The goat has only 4 matches for 15 caves. Get it home to <b>57</b>.</p>,
+    row = path, home = 57, board = "Home: 57", lit = {},
+    task = Hunt { matches = 4 },
+  },
+  Step {
+    title = "Twice the mountain",
+    lead = <p>For 15 caves, 4 matches are always enough. Here are <b>31</b>. How many matches now, even with bad luck?</p>,
+    row = places(1, 31), home = nil, board = "31 caves", lit = {},
+    task = quiz({
+      answer("5", "Yes, just one more. The first match leaves 15 at most, and you know that 15 take 4."),
+      miss("8", "Twice the caves, but not twice the matches. How many caves are left after the first match?"),
+      miss("20", "Far fewer. Light the one in the middle. How many caves are left, and how many matches do those take?"),
+    }, places(1, 16)),
+  },
+  Step {
+    title = "A million caves",
+    lead = <p>One more match is enough for twice the caves. So how many for <b>1,000,000</b>?</p>,
+    row = places(1, 127), home = nil, board = "And so on…", lit = {},
+    task = quiz({
+      miss("100,000", "Look at the table. Going from 15 caves to 1,023 took only 6 more matches."),
+      miss("1,000", "Fewer still. 10 matches do for 1,023 caves, and each one after that doubles it."),
+      answer("20", "Yes, 20. Ten matches do for about a thousand, and ten more make that a thousand times a thousand."),
+    }, {}, true),
+  },
+  Step {
+    title = "Somebody mixed up the signs",
+    lead = <p>On this path the numbers <b>don't</b> get bigger. The middle cave says 41, and the home is 57. Can the goat forget all the caves below it?</p>,
+    row = jumble, home = 57, board = "Home: 57", lit = { 5 },
+    task = quiz({
+      miss("Yes", "It could before, because everything below 41 was smaller. Who says so here?"),
+      answer("No", "Right. Now prove it, by finding where the home is."),
+    }),
+  },
+  Step {
+    title = "Where was it?",
+    lead = <p>Find cave <b>57</b> on the mixed-up path. You have all the matches you want.</p>,
+    row = jumble, home = 57, board = "Home: 57", lit = { 5 },
+    task = Find {
+      nudge = "And that says nothing about the caves next to it.",
+      won = fn(tries)
+        local after = tries == 1 and "one more match" or `{tries} more matches`
+        return `There it is, below the 41, after {after}. The trick would have walked right past it. It needs a sorted path.`
+      end,
+    },
+  },
+  Step {
+    title = "Teach it to a computer",
+    lead = <p><b>low</b> and <b>high</b> are the ends of what's still possible, and <b>mid</b> is the cave you light. Fill in the orange box.</p>,
+    row = path, home = 57, board = "", lit = {},
+    task = Code { gaps = {
+      {
+        miss("low = mid", "Nearly, but mid is already lit. With two caves left, this would light the same one for ever."),
+        answer("low = mid + 1", "Too low, so mid goes, and everything below it."),
+        miss("high = mid - 1", "That keeps the caves below mid. If mid is too low, can the home be down there?"),
+      },
+      {
+        answer("high = mid - 1", "Too high, so mid goes, and everything above it."),
+        miss("high = mid", "Nearly, but mid is already lit. With one cave left, this would light it for ever."),
+        miss("low = mid + 1", "That keeps the caves above mid. If mid is too high, can the home be up there?"),
+      },
+      {
+        miss("low < high", "When low and high meet, there's still one dark cave. This gives up without lighting it."),
+        answer(
+          "low <= high",
+          "Yes. One cave left is still worth a match. Once low has passed high, nothing is left. That's the whole algorithm."
+        ),
+      },
+    } },
+  },
+  Step {
+    title = "Is there a cave 50?",
+    lead = <p>Another path, and 4 matches. The goat's friend says that she lives in <b>50</b>. Find her, or prove that there's no such cave.</p>,
+    row = other, home = 50, board = "Friend: 50", lit = {},
+    task = Hunt { matches = 4 },
+  },
+  Step {
+    title = "Where does the snow start?",
+    lead = <p>No numbers this time. From some cave on, they're <b>all</b> full of snow, and the top one is. Find the first, with 4 matches.</p>,
+    row = path, home = nil, board = "First snow: ?", lit = { 15 },
+    task = Edge { matches = 4, first = 11 },
+  },
+  Step {
+    title = "That's binary search",
+    lead = <p>Each look has two answers, and either one throws half away.</p>,
+    row = path, home = 57, board = "Home: 57", lit = findCave(path, 57),
+    task = Recap {},
+  },
+}
+
+export fn stepOf(state: State): Step
+  return steps[state.step] or error("no step " .. state.step)
+end
+
+-- The caves where the home can still be, by their places.
+export fn possible(state: State): integer[]
+  return places(1, #stepOf(state).row):filter(fn(i) => not has(state.shut, i))
+end
+
+-- How many matches a step gives, or nil if they don't run out.
+export fn matchesOf(step: Step): integer?
+  return match step.task { Hunt h => h.matches, Edge e => e.matches, _ => nil }
+end
+
+fn tell(state: State, mood: Mood, say: string)
+  state.mood = mood
+  state.say = say
+end
+
+fn finish(state: State, say: string)
+  state.done = true
+  tell(state, "good", say)
+end
+
+-- Rules out the caves from `a` to `b`, and says how many are new.
+fn shut(state: State, a: integer, b: integer): integer
+  local new = 0
+  for i = a, b do
+    if not has(state.shut, i) then
+      table.insert(state.shut, i)
+      new += 1
+    end
+  end
+  return new
+end
+
+fn count(n: integer): string return n == 1 and "1 cave" or `{n} caves` end
+
+-- The beginning of a step.
+export fn begin(number: integer, turn: integer = 0): State
+  local at = math.max(1, math.min(#steps, number))
+  local state = State {
+    step = at, lit = {}, shut = {}, at = 1, wrong = {}, used = 0, filled = 0, turn = turn, done = false, lost = false,
+    mood = "none", say = "",
+  }
+  local step = stepOf(state)
+  for i in step.lit do
+    table.insert(state.lit, i)
+    state.at = i
+  end
+  match step.task {
+    Edge => do
+      state.at = 1
+      shut(state, #step.row, #step.row)
+    end,
+    Recap => do
+      shut(state, 1, 10)
+      shut(state, 12, 15)
+      state.done = true
+    end,
+    _ => do end,
+  }
+  return state
+end
+
+-- What the database kept, or the first step for someone new.
+export fn restore(kept: string?): State needs Fiber
+  if kept == nil then return begin(1) end
+  -- After an update of the lesson, an old state may not fit any more.
+  return match State.fromJson(kept) { Ok state => state, JsonError => begin(1) }
+end
+
+fn light(state: State, i: integer)
+  table.insert(state.lit, i)
+  state.at = i
+  state.used += 1
+end
+
+fn find(step: Step, task: Find, state: State, i: integer)
+  if has(state.lit, i) then return tell(state, "info", "You've already lit that one.") end
+  light(state, i)
+  local n = step.row[i] or 0
+  if n == step.home then return finish(state, task.won(state.used)) end
+  tell(state, "info", `This is {n}, not {step.home or 0}. {task.nudge}`)
+end
+
+-- Each tap is a new try with the one match.
+fn best(step: Step, state: State, i: integer)
+  local below, above = i - 1, #step.row - i
+  state.lit = {}
+  state.shut = {}
+  light(state, i)
+  if below > above then shut(state, i, #step.row) else shut(state, 1, i) end
+  local rest = math.max(below, above)
+  if below == above then
+    return finish(state, `The middle. Whichever side the home is on, only {rest} caves are left. Bad luck can't make it worse.`)
+  end
+  tell(
+    state,
+    "bad",
+    `Bad luck, it's {below > above and "further down" or "further up"}, and {count(rest)} are left. Take the match back and try another cave.`
+  )
+end
+
+-- After a match that didn't settle it: are there any left?
+fn goOn(step: Step, state: State, say: string)
+  local rest = #possible(state)
+  if rest > 0 and state.used >= (matchesOf(step) or 0) then
+    state.lost = true
+    return tell(
+      state,
+      "bad",
+      `{say} That was the last match, and {rest == 1 and "1 cave is" or `{rest} caves are`} still possible. Which cave leaves the fewest each time?`
+    )
+  end
+  tell(state, "info", say)
+end
+
+fn hunt(step: Step, state: State, i: integer)
+  if has(state.lit, i) then return tell(state, "info", "You've already lit that one.") end
+  if has(state.shut, i) then
+    return tell(state, "bad", "It can't be that one. An earlier match has ruled it out, so save this one.")
+  end
+  light(state, i)
+  local n, home = step.row[i] or 0, step.home or 0
+  if n == home then
+    shut(state, 1, i - 1)
+    shut(state, i + 1, #step.row)
+    if state.used < (matchesOf(step) or 0) then
+      return finish(state, `Home after {state.used == 1 and "1 match" or `{state.used} matches`}! That took some luck. With the middle each time, you never need more than 4.`)
+    end
+    return finish(state, `Home, with the last match! {#step.row - state.used} caves stayed dark, and you never had to look.`)
+  end
+  local gone = n < home and shut(state, 1, i) or shut(state, i, #step.row)
+  local rest = #possible(state)
+  goOn(
+    step,
+    state,
+    `{n} is too {n < home and "low" or "high"}. {gone == 1 and "1 cave is" or `{gone} caves are`} out, and {rest == 0 and "none is" or rest == 1 and "1 is" or `{rest} are`} left.`
+  )
+end
+
+fn edge(step: Step, task: Edge, state: State, i: integer)
+  if has(state.lit, i) then return tell(state, "info", "You've already lit that one.") end
+  if has(state.shut, i) then
+    return tell(state, "bad", "You know what's in that one, from an earlier match. Save this one.")
+  end
+  light(state, i)
+  local snow = i >= task.first
+  if snow then shut(state, i, #step.row) else shut(state, 1, i) end
+  if #possible(state) == 0 then
+    state.at = task.first
+    return finish(
+      state,
+      "Found it: dry just below, snow from here on. You never needed numbers, only a question whose answer changes once along the path."
+    )
+  end
+  goOn(step, state, snow and "Snow, so there's snow in all the caves above it too." or "Dry, so all the caves below it are dry too.")
+end
+
+-- What a learner can do ----------------------------------------------------------
+
+fn tapCave(state: State, i: integer)
+  local step = stepOf(state)
+  if state.done or state.lost or step.row[i] == nil or not step.task:usesCaves() then return end
+  state.turn += 1
+  match step.task {
+    Find f => find(step, f, state, i),
+    Best => best(step, state, i),
+    Hunt => hunt(step, state, i),
+    Edge e => edge(step, e, state, i),
+    _ => do end,
+  }
+end
+
+-- What can be chosen now.
+export fn optionsOf(state: State): Option[]
+  return match stepOf(state).task {
+    Quiz q => q.options,
+    Code c => c.gaps[state.filled + 1] or {},
+    _ => {},
+  }
+end
+
+fn choose(state: State, i: integer)
+  local option = optionsOf(state)[i]
+  if state.done or option == nil or has(state.wrong, i) then return end
+  state.turn += 1
+  if not option.right then
+    table.insert(state.wrong, i)
+    return tell(state, "bad", option.reply)
+  end
+  match stepOf(state).task {
+    Code c => do
+      state.filled += 1
+      state.wrong = {}
+      tell(state, "good", option.reply)
+      state.done = state.filled == #c.gaps
+    end,
+    Quiz q => do
+      for i in q.out do shut(state, i, i) end
+      finish(state, option.reply)
+    end,
+    _ => do end,
+  }
+end
+
+-- Whether the step can end with "there's no such cave".
+export fn canQuit(step: Step): boolean
+  return match step.task { Hunt => not step.row:any(fn(n) => n == step.home), _ => false }
+end
+
+-- "There's no such cave."
+fn quit(state: State)
+  local step = stepOf(state)
+  if state.done or state.lost or not canQuit(step) then return end
+  state.turn += 1
+  local rest = #possible(state)
+  if rest > 0 then
+    return tell(state, "bad", `Maybe, but she could still be in {rest == 1 and "1 cave" or `any of {rest} caves`}. Rule those out first.`)
+  end
+  finish(state, `Proved, with {state.used} matches. A 50 would have to be between 49 and 55, and those two are neighbours.`)
+end
+
+-- Goes on, or starts the step again for someone who ran out of matches.
+fn next(state: State): State
+  if state.lost then return begin(state.step, state.turn + 1) end
+  if not state.done then return state end
+  return begin(state.step == #steps and 1 or state.step + 1, state.turn + 1)
+end
+
+fn back(state: State): State
+  return begin(state.step - 1, state.turn + 1)
+end
+
+-- Makes the move, starting from what the database kept, and gives what it should keep now.
+export fn moveCaves(kept: string?, move: Move): string needs Fiber
+  local state = restore(kept)
+  match move {
+    Tap { place } => tapCave(state, place),
+    Choose { option } => choose(state, option),
+    Quit => quit(state),
+    Next => do state = next(state) end,
+    Back => do state = back(state) end,
+  }
+  return State.toJson(state)
+end

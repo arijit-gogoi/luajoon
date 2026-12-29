@@ -1,45 +1,71 @@
 -- What the app answers. Nothing here knows about the server, so the test calls it directly.
 
-import { back, choose, next, quit, State, tapPlank } from "lesson"
+import { moveCaves } from "caves"
+import { cavesCard, cavesPage } from "caves_page"
+import { home, layout } from "frame"
 import { randomToken } from "luajoon.auth"
 import { script } from "luajoon.datastar"
+import { Html } from "luajoon.html"
 import { html, Request, Response, stylesheet, text } from "luajoon.server"
 import { SqliteError } from "luajoon.sqlite"
 import { cookie, sameSite, setCookie } from "luajoon.web"
-import { layout, lesson } from "page"
-import { Db, load, update } from "store"
+import { movePlanks } from "planks"
+import { planksCard, planksPage } from "planks_page"
+import { Back, Choose, Move, Next, Quit, Tap } from "shared"
+import { Db, Lesson, load, update } from "store"
 
-fn index(req: Request): Response fails SqliteError needs Db
-  local learner = cookie(req, "learner")
-  local page = html(200, layout(load(learner or "")?))
-  page.headers["Cache-Control"] = "no-store"
-  local secure = req.headers["x-forwarded-proto"] == "https"
-  return setCookie(page, "learner", learner or randomToken(), { seconds = 86400 * 365, secure = secure })
+fn pageOf(lesson: Lesson, kept: string?): Html needs Fiber
+  return match lesson { "planks" => planksPage(kept), "caves" => cavesPage(kept) }
 end
 
--- Lets `act` change where the learner is, and answers with what the page now shows.
-fn play(req: Request, act: fn(state: State): State): Response fails SqliteError needs Db & Fiber
+-- A whole page, which also gives a new learner a cookie.
+fn page(req: Request, title: string, body: Html): Response
+  local learner = cookie(req, "learner")
+  local answer = html(200, layout(title, body))
+  answer.headers["Cache-Control"] = "no-store"
+  local secure = req.headers["x-forwarded-proto"] == "https"
+  return setCookie(answer, "learner", learner or randomToken(), { seconds = 86400 * 365, secure = secure })
+end
+
+fn index(req: Request): Response fails SqliteError needs Db & Fiber
+  local learner = cookie(req, "learner") or ""
+  local cards = { planksCard(load(learner, "planks")?), cavesCard(load(learner, "caves")?) }
+  return page(req, "One goat, many ways home", home(cards))
+end
+
+fn open(req: Request, lesson: Lesson, title: string): Response fails SqliteError needs Db & Fiber
+  return page(req, title, pageOf(lesson, load(cookie(req, "learner") or "", lesson)?))
+end
+
+-- Makes a move, and answers with what the page now shows.
+fn play(req: Request, lesson: Lesson, move: Move): Response fails SqliteError needs Db & Fiber
   local learner = cookie(req, "learner")
   if learner == nil then return text(400, "The lesson needs cookies.\n") end
-  return html(200, lesson(update(learner, act)?))
-end
-
-fn changing(act: fn(state: State)): fn(state: State): State
-  return fn(state)
-    act(state)
-    return state
-  end
+  local kept = update(learner, lesson, fn(kept)
+    return match lesson { "planks" => movePlanks(kept, move), "caves" => moveCaves(kept, move) }
+  end)?
+  return html(200, pageOf(lesson, kept))
 end
 
 export fn handle(req: Request): Response fails SqliteError needs Db & Fiber
   if not sameSite(req) then return text(403, "This came from another site.\n") end
   return route req {
     GET "/" => index(req)?,
-    POST "/planks/:i(integer)" => play(req, changing(fn(state) tapPlank(state, i) end))?,
-    POST "/options/:i(integer)" => play(req, changing(fn(state) choose(state, i) end))?,
-    POST "/quit" => play(req, changing(quit))?,
-    POST "/next" => play(req, next)?,
-    POST "/back" => play(req, back)?,
+
+    GET "/planks" => open(req, "planks", "Two planks, one goat")?,
+    POST "/planks/tap/:i(integer)" => play(req, "planks", Tap { place = i })?,
+    POST "/planks/options/:i(integer)" => play(req, "planks", Choose { option = i })?,
+    POST "/planks/quit" => play(req, "planks", Quit)?,
+    POST "/planks/next" => play(req, "planks", Next)?,
+    POST "/planks/back" => play(req, "planks", Back)?,
+
+    GET "/caves" => open(req, "caves", "The dark mountain")?,
+    POST "/caves/tap/:i(integer)" => play(req, "caves", Tap { place = i })?,
+    POST "/caves/options/:i(integer)" => play(req, "caves", Choose { option = i })?,
+    POST "/caves/quit" => play(req, "caves", Quit)?,
+    POST "/caves/next" => play(req, "caves", Next)?,
+    POST "/caves/back" => play(req, "caves", Back)?,
+
     GET "/app.css" => stylesheet(),
     GET "/datastar.js" => script(),
   }

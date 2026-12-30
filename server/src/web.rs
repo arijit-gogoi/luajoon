@@ -452,9 +452,14 @@ impl Limits {
 
 /// Answer a request, and count it.
 async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &Limits) -> Response {
-    let mut counted =
-        Some(Counted::new(engines.metrics().clone(), request.method().as_str(), is_early(request.headers())));
-    let response = respond_to(request, engines, limits, &mut counted).await;
+    let peer = request.extensions().get_ref::<SocketInfo>().map(|s| s.peer_addr().ip_addr());
+    let https = peer.is_some_and(|peer| {
+        let said = request.headers().get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        visitors::is_https(peer, said, &limits.proxies)
+    });
+    let early = is_early(request.headers());
+    let mut counted = Some(Counted::new(engines.metrics().clone(), request.method().as_str(), early, https));
+    let response = respond_to(request, (peer, https), engines, limits, &mut counted).await;
     if let Some(mut counted) = counted {
         counted.answer(response.status().as_u16());
     }
@@ -464,18 +469,17 @@ async fn respond(request: rama::http::Request, engines: Arc<Engines>, limits: &L
 /// The same without counting. An answer in parts takes `counted` with it, and counts by itself.
 async fn respond_to(
     request: rama::http::Request,
+    (peer, https): (Option<IpAddr>, bool),
     engines: Arc<Engines>,
     limits: &Limits,
     counted: &mut Option<Counted>,
 ) -> Response {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let Some(peer) = request.extensions().get_ref::<SocketInfo>().map(|s| s.peer_addr().ip_addr()) else {
+    let Some(peer) = peer else {
         return plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n");
     };
     let (parts, body) = request.into_parts();
     let address = limits.visitor(peer, &parts.headers);
-    let said = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let https = visitors::is_https(peer, said, &limits.proxies);
     let place = match limits.request(peer, address, is_early(&parts.headers)).await {
         Ok(place) => place,
         Err(seconds) => {

@@ -102,6 +102,18 @@ local function title(commands)
   return "Redis " .. table.concat(names, ", ") .. (#commands > 5 and " and " .. #commands - 5 .. " more" or "")
 end
 
+---What OpenTelemetry calls them, and their attributes.
+local function about(commands, options)
+  local name, same = commands[1][1]:upper(), true
+  for _, command in ipairs(commands) do same = same and command[1]:upper() == name end
+  if #commands > 1 then name = same and "PIPELINE " .. name or "PIPELINE" end
+  return name, {
+    ["db.system.name"] = "redis", ["db.operation.name"] = name,
+    ["db.operation.batch.size"] = #commands > 1 and #commands or nil,
+    ["server.address"] = options.host or "127.0.0.1", ["server.port"] = options.port or 6379,
+  }
+end
+
 function redis.connect(options)
   options = options or {}
 
@@ -116,7 +128,7 @@ function redis.connect(options)
         if problem then socket.stop(problem) end
         return replies
       end)
-    end, "client")
+    end, "client", function() return about(commands, options) end)
   end
 
   local function call(command)

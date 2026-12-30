@@ -65,9 +65,12 @@ function process.run(command, arguments, options)
     local code, out, err = result[1], result[2], result[3]
     if not code then return fail(command, nil, out) end
     if code == 0 then return { out = out, err = err } end
-    log.annotate({ code = code })
+    log.annotate({ code = code }, { ["process.exit.code"] = code })
     local why = lastLine(err)
     fail(command, code, "`" .. command .. "` ended with status " .. ("%d"):format(code) .. (why ~= "" and ": " .. why or ""), out, err)
+  end, "client", function()
+    local name = command:match("[^/\\]*$")
+    return name, { ["process.executable.name"] = name }
   end)
 end
 

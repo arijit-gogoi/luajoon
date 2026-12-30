@@ -146,6 +146,18 @@ fn runs_here(modules: &[Output], lua: Option<&str>) -> Result<bool, String> {
     Ok(cfg!(feature = "serve") && lua.is_none() && modules.iter().any(better))
 }
 
+/// Whether the environment asks to send traces and the like, which only `luajoon`'s own Lua can.
+fn sends(lua: Option<&str>) -> bool {
+    let asks = |name: &str, value: &str| {
+        name.starts_with("OTEL_EXPORTER_OTLP_") && name.ends_with("ENDPOINT") && !value.is_empty()
+            || name.starts_with("OTEL_") && name.ends_with("_EXPORTER") && value.contains("otlp")
+    };
+    let mut all = std::env::vars_os();
+    cfg!(feature = "serve")
+        && lua.is_none()
+        && all.any(|(name, value)| asks(&name.to_string_lossy(), &value.to_string_lossy()))
+}
+
 /// Why this can't run a program that needs the server.
 fn no_server(lua: Option<&str>) -> Option<String> {
     if let Some(lua) = lua {
@@ -195,7 +207,7 @@ pub(crate) fn no_lua(lua: Option<&str>) -> String {
 /// Run a program in place of this one, with the same input and output. With `trace`, it
 /// also writes what `luajoon.log` calls a trace.
 pub fn run(entry: &Path, lua: Option<&str>, trace: bool, args: &[&str]) -> ExitCode {
-    let prepared = compiled(entry).and_then(|modules| match runs_here(&modules, lua)? {
+    let prepared = compiled(entry).and_then(|modules| match runs_here(&modules, lua)? || sends(lua) {
         true => Ok(Err(modules)),
         false => write_bundle(entry, &modules).map(Ok),
     });

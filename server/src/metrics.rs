@@ -1,6 +1,6 @@
 //! Counters and timings: those of all requests, which the server takes by itself, and those of the
 //! program, for `luajoon.metrics`. They are outside of Lua, so that they add up over all Luas and
-//! outlast one that is replaced. `web.rs` shows them, but never to visitors.
+//! outlast one that is replaced. `web.rs` shows them, but never to visitors, and `telemetry.rs` sends them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -10,9 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::mails::escape;
+use crate::protobuf::{Message, Value as Attribute};
+use crate::telemetry::since_1970;
 
 /// The longest time that each part of a timing has, in milliseconds. One more part has the rest.
-const BOUNDS: [f64; 15] = [1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1e3, 2.5e3, 5e3, 1e4, 3e4, 6e4];
+/// All of [`STANDARD`] have to be among them.
+const BOUNDS: [f64; 18] =
+    [1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 500.0, 750.0, 1e3, 2.5e3, 5e3, 7.5e3, 1e4, 3e4, 6e4];
+/// Those that OpenTelemetry wants for requests.
+const STANDARD: [f64; 14] = [5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 500.0, 750.0, 1e3, 2.5e3, 5e3, 7.5e3, 1e4];
 /// How many different labels one metric can have. Without a limit, a label with something that
 /// visitors choose would fill the memory.
 const MAX_SERIES: usize = 1000;
@@ -46,6 +52,36 @@ impl Times {
         self.count += 1;
         self.sum += ms;
         self.longest = self.longest.max(ms);
+    }
+
+    fn join(&mut self, other: &Times) {
+        for (n, more) in self.parts.iter_mut().zip(other.parts) {
+            *n += more;
+        }
+        self.count += other.count;
+        self.sum += other.sum;
+        self.longest = self.longest.max(other.longest);
+    }
+
+    /// A `HistogramDataPoint` in seconds, with only these of the bounds.
+    fn otlp(&self, m: &mut Message, bounds: &[f64], attributes: &[(&str, Attribute)], (start, now): (u64, u64)) {
+        m.message(1, |m| {
+            m.fixed64(2, start);
+            m.fixed64(3, now);
+            m.fixed64(4, self.count);
+            m.double(5, self.sum / 1000.0);
+            let mut parts = vec![0; bounds.len() + 1];
+            for (at, n) in self.parts.iter().enumerate() {
+                let part = BOUNDS.get(at).map_or(bounds.len(), |b| bounds.partition_point(|wanted| wanted < b));
+                parts[part] += n;
+            }
+            m.packed(6, parts.into_iter());
+            m.packed(7, bounds.iter().map(|b| (b / 1000.0).to_bits()));
+            for (name, value) in attributes {
+                m.attribute(9, name, value);
+            }
+            m.double(12, self.longest / 1000.0);
+        });
     }
 
     /// The time within which this share of them ended, as exactly as the parts say: no less than
@@ -124,8 +160,8 @@ fn method(at: usize) -> &'static str {
 /// The requests with one method and route.
 #[derive(Clone, Default)]
 struct Requests {
-    /// By status, or [`LEFT`].
-    ended: BTreeMap<u16, u64>,
+    /// By status, or [`LEFT`], and whether they came over https. With the times of all.
+    ended: BTreeMap<(u16, bool), Times>,
     /// Only of those that the program got.
     times: Times,
     /// Answers that broke off.
@@ -141,7 +177,8 @@ struct Routes {
 pub struct Metrics {
     /// By the positions of route and method. Route 0 is none.
     requests: Mutex<BTreeMap<(usize, usize), Requests>>,
-    open: AtomicU64,
+    /// By method, and whether they came over https.
+    open: [[AtomicU64; 2]; METHODS.len() + 1],
     routes: Mutex<Routes>,
     own: Mutex<Vec<Own>>,
     since: SystemTime,
@@ -151,7 +188,7 @@ impl Default for Metrics {
     fn default() -> Metrics {
         Metrics {
             requests: Mutex::default(),
-            open: AtomicU64::new(0),
+            open: Default::default(),
             routes: Mutex::default(),
             own: Mutex::default(),
             since: SystemTime::now(),
@@ -168,20 +205,24 @@ pub struct Counted {
     metrics: Arc<Metrics>,
     method: usize,
     pub route: Route,
+    /// Whether it came over https, to a server in front of this one.
+    secure: bool,
+    since: Instant,
     /// When the program got it.
     given: Option<Instant>,
     answered: bool,
 }
 
 impl Counted {
-    pub fn new(metrics: Arc<Metrics>, method: &str, early: bool) -> Counted {
-        metrics.open.fetch_add(1, Ordering::Relaxed);
+    pub fn new(metrics: Arc<Metrics>, method: &str, early: bool, secure: bool) -> Counted {
         // Visitors can make up methods.
         let method = match early {
             true => METHODS.len(),
             false => METHODS.iter().position(|m| *m == method).unwrap_or(METHODS.len() - 1),
         };
-        Counted { metrics, method, route: Route::default(), given: None, answered: false }
+        metrics.open[method][usize::from(secure)].fetch_add(1, Ordering::Relaxed);
+        let (route, since) = (Route::default(), Instant::now());
+        Counted { metrics, method, route, secure, since, given: None, answered: false }
     }
 
     /// The program gets it now.
@@ -191,10 +232,10 @@ impl Counted {
 
     pub fn answer(&mut self, status: u16) {
         self.answered = true;
-        let took = self.given.map(|at| at.elapsed().as_secs_f64() * 1000.0);
+        let took = self.given.unwrap_or(self.since).elapsed().as_secs_f64() * 1000.0;
         self.change(|these| {
-            *these.ended.entry(status).or_default() += 1;
-            if let Some(took) = took {
+            these.ended.entry((status, self.secure)).or_default().add(took);
+            if self.given.is_some() {
                 these.times.add(took);
             }
         });
@@ -217,7 +258,7 @@ impl Drop for Counted {
             // How long they have waited counts too, or the slowest pages would look fast.
             self.answer(LEFT);
         }
-        self.metrics.open.fetch_sub(1, Ordering::Relaxed);
+        self.metrics.open[self.method][usize::from(self.secure)].fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -261,7 +302,7 @@ impl Row {
     }
 
     fn count(&self, which: impl Fn(u16) -> bool) -> u64 {
-        self.requests.ended.iter().filter(|(status, _)| which(**status)).map(|(_, n)| n).sum()
+        self.requests.ended.iter().filter(|((status, _), _)| which(*status)).map(|(_, t)| t.count).sum()
     }
 
     fn all(&self) -> u64 {
@@ -346,6 +387,11 @@ impl Metrics {
         rows
     }
 
+    /// How many requests haven't ended.
+    fn open(&self) -> u64 {
+        self.open.iter().flatten().map(|n| n.load(Ordering::Relaxed)).sum()
+    }
+
     fn since(&self) -> Duration {
         self.since.duration_since(UNIX_EPOCH).unwrap_or_default()
     }
@@ -357,7 +403,11 @@ impl Metrics {
         let name = "luajoon_requests_total";
         head(&mut out, name, "Requests by status, which is `left` if the visitor didn't wait.", Kind::Counter);
         for row in &rows {
-            for (status, n) in &row.requests.ended {
+            let mut ended: BTreeMap<u16, u64> = BTreeMap::new();
+            for ((status, _), times) in &row.requests.ended {
+                *ended.entry(*status).or_default() += times.count;
+            }
+            for (status, n) in &ended {
                 let status = if *status == LEFT { "left".to_string() } else { status.to_string() };
                 line(&mut out, name, &format!("{},status=\"{status}\"", row.labels()), *n as f64);
             }
@@ -374,7 +424,7 @@ impl Metrics {
         }
         let name = "luajoon_requests_open";
         head(&mut out, name, "Requests that haven't ended.", Kind::Gauge);
-        line(&mut out, name, "", self.open.load(Ordering::Relaxed) as f64);
+        line(&mut out, name, "", self.open() as f64);
         let name = "luajoon_start_time_seconds";
         head(&mut out, name, "When the server started, in seconds since 1970.", Kind::Gauge);
         line(&mut out, name, "", self.since().as_secs() as f64);
@@ -386,6 +436,82 @@ impl Metrics {
                     Value::Times(times) => times.text(&metric.name, labels, &mut out),
                 }
             }
+        }
+        out
+    }
+
+    /// Everything, as `Metric` messages of OpenTelemetry's protocol, with its names for what it has a name for.
+    /// It knows nothing of answers that broke off; those fail in the trace.
+    pub fn otlp(&self, now: SystemTime) -> Vec<Vec<u8>> {
+        let time = (since_1970(self.since), since_1970(now));
+        let mut out = Vec::new();
+        let mut requests: BTreeMap<_, Times> = BTreeMap::new();
+        for ((route, method), these) in lock(&self.requests).iter() {
+            for ((status, secure), times) in &these.ended {
+                // Pages that a browser loaded early are requests like any others here.
+                let key = (*route, standard_method(*method), *status, *secure);
+                requests.entry(key).or_default().join(times);
+            }
+        }
+        if !requests.is_empty() {
+            let routes = lock(&self.routes).names.clone();
+            let about = "Duration of HTTP server requests.";
+            out.push(metric("http.server.request.duration", about, "s", HISTOGRAM, |m| {
+                for ((route, method, status, secure), times) in &requests {
+                    let mut all = about_request(method, *secure);
+                    if let Some(route) = route.checked_sub(1).and_then(|at| routes.get(at)) {
+                        all.push(("http.route", route.as_str().into()));
+                    }
+                    match *status {
+                        LEFT => all.push(("error.type", "client_disconnected".into())),
+                        status => {
+                            all.push(("http.response.status_code", Attribute::Whole(status.into())));
+                            if status >= 500 {
+                                all.push(("error.type", status.to_string().as_str().into()));
+                            }
+                        }
+                    }
+                    times.otlp(m, &STANDARD, &all, time);
+                }
+            }));
+            let mut open: BTreeMap<_, u64> = BTreeMap::new();
+            for (at, both) in self.open.iter().enumerate() {
+                for (secure, n) in [false, true].into_iter().zip(both) {
+                    *open.entry((standard_method(at), secure)).or_default() += n.load(Ordering::Relaxed);
+                }
+            }
+            let seen = |method: &str, secure: bool| requests.keys().any(|(_, m, _, s)| *m == method && *s == secure);
+            let about = "Number of active HTTP server requests.";
+            out.push(metric("http.server.active_requests", about, "{request}", UP_AND_DOWN, |m| {
+                for ((method, secure), n) in &open {
+                    if *n > 0 || seen(method, *secure) {
+                        number(m, *n as f64, &about_request(method, *secure), time);
+                    }
+                }
+            }));
+        }
+        for own in lock(&self.own).iter().filter(|own| !own.series.is_empty()) {
+            // These endings are Prometheus's way to say what OpenTelemetry has fields for.
+            let (ending, unit, shape) = match own.kind {
+                Kind::Counter => ("_total", "", ONLY_UP),
+                Kind::Gauge => ("", "", GAUGE),
+                Kind::Timing => ("_seconds", "s", HISTOGRAM),
+            };
+            let name = own.name.strip_suffix(ending).unwrap_or(&own.name);
+            out.push(metric(name, &own.about, unit, shape, |m| {
+                for (labels, value) in &own.series {
+                    let labels = if labels == OVERFLOW {
+                        vec![("otel.metric.overflow".to_string(), Attribute::Yes(true))]
+                    } else {
+                        read_labels(labels)
+                    };
+                    let labels: Vec<_> = labels.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+                    match value {
+                        Value::Number(n) => number(m, *n, &labels, time),
+                        Value::Times(times) => times.otlp(m, &BOUNDS, &labels, time),
+                    }
+                }
+            }));
         }
         out
     }
@@ -405,7 +531,7 @@ impl Metrics {
             period(running),
             sum(|row| if row.method == EARLY { 0 } else { row.all() }),
             sum(Row::errors),
-            self.open.load(Ordering::Relaxed),
+            self.open(),
         );
         if rows.is_empty() {
             out += "<p>None yet.</p>";
@@ -472,6 +598,85 @@ impl Metrics {
         }
         out + "</body></html>"
     }
+}
+
+/// What OpenTelemetry calls a method, by its position.
+fn standard_method(at: usize) -> &'static str {
+    match method(at) {
+        EARLY => "GET",
+        "other" => "_OTHER",
+        method => method,
+    }
+}
+
+fn about_request(method: &str, secure: bool) -> Vec<(&'static str, Attribute)> {
+    let scheme = if secure { "https" } else { "http" };
+    vec![("http.request.method", method.into()), ("url.scheme", scheme.into())]
+}
+
+/// The number of the field that a `Metric` has its points in, and whether they are a sum that only goes up.
+type Shape = (u32, bool);
+const GAUGE: Shape = (5, false);
+const ONLY_UP: Shape = (7, true);
+const UP_AND_DOWN: Shape = (7, false);
+const HISTOGRAM: Shape = (9, false);
+
+/// A `Metric`, with the points that `write` gives it.
+fn metric(name: &str, about: &str, unit: &str, shape: Shape, write: impl FnOnce(&mut Message)) -> Vec<u8> {
+    const SINCE_THE_START: u64 = 2;
+    let (field, only_up) = shape;
+    let mut m = Message::default();
+    m.text(1, name);
+    m.text(2, about);
+    m.text(3, unit);
+    m.message(field, |m| {
+        write(m);
+        if shape != GAUGE {
+            m.uint(2, SINCE_THE_START);
+        }
+        m.uint(3, only_up.into());
+    });
+    m.done()
+}
+
+/// A `NumberDataPoint`.
+fn number(m: &mut Message, value: f64, attributes: &[(&str, Attribute)], (start, now): (u64, u64)) {
+    m.message(1, |m| {
+        m.fixed64(2, start);
+        m.fixed64(3, now);
+        match Attribute::number(value) {
+            Attribute::Whole(n) => m.fixed64(6, n as u64),
+            _ => m.double(4, value),
+        }
+        for (name, value) in attributes {
+            m.attribute(7, name, value);
+        }
+    });
+}
+
+/// Labels as `metrics.lua` writes them, such as `kind="tea",size="a \"b\""`.
+fn read_labels(text: &str) -> Vec<(String, Attribute)> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    while let Some((name, after)) = rest.split_once("=\"") {
+        let (mut value, mut letters) = (String::new(), after.char_indices());
+        rest = "";
+        while let Some((at, letter)) = letters.next() {
+            match letter {
+                '"' => {
+                    rest = after[at + 1..].trim_start_matches(',');
+                    break;
+                }
+                '\\' => match letters.next() {
+                    Some((_, 'n')) => value.push('\n'),
+                    Some((_, letter)) => value.push(letter),
+                    None => {}
+                },
+                letter => value.push(letter),
+            }
+        }
+        out.push((name.to_string(), Attribute::Text(value)));
+    }
+    out
 }
 
 fn times(times: &Times, out: &mut String) {
@@ -578,13 +783,13 @@ mod tests {
     fn counts_requests() {
         let metrics = Arc::new(Metrics::default());
         let route = metrics.route("/notes/:id");
-        let mut one = Counted::new(metrics.clone(), "GET", false);
+        let mut one = Counted::new(metrics.clone(), "GET", false, true);
         one.route.store(route, Ordering::Relaxed);
         one.give();
         one.answer(200);
         one.broke();
-        let left = Counted::new(metrics.clone(), "MADE-UP", false);
-        Counted::new(metrics.clone(), "GET", true).answer(200);
+        let left = Counted::new(metrics.clone(), "MADE-UP", false, false);
+        Counted::new(metrics.clone(), "GET", true, false).answer(200);
         assert!(metrics.text().contains("\nluajoon_requests_open 2\n"));
         drop((one, left));
         let text = metrics.text();
@@ -599,6 +804,29 @@ mod tests {
         ] {
             assert!(text.contains(wanted), "no {wanted} in {text}");
         }
+    }
+
+    #[test]
+    fn reads_labels_back() {
+        let text = |t: &str| Attribute::Text(t.to_string());
+        assert_eq!(read_labels(""), []);
+        let wanted = [("a".to_string(), text("x\\\"=\"\n,")), ("b".to_string(), text(""))];
+        assert_eq!(read_labels(r#"a="x\\\"=\"\n,",b="""#), wanted);
+    }
+
+    #[test]
+    fn has_the_standard_bounds() {
+        assert!(STANDARD.iter().all(|bound| BOUNDS.contains(bound)));
+        let mut times = Times::default();
+        for ms in [0.5, 5.0, 60.0, 50_000.0] {
+            times.add(ms);
+        }
+        let mut m = Message::default();
+        times.otlp(&mut m, &STANDARD, &[], (1, 2));
+        let point = m.done();
+        let point = crate::protobuf::find(&point, 1).expect("a point");
+        let parts: Vec<u8> = crate::protobuf::find(point, 6).expect("the parts").iter().copied().step_by(8).collect();
+        assert_eq!(parts, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     }
 
     #[test]

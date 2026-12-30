@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mlua::{
@@ -29,8 +29,10 @@ use crate::metrics::{Change, Kind, Metrics, Route};
 use crate::permits::Semaphores;
 use crate::pictures::{self, Picture};
 use crate::postgres::{self, Ended, Pools, Refusal, Rows, Work};
+use crate::protobuf;
 use crate::shared::{Dictionary, Item, Shared};
 use crate::socket::{self, Amount, Place, Pool};
+use crate::telemetry::{self, Record, Span, Telemetry};
 use crate::threads::{add_modules, Job, Threads};
 use crate::topics::{Next, Subscriber, Topics};
 use crate::uploads::{self, Form, Upload};
@@ -184,6 +186,7 @@ pub struct Host {
     semaphores: Arc<Semaphores>,
     topics: Arc<Topics>,
     metrics: Arc<Metrics>,
+    telemetry: Option<Arc<Telemetry>>,
     since: Instant,
     /// When SQLite began with a statement; see direct.rs.
     pub statement: Cell<Option<Instant>>,
@@ -608,6 +611,91 @@ fn add_metrics(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
     module.set("metrics", lua.create_function(move |_, ()| Ok(metrics.text()))?)
 }
 
+/// Attributes as a table of texts, numbers and booleans, by name.
+fn attributes(table: &Table) -> mlua::Result<Vec<(String, protobuf::Value)>> {
+    let mut out = Vec::new();
+    for pair in table.pairs::<LuaString, Value>() {
+        let (name, value) = pair?;
+        let value = match value {
+            Value::String(text) => protobuf::Value::Text(text.to_string_lossy()),
+            Value::Boolean(yes) => protobuf::Value::Yes(yes),
+            Value::Integer(n) => protobuf::Value::Whole(n),
+            Value::Number(n) => protobuf::Value::number(n),
+            _ => continue,
+        };
+        out.push((name.to_string_lossy(), value));
+    }
+    // So that the same data is always the same message.
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+fn id<const N: usize>(hex: &LuaString) -> mlua::Result<[u8; N]> {
+    telemetry::id(&hex.to_string_lossy()).ok_or_else(|| wrong("this isn't an id"))
+}
+
+/// What `log.lua` needs to send traces and logs. It has none of it if they aren't to be sent. The
+/// fields are those of [`Span`] and [`Record`].
+fn add_telemetry(lua: &Lua, module: &Table, host: &Rc<Host>) -> mlua::Result<()> {
+    // For what is wrong with the environment, which every Lua finds out.
+    let warn = |_: &Lua, text: LuaString| {
+        static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        let text = text.to_string_lossy();
+        if SAID.lock().unwrap_or_else(|e| e.into_inner()).insert(text.clone()) {
+            eprintln!("{text}");
+        }
+        Ok(())
+    };
+    module.set("warnOnce", lua.create_function(warn)?)?;
+    let Some(telemetry) = &host.telemetry else { return Ok(()) };
+    if telemetry.takes_traces() {
+        let telemetry = telemetry.clone();
+        let send = move |_: &Lua, span: Table| {
+            let name: LuaString = span.get("name")?;
+            let state: Option<LuaString> = span.get("state")?;
+            let failed: Option<LuaString> = span.get("failed")?;
+            let parent: Option<LuaString> = span.get("parent")?;
+            telemetry.span(&Span {
+                trace: id(&span.get("trace")?)?,
+                id: id(&span.get("id")?)?,
+                parent: parent.as_ref().map(id).transpose()?,
+                remote: span.get::<Option<bool>>("remote")?.unwrap_or_default(),
+                state: state.map(|s| s.to_string_lossy()).as_deref(),
+                name: &name.to_string_lossy(),
+                kind: span.get("kind")?,
+                start: span.get("start")?,
+                end: span.get("stop")?,
+                attributes: attributes(&span.get("attributes")?)?,
+                failed: failed.map(|s| s.to_string_lossy()).as_deref(),
+            });
+            Ok(())
+        };
+        module.set("sendSpan", lua.create_function(send)?)?;
+    }
+    if telemetry.takes_logs() {
+        let telemetry = telemetry.clone();
+        let send = move |_: &Lua, record: Table| {
+            let (level, text): (LuaString, LuaString) = (record.get("level")?, record.get("text")?);
+            let trace: Option<LuaString> = record.get("trace")?;
+            let place = match trace {
+                Some(trace) => Some((id(&trace)?, id(&record.get("span")?)?, record.get("sampled")?)),
+                None => None,
+            };
+            telemetry.record(&Record {
+                at: record.get("at")?,
+                severity: record.get("severity")?,
+                level: &level.to_string_lossy(),
+                text: &text.to_string_lossy(),
+                attributes: attributes(&record.get("attributes")?)?,
+                place,
+            });
+            Ok(())
+        };
+        module.set("sendLog", lua.create_function(send)?)?;
+    }
+    Ok(())
+}
+
 /// The module `luajoon.host`, which programs have only in this server.
 fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     let module = lua.create_table()?;
@@ -722,6 +810,7 @@ fn host_module(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Table> {
     add_files(lua, &module, host)?;
     add_commands(lua, &module, host)?;
     add_metrics(lua, &module, host)?;
+    add_telemetry(lua, &module, host)?;
     Ok(module)
 }
 
@@ -766,6 +855,7 @@ pub struct Common {
     pool: Arc<Pool>,
     databases: Arc<Pools>,
     memory: usize,
+    telemetry: Option<Arc<Telemetry>>,
     /// The arguments of a program that runs once, instead of for each request.
     arguments: Option<Arc<Vec<String>>>,
     /// Where mails go in `luajoon dev`. Nothing elsewhere.
@@ -788,7 +878,12 @@ impl Common {
         runtime: &Handle,
         (memory, shared): (usize, usize),
         arguments: Option<Vec<String>>,
+        telemetry: Option<Arc<Telemetry>>,
     ) -> std::io::Result<Common> {
+        let metrics = Arc::default();
+        if let Some(telemetry) = &telemetry {
+            telemetry.watch(&metrics);
+        }
         let program = Arc::new(program);
         Ok(Common {
             threads: Arc::new(Threads::new(&program, memory)?),
@@ -797,7 +892,8 @@ impl Common {
             shared: Arc::new(Shared::new(shared)),
             semaphores: Arc::default(),
             topics: Arc::default(),
-            metrics: Arc::default(),
+            metrics,
+            telemetry,
             pool: Arc::default(),
             databases: Arc::default(),
             memory,
@@ -817,6 +913,7 @@ impl Engine {
             semaphores,
             topics,
             metrics,
+            telemetry,
             pool,
             databases,
             memory,
@@ -872,6 +969,7 @@ impl Engine {
             semaphores,
             topics,
             metrics,
+            telemetry,
             since: Instant::now(),
             statement: Cell::new(None),
             status: Cell::new(0),

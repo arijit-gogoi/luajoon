@@ -762,7 +762,7 @@ page of the app.
   outermost step ends, with `FAILED`, `CRASHED` or `interrupted` on what went wrong. The
   same lines without times come from `capture`, so a test can compare them.
 - **For dashboards**, `LUAJOON_TRACE=traces.jsonl` appends each trace in the JSON of
-  OpenTelemetry, which its collector reads from files. Nothing is sent over the network.
+  OpenTelemetry, which its collector reads from files. The next section is about sending them.
   Then `fetch` also sends a `traceparent` header, and `serve` reads it.
 - **The environment decides** how much is written, so a program needn't change. Without a
   trace, the runtime's own steps cost nothing; those of `serve` and `span` always exist,
@@ -780,6 +780,42 @@ page of the app.
   is written only when the stream ends. A program that is killed writes no trace.
 - In nginx, times are exact to 1 ms. Its log level hides messages below `notice`, and then a
   warning says so once.
+
+## OpenTelemetry
+
+`server/src/telemetry.rs` sends traces, logs and metrics, and nothing about that is LuaJoon's own.
+
+- **Its own settings:** the variables with `OTEL_` that its specification lists, with the same meaning and the same
+  usual values. One differs: without an address or `OTEL_TRACES_EXPORTER=otlp` and the like, nothing is sent, where
+  others try `localhost`. A value that can't be used is a warning and counts as missing.
+- **Its own format:** OTLP as Protocol Buffers over HTTP, which it calls `http/protobuf` and which every
+  collector takes. gRPC would need an HTTP/2 client. The messages are few, so `protobuf.rs` writes them
+  by hand, without the crates that make code from their descriptions.
+- **Its own names**, from its semantic conventions: `http.route`, `db.query.text`, `http.server.request.duration`.
+  So dashboards that others have made fit. The text for people and the page for Prometheus stay as they
+  were, so `log.annotate` and `log.within` take both. Only what the conventions have no name for begins with `luajoon.`.
+- A counter has no `_total` there and a timing no `_seconds`, since a message has fields for that. Prometheus adds them
+  again when it takes them from OpenTelemetry.
+- **Left out on purpose:** the address and browser of a visitor, and what follows the `?` in an address. The
+  conventions would have them, but they are private or often hold a key. All texts go through `secret.hide`.
+- **Logs are messages of their own**, with the numbers of the trace and span that they belong to. A file can hold only one
+  kind of data, by its specification, so in `traces.jsonl` they stay events of the span.
+- **Sampling** is decided when a trace begins, from its number, so that all servers decide alike. With
+  `parentbased_`, which is usual, a request that comes with a `traceparent` does what the other server has decided. So a visitor can
+  ask for their request to be kept. `traceidratio` alone doesn't let them.
+  A trace that isn't kept costs next to nothing, and its number still goes to other servers and into the logs.
+- To keep all traces with errors, and few of the others, is the collector's job (tail sampling). A single
+  server doesn't know how the rest of a trace went.
+- **No request waits for it.** Lua gives each span to Rust as it ends. A task sends them every 5 seconds, or once there are
+  512, logs every second and metrics every minute. At most 2048 wait, and then new ones are dropped with a warning. When the server
+  can't be reached, that is said once, and once more when it works again.
+- When the program ends, what is left has 5 seconds. That makes it work for `luajoon run` too, which
+  takes its own Lua when it has something to send, unless `--lua` names another.
+- `http.server.request.duration` ends when the answer begins, like the times on the page, and not with the last part of a
+  stream. Early loaded pages count as `GET`. Answers that broke off are only on the page and in the trace.
+- It only speaks to one server for each kind of data, over a new connection each time, and not through a proxy.
+- In nginx and on plain Lua nothing is sent, only the file is written. A warning says so if there is an address.
+- Checked with OpenTelemetry's own collector, version 0.160, which takes both what is sent and the file.
 
 ## Metrics
 
@@ -803,8 +839,7 @@ page of the app.
   `overflow="true"`, as in OpenTelemetry. Otherwise one label with an id would fill the memory.
 - Times are counted in fixed parts, from 1 ms to 60 s, as Prometheus wants. So "95% within" on
   the page is rounded up to the end of a part.
-- The format is Prometheus's, which most tools read. Nothing is sent over the network, and
-  nothing is kept over a restart.
+- The page's format is Prometheus's, which most tools read. Nothing is kept over a restart.
 - Effect's `frequency` is a counter with a label here, and its `summary` is left out, since those of
   several servers can't be added up.
 - In OpenResty the functions work and nothing shows the counts. nginx has modules for that.

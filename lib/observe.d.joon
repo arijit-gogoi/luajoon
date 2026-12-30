@@ -8,7 +8,15 @@ import { DeriveError, Shape } from "luajoon.derive"
 --   LUAJOON_TRACE  `tree` writes every step with its time, as text; `luajoon run --trace`
 --                  does the same. A file such as traces.jsonl gets them in the format of
 --                  OpenTelemetry.
--- Secrets are left out of both.
+-- `luajoon serve`, `dev` and `run` also send traces, logs and metrics to OpenTelemetry's collector,
+-- or to any service that takes its protocol, once one of its own variables says where to:
+--   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+--   OTEL_EXPORTER_OTLP_HEADERS=api-key=abc    if the service wants a key
+--   OTEL_SERVICE_NAME=notes                   what to call the program there
+-- These two keep one trace of ten, also in the file:
+--   OTEL_TRACES_SAMPLER=parentbased_traceidratio
+--   OTEL_TRACES_SAMPLER_ARG=0.1
+-- Secrets are left out of all of it.
 unstable extern module "luajoon.log"
   -- `fields` are values that belong to the message, as in
   -- `logInfo("saved", { id = note.id })`. Put them there instead of in the text.
@@ -38,6 +46,7 @@ end
 --
 -- Labels are for a few kinds of things. Never use what a visitor chooses, or a name or number of one
 -- person or page: after 1000 different ones, the rest is counted together.
+-- With OTEL_EXPORTER_OTLP_ENDPOINT they are also sent; see `luajoon.log`.
 -- In OpenResty nothing shows the counts.
 unstable extern module "luajoon.metrics"
   -- Only goes up. What it is called ends with `_total`, which is added to `name`.

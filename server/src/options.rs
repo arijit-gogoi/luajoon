@@ -96,6 +96,7 @@ impl Options {
             luas,
             dev: false,
             mails: Default::default(),
+            telemetry: None,
         };
         Ok((options, rest))
     }

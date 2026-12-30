@@ -97,9 +97,10 @@ local function traced(db, sql, values)
   return log.step(function() return (sql:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end, function()
     local result = execute(db, sql, values)
     local rows, changed = #result[1], result[2]
-    log.annotate({ rows = rows > 0 and rows or nil, changed = changed > 0 and changed or nil })
+    rows, changed = rows > 0 and rows or nil, changed > 0 and changed or nil
+    log.annotate({ rows = rows, changed = changed }, { ["db.response.returned_rows"] = rows, ["luajoon.db.changed_rows"] = changed })
     return result
-  end)
+  end, "client", function() return log.aboutSql("postgresql", sql) end)
 end
 
 -- Transactions --------------------------------------------------------------------------

@@ -58,7 +58,7 @@ function files.receive(request, options)
     local form, problem, status = wait(id or host.parseForm(request.body, kind, size, count))
     if not form then fail("UploadError", problem, status) end
     for i, found in ipairs(form.files) do form.files[i] = asUpload(found) end
-    log.annotate({ files = #form.files })
+    log.annotate({ files = #form.files }, { ["luajoon.files.count"] = #form.files })
     function form:file(field)
       for _, one in ipairs(self.files) do
         if one.field == field then return one end
@@ -105,7 +105,8 @@ function files.shrink(upload, longest)
   return log.step("shrink", function()
     local picture, problem = wait(host.shrink(upload._content, math.floor(longest)))
     if not picture then fail("PictureError", problem) end
-    log.annotate({ from = upload.size, to = #picture.content })
+    log.annotate({ from = upload.size, to = #picture.content },
+      { ["luajoon.picture.size_before"] = upload.size, ["luajoon.picture.size_after"] = #picture.content })
     return picture
   end)
 end

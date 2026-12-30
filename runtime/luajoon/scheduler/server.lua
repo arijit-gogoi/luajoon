@@ -49,7 +49,10 @@ local MAX_PAUSE = 60000
 ---How often it has crashed in a row, and whether the server is about to end.
 local crashes, stopping = 0, false
 
-local function report(problem) host.log("luajoon: " .. secret.hide(problem)) end
+local function report(problem, cause)
+  host.log("luajoon: " .. secret.hide(problem))
+  if host.sendLog then require("luajoon.log").stopped(problem, cause) end
+end
 
 function ServerScheduler:schedule(task)
   self.open = self.open + 1
@@ -175,7 +178,7 @@ function ServerScheduler:finish(exit)
     problem = "main ended without calling `serve`"
   end
   if self.once and problem then host.status(1) end
-  if problem then report(self.background and "the background work stopped: " .. problem or problem) end
+  if problem then report(self.background and "the background work stopped: " .. problem or problem, exit and exit.cause) end
   if self.background and problem and not stopping then self:again() end
   -- Without an answer, the server sends one with status 500.
   host.finish(self.id, not self.streaming)

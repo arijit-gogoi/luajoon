@@ -33,9 +33,10 @@ local function parseUrl(url)
   }
 end
 
-local function writeRequest(at, method, options, trace)
+local function writeRequest(at, method, options, trace, state)
   local body = options.body
-  local headers = { ["host"] = at.authority, ["user-agent"] = "luajoon", ["accept"] = "*/*", ["traceparent"] = trace }
+  local headers = { ["host"] = at.authority, ["user-agent"] = "luajoon", ["accept"] = "*/*" }
+  headers.traceparent, headers.tracestate = trace, state
   for name, value in pairs(options.headers or {}) do
     if not name:match("^[%w!#$%%&'*+.^_`|~-]+$") then stop("`" .. name .. "` can't be the name of a header") end
     -- A line break would let the value add headers of its own.
@@ -130,13 +131,13 @@ local function readResponse(tcp, method, line, limit)
 end
 
 local function send(url, method, options)
-  local trace = log.traceparent()
+  local trace, state = log.traceparent()
   return socket.run(function(message)
     return { _tag = "luajoon.http/HttpError", url = url, message = message }
   end, function()
     if not method:match("^[%u%d_-]+$") then stop("`" .. method .. "` isn't a method") end
     local at = parseUrl(url)
-    local request = writeRequest(at, method, options, trace)
+    local request = writeRequest(at, method, options, trace, state)
     while true do
       local tcp, reused = socket.connect(at.host, at.port, at.tls)
       local sent, problem = tcp:send(request)
@@ -157,9 +158,13 @@ function http.fetch(url, options)
   -- What follows the `?` often holds a key.
   return log.step(method .. " " .. url:match("^[^?#]*"), function()
     local answer = send(url, method, options)
-    log.annotate({ status = answer.status })
+    log.annotate({ status = answer.status }, { ["http.response.status_code"] = answer.status })
     return answer
-  end, "client")
+  end, "client", function()
+    local about = log.aboutUrl(url)
+    about["http.request.method"] = method
+    return method, about
+  end)
 end
 
 function http.escape(text)

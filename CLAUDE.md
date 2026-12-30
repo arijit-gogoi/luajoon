@@ -62,6 +62,7 @@ details; add to it when you make another choice.
 | Streams, and pages that change while open (`luajoon.datastar`), with checked attributes | Done |
 | Code in the browser (`signal $count = 0`, `data-on:click={$count += 1; post("/votes")}`), so far only expressions, changes of signals and requests | Done |
 | Counts of requests, errors and times in `luajoon serve --metrics`, and those of the program (`luajoon.metrics`) | Done |
+| Sending logs, traces and metrics by OpenTelemetry's protocol (`OTEL_EXPORTER_OTLP_ENDPOINT`), and keeping a share of the traces | Done |
 | Logs and traces (`luajoon.log`), settings and secrets (`luajoon.config`) | Done |
 | How stable everything in `lib/` is (`unstable extern module`, `stable fn`), shown by `luajoon doc` | Done |
 | Sets, ordered maps, queues, priority queues and caches, also with a time limit and loading once (`luajoon.collections`) | Done |
@@ -190,7 +191,8 @@ and not skip, when nginx is missing.
   coroutine is abandoned.
 - Follow `docs/DESIGN-fibers.md`. Change the document before deviating in code.
 - Whatever writes to a log, or shows an error, passes it through `secret.hide`. A client
-  for another server is a `log.step`, whose name and fields never hold values.
+  for another server is a `log.step`, whose name and fields never hold values. Its last argument says what
+  OpenTelemetry calls it: use the names of its semantic conventions, and `luajoon.` only before what they lack.
 - Everything in `lib/` is stable, unstable or deprecated: `unstable extern module "..."`,
   or `stable fn ...` before one name in it. New things start as unstable. Nothing is stable
   yet. What becomes so also goes in `tests/stable.txt`, and a test fails when it changes.

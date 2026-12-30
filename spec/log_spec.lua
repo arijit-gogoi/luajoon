@@ -74,6 +74,31 @@ describe("log", function()
   end)
 end)
 
+describe("the names of OpenTelemetry", function()
+  it("sums up a statement", function()
+    for sql, name in pairs({
+      ["SELECT id\n  FROM notes WHERE a = ?"] = "SELECT notes",
+      ['insert into "notes" (a) values (?)'] = "INSERT notes",
+      ["UPDATE blog.posts SET a = 1"] = "UPDATE blog.posts",
+      ["DELETE FROM notes"] = "DELETE notes",
+      ["SELECT * FROM (SELECT 1) t"] = "SELECT",
+      ["WITH a AS (SELECT 1) SELECT * FROM a"] = "WITH",
+      ["PRAGMA journal_mode"] = "PRAGMA",
+      [""] = "sqlite",
+    }) do assert.equal(name, (log.aboutSql("sqlite", sql))) end
+    local _, about = log.aboutSql("postgresql", " SELECT id\n FROM notes ")
+    assert.same({ ["db.system.name"] = "postgresql", ["db.query.text"] = "SELECT id FROM notes",
+      ["db.operation.name"] = "SELECT", ["db.collection.name"] = "notes" }, about)
+  end)
+
+  it("leaves keys out of an address", function()
+    assert.same({ ["url.full"] = "https://REDACTED:REDACTED@a.example/b", ["server.address"] = "a.example", ["server.port"] = 443 },
+      log.aboutUrl("https://me:hunter2@a.example/b?key=1#c"))
+    assert.same({ ["url.full"] = "http://[::1]:80/", ["server.address"] = "[::1]", ["server.port"] = 80 },
+      log.aboutUrl("http://[::1]:80/"))
+  end)
+end)
+
 describe("secrets", function()
   it("hides every form, and the longest first", function()
     local a, b = secret.make("pass/word"), secret.make('pass/word"+more')

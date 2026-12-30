@@ -1226,6 +1226,22 @@ end
 - With `luajoon serve`, set `LUAJOON_TRACE=tree` instead. In nginx both go to the error log. nginx.conf needs `error_log stderr notice;`,
   `env LUAJOON_LOG;` and `env LUAJOON_TRACE;`. With `env LUAJOON_TRACE=tree;` it traces.
 
+To see logs, traces and metrics in Grafana or another service, tell `luajoon serve` where to send them, with the
+variables that all programs with OpenTelemetry have:
+
+```
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318     # or the address that the service gives you
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20abc  # if it wants a key
+OTEL_SERVICE_NAME=notes
+OTEL_TRACES_SAMPLER=parentbased_traceidratio          # keep one trace of ten; without these two, all
+OTEL_TRACES_SAMPLER_ARG=0.1
+```
+
+- `OTEL_LOGS_EXPORTER=none` leaves out the logs. For the others it is `OTEL_TRACES_EXPORTER` and `OTEL_METRICS_EXPORTER`.
+- A program needs no change. `logInfo`, `span` and `newCounter` are all sent, and what `LUAJOON_LOG` hides isn't.
+- `LUAJOON_TRACE=traces.jsonl` writes the traces to a file instead, which OpenTelemetry's collector can read. That
+  also works in nginx, where nothing is sent.
+
 ## Counters and timings
 
 `luajoon serve` counts all requests by itself: how many there were for each route, with which
@@ -1259,6 +1275,7 @@ end
 - The counts of all Luas of a server are one. They begin again from 0 when it restarts.
 - Labels are for a few kinds of things, such as a plan. Never use an id, an address or
   anything else that visitors choose. After 1000 different ones, the rest is counted together.
+- With `OTEL_EXPORTER_OTLP_ENDPOINT`, they are also sent once a minute.
 - `report()` gives everything as text, for a page of your own. Put it behind a login.
 
 ### Rules and lists of mistakes

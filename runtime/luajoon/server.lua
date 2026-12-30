@@ -161,6 +161,22 @@ local function forget(request)
   return { status = 204, headers = { ["Cache-Control"] = "no-store", ["Clear-Site-Data"] = '"prefetchCache"' }, body = "" }
 end
 
+---The methods that OpenTelemetry knows. Visitors can make up others.
+local METHODS = {
+  GET = true, HEAD = true, POST = true, PUT = true, PATCH = true, DELETE = true, OPTIONS = true, QUERY = true,
+}
+
+---What OpenTelemetry calls the parts of a request. Without the visitor's address and browser, which are
+---private, and without the query, which often holds a key.
+local function about(request)
+  local name, port = (request.headers.host or ""):match("^(.-):?(%d*)$")
+  return {
+    ["http.request.method"] = METHODS[request.method] and request.method or "_OTHER", ["url.path"] = request.path,
+    ["url.scheme"] = request.https and "https" or "http",
+    ["server.address"] = name ~= "" and name or nil, ["server.port"] = tonumber(port),
+  }
+end
+
 function server.serve(handler)
   local ngx = rawget(_G, "ngx")
   if not (ngx or host) then error("`serve` works only in `luajoon serve` and inside OpenResty", 2) end
@@ -183,10 +199,10 @@ function server.serve(handler)
       response = refreshed(response, method)
     end
     if request.https then response = secured(response) end
-    log.annotate({ status = response.status })
+    log.annotate({ status = response.status }, { ["http.response.status_code"] = response.status })
     if host then return scheduler:respond(response, method) end
     writeResponse(ngx, response, method, scheduler)
-  end, { path = request.path }, "server", request.headers.traceparent)
+  end, { path = request.path }, "server", about(request), request.headers.traceparent, request.headers.tracestate)
 end
 
 local backgroundWarned = false

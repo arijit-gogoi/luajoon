@@ -1403,3 +1403,199 @@ fn album_example() {
     app.expect("POST", "/pictures/1/delete", "", 303, "");
     assert_eq!(std::fs::read_dir(dir.join("uploads")).expect("the files").count(), 0);
 }
+
+const TELEMETRY: &str = "tests/openresty/telemetry.joon";
+
+/// A server that takes what OpenTelemetry sends. The first request gets a status that asks to try again.
+struct Collector {
+    port: u16,
+    /// The first line and the headers of each request, and its body. Texts in it are as they are.
+    heard: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Collector {
+    fn start() -> Collector {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let heard: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let kept = heard.clone();
+        std::thread::spawn(move || {
+            for (at, stream) in listener.incoming().map_while(Result::ok).enumerate() {
+                let mut reader = BufReader::new(stream);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") && reader.read_line(&mut head).is_ok_and(|n| n > 0) {}
+                let length = head.split("Content-Length: ").nth(1).and_then(|l| l.lines().next()?.parse().ok());
+                let mut body = vec![0; length.unwrap_or(0)];
+                reader.read_exact(&mut body).expect("the body");
+                let status = if at == 0 { "503 Busy\r\nRetry-After: 0" } else { "200 OK" };
+                let _ = write!(reader.get_mut(), "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                if at > 0 {
+                    kept.lock().expect("a list").push((head, String::from_utf8_lossy(&body).into_owned()));
+                }
+            }
+        });
+        Collector { port, heard }
+    }
+
+    /// All that came to this path.
+    fn at(&self, path: &str) -> String {
+        let start = format!("POST {path} HTTP/1.1\r\n");
+        let heard = self.heard.lock().expect("a list");
+        heard.iter().filter(|(head, _)| head.starts_with(&start)).map(|(_, body)| body.as_str()).collect()
+    }
+}
+
+#[test]
+fn sends_to_opentelemetry() {
+    let collector = Collector::start();
+    let mut app = App::start_with(TELEMETRY, |c| {
+        c.env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://127.0.0.1:{}/otlp", collector.port))
+            .env("OTEL_EXPORTER_OTLP_HEADERS", "api-key=a%20key")
+            .env("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=test")
+            .env("OTEL_SERVICE_NAME", "notes")
+    });
+    app.wait_for(&format!("Sending traces, logs, metrics to http://127.0.0.1:{}\n", collector.port));
+    app.expect("GET", "/notes/7?key=private", "", 200, "a note");
+    app.expect("GET", "/crash", "", 500, "");
+    // What is left goes out before the program ends, long before the next minute.
+    assert_eq!(app.stop(), Some(0), "{}", app.log());
+    assert!(!app.log().contains("can't send"), "{}", app.log());
+    for (head, _) in collector.heard.lock().expect("a list").iter() {
+        assert!(
+            head.contains("Content-Type: application/x-protobuf\r\n") && head.contains("api-key: a key\r\n"),
+            "{head}"
+        );
+    }
+    let has = |path: &str, wanted: &[&str]| {
+        let all = collector.at(path);
+        for wanted in
+            wanted.iter().chain(&["service.name", "notes", "deployment.environment.name", "telemetry.sdk.name"])
+        {
+            assert!(all.contains(wanted), "no {wanted} at {path}: {all}\n{}", app.log());
+        }
+        for never in ["hunter22", "private", "not worth sending"] {
+            assert!(!all.contains(never), "{never} at {path}: {all}");
+        }
+    };
+    has(
+        "/otlp/v1/traces",
+        &[
+            "GET /notes/:id",
+            "http.route",
+            "url.path",
+            "/notes/7",
+            "SELECT sqlite_schema",
+            "db.query.text",
+            "error.type",
+        ],
+    );
+    has("/otlp/v1/logs", &["found the note", "INFO", "<secret>", "a bug", "exception.stacktrace", "ERROR"]);
+    has("/otlp/v1/metrics", &["http.server.request.duration", "/notes/:id", "orders", "tea \"green\""]);
+    assert!(!collector.at("/otlp/v1/metrics").contains("orders_total"));
+}
+
+/// A program that runs once sends everything as it ends.
+#[test]
+fn sends_what_a_program_did() {
+    let (collector, dir) = (Collector::start(), directory("telemetry-once"));
+    let main = "import { logInfo, span } from \"luajoon.log\"
+fn main()
+  span(\"load\", fn() logInfo(\"loaded\") end)
+end
+";
+    std::fs::write(dir.join("main.joon"), main).expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_luajoon"));
+    command.args(["run", "main.joon"]).current_dir(&dir);
+    command.env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://127.0.0.1:{}", collector.port));
+    let out = command.output().expect("run luajoon");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && err.ends_with("INFO  loaded  [main > load]\n") && err.lines().count() == 1,
+        "{err}"
+    );
+    let (traces, logs) = (collector.at("/v1/traces"), collector.at("/v1/logs"));
+    assert!(traces.contains("load") && traces.contains("main") && logs.contains("loaded"), "{traces} {logs}");
+}
+
+/// Which traces are kept, and what other servers hear of it.
+#[test]
+fn keeps_a_share_of_the_traces() {
+    let dir = directory("sampled");
+    let start = |file: &str, sampler: &str, share: &str| {
+        App::start_with(TELEMETRY, |c| {
+            c.env("LUAJOON_TRACE", dir.join(file))
+                .env("OTEL_TRACES_SAMPLER", sampler)
+                .env("OTEL_TRACES_SAMPLER_ARG", share)
+                .args(["--threads", "3"])
+        })
+    };
+    let count = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines().count();
+    // A trace is written a moment after the answer.
+    let wait_for = |file: &str, wanted: usize| {
+        let begin = Instant::now();
+        while count(file) < wanted && begin.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(count(file), wanted);
+    };
+    let trace = "0af7651916cd43dd8448eb211c80319c";
+    let ask = |app: &App, flags: &str| {
+        let port = app.port;
+        let headers = format!("traceparent: 00-{trace}-b7ad6b7169203331-{flags}\r\ntracestate: other=1\r\n");
+        app.raw(&format!("GET /ask?port={port} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{headers}\r\n"))
+    };
+
+    // Another server decides for its own traces, and the share for the rest.
+    let app = start("none.jsonl", "parentbased_traceidratio", "0");
+    app.expect("GET", "/notes/1", "", 200, "");
+    let answer = ask(&app, "00");
+    assert!(answer.contains(&format!("00-{trace}-")) && answer.ends_with("-00 other=1"), "{answer}");
+    assert_eq!(count("none.jsonl"), 0);
+    let answer = ask(&app, "01");
+    assert!(answer.contains(&format!("00-{trace}-")) && answer.ends_with("-01 other=1"), "{answer}");
+    wait_for("none.jsonl", 2);
+    // A broken header begins a new trace.
+    let broken = "GET /notes/1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\ntraceparent: 00-0-0-01\r\n\r\n";
+    assert!(app.raw(broken).starts_with("HTTP/1.1 200 "));
+    assert_eq!(count("none.jsonl"), 2);
+
+    let app = start("some.jsonl", "traceidratio", "0.5");
+    for _ in 0..200 {
+        app.expect("GET", "/trace", "", 200, "");
+    }
+    // Fewer or more would happen once in a billion times.
+    assert!((55..=145).contains(&count("some.jsonl")), "{}", count("some.jsonl"));
+
+    let app = start("all.jsonl", "traceidratio", "half");
+    for _ in 0..12 {
+        app.expect("GET", "/trace", "", 200, "");
+    }
+    wait_for("all.jsonl", 12);
+    assert_eq!(app.log().matches("takes a share from 0 to 1, not `half`").count(), 1, "{}", app.log());
+}
+
+/// Whether anyone takes the data makes no difference to visitors.
+#[test]
+fn goes_on_without_a_collector() {
+    let nobody = TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("an address").port();
+    let mut app = App::start_with(TELEMETRY, |c| {
+        c.env("OTEL_TRACES_EXPORTER", "otlp")
+            .env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://127.0.0.1:{nobody}/?key=private"))
+            .env("OTEL_EXPORTER_OTLP_TIMEOUT", "300")
+            .env("OTEL_METRICS_EXPORTER", "none")
+            .env("OTEL_LOGS_EXPORTER", "none")
+            .env("OTEL_BSP_SCHEDULE_DELAY", "50")
+    });
+    for _ in 0..3 {
+        app.expect("GET", "/notes/1", "", 200, "a note");
+        app.wait_for("can't send traces to http://127.0.0.1:");
+    }
+    let begin = Instant::now();
+    assert_eq!(app.stop(), Some(0));
+    assert!(begin.elapsed() < Duration::from_secs(4), "{:?}", begin.elapsed());
+    let log = app.log();
+    assert!(
+        log.matches("can't send").count() == 1 && log.contains("connection refused") && !log.contains("private"),
+        "{log}"
+    );
+}

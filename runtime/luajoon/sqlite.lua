@@ -139,9 +139,10 @@ end
 local function traced(db, sql, values)
   return log.step(function() return (sql:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end, function()
     local result = execute(db, sql, values)
-    log.annotate({ rows = #result.rows > 0 and #result.rows or nil, changed = result.changed > 0 and result.changed or nil })
+    local rows, changed = #result.rows > 0 and #result.rows or nil, result.changed > 0 and result.changed or nil
+    log.annotate({ rows = rows, changed = changed }, { ["db.response.returned_rows"] = rows, ["luajoon.db.changed_rows"] = changed })
     return result
-  end)
+  end, nil, function() return log.aboutSql("sqlite", sql) end)
 end
 
 -- Transactions --------------------------------------------------------------------------

@@ -156,6 +156,14 @@ local signups = newCounter("signups", "New accounts, by plan.")
 signups:add(1, { plan = "free" })
 ```
 
+To see logs, traces and metrics in Grafana or another service that takes OpenTelemetry, say where to send them:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_SERVICE_NAME=notes luajoon serve main.joon
+```
+
+`luajoon guide` has the other variables, such as those that keep only a share of the traces.
+
 The same program also runs in OpenResty, after `luajoon build main.joon -o build`:
 
 ```nginx

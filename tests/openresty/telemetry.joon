@@ -1,0 +1,37 @@
+-- What OpenTelemetry gets of a program. tests/serve.rs plays the server that takes it.
+import { secret } from "luajoon.config"
+import { fetch } from "luajoon.http"
+import { logDebug, logInfo } from "luajoon.log"
+import { newCounter } from "luajoon.metrics"
+import { Response, serve, text } from "luajoon.server"
+import { open } from "luajoon.sqlite"
+import { scoped } from "luajoon.std"
+
+local orders = newCounter("orders", "Orders, by kind.")
+
+fn note(id: string): Response needs Fiber
+  scoped(fn()
+    local db = open(":memory:") expect "a database"
+    db.query("SELECT name FROM sqlite_schema WHERE name = ?", { "nothing" }) expect "no rows"
+  end)
+  orders:add(2, { kind = "tea \"green\"" })
+  logInfo("found the note", { id = id, key = secret("hunter22") })
+  logDebug("not worth sending")
+  return text(200, "a note")
+end
+
+fn crash(): Response error("a bug") end
+
+fn ask(port: string): Response needs Fiber
+  local answer = fetch("http://127.0.0.1:" .. port .. "/trace?key=private") expect "an answer"
+  return text(200, answer.body)
+end
+
+fn main()
+  serve(fn(req) => route req {
+    GET "/notes/:id" => note(id),
+    GET "/crash" => crash(),
+    GET "/trace" => text(200, (req.headers["traceparent"] or "none") .. " " .. (req.headers["tracestate"] or "none")),
+    GET "/ask" => ask(req.query["port"] or ""),
+  })
+end

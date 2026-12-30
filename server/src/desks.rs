@@ -193,8 +193,9 @@ pub struct Engines {
 impl Engines {
     /// Start the threads. Gives what is wrong with the program, if it can't be loaded.
     pub fn start(program: Program, runtime: &Handle, options: &Options) -> Result<Arc<Engines>, String> {
-        let mut common = Common::new(program, runtime, (options.memory, options.shared), None)
-            .map_err(|e| format!("can't start a thread: {e}"))?;
+        let mut common =
+            Common::new(program, runtime, (options.memory, options.shared), None, options.telemetry.clone())
+                .map_err(|e| format!("can't start a thread: {e}"))?;
         common.mails = options.dev.then(|| options.mails.clone());
         let background = common.has_background().then(Desk::new);
         let engines = Engines { common, desks: Mutex::default(), background, threads: Mutex::default() };

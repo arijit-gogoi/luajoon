@@ -250,7 +250,7 @@ function route.run(request, routes, bodies, forms, sites, prefetch)
     if one.method == method then
       local values = match(one, parts, plain)
       if values then
-        log.nameRequest(request.method .. " " .. one.path)
+        log.nameRequest(request.method, one.path)
         if host then
           local fiber = Effect.currentFiber()
           local id = fiber and fiber.scheduler.id

@@ -15,6 +15,7 @@
 //! - `shared.rs` has what all Luas can reach, and `permits.rs` how much they do at once.
 //! - `topics.rs` passes messages to all who listen, whichever Lua they are in.
 //! - `metrics.rs` counts requests, and what the program counts.
+//! - `telemetry.rs` sends that, traces and logs by OpenTelemetry's protocol, which `protobuf.rs` writes.
 //! - `desks.rs` chooses the Lua for each request, and replaces one that is stuck.
 //! - `dev.rs` has what `luajoon dev` adds, and `dev.js` what it adds to pages.
 //! - `mails.rs` keeps the mails that a program sends in `luajoon dev`, and shows them.
@@ -37,9 +38,11 @@ mod options;
 mod permits;
 mod pictures;
 mod postgres;
+mod protobuf;
 mod secrets;
 mod shared;
 mod socket;
+mod telemetry;
 mod threads;
 mod topics;
 mod uploads;
@@ -54,6 +57,7 @@ use std::sync::Arc;
 use desks::Engines;
 pub use dev::Dev;
 pub use options::OPTIONS;
+use telemetry::Telemetry;
 pub use visitors::Network;
 
 #[global_allocator]
@@ -108,6 +112,8 @@ pub struct Options {
     pub dev: bool,
     /// The mails that it has sent then. They outlast each version of the program.
     pub(crate) mails: Arc<mails::Mails>,
+    /// What sends traces, logs and metrics, if the environment asks for it.
+    pub(crate) telemetry: Option<Arc<Telemetry>>,
 }
 
 /// Run a program that `luajoon build --program` made. The first module has `main`. If the program
@@ -175,7 +181,10 @@ async fn signal() -> u8 {
 pub fn run_once(program: Program, arguments: Vec<String>) -> Result<u8, String> {
     let wrong = |e: std::io::Error| format!("can't start: {e}");
     let runtime = runtime().map_err(wrong)?;
-    let common = engine::Common::new(program, runtime.handle(), SIZES, Some(arguments)).map_err(wrong)?;
+    let (telemetry, warnings) = Telemetry::start(runtime.handle());
+    warn(&warnings);
+    let common = engine::Common::new(program, runtime.handle(), SIZES, Some(arguments), telemetry.clone());
+    let common = common.map_err(wrong)?;
     let desk = desks::Desk::new();
     let events = desk.events.clone();
     let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -191,6 +200,9 @@ pub fn run_once(program: Program, arguments: Vec<String>) -> Result<u8, String> 
     });
     let engine = engine::Engine::new(common, desk).map_err(|e| engine::message(&e))?;
     let status = engine.run_once();
+    if let Some(telemetry) = telemetry {
+        telemetry.stop(runtime.handle());
+    }
     runtime.shutdown_background();
     match interrupted.load(std::sync::atomic::Ordering::Relaxed) {
         0 => Ok(status),
@@ -226,12 +238,17 @@ pub fn serve(program: Program, options: &Options, ready: impl FnOnce(SocketAddr)
     let (listener, runtime) = listen(options)?;
     let metrics = listen_for_metrics(options)?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
-    let engines = Engines::start(program, runtime.handle(), options)?;
+    let (telemetry, warnings) = Telemetry::start(runtime.handle());
+    let options = Options { telemetry, ..options.clone() };
+    let engines = Engines::start(program, runtime.handle(), &options)?;
     ready(address);
-    tell_of_metrics(metrics.as_ref());
-    let served = runtime.block_on(web::serve(listener, metrics, web::Source::Program(engines.clone()), options));
+    tell(metrics.as_ref(), &options, &warnings);
+    let served = runtime.block_on(web::serve(listener, metrics, web::Source::Program(engines.clone()), &options));
     // What is left can still clean up.
     engines.stop();
+    if let Some(telemetry) = &options.telemetry {
+        telemetry.stop(runtime.handle());
+    }
     runtime.shutdown_background();
     served
 }
@@ -246,16 +263,27 @@ pub fn develop(
     options.dev = true;
     let (listener, runtime) = listen(&options)?;
     let metrics = listen_for_metrics(&options)?;
+    let (telemetry, warnings) = Telemetry::start(runtime.handle());
+    options.telemetry = telemetry;
     ready(listener.local_addr().map_err(|e| e.to_string())?);
-    tell_of_metrics(metrics.as_ref());
+    tell(metrics.as_ref(), &options, &warnings);
     let dev = Arc::new(Dev::new(runtime.handle(), options.clone()));
     let given = dev.clone();
     let worker = std::thread::Builder::new().name("luajoon-dev".into()).spawn(move || work(&given));
     worker.map_err(|e| format!("can't start a thread: {e}"))?;
     let served = runtime.block_on(web::serve(listener, metrics, web::Source::Dev(dev.clone()), &options));
     dev.stop();
+    if let Some(telemetry) = &options.telemetry {
+        telemetry.stop(runtime.handle());
+    }
     runtime.shutdown_background();
     served
+}
+
+fn warn(warnings: &[String]) {
+    for warning in warnings {
+        eprintln!("luajoon: {warning}");
+    }
 }
 
 fn bind(address: SocketAddr) -> Result<TcpListener, String> {
@@ -269,7 +297,12 @@ fn listen_for_metrics(options: &Options) -> Result<Option<TcpListener>, String> 
     options.metrics.map(bind).transpose()
 }
 
-fn tell_of_metrics(listener: Option<&TcpListener>) {
+/// Tell the person who starts the server where to see what it does.
+fn tell(listener: Option<&TcpListener>, options: &Options, warnings: &[String]) {
+    warn(warnings);
+    if let Some(telemetry) = &options.telemetry {
+        telemetry.tell();
+    }
     if let Some(address) = listener.and_then(|l| l.local_addr().ok()) {
         eprintln!("Metrics are on http://{address}");
     }

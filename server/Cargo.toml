@@ -24,6 +24,8 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "jpe
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Reads forms with files, only in src/uploads.rs.
 multer = "3.1"
+# Only src/telemetry.rs uses it. The pictures need it anyway.
+flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false }
 # Only src/web.rs knows about Rama.
 rama = { version = "0.5.0", default-features = false, features = ["http-backend", "tcp"] }
